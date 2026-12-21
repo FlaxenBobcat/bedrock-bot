@@ -1,0 +1,5 @@
+# The image needs only these; everything else is mounted.
+*
+!package.json
+!package-lock.json
+!docker/start.js
