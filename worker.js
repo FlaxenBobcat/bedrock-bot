@@ -72,6 +72,7 @@ class Worker {
 
   // quiet: a small errand, not worth announcing.
   start (label, make, quiet = false) {
+    this.closeJob()
     this.quiet = quiet
     this.label = label
     this.again = make
@@ -81,9 +82,15 @@ class Worker {
   }
 
   stop () {
-    this.job = null
+    this.closeJob()
     this.status = ''
     this.inv.closeScreen()
+  }
+
+  closeJob () {
+    const job = this.job
+    this.job = null
+    job?.return()
   }
 
   // After dying everything has changed: begin the job again from the top.
@@ -92,6 +99,7 @@ class Worker {
     const carrying = this.inv.items.some(i => i.network_id)
     const lost = carrying ? { x: Math.floor(where.x), y: Math.floor(where.y - EYE_HEIGHT), z: Math.floor(where.z) } : null
     this.table = null
+    this.closeJob()
     this.job = (function * () {
       yield * this.until(() => this.bot.survival.health > 0, 200)
       yield * this.wait(20)
