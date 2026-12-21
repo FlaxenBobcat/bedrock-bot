@@ -918,7 +918,7 @@ class Survival {
     this.waiting ??= tick
     const ready = target && tick - (target.e.hit ?? -1000n) >= ATTACK_TICKS && this.canSee(target.e)
     const open = tick - (this.blockedAt ?? -1000n) <= BigInt(s.hitBlock) || tick - this.lastHurt <= BigInt(s.hitHurt) || (s.punish > 0 && tick - (this.others.get(String(target?.e.id))?.swungAt ?? -1000n) <= BigInt(s.punish)) || (ready && s.axe && (this.canBreak(target.e) || (s.axePress && this.isBroken(target.e))))
-    const swing = this.worth((open || (ready && this.spentSwing(target.e, tick))) && ready, tick) && !this.bait(target.e, d, tick)
+    const swing = this.worth((open || (ready && this.spentSwing(target.e, tick))) && ready, tick) && !!target && !this.bait(target.e, d, tick)
     const up = this.others.get(String(e.id))?.blocking
     if (!up || this.tapped === undefined) this.tapped = tick
     const tap = s.tap > 0 && ready && up && tick - this.tapped >= BigInt(s.tap) && !this.bait(target.e, d, tick)

@@ -51,3 +51,8 @@ test('a fight in the walled arena runs to its end with lava and fire switched on
   fighter(arena, { team: 1, x: 121.5, z: 386.5 })
   assert.ok([0, 1, -1].includes(fight(arena, 1200)))
 })
+
+test('fights behind a shield run to their end with the owe setting switched on', (t) => {
+  seed(t)
+  for (let i = 0; i < 12; i++) duel({ tactics: { owe: 8 } }, {}, 'apples')
+})
