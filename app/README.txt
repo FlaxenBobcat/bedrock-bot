@@ -18,7 +18,8 @@ On some PCs, Smart App Control or a school or work policy blocks it entirely.
 
 WHAT YOU NEED
 - Windows 10 or 11, 64-bit.
-- A Minecraft Bedrock server, version @GAME@, that you may bring bots to.
+- A Minecraft Bedrock server, version @GAME@ or 1.26.71, that you may
+  bring bots to.
 - "Offline" sign-in needs online-mode=false on the server. Only do that on a
   server that isn't open to the internet, as anyone could then use any name.
 - "Microsoft account" needs one account per bot. You sign in on Microsoft's
