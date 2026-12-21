@@ -1905,7 +1905,7 @@ class Survival {
   // Walk over to useful things lying nearby, when not doing anything else.
   collect (tick) {
     const { bot, inventory } = this
-    if (bot.busy() || tick < this.leaveItems) { this.errand = null; return null }
+    if (bot.busy() || tick < this.leaveItems || !bot.pathfinder()) { this.errand = null; return null }
     const me = bot.position()
     let found = null
     for (const [k, e] of this.entities) {
