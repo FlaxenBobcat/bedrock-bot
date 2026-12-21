@@ -1478,7 +1478,7 @@ class Survival {
       }
       if (slot < 0 && d <= s.curseMax) {
         for (const kind of ['slowness', 'weakness', 'poison']) {
-          if (slot >= 0 || this.has(kind, foe) || tick - (this['last ' + kind] ?? -1000n) < 40n) continue
+          if (slot >= 0 || this.has(kind, this.others.get(String(e.id))) || tick - (this['last ' + kind] ?? -1000n) < 40n) continue
           slot = this.potion(kind, true)
           if (slot >= 0 && slot < 9) this['last ' + kind] = tick
         }

@@ -56,3 +56,20 @@ test('fights behind a shield run to their end with the owe setting switched on',
   seed(t)
   for (let i = 0; i < 12; i++) duel({ tactics: { owe: 8 } }, {}, 'apples')
 })
+
+test('a foe who already has weakness is not given it again while another one is being fought', () => {
+  const thrown = (weak) => {
+    const arena = new Arena()
+    const me = fighter(arena, { team: 0, kit: { bag: ['iron_sword', ['splash_potion', 1, 34]] }, tactics: { harmAt: 40 } })
+    const fought = fighter(arena, { team: 1, x: 0.5, z: 4.7 })
+    const hurt = fighter(arena, { team: 1, x: 4.7, z: 0.5 })
+    me.emit('add_player', { runtime_id: hurt.id, held_item: item('iron_sword'), metadata: [] })
+    me.emit('update_attributes', { runtime_entity_id: hurt.id, attributes: [{ name: 'minecraft:health', current: 8 }] })
+    if (weak) me.emit('mob_effect', { runtime_entity_id: hurt.id, event_id: 'add', effect_id: 18, amplifier: 0, duration: 600 })
+    me.survival.duel = { name: fought.name, names: [fought.name, hurt.name], until: 100000n, toDeath: true }
+    const { e, d } = me.survival.foes().find(f => f.e.name === fought.name)
+    return me.survival.potions(e, d, arena.now) !== null
+  }
+  assert.equal(thrown(false), true, 'it throws weakness at the one with least health left')
+  assert.equal(thrown(true), false)
+})
