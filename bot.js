@@ -502,7 +502,7 @@ const commands = {
   // For trying out the moves for fighting: move pillar 4, move bridge|wall <their x> <their z>,
   // move high [rise], move down <x> <y> <z>, move reach <x> <y> <z> <look x> <look z>.
   move: ([what, ...args], sender) => {
-    if (!moves || (sender !== 'console' && sender !== what)) return
+    if (!moves || (!quiet && sender !== what)) return
     const n = args.map(Number)
     const me = { x: position.x, y: position.y - EYE_HEIGHT, z: position.z }
     const ok = {
@@ -730,7 +730,8 @@ const commands = {
 }
 
 // "!duel" is for whoever has that prefix; "!Rex duel" or "#Rex duel" is for Rex only.
-function handleChat (sender, message) {
+// inLog: answer in the log, for orders from the CMD file.
+function handleChat (sender, message, inLog = false) {
   const words = message.replace(/^[!#]/, '').trim().split(/\s+/)
   const named = /^[!#]/.test(message) && words[0].toLowerCase() === config.username.toLowerCase()
   if (!named && !message.startsWith(prefix)) return
@@ -738,7 +739,7 @@ function handleChat (sender, message) {
   const cmd = commands[(name || '').toLowerCase()]
   if (cmd) {
     log(`Command from ${sender}: ${message}`)
-    quiet = sender === 'console' // orders from the CMD file are answered in the log
+    quiet = inLog
     cmd(args, sender)
   }
 }
@@ -1325,7 +1326,7 @@ setInterval(() => {
   if (fs.existsSync(cmdFile)) {
     const text = fs.readFileSync(cmdFile, 'utf8').trim()
     fs.unlinkSync(cmdFile)
-    if (text && client) handleChat('console', text.startsWith(prefix) ? text : prefix + text)
+    if (text && client) handleChat('console', text.startsWith(prefix) ? text : prefix + text, true)
   }
 }, 1000)
 
