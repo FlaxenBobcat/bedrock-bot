@@ -204,6 +204,7 @@ function plan () {
 
 function goTo (t) {
   worker?.stop()
+  ward = null
   following = null
   target = t
   replans = 0
@@ -233,6 +234,12 @@ function stopWalking (reason) {
   target = null
   following = null
   mover?.stop()
+}
+
+// A new order takes the bot off guard duty as well as off its walk.
+function standDown (reason) {
+  ward = null
+  stopWalking(reason)
 }
 
 // Whether we're partway through a gap jump: left the take-off block, not landed.
@@ -542,7 +549,7 @@ const commands = {
     const name = args[0] || sender
     const p = findPlayer(name)
     if (!p || !p.pos) return say(`I can't see ${name}.`)
-    stopWalking('starting to follow')
+    standDown('starting to follow')
     worker?.stop()
     following = p.name
     target = null
@@ -556,8 +563,7 @@ const commands = {
     const tier = (args[0] || 'iron').toLowerCase()
     if (!['iron', 'diamond'].includes(tier)) return say(`Usage: ${prefix}gear iron  or  ${prefix}gear diamond`)
     if (!worker) return say('I need my map and inventory for that, and they are not ready.')
-    ward = null
-    stopWalking('starting a job')
+    standDown('starting a job')
     say(`Making a full set of ${tier} gear.`)
     worker.start(`${tier} gear`, () => worker.gear(tier))
   },
@@ -567,7 +573,7 @@ const commands = {
     const count = Math.floor(Number(args[1] || 16))
     if (!SOURCES[what] || !(count > 0 && count <= 640)) return say(`Usage: ${prefix}mine <${['wood', 'cobble', 'coal', 'iron', 'copper', 'gold', 'redstone', 'lapis', 'diamond', 'emerald', 'sand', 'dirt'].join('|')}> [how many]`)
     if (!worker) return say('I need my map and inventory for that, and they are not ready.')
-    stopWalking('starting a job')
+    standDown('starting a job')
     say(`Mining ${count} ${asked}.`)
     const total = worker.count(what) + count
     worker.start(`mining ${count} ${asked}`, () => worker.mine(what, total))
@@ -579,7 +585,7 @@ const commands = {
     const { token, count, label } = order
     const plan = worker.explain(token, count)
     if (!plan.ok) return say(plan.text)
-    stopWalking('starting a job')
+    standDown('starting a job')
     say(`Getting ${label}: ${plan.text}.`)
     const total = worker.count(token) + count
     worker.start(`getting ${label}`, () => worker.obtain(token, total))
@@ -602,7 +608,7 @@ const commands = {
     const plan = worker.explain(token, count || 1)
     if (!plan.ok) return say(plan.text)
     const chest = worker.home()
-    stopWalking('starting a job')
+    standDown('starting a job')
     say(`Farming ${label}${count ? '' : chest ? ` for the chest at ${chest.x}, ${chest.y}, ${chest.z} until you say stop` : ' until you say stop or my bag is full'}. Plan${count ? '' : ' for the first one'}: ${plan.text}.`)
     const state = {}
     worker.start(`farming ${label}`, () => worker.farm(token, chest, count, state))
@@ -611,7 +617,7 @@ const commands = {
   home: (args, sender) => {
     if (!worker) return say('My inventory is not ready yet.')
     if (args[0] === 'new') { // one we make and put down ourselves
-      stopWalking('starting a job')
+      standDown('starting a job')
       return worker.start('setting up a chest', () => worker.ownChest(), true)
     }
     const at = args.length >= 3 ? { x: parseCoord(args[0], position.x), y: parseCoord(args[1], position.y), z: parseCoord(args[2], position.z) } : findPlayer(sender)?.pos || position
@@ -623,7 +629,7 @@ const commands = {
     const order = itemOrder(args, 64)
     if (!order) return say(`Usage: ${prefix}take <item> [how many]`)
     const from = findPlayer(sender)?.pos || position
-    stopWalking('starting a job')
+    standDown('starting a job')
     worker.start(`taking ${order.label}`, function * () {
       const got = yield * worker.take(order.token, order.count, from)
       say(got ? `I took ${got} ${order.token.replace(/_/g, ' ')}.` : 'There is none in the chest.')
@@ -631,7 +637,7 @@ const commands = {
   },
   harvest: () => {
     if (!worker) return say('I need my map and inventory for that, and they are not ready.')
-    stopWalking('starting a job')
+    standDown('starting a job')
     worker.start('harvesting', () => worker.harvest(), true)
   },
   // Start a field by some water.
@@ -639,7 +645,7 @@ const commands = {
     const order = itemOrder(args, 8)
     if (!order) return say(`Usage: ${prefix}plant wheat|carrot|potato|beetroot [how many]`)
     const seed = { wheat: 'wheat_seeds', beetroot: 'beetroot_seeds' }[order.token] || order.token
-    stopWalking('starting a job')
+    standDown('starting a job')
     worker.start(`planting ${seed.replace(/_/g, ' ')}`, () => worker.plant(seed, order.count), true)
   },
   // Stay with a player and fight off whatever comes near them. Gears up first
@@ -710,7 +716,7 @@ const commands = {
     const [version, x, z, ...names] = args
     const list = names[0] === 'all' ? Object.keys(ITEMS) : names.filter(n => ITEMS[n])
     if (!list.length) return say(`Usage: ${prefix}bench <version> <start x> <start z> all|${Object.keys(ITEMS).join('|')}`)
-    stopWalking('starting a job')
+    standDown('starting a job')
     const state = { index: 0 } // kept if we die on the way
     worker.start('benchmark', () => bench(worker, list, { x: Number(x), z: Number(z) }, version, state), true)
   },
