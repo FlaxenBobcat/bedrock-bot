@@ -70,7 +70,7 @@ class Worker {
   // ---- Running jobs ----
   get active () { return !!this.job }
 
-  // quiet: a small errand, not worth announcing.
+  // quiet: a small errand. Only its failure is worth announcing.
   start (label, make, quiet = false) {
     this.closeJob()
     this.quiet = quiet
@@ -90,6 +90,7 @@ class Worker {
   closeJob () {
     const job = this.job
     this.job = null
+    this.farmed = null
     job?.return()
   }
 
@@ -126,7 +127,7 @@ class Worker {
       if (!this.quiet) this.bot.say(`Done: ${this.label} (${s >= 60 ? `${Math.floor(s / 60)}m ` : ''}${s % 60}s).`)
     } catch (e) {
       if (!(e instanceof Failure)) this.bot.log(`Job error: ${e.stack}`)
-      if (!this.quiet) this.bot.say(`I had to give up on ${this.label}: ${e.message}`)
+      this.bot.say(`I had to give up on ${this.label}: ${e.message}`)
     }
     this.stop()
     return {}

@@ -45,3 +45,28 @@ test('a job that starts again after a death puts back what it changed first', ()
   assert.equal(state.held, false)
   assert.equal(w.active, true)
 })
+
+test('a job that fails says so, also one that starts without a word', () => {
+  for (const quiet of [false, true]) {
+    const w = worker()
+    const said = []
+    w.bot.say = (message) => said.push(message)
+    w.bot.position = () => ({ x: 0, y: 65.62, z: 0 })
+    w.findChest = () => null
+    w.start('putting things away', () => w.deposit(), quiet)
+    w.step()
+    assert.deepEqual(said, ["I had to give up on putting things away: I can't see a chest near you"])
+  }
+})
+
+test('a farming job that is over no longer counts as one', () => {
+  const w = worker()
+  w.count = () => 0
+  w.freeSlots = () => 36
+  w.obtain = function * () { yield {} }
+  w.start('farming dirt', () => w.farm('dirt', null, 5))
+  w.step()
+  assert.ok(w.farmed)
+  w.stop()
+  assert.ok(!w.farmed)
+})
