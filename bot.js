@@ -488,6 +488,7 @@ function itemOrder (args, usual) {
 }
 
 const commands = {
+  __proto__: null, // so that "!constructor" is no command
   help: () => say(`Commands: ${prefix}pos, ${prefix}goto <x> <z> (or x y z), ${prefix}come, ${prefix}follow, ${prefix}mine <what> [count], ${prefix}get <item> [count], ${prefix}farm <item>, ${prefix}home, ${prefix}take <item> [count], ${prefix}harvest, ${prefix}plant <crop>, ${prefix}gear iron|diamond, ${prefix}guard <player>, ${prefix}surface, ${prefix}give gear, ${prefix}deposit, ${prefix}stop, ${prefix}status, ${prefix}map, ${prefix}say <text>`),
   pos: () => say(`I'm at ${fmt(position)}`),
   map: () => {

@@ -7,6 +7,7 @@ const { NATURAL } = require('./tunnel')
 
 // What counts as an ingredient, for recipes that accept several things.
 const GROUPS = {
+  __proto__: null, // so that a player's "constructor" isn't found in here
   log: /^(?!stripped).*_(log|stem)$/,
   planks: /_planks$/,
   rock: /^(cobblestone|cobbled_deepslate|blackstone)$/, // "stone" is the smelted block
@@ -31,6 +32,7 @@ const TAGS = {
 
 // Words people use for things.
 const ALIASES = {
+  __proto__: null,
   tree: 'log', oak: 'oak_log', birch: 'birch_log', spruce: 'spruce_log', jungle: 'jungle_log', acacia: 'acacia_log', dark_oak: 'dark_oak_log', cherry: 'cherry_log',
   food: 'cooked_meat', cow: 'cooked_beef', pig: 'cooked_porkchop', sheep: 'wool', chicken_meat: 'cooked_chicken', cooked_pork: 'cooked_porkchop', cooked_steak: 'cooked_beef',
   pickaxe: 'stone_pickaxe', axe: 'stone_axe', shovel: 'stone_shovel', sword: 'stone_sword', hoe: 'stone_hoe', emeralds: 'emerald',
@@ -251,7 +253,7 @@ class Planner {
       const ore = /^(?:deepslate_)?(\w+)_ore$/.exec(n)?.[1] // an ore means what it gives
       if (ore) for (const t of ['raw_' + ore, ore === 'lapis' ? 'lapis_lazuli' : ore]) if (this.data.itemsByName[t]) return t
       if (ALIASES[n] && n !== ALIASES[n]) return ALIASES[n]
-      if (GROUPS[n] || this.knows(n) || this.data.itemsByName[n] || this.data.blocksByName[n]) return n
+      if (GROUPS[n] || this.knows(n) || Object.hasOwn(this.data.itemsByName, n) || Object.hasOwn(this.data.blocksByName, n)) return n
     }
     return null
   }

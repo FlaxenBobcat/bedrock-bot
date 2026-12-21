@@ -1,5 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const minecraftData = require('minecraft-data')
+const { Planner } = require('../planner')
 const { giveOrder } = require('../worker')
 
 const ITEMS = ['gear', 'dirt', 'wood', 'iron_ingot', 'oak_log', 'golden_apple', 'enchanted_golden_apple', 'diamond', 'diamond_sword']
@@ -26,6 +28,12 @@ test('give reads the orders that the web console sends', () => {
   reads('iron_ingot 5 Steve', 'iron_ingot', 5, 'Steve')
   reads('gear 64 Steve', 'gear', 64, 'Steve')
   reads('wood 12 Steve', 'wood', 12, 'Steve')
+})
+
+test('a word that every JavaScript object knows is no item', () => {
+  const planner = new Planner(minecraftData('bedrock_' + minecraftData.versions.bedrock[0].minecraftVersion))
+  for (const word of ['__proto__', 'constructor', 'valueOf']) assert.equal(planner.tokenFor(word), null, word)
+  assert.equal(planner.tokenFor('iron'), 'iron_ingot')
 })
 
 test('give takes an item name of several words', () => {
