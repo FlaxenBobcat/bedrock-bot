@@ -836,6 +836,8 @@ class Worker {
   }
 }
 
-Object.assign(Worker.prototype, require('./jobs'))
+const jobs = require('./jobs')
+for (const name of Object.keys(jobs)) if (name in Worker.prototype) throw new Error(`${name} is in Worker twice`)
+Object.assign(Worker.prototype, jobs)
 
 module.exports = { Worker, SOURCES, ALIASES, NAMES, STAND_BACK }
