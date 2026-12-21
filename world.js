@@ -36,7 +36,7 @@ class World {
       reg.handleStartGame({ itemstates: [], block_network_ids_are_hashes: p.block_network_ids_are_hashes })
       this.ready = true
     })
-    client.on('change_dimension', () => { this.columns.clear(); this.last = null; this.near = [] })
+    client.on('change_dimension', (p) => { this.dimension = p.dimension; this.columns.clear(); this.last = null; this.near = [] })
     const fail = (what) => (e) => {
       this.stats.errors++
       if (this.stats.errors <= 3) this.log(`${what} decode error:`, e.message)
@@ -74,10 +74,10 @@ class World {
     const upTo = count === REQUEST_UP_TO || count === -2 ||
       (count === 0 && p.highest_subchunk_count != null)
     if (upTo || count === REQUEST_ALL || count === -1) {
-      // Ask for the sections. Overworld sections run from y index -4 (y = -64).
+      // Ask for the sections. Overworld sections run from y index -4 (y = -64), those of the Nether and the End from 0.
       const total = upTo ? (p.highest_subchunk_count ?? 24) : 24
       const requests = []
-      for (let i = 0; i < total; i++) requests.push({ x: 0, y: column.minCY + i, z: 0 })
+      for (let i = 0; i < total; i++) requests.push({ x: 0, y: (this.dimension ? 0 : column.minCY) + i, z: 0 })
       if (requests.length) {
         this.stats.requested += requests.length
         this.client.queue('subchunk_request', {

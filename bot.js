@@ -1194,6 +1194,17 @@ async function connect () {
       if (p) { p.pos = packet.position; p.yaw = packet.head_yaw ?? packet.yaw }
     }
   })
+  // The server ignores where we walk until we say that our loading screen is done and we have arrived.
+  client.on('change_dimension', (packet) => {
+    const arrived = () => client.queue('player_action', { runtime_entity_id: client.entityId, action: 'dimension_change_ack', position: { x: 0, y: 0, z: 0 }, result_position: { x: 0, y: 0, z: 0 }, face: 0 })
+    // After a death the respawn messages give our place, and the server kicks a player who shows a loading screen.
+    if (dead) return arrived()
+    stopWalking('in another dimension now')
+    position = { ...packet.position, y: packet.position.y + EYE_HEIGHT }
+    client.queue('serverbound_loading_screen', { type: 1, loading_screen_id: packet.loading_screen_id })
+    client.queue('serverbound_loading_screen', { type: 2, loading_screen_id: packet.loading_screen_id })
+    arrived()
+  })
   let corrections = 0
   client.on('correct_player_move_prediction', (packet) => {
     if (packet.prediction_type !== 'player') return
