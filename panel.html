@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HelperBot</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#e9ece6, #171b18);
+  --panel: light-dark(#f8f9f5, #202621);
+  --slot: light-dark(#dfe4da, #2a322b);
+  --line: light-dark(#c9d0c3, #38423a);
+  --text: light-dark(#1d241e, #e4e9e1);
+  --dim: light-dark(#576156, #9aa698);
+  --accent: light-dark(#2f6b3c, #7cc088);
+  --on-accent: light-dark(#ffffff, #10190f);
+  --health: light-dark(#b8352f, #e0675f);
+  --hunger: light-dark(#a0661a, #d99a4a);
+  --good: light-dark(#3d8a4c, #6fb97c);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 32px; display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.column { display: grid; gap: 16px; min-width: 0; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+.dim { color: var(--dim); }
+#connection { font-weight: 600; color: var(--good); }
+#connection.off { color: var(--health); }
+#task { font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }
+.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+.meter div:first-child { display: flex; justify-content: space-between; }
+.bar { height: 10px; background: var(--slot); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.bar i { display: block; height: 100%; width: 0; transition: width .25s; }
+#health i { background: var(--health); }
+#hunger i { background: var(--hunger); }
+.slots { display: grid; gap: 5px; grid-template-columns: repeat(9, minmax(0, 1fr)); }
+.armour { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.slot { position: relative; background: var(--slot); border: 1px solid transparent; border-radius: 4px; min-height: 60px; padding: 4px; font-size: 10px; line-height: 1.25; overflow: hidden; overflow-wrap: break-word; }
+.slot.held { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.slot .count { position: absolute; right: 5px; bottom: 5px; font-weight: 700; font-size: 13px; }
+.slot .wear { position: absolute; left: 5px; right: 5px; bottom: 5px; height: 4px; background: var(--line); border-radius: 2px; }
+.slot .wear i { display: block; height: 100%; border-radius: 2px; }
+.armour .slot { font-size: 13px; min-height: 64px; }
+.gap { height: 8px; }
+button { font: inherit; font-weight: 600; color: var(--text); background: var(--slot); border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button:disabled { opacity: .5; cursor: default; }
+input, select { font: inherit; width: 100%; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 14px; }
+h2 + form { margin-top: 0; }
+label { flex: 1; min-width: 70px; font-size: 13px; color: var(--dim); }
+.player { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.player:first-child { border-top: 0; padding-top: 0; }
+.player span { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
+#reply { min-height: 1.45em; margin: 12px 0 0; }
+#log { height: 300px; overflow-y: auto; font: 12.5px/1.5 Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+#log time { color: var(--dim); margin-right: 8px; }
+@media (max-width: 800px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .slots:not(.armour) { grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); }
+  .armour { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="name">HelperBot</h1>
+    <span id="connection" role="status">Connecting…</span>
+    <span class="dim" id="place"></span>
+  </header>
+
+  <div class="column">
+    <section>
+      <div class="dim">Doing now</div>
+      <div id="task">…</div>
+      <div class="dim" id="order"></div>
+      <div class="meters">
+        <div class="meter" id="health"><div><span>Health</span><b></b></div><div class="bar"><i></i></div></div>
+        <div class="meter" id="hunger"><div><span>Hunger</span><b></b></div><div class="bar"><i></i></div></div>
+      </div>
+    </section>
+    <section>
+      <h2>Armour</h2>
+      <div class="slots armour" id="armour"></div>
+    </section>
+    <section>
+      <h2>Inventory</h2>
+      <div class="slots" id="hotbar"></div>
+      <div class="gap"></div>
+      <div class="slots" id="bag"></div>
+    </section>
+  </div>
+
+  <div class="column">
+    <section>
+      <h2>Players</h2>
+      <div id="players"></div>
+      <form id="goto">
+        <label>X<input name="x" inputmode="numeric" autocomplete="off" required></label>
+        <label>Y (optional)<input name="y" inputmode="numeric" autocomplete="off"></label>
+        <label>Z<input name="z" inputmode="numeric" autocomplete="off" required></label>
+        <button>Go</button>
+      </form>
+      <form><button type="button" class="main" id="stop">Stop</button></form>
+      <p id="reply" role="status"></p>
+    </section>
+    <section>
+      <h2>Jobs</h2>
+      <form id="mine">
+        <label>Mine<select name="what"><option value="wood">Wood</option><option value="cobble">Cobblestone</option><option value="coal">Coal</option><option value="iron">Iron</option><option value="copper">Copper</option><option value="gold">Gold</option><option value="redstone">Redstone</option><option value="lapis">Lapis</option><option value="diamond">Diamond</option><option value="emerald">Emerald</option><option value="sand">Sand</option><option value="dirt">Dirt</option></select></label>
+        <label>How many<input name="count" type="number" min="1" max="640" value="16" required></label>
+        <button>Mine</button>
+      </form>
+      <form>
+        <button type="button" data-gear="iron">Make iron gear</button>
+        <button type="button" data-gear="diamond">Make diamond gear</button>
+        <button type="button" id="surface">Dig to the surface</button>
+      </form>
+    </section>
+    <section>
+      <h2>Activity</h2>
+      <div id="log" tabindex="0" aria-label="Activity log"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
+const ARMOUR = ['No helmet', 'No chestplate', 'No leggings', 'No boots']
+
+async function command (name, ...args) {
+  $('reply').textContent = ''
+  try {
+    const r = await fetch('/command', { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify({ name, args }) })
+    const j = await r.json()
+    $('reply').textContent = j.reply || j.error || ''
+  } catch { $('reply').textContent = "Couldn't reach the bot." }
+  refresh()
+}
+
+function slot (item, empty = '') {
+  const s = el('div', item ? item.name : empty, 'slot' + (item ? '' : ' dim'))
+  if (!item) return s
+  s.title = item.name
+  if (item.count > 1) s.append(el('span', item.count, 'count'))
+  if (item.max) {
+    const left = Math.max(0, item.max - item.damage)
+    s.title += `: ${left} of ${item.max} durability left`
+    const wear = el('div', null, 'wear'), i = el('i')
+    i.style.width = 100 * left / item.max + '%'
+    i.style.background = left / item.max > 0.5 ? 'var(--good)' : left / item.max > 0.2 ? 'var(--hunger)' : 'var(--health)'
+    wear.append(i); s.append(wear)
+  }
+  return s
+}
+
+// Only touch parts of the page that changed, so buttons keep focus.
+const shown = {}
+function draw (key, data, render) {
+  const text = JSON.stringify(data)
+  if (shown[key] === text) return
+  shown[key] = text
+  render()
+}
+
+function meter (id, value, extra) {
+  $(id).querySelector('b').textContent = `${Math.ceil(value)} / 20${extra ? ` (+${Math.ceil(extra)})` : ''}`
+  $(id).querySelector('i').style.width = Math.min(100, value * 5) + '%'
+}
+
+let lastLog = 0
+function show (s) {
+  document.title = `${s.name}: ${s.task}`
+  $('name').textContent = s.name
+  $('connection').textContent = s.online ? 'Online' : 'Offline'
+  $('connection').className = s.online ? '' : 'off'
+  $('place').textContent = s.position ? `${s.position.x}, ${s.position.y}, ${s.position.z}` : ''
+  $('task').textContent = s.task
+  $('order').textContent = s.order || ''
+  meter('health', s.health, s.absorption)
+  meter('hunger', s.hunger)
+  draw('armour', s.armour, () => $('armour').replaceChildren(...s.armour.map((i, n) => slot(i, ARMOUR[n]))))
+  draw('items', [s.items, s.held], () => {
+    const all = s.items.map((i) => slot(i))
+    all[s.held]?.classList.add('held')
+    $('hotbar').replaceChildren(...all.slice(0, 9))
+    $('bag').replaceChildren(...all.slice(9))
+  })
+  draw('players', [s.players.map(p => p.name), s.following], () => {
+    $('players').replaceChildren(...(s.players.length
+      ? s.players.map(p => {
+        const row = el('div', null, 'player')
+        const name = el('span', p.name)
+        name.append(el('br'), el('small', '', 'dim'))
+        const follow = el('button', s.following === p.name ? 'Following' : 'Follow', s.following === p.name ? '' : 'main')
+        follow.disabled = s.following === p.name
+        follow.onclick = () => command('follow', p.name)
+        const come = el('button', 'Go to them')
+        come.onclick = () => command('come', p.name)
+        const guard = el('button', 'Guard')
+        guard.onclick = () => command('guard', p.name)
+        row.append(name, follow, come, guard)
+        return row
+      })
+      : [el('p', 'Nobody else is online.', 'dim')]))
+  })
+  s.players.forEach((p, n) => { const d = $('players').children[n]?.querySelector('small'); if (d) d.textContent = `${p.distance} blocks away` })
+  const log = $('log')
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40
+  if (s.log.length && s.log.at(-1).id < lastLog) { lastLog = 0; log.replaceChildren() } // the bot restarted
+  for (const line of s.log) {
+    if (line.id <= lastLog) continue
+    lastLog = line.id
+    const row = el('div')
+    row.append(el('time', line.time), line.text)
+    log.append(row)
+    if (log.children.length > 300) log.firstChild.remove()
+  }
+  if (atEnd) log.scrollTop = log.scrollHeight
+}
+
+async function refresh () {
+  try { show(await (await fetch('/state')).json()) } catch {
+    $('connection').textContent = 'The bot program is not running'
+    $('connection').className = 'off'
+  }
+}
+
+$('goto').onsubmit = (e) => {
+  e.preventDefault()
+  const f = e.target.elements
+  const v = [f.x, f.y, f.z].map(i => i.value.trim()).filter(Boolean)
+  command('goto', ...v)
+}
+$('mine').onsubmit = (e) => {
+  e.preventDefault()
+  command('mine', e.target.elements.what.value, e.target.elements.count.value)
+}
+for (const b of document.querySelectorAll('[data-gear]')) b.onclick = () => command('gear', b.dataset.gear)
+$('surface').onclick = () => command('surface')
+$('stop').onclick = () => command('stop')
+refresh()
+setInterval(refresh, 500)
+</script>
+</body>
+</html>
