@@ -1290,12 +1290,12 @@ class Survival {
   hazard (e, d, tick) {
     const s = this.tactics
     const { bot, inventory } = this
-    const world = bot.world
+    const world = bot.world()
     const me = bot.position()
     const feetY = me.y - EYE_HEIGHT
     const block = (x, y, z) => world.getBlock(Math.floor(x), Math.floor(y), Math.floor(z))
     const inArena = (p) => p.x >= HAZARD_BOX.x0 && p.x <= HAZARD_BOX.x1 && p.z >= HAZARD_BOX.z0 && p.z <= HAZARD_BOX.z1
-    if (!inArena(me)) return null
+    if (!world || !inArena(me)) return null
     const slotOf = (name) => inventory.items.findIndex((i, n) => n < 36 && inventory.nameOf(i) === name)
     // Put a block of something (lava, water, fire) on top of the solid block at p.
     const place = (name, p, why) => {
@@ -1318,7 +1318,7 @@ class Survival {
       const here = world.getBlock(x, y, z)?.name || ''
       if (here !== 'air' && !/grass$|fern|flower/.test(here)) return false
       for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = -2; dy <= 1; dy++) if (/glass/.test(world.getBlock(x + dx, y + dy, z + dz)?.name || '')) return false
-      return !bot.players().some(o => !this.isFoe(o) && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 8)
+      return !bot.players().some(o => !this.isFoe(o) && Math.hypot(o.x - p.x, o.z - p.z) < 8)
     }
     this.spilt ??= []
     // Counters first. Burning or standing in fire: water under us, or a drink, or step out.
