@@ -21,15 +21,44 @@ const { Pathfinder } = require('./pathfinder')
 const STONE = { name: 'stone', boundingBox: 'block' }
 const AIR = { name: 'air', boundingBox: 'empty' }
 const EYE = 1.62
-const DELAY = 2 // how late each sees the others
-const SHIELD_TICKS = 6
-const SHIELD_DROP = 6 // and it goes down for as long after a swing
+let DELAY = +(process.env.DELAY ?? 0) // how late each sees the others
+let OUT = +(process.env.OUT ?? 0) // ticks before what we do reaches the server
+let OWN = +(process.env.OWN ?? 2) // ticks before we hear what happened to us
+// By the time we see his swing he has already been pushed back by our block, and the hurt or the block is heard in that same tick,
+// or BEHIND often one later (measured on 3302 and 922 real swings: guards/lead.js, guards/offsets.js).
+let ANIM = +(process.env.ANIM ?? 1) // ticks before a swing is seen
+let BEHIND = +(process.env.BEHIND ?? 0.22)
+let PUSHED = +(process.env.PUSHED ?? 0) // ticks before who is pushed starts to move
+let SOUND = +(process.env.SOUND ?? 0) // ticks more before we hear a block
+let JIT = +(process.env.JIT ?? 0.2) // how often what we send is a tick later still
+let SHIELD_TICKS = +(process.env.SHIELD_TICKS ?? 6)
+let SHIELD_DROP = +(process.env.SHIELD_DROP ?? 11) // and it goes down for as long after a swing
+// Both swinging in the same tick are both blocked (1693 real ones: 87%); one tick later it lands (96%).
+let SHIELD_LAST = +(process.env.SHIELD_LAST ?? 1)
+let REACH = +(process.env.REACH ?? 6.2) // measured: a swing lands up to 6.5 from middle to middle
 const USE_TICKS = 32
 // A blocked swing protects from nobody else: measured on the server.
 const BLOCK_SAFE = +(process.env.BLOCK_SAFE ?? 0)
-const BLOCK_PUSH = +(process.env.BLOCK_PUSH ?? 0.7) // but pushes back whoever swung: 0.7 gives the blocks, swings and length of the real 1v2 rounds
+const PUSH_VARIES = (process.env.PUSH_VARIES || "0.46,0.61").split(",").map(Number)
+let BLOCK_PUSH = +(process.env.BLOCK_PUSH ?? 0.53) // but pushes back whoever swung (measured)
 const FUEL = +(process.env.FUEL ?? 9) // how much health a full stomach heals
-const SPREAD = 0.012 // of an arrow's flight
+let ARROW_LATE = +(process.env.ARROW_LATE ?? 3) // the real server's arrows arrive this much later than these would
+let SPREAD = 0.012 // of an arrow's flight
+let HIT_PUSH = 1 // times the push of a hit
+// Conditions for one fight, drawn round what was measured, so that nothing learnt depends on one exact setup.
+function vary () {
+  const r = Math.random; const n = (a, b) => a + r() * (b - a); const pick = l => l[Math.floor(r() * l.length)]
+  DELAY = pick([0, 0, 0, 0, 1]); ANIM = DELAY + 1; OWN = ANIM + pick([0, 1, 1]); BEHIND = n(0.1, 0.45); OUT = pick([0, 0, 0, 1]); SOUND = pick([0, 0, 0, 1]); JIT = n(0, 0.4)
+  if (process.env.LAG) [DELAY, PUSHED, ANIM, OWN] = process.env.LAG.split(',').map(Number)
+  SHIELD_TICKS = pick([5, 6, 6, 7]); SHIELD_DROP = pick([10, 11, 11, 12]); REACH = n(5.6, 6.6); BLOCK_PUSH = n(...PUSH_VARIES); HIT_PUSH = n(0.85, 1.15)
+  ARROW_LATE = pick([2, 3, 3, 4]); SPREAD = n(0.008, 0.018)
+}
+
+// A messier fight than any measured: up to 200 ms more lag each way, and (in outnumber) nobody starts with the same health or gear.
+function mess () {
+  const r = Math.random; const pick = l => l[Math.floor(r() * l.length)]
+  DELAY = pick([0, 1, 2, 3, 4]); ANIM = DELAY + 1; OWN = ANIM + pick([0, 1, 1, 2]); OUT = pick([0, 0, 1, 2, 3]); JIT = r() * 0.7
+}
 
 // ---- Ground ----
 const FLAT = () => 64
@@ -51,7 +80,7 @@ function hills (random) {
 }
 
 // ---- Items ----
-const IDS = ['', 'iron_sword', 'bow', 'arrow', 'shield', 'golden_apple', 'enchanted_golden_apple', 'totem_of_undying', 'potion', 'splash_potion', 'cooked_beef']
+const IDS = ['', 'iron_sword', 'bow', 'arrow', 'shield', 'golden_apple', 'enchanted_golden_apple', 'totem_of_undying', 'potion', 'splash_potion', 'cooked_beef', 'iron_axe', 'ender_pearl']
 const item = (name, count = 1, metadata = 0) => ({ network_id: IDS.indexOf(name), count, metadata, has_stack_id: true, stack_id: 1 + Math.floor(Math.random() * 1e6), extra: {} })
 const REGISTRY = { itemstates: IDS.map((name, runtime_id) => ({ runtime_id, name: 'minecraft:' + name })) }
 // Potion numbers -> what they do: effect id, strength, ticks (0: at once).
@@ -105,7 +134,7 @@ class Fighter {
       players: () => others().map(seen),
       everyone: () => others().map(seen),
       friends: () => others().filter(o => o.team === f.team).map(seen),
-      player: (n) => { const o = others().find(o => o.name === n); return o ? { id: String(o.id), pos: seen(o) } : null },
+      player: (n) => { const o = others().find(o => o.name === n); return o ? { id: String(o.id), pos: seen(o), yaw: seen(o).yaw } : null },
       face: (p) => { const dx = p.x - f.pos.x; const dy = p.y - f.pos.y; const dz = p.z - f.pos.z; return { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI } },
       alive: () => f.alive, busy: () => true, working: () => false, resume () {},
       onGround: () => f.body.onGround, falling: () => f.body.vel.y < 0, lowCeiling: () => false,
@@ -130,6 +159,7 @@ class Fighter {
     this.emit('inventory_content', { window_id: 'inventory', input: bag })
     this.emit('inventory_content', { window_id: 'offhand', input: [item(kit.offhand || '')] })
     this.inv = s.inventory
+    this.inv.wearBest = () => false // no armour in here: the numbers above are with iron on
     this.held = 0
   }
 
@@ -145,7 +175,9 @@ class Fighter {
 
   // Tell the bot (and everyone else, about us) what has changed.
   report () {
-    this.emit('update_attributes', { runtime_entity_id: this.id, attributes: [{ name: 'minecraft:health', current: this.health }, { name: 'minecraft:absorption', current: this.absorption }] })
+    const now = { runtime_entity_id: this.id, attributes: [{ name: 'minecraft:health', current: this.health }, { name: 'minecraft:absorption', current: this.absorption }] }
+    if (OWN) this.arena.later(OWN + (Math.random() < BEHIND ? 1 : 0), () => this.emit('update_attributes', now))
+    else this.emit('update_attributes', now)
     this.show('life', this.health + ' ' + this.absorption)
   }
 
@@ -203,7 +235,7 @@ class Fighter {
         this.effects.clear()
         this.give(10, 1, 900)
         this.give(22, 1, 100)
-        this.emit('entity_event', { runtime_entity_id: this.id, event_id: 'consume_totem' })
+        for (const o of this.arena.fighters) o.emit('entity_event', { runtime_entity_id: this.id, event_id: 'consume_totem' })
       }
     }
     this.report()
@@ -218,20 +250,26 @@ class Fighter {
 
   blocks (from) {
     const t = this.arena.t
-    if (this.offhand() !== 'shield' || this.sneakAt === null || t - this.sneakAt < SHIELD_TICKS || t - this.swungAt < SHIELD_DROP || this.use) return false
+    if (this.offhand() !== 'shield' || this.sneakAt === null || t - this.sneakAt < SHIELD_TICKS || (t - this.swungAt < SHIELD_DROP && t - this.swungAt >= SHIELD_LAST) || t < (this.brokenTill || 0) || this.use) return false
     const rad = this.look.yaw * Math.PI / 180
     return -Math.sin(rad) * (from.x - this.pos.x) + Math.cos(rad) * (from.z - this.pos.z) > 0
   }
 
   stopped () {
     this.blocked = (this.blocked || 0) + 1
-    this.arena.later(1, () => this.emit('level_sound_event', { sound_id: 'item.shield.block', position: this.pos }))
+    this.arena.later(OWN + SOUND, () => this.emit('level_sound_event', { sound_id: 'item.shield.block', position: this.pos }))
   }
 
   knock (from, force) {
+    if (!PUSHED) return this.pushed(from, force)
+    const at = { ...from }
+    this.arena.later(PUSHED, () => this.pushed(at, force))
+  }
+
+  pushed (from, force) {
     const len = Math.hypot(this.pos.x - from.x, this.pos.z - from.z) || 1
-    const v = this.body.vel
-    this.body.vel = { x: v.x / 2 + (this.pos.x - from.x) / len * force, y: Math.min(v.y + 0.4, 0.4), z: v.z / 2 + (this.pos.z - from.z) / len * force }
+    // Measured: exactly this, whatever speed they had, so a hit right after a block replaces its push.
+    this.body.vel = { x: (this.pos.x - from.x) / len * force, y: 0.4, z: (this.pos.z - from.z) / len * force }
   }
 
   // Time passing: poison, regeneration and food.
@@ -267,30 +305,45 @@ class Fighter {
     if (s !== this.toldSpeed) { this.toldSpeed = s; this.emit('update_attributes', { runtime_entity_id: this.id, attributes: [{ name: 'minecraft:movement', current: 0.1 * s }] }) }
     // What slows us is up to the server, whatever the bot thinks.
     const slow = (this.use ? 0.2 : step?.sneak ? 0.3 : 1) * s
+    const sent = [...this.out]
+    if (OUT || JIT) {
+      this.lands = Math.max(this.lands || 0, t + OUT + (Math.random() < JIT ? 1 : 0))
+      if (this.lands > t) a.later(this.lands - t, () => this.alive && this.arrive(sent, step))
+      else this.arrive(sent, step)
+    }
+    else this.arrive(sent, step)
+    // (after the swing: a blow that's blocked pushes him back before he takes another step, measured)
     this.pos = this.body.step(this.pos, step?.move, { jump: step?.jump, sprint: step?.sprint && !this.use && !step?.sneak, slow })
+    this.wear()
+  }
+
+  // What the server makes of what we sent.
+  arrive (sent, step) {
+    const a = this.arena
+    const t = a.t
     if (step?.sneak) this.sneakAt ??= t
     else this.sneakAt = null
-    this.show('shield', this.sneakAt !== null && this.offhand() === 'shield')
-    for (const [name, p] of this.out) {
+    this.show('shield', this.sneakAt !== null && this.offhand() === 'shield' && t - this.swungAt >= SHIELD_DROP && !this.use)
+    for (const [name, p] of sent) {
       if (name === 'mob_equipment' && p.slot !== this.held) { this.held = p.slot; this.use = null }
       if (name !== 'inventory_transaction') continue
       const { transaction_type: type, transaction_data: d } = p.transaction
       if (type === 'item_use') {
         const what = this.nameOf()
-        if (what === 'splash_potion') this.throwPotion()
-        else if (what && what !== 'iron_sword' && what !== 'totem_of_undying') this.use = { name: what, slot: this.held, metadata: this.inv.items[this.held].metadata, at: t }
+        if (what === 'ender_pearl') this.throwPearl()
+        else if (what === 'splash_potion') this.throwPotion()
+        else if (what && what !== 'iron_sword' && what !== 'iron_axe' && what !== 'totem_of_undying') this.use = { name: what, slot: this.held, metadata: this.inv.items[this.held].metadata, at: t }
       }
       if (type === 'item_release' && this.use?.name === 'bow') {
         const drawn = t - this.use.at
         this.use = null
         const slot = this.inv.has('arrow')
-        if (drawn >= 20 && slot >= 0) { this.spend(slot); this.loose() }
+        if (drawn >= 20 && slot >= 0) { this.spend(slot); a.later(ARROW_LATE, () => this.alive && this.loose()) }
       }
       if (type === 'item_use_on_entity') this.strike(a.fighters.find(o => o.id === d.entity_runtime_id), step)
     }
     this.show('held', this.nameOf())
     this.show('using', !!this.use)
-    this.wear()
   }
 
   aimed (speed, up = 0) {
@@ -315,24 +368,45 @@ class Fighter {
     this.arena.flying.push({ by: this, type: 'splash', metadata, pos: { x: this.pos.x, y: this.pos.y - 0.1, z: this.pos.z }, vel: this.aimed(0.5, 20), g: 0.05, drag: 0.99 })
   }
 
+  // Where it lands we stand, for 5 health (once a second at most).
+  throwPearl () {
+    const t = this.arena.t
+    if (t < (this.pearlAt || 0)) return
+    this.pearlAt = t + 20
+    this.used.ender_pearl = (this.used.ender_pearl || 0) + 1
+    this.spend(this.held)
+    this.arena.flying.push({ by: this, type: 'pearl', pos: { x: this.pos.x, y: this.pos.y - 0.1, z: this.pos.z }, vel: this.aimed(1.5), g: 0.03, drag: 0.99 })
+  }
+
   strike (them, step) {
     const t = this.arena.t
     this.swungAt = t
+    this.arena.later(ANIM, () => { for (const o of this.arena.fighters) if (o !== this) o.emit('animate', { action_id: 'swing_arm', runtime_entity_id: this.id }) })
     this.use = null
     if (!them?.alive || t < them.safeFrom) return
     const gap = Math.hypot(Math.max(Math.abs(them.pos.x - this.pos.x) - 0.3, 0), Math.max(Math.abs(them.pos.z - this.pos.z) - 0.3, 0), Math.max(them.pos.y - EYE - this.pos.y, 0, this.pos.y - EYE - (them.pos.y - EYE + 1.8)))
-    if (gap > 3.6) return // the server allows a little for delay
-    if (them.blocks(this.pos)) { them.safeFrom = t + BLOCK_SAFE; them.stopped(); if (BLOCK_PUSH) this.knock(them.pos, BLOCK_PUSH); return }
+    if (gap > REACH) return // the server allows a little for delay
     const crit = !this.body.onGround && this.body.vel.y < 0
-    const sword = this.nameOf() === 'iron_sword'
-    let dmg = (sword ? 3.8 : 0.4) * (crit ? 1.5 : 1)
+    this.blow(them, step, crit, this.nameOf())
+  }
+
+  // What the server makes of a swing, once it's there: their shield and their protection count as they are now.
+  blow (them, step, crit, weapon) {
+    const t = this.arena.t
+    if (!them.alive || t < them.safeFrom) return
+    // An axe gets through a raised shield about two times in three, and it stays down for a while (measured: 9 of 14).
+    const axe = weapon === 'iron_axe'
+    if (axe && them.blocks(this.pos) && Math.random() < 0.65) them.brokenTill = t + 100
+    if (them.blocks(this.pos)) { them.safeFrom = t + BLOCK_SAFE; them.stopped(); if (BLOCK_PUSH) this.knock(them.pos, BLOCK_PUSH); return }
+    const sword = weapon === 'iron_sword'
+    let dmg = (sword ? 3.8 : axe ? 3.2 : 0.4) * (crit ? 1.5 : 1)
     if (this.effect(5)) dmg *= [1, 1.6, 2.55][this.effect(5)]
     if (this.effect(18)) dmg *= 0.68
     if (sword) dmg *= this.kit.deals || 1 // a better sword than iron
     this.hits = (this.hits || 0) + 1
     them.hurt(dmg, this, 'sword')
     if (!them.alive) return
-    them.knock(this.pos, step?.sprint ? 0.63 : 0.4)
+    them.knock(this.pos, (step?.sprint ? 0.63 : 0.4) * HIT_PUSH)
   }
 }
 
@@ -349,7 +423,7 @@ class Arena {
     this.queue = []
   }
 
-  later (n, f) { this.queue.push([this.t + n, f]) }
+  later (n, f) { n <= 0 ? f() : this.queue.push([this.t + n, f]) }
 
   place (f, x, z) {
     f.pos = { x, y: this.ground(Math.floor(x), Math.floor(z)) + EYE, z }
@@ -363,7 +437,11 @@ class Arena {
         const hit = this.fighters.find(f => f.alive && (f !== a.by || this.t - a.born > 5) && Math.abs(p.x - f.pos.x) < 0.6 && Math.abs(p.z - f.pos.z) < 0.6 && p.y > f.pos.y - EYE - 0.3 && p.y < f.pos.y + 0.48)
         if (!hit && p.y >= this.ground(Math.floor(p.x), Math.floor(p.z))) continue
         a.done = true
-        if (a.type === 'splash') {
+        if (a.type === 'pearl') {
+          const x = a.pos.x + a.vel.x * (i - 1) / 6
+          const z = a.pos.z + a.vel.z * (i - 1) / 6
+          if (a.by.alive) { a.by.pos = { x, y: this.ground(Math.floor(x), Math.floor(z)) + EYE, z }; a.by.body.vel = { x: 0, y: 0, z: 0 }; a.by.hurt(5, null, 'pearl') }
+        } else if (a.type === 'splash') {
           for (const f of this.fighters) {
             const d = Math.hypot(f.pos.x - p.x, Math.max(0, Math.abs(f.pos.y - 0.7 - p.y) - 0.9), f.pos.z - p.z)
             if (!f.alive || d > 4) continue
@@ -400,7 +478,7 @@ class Arena {
         for (const [, f] of due) f()
       }
       this.watch?.(this)
-      for (const f of this.fighters) { f.trail.push({ ...f.pos }); if (f.trail.length > 8) f.trail.shift() }
+      for (const f of this.fighters) { f.trail.push({ ...f.pos, yaw: f.look.yaw }); if (f.trail.length > 8) f.trail.shift() }
       const order = this.fighters.filter(f => f.alive)
       for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]] }
       for (const f of order) if (f.alive) f.act()
@@ -472,7 +550,9 @@ function match (a, b, kind, n, size) {
 
 // One against a group: me and each of foes are { tactics, Code, kit }. ground: 'open', 'hills', 'room' (walls all
 // round, 60 wide), 'ruins' (a small house with one doorway). Returns { won, left, arena }.
-function outnumber (me, foes, { ground = 'room', gap = [10, 18], limit = 3600, watch } = {}) {
+function outnumber (me, foes, { ground = 'room', gap = [10, 18], limit = 3600, watch, together = false, varied = false, messy = false } = {}) {
+  if (varied || messy) vary()
+  if (messy) mess()
   const shape = {
     open: FLAT,
     hills: hills(Math.random),
@@ -481,7 +561,7 @@ function outnumber (me, foes, { ground = 'room', gap = [10, 18], limit = 3600, w
   }[ground]
   const arena = new Arena({ ground: shape })
   const from = Math.random() * Math.PI * 2
-  const wide = Math.random() * 1.6 // together, or from several sides
+  const wide = together ? 0.35 : Math.random() * 1.6 // together, or from several sides
   const sx = ground === 'room' ? Math.random() * 40 - 20 : 0
   const sz = ground === 'room' ? Math.random() * 40 - 20 : 0
   const put = (f, x, z) => { const c = v => ground === 'room' ? Math.max(-28, Math.min(28, v)) : v; arena.fighters.push(f); arena.place(f, c(x), c(z)) }
@@ -494,6 +574,12 @@ function outnumber (me, foes, { ground = 'room', gap = [10, 18], limit = 3600, w
   for (const f of arena.fighters) {
     const names = arena.fighters.filter(o => o.team !== f.team).map(o => o.name)
     f.survival.duel = { name: names[0], names, until: 100000n, toDeath: true }
+  }
+  if (messy) {
+    for (const f of arena.fighters) {
+      f.health = 12 + Math.floor(Math.random() * 9)
+      f.kit = { ...f.kit, deals: (f.kit.deals || 1) * (0.85 + Math.random() * 0.35), takes: (f.kit.takes || 1) * (0.8 + Math.random() * 0.45) }
+    }
   }
   arena.watch = watch // called every tick, to measure things
   const won = arena.run(limit) === 0

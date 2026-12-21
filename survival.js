@@ -13,7 +13,11 @@ const HOSTILE = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombie
 const NEUTRAL = new Set(['enderman', 'zombie_pigman', 'piglin', 'polar_bear'])
 // How it fights one or two opponents. Found by playing thousands of simulated
 // duels (sparring.js), not by guessing.
-const TACTICS = { engage: 9, meetMin: 5.78, meetMax: 3.47, wait: 1, inLead: 6, near: 1.82, mid: 1.45, far: 5.53, fear: 4, orbit: 0, sprintAt: 0.57,
+const TACTICS = {
+  // Technique (press.js), all off.
+  pearl: 0, pearlHurt: 10, pearlLife: 11, pearlFlee: 0, pearlSave: 0, offTotem: 0, gear: 0, crystal: 0, crystalMin: 20, crystalOwn: 0.7, crystalNear: 2.6, crystalFar: 4, cart: 0, cartMin: 18, cartHit: 0, cartBehind: 0, cartNear: 3, cartFar: 4.2, cartDraw: 8, press: 0, pressLife: 6, punishEat: 0, save: 0, tidy: 0, stall: 0, stallFor: 25, stallPress: 0, bail: 0, bailLife: 6, mix: 0, refill: 0,
+  // Mace (smash.js), all off.
+  smash: 0, smashMin: 3, smashMax: 14, smashUp: 3, smashLife: 0, smashRest: 8, smashAt: 2.5, smashLead: 14, dodge: '', dodgeUp: 3, dropGuard: 0, landsLate: 4, engage: 9, meetMin: 5.78, meetMax: 3.47, wait: 1, inLead: 6, near: 1.82, mid: 1.45, far: 5.53, fear: 4, orbit: 0, sprintAt: 0.57,
   // Bow: start drawing from this far, and keep at it down to that distance.
   bowFrom: 6.5, bowKeep: 4, weave: 17, holdFire: 0, rest: 4,
   // Shield: run in behind it instead of shooting back (rush), and against a drawn bow: up this many ticks into their draw, for at most so long.
@@ -27,16 +31,71 @@ const TACTICS = { engage: 9, meetMin: 5.78, meetMax: 3.47, wait: 1, inLead: 6, n
   // Items are for fights to the death only; friendly sparring does not use them up.
   // Potions, each used from this far off (99: never). heal, regen: at this health.
   totem: 1, healAt: 9, harmMax: 6, curseMax: 5, buffGap: 7, regenAt: 0, finish: 4,
+  // With several on us: any apple once health and absorption are down to bravePlain; harming at the most hurt in range, two at once if we can.
+  bravePlain: 0, harmPick: 0,
+  // Potions against several (all off): prep: keep away until speed, strength and the enchanted apple are down, for at most so many ticks.
+  // outrun: keep away until their regeneration (outrunAll: strength too) has run out, for at most so many ticks.
+  // prepGap: only drink with the nearest this far off. harmAt: harming only at the one we're after, once this little is left of him.
+  // curseFirst: weakness before harming.
+  // noFlee: that many of them with a drawn bow and none with anything to wait out: stop running, our back is an easy target.
+  // coverRun: while running, the shield up against an arrow that's due.
+  noFlee: 0, coverRun: 0,
+  prep: 0, outrun: 0, outrunAll: 0, prepGap: 8, harmAt: 0, curseFirst: 0,
+  // lineUp: several foes: sidestep so that the second stands behind the first (0: no, 1: as fast as going forward).
+  // punish: who has just swung has the shield down for a moment: hit them within this many ticks (0: never).
+  lineUp: 0, punish: 0, punishSafe: 0,
+  // steady: keep up the shield fighting against someone we've knocked back, and when low on health.
+  // hitBlock, hitHurt: strike back for so many ticks after a block, after being hurt.
+  steady: 0, hitBlock: 5, hitHurt: 4,
+  // rhythm: only swing when whoever could hit us has swung in the last so many ticks (they'd hit us while our shield is down).
+  // dash: the block has pushed him out of our reach: after him, for so many ticks. volleyCover: shield up when anyone's arrow is due.
+  rhythm: 0, dash: 0, volleyCover: 0, volleyMax: 2,
+  // hop: jump behind the raised shield while they're this near, so our blows land on the way down (half as much again); hopWait: ticks a blow may wait for that.
+  hop2: 0, hopWait: 0,
+  // dare: the greatest chance of being hit back at which we still swing (0: off, don't ask); dareFall: so many times that for a falling blow.
+  dare: 0, dareFall: 1.5,
+  // span: behind the shield, turn so far that the next foe (his arrows too) is within this many degrees of where we look (0: off).
+  span: 0,
+  // owe: any opening met on the way up (they missed, we were hurt) is kept for the way down, at most so many ticks.
+  owe: 0,
+  // hunt: several who have all shot at us this many times are archers: run one of them down instead of waiting for them behind the shield.
+  hunt: 0,
+  // dance: one to one, circle a raised shield from this far off with ours down (0: no), until they come out from behind it.
+  // danceTurn: how fast round them. tap: hit a raised shield once it has been up this long (0: never), to draw their swing.
+  dance: 0, danceTurn: 0.7, tap: 0,
   // Outnumbered: stand where few can reach us (spot: how far we'll go for it), swing at everyone in reach this
   // many ticks apart, behind the shield between (turtle), open for so long after a block, keep this far from the nearest.
   many: 1, spot: 0, swingGap: 2, turtle: 1, openFor: 5, openHurt: 4, waitOut: 1000000, burst: 1, openMost: 5, hold: 3.2, stringOut: 0, jumpHit: 0,
+  // An arrow while the nearest is further off than this (0: never), letting it go when they're closer than volleyKeep; at the furthest of them?
+  volley: 0, volleyKeep: 5, volleyFar: 0,
+  // A foe's swing is seen up to a tick before its blow lands: keep the shield up for so many ticks after it, or until we've felt it.
+  letLand: 0,
+  // backOff: the shield is no use for 11 ticks after a swing and takes 6 to rise: give ground at full speed for so many ticks first (backRun: turned round, sprinting).
+  // backFrom: only while the nearest who may swing is closer than this.
+  backOff: 0, backRun: 0, backFrom: 4.5,
   // Stay behind the shield below this health, until we're back up to that, or for so long without healing.
   hideAt: 0, showAt: 16, hideFor: 200,
   // In a group ourselves: spread round the target instead of queueing up.
+  // flank: with a friend on the same target, whoever is further from it goes round until the two of us are this many degrees
+  // apart (0: never), at flankAt; one shield can't face both. front: alone against two, back off when they're more than this apart.
+  hazard: 0, hazardRest: 30, wallAt: 8, finishAt: 10, // lava and fire (in the walled arena only)
+  // Free-for-all only (guards/ffa-versions.json turns these on). On by default they took 1v2 from 15 of 16 to 1 of 16.
+  crowd: 2, // foes still standing, at most, for us to step in first
+  stepIn: 0, // ticks of standing off before we step in and swing
+  manyAt: 48, // foes this near count as several at once
+  pickBusy: 0, // blocks of distance a foe facing someone else is worth
+  backstab: 0, // several foes: hit whoever is facing someone else, shield or not
+  bait: 40, baitFor: 9, // both swinging at once are both blocked: hold ours up to so many ticks (a random share) and strike once theirs is out; how long that opening lasts
+  axe: 0, axePress: 1, // hit a raised shield with an axe (it's down for 5 s after), then press while it is
+  flank: 0, flankAt: 4, front: 0,
   surround: 0, fallHit: 0, lunge: 0, riposte: 3, brave: 12, skipShield: 1,
   // Someone who keeps away and shoots: run them down, the shield up only from this many ticks into their draw, for at most so long.
   // lead: aim this many ticks ahead of them. dodge: sidestep while they draw. back: shoot back after this long without getting closer.
-  chase: 1, upAt: 8, upMax: 20, lead: 8, hop: 1, dodge: 0.3, back: 45, swerve: 9, coverFrom: 0 }
+  // airCover: go into cover with a sprint jump (the shield works in the air and the speed stays), not by crawling.
+  // hound: whoever turns their back or draws is run down and hit at once, instead of waiting behind the shield.
+  chase: 1, airCover: 5, hound: 1, upAt: 14, upMax: 20, lead: 8, hop: 1, dodge: 0, back: 25, swerve: 9, coverFrom: 0 }
+// The tuned settings (guards/tune.js keeps what wins) go over the defaults above.
+try { Object.assign(TACTICS, JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'combat-settings.json'), 'utf8'))) } catch {}
 // Potion numbers by what they do.
 const POTION = { heal: [22, 21], harm: [24, 23], poison: [27, 26, 25], regen: [30, 29, 28], strength: [33, 32, 31], speed: [16, 15, 14], fire: [13, 12], weakness: [35, 34], slowness: [42, 18, 17] }
 const EFFECT = { speed: 1, slowness: 2, strength: 5, regen: 10, fire: 12, weakness: 18, poison: 19 }
@@ -51,9 +110,14 @@ const DRAW_TICKS = 22n // a full draw takes a second
 const ARROW_SPEED = 3 // blocks per tick at full draw
 const HURT_START = 15 // below this a duel starts badly: heal while it counts down, and say so
 const DUEL_YIELD = 7 // give in at this health, so nobody dies sparring
+// Which of the learned weights applies to someone: how long ago they swung, how near they are, shield up or not.
+const RISK = (() => { try { return require('./swing-risk.json') } catch { return null } })()
+const riskBin = (d, ago, up) => `${[2n, 5n, 8n, 11n, 14n, 19n, 29n].filter(x => ago > x).length}${[2.7, 3.2, 3.6, 4.6].filter(x => d > x).length}${up ? 1 : 0}`
+
 const RANGED = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'witch', 'blaze'])
 
 const EYE_HEIGHT = 1.62
+const HAZARD_BOX = { x0: 96, x1: 156, z0: 352, z1: 412 } // the walled terrain arena: lava and fire only in here
 const SKILLED_REACH = 3 // the game's full reach
 const REACH = 2.9 // blocks from the bot's eyes to the mob
 const FIGHT_RANGE = 7 // go after mobs this close
@@ -106,6 +170,7 @@ class Survival {
     this.fighting = null // { id, type, seen } of the mob being fought
     this.contact = null // tick a creeper got close
     this.retreatUntil = -1n
+    this.crystalBad = new Map() // places a crystal wouldn't go -> until
     this.listen(bot.client)
   }
 
@@ -130,6 +195,7 @@ class Survival {
     })
     client.on('entity_event', (p) => {
       if (p.event_id === 'consume_totem' && key(p.runtime_entity_id) === key(client.entityId)) this.count('totem')
+      else if (p.event_id === 'consume_totem') look(p.runtime_entity_id, { popAt: this.bot.tick() })
       if (p.event_id !== 'death_animation') return
       const e = this.entities.get(key(p.runtime_entity_id))
       if (e?.hit !== undefined && this.bot.tick() - e.hit < 60n) this.stats.kills++
@@ -144,6 +210,7 @@ class Survival {
     }
     const flags = (id, metadata) => {
       for (const m of metadata || []) {
+        if (m.key === 'flags' && key(id) === key(client.entityId)) this.burning = !!m.value.onfire
         if (m.key === 'flags') look(id, { using: !!m.value.action })
         if (m.key === 'flags_extended') look(id, { blocking: !!(m.value.blocking || m.value.transition_blocking) }) // (only the second is ever on)
       }
@@ -166,6 +233,7 @@ class Survival {
     })
     // The server shows sparks over whoever was hit critically.
     client.on('animate', (p) => {
+      if (p.action_id === 'swing_arm') look(p.runtime_entity_id, { swungAt: this.bot.tick() })
       if (p.action_id === 'critical_hit' && this.lastTarget === key(p.runtime_entity_id) && this.bot.tick() - this.lastAttack < 8n) this.stats.crits++
     })
     client.on('change_dimension', () => this.entities.clear())
@@ -185,6 +253,7 @@ class Survival {
           if (a.current < this.absorption) {
             this.lastHurt = this.bot.tick()
             this.stats.damage += this.absorption - a.current
+            this.noteHurt(this.absorption - a.current)
           }
           this.absorption = a.current
         }
@@ -198,9 +267,24 @@ class Survival {
     if (value < this.health) {
       this.lastHurt = this.bot.tick()
       this.stats.damage += this.health - value
+      this.noteHurt(this.health - value)
       if (process.env.BOT_DEBUG && this.duel) this.bot.log(`took ${(this.health - value).toFixed(1)}`)
     }
     this.health = value
+  }
+
+  // In a duel: what we were doing when we were hurt, and whether they had us from two sides.
+  noteHurt (much) {
+    if (!this.duel) return
+    const near = this.foes().filter(f => f.d < 4.5)
+    const me = this.bot.position()
+    const [a, b] = near.map(f => Math.atan2(f.e.pos.z - me.z, f.e.pos.x - me.x))
+    const wide = near.length > 1 && Math.abs(((a - b) * 180 / Math.PI + 540) % 360 - 180) > 90
+    const doing = !near.length ? 'nobody near' : this.eating ? (this.eating.name.startsWith('potion') ? 'drinking' : 'eating') : this.throwing ? 'throwing' : this.running ? 'running' : 'fighting'
+    const h = this.stats.hurt ??= {}
+    const add = k => { h[k] = +((h[k] || 0) + much).toFixed(1) }
+    add(doing)
+    if (wide) add('(two sides)')
   }
 
   // Forget what we were doing, e.g. after dying.
@@ -234,8 +318,11 @@ class Survival {
         const step = this.eat(tick, true)
         if (step) return { ...this.backAway(), ...step }
       }
-      return this.fight(mob, tick)
+      if (this.duel) this.readManner()
+      return this.spanned(this.fight(mob, tick), tick)
     }
+    const seek = this.duel?.toDeath && this.duel.metPos && this.seekLost(this.duel, tick)
+    if (seek) return seek
     if (this.fighting) {
       bot.log(`Fight over (health ${Math.ceil(this.health)})`)
       this.fighting = null
@@ -306,6 +393,10 @@ class Survival {
   }
 
   // ---- Bow ----
+  // Ways of fighting that take special gear. With tactic `gear` all are on, and each looks for its own things in the bag at every
+  // step: crystals first, then carts, then the mace; whatever is missing or runs out falls through to sword, shield and bow.
+  plans (what) { return !!(this.tactics[what] || this.tactics.gear) }
+
   armedWithBow () { return this.inventory.has('bow') >= 0 && this.inventory.has('arrow') >= 0 }
 
   // How fast something is moving, to aim where it will be.
@@ -323,11 +414,11 @@ class Survival {
 
   // Draw, aim and release. Returns what to do this tick, or null when the bow
   // isn't the right choice.
-  shoot (e, d, tick) {
+  shoot (e, d, tick, back = false) { // back: they're running from us, so from closer by too
     const { bot, inventory } = this
     const s = this.tactics
     const drawing = this.draw?.id === e.id ? this.draw : null
-    const min = this.duel ? (drawing ? s.bowKeep : s.bowFrom) : drawing ? 4 : 6.5
+    const min = this.duel ? back ? SKILLED_REACH + 0.2 : (drawing ? s.bowKeep : s.bowFrom) : drawing ? 4 : 6.5
     let aim = null
     if (d >= min && d <= BOW_RANGE && tick >= this.noBowUntil && this.armedWithBow() && !(HOSTILE.has(e.type) && this.crowd(4).length)) {
       // A drawn bow stays drawn while they're behind something for a moment.
@@ -462,7 +553,10 @@ class Survival {
     // Whoever has gone down is out of it, also once they're back on their feet.
     duel.names = duel.names.filter(name => {
       const p = this.bot.player(name)
-      return !(p && this.others.get(String(p.id))?.health <= 0)
+      // (A totem of undying takes them through nothing left for a moment: only who stays down is beaten.)
+      const life = p && this.others.get(String(p.id))
+      if (!(life?.health <= 0)) { if (life) life.downAt = undefined; return true }
+      return this.bot.tick() - (life.downAt ??= this.bot.tick()) < 4n
     })
     if (!duel.names.length) { this.endDuel('won'); return null }
     let p = null
@@ -474,16 +568,31 @@ class Survival {
       // The nearest, or a weak one not much further off; don't keep changing.
       const life = this.others.get(String(o.id))
       const cost = Math.hypot(o.pos.x - me.x, o.pos.z - me.z) + ((life?.health ?? 20) + (life?.absorption ?? 0)) * 0.15 - (duel.name === name ? 1.5 : 0)
+        // One busy with someone else (back to us) is the cheap one to go for.
+        - (this.tactics.pickBusy && o.yaw != null && Math.abs(((o.yaw - Math.atan2(-(me.x - o.pos.x), me.z - o.pos.z) * 180 / Math.PI) % 360 + 540) % 360 - 180) > 100 ? this.tactics.pickBusy : 0)
       if (cost < least) { least = cost; p = { ...o, name } }
     }
-    if (!p) { this.endDuel('time is up'); return null }
+    // Out of sight in a fight to the death: give them thirty seconds to turn up again.
+    if (!p) { if (!duel.toDeath || this.bot.tick() - (duel.metAt ?? this.bot.tick()) > 600n) this.endDuel('time is up'); return null }
+    duel.metAt = this.bot.tick()
+    duel.metPos = { x: p.pos.x, y: p.pos.y - EYE_HEIGHT, z: p.pos.z }
     if (p.name !== duel.name) { duel.name = p.name; duel.entity = null; this.draw = null }
     const e = duel.entity ??= { id: BigInt(p.id), type: 'player', name: p.name }
     // Work out how they're moving, to aim where they'll be.
     const pos = { x: p.pos.x, y: p.pos.y - EYE_HEIGHT, z: p.pos.z }
     e.pos = pos
     const d = this.distanceTo(e)
-    return d < 48 ? { e, d } : null
+    return d < (duel.toDeath ? 160 : 48) ? { e, d } : null
+  }
+
+  // They leapt or ran out of view: over to where we last saw them, rather than standing about until time is up.
+  seekLost (duel, tick) {
+    if (tick - duel.metAt < 5n) return null
+    const { bot } = this
+    const at = bot.position()
+    const pos = duel.metPos
+    if (Math.hypot(pos.x - at.x, pos.z - at.z) < 3) return null
+    return this.charge({ pos }, bot.face({ x: pos.x, y: pos.y + 1, z: pos.z }), true)
   }
 
   // We died in a duel.
@@ -556,6 +665,28 @@ class Survival {
     return true
   }
 
+  // What to fight like depends on the fight: how many are after us, and whether we have potions. tactics.when has a set for each kind.
+  pickTactics () {
+    if (this.tactics !== this.picked) this.plain = this.tactics
+    const strong = this.inventory.items.some(i => /potion|enchanted_golden/.test(this.inventory.nameOf(i) || ''))
+    this.kind = (this.duel.names?.length > 1 ? 'many' : 'one') + (strong ? 'Pots' : '')
+    const when = this.plain.when
+    this.tactics = this.picked = { ...this.plain, ...(when?.[this.kind + (this.duel.manner || '')] || when?.[this.kind]) }
+  }
+
+  // How they fight shows within seconds, from how much of the time their shields are up near us: never (rushers, 'Open'),
+  // nearly always ('Shut'), or in between. tactics.when may have a set for that too (manyOpen, manyShut).
+  readManner () {
+    const { duel } = this
+    if (!this.plain?.when) return
+    const seen = duel.seen ??= { near: 0, up: 0 }
+    for (const f of this.foes()) if (f.d < 5) { seen.near++; if (f.life?.blocking) seen.up++ }
+    if (seen.near > 400) { seen.near /= 2; seen.up /= 2 }
+    const up = seen.up / (seen.near || 1), was = duel.manner || ''
+    const now = seen.near >= 30 && up < (was === 'Open' ? 0.2 : 0.1) ? 'Open' : seen.near >= 120 && up > (was === 'Shut' ? 0.58 : 0.66) ? 'Shut' : seen.near < 30 ? was : ''
+    if (now !== was) { duel.manner = now; this.pickTactics() }
+  }
+
   fight ({ e, d }, tick) {
     const { bot, inventory } = this
     if (this.fighting?.id !== e.id) {
@@ -564,32 +695,74 @@ class Survival {
       this.contact = null
       this.errand = null
     }
+    // A new duel starts afresh: how long we'd waited or hidden in the last one says nothing now.
+    if (this.duel && this.duel !== this.lastDuel) {
+      this.lastDuel = this.duel
+      this.waiting = this.hideSince = this.archer = this.chasing = this.draw = null
+      this.volleys = 0
+      for (const o of this.others.values()) o.shots = 0
+      this.leaping = this.air = this.maceFoe = this.casting = this.blows = this.why = null
+      this.burstUntil = -1n
+      this.tapped = undefined
+      this.hiding = 0
+      this.pickTactics()
+    }
     this.trackMotion(e, tick)
     // A shield or a piece of armour has worn out: the spare one on, without stopping.
-    if (!inventory.request && !this.throwing && !this.eating && !inventory.readyShield?.()) inventory.wearBest()
+    if (!inventory.request && !this.throwing && !this.eating && !this.readyOffhand()) inventory.wearBest()
+    this.pressing = false
     if (this.duel?.toDeath) {
+      const own = this.technique(e, d, tick)
+      if (own) return own
+      if (!this.leaping && this.plans('crystal')) {
+        const step = this.crystalFight(e, d, tick)
+        if (step) return step
+      }
+      if (!this.leaping && this.plans('cart')) {
+        const step = this.cartFight(e, d, tick)
+        if (step) return step
+      }
+      if (this.plans('smash') || this.tactics.dodge) {
+        const step = this.maceFight(e, d, tick)
+        if (step) return step
+      }
       if (this.duel.names?.length > 1 && this.tactics.many) {
         // What matters for eating and throwing is the nearest, not who we were after.
         const n = this.foes()[0]
         if (n) { e = n.e; d = n.d }
+        const ready = this.prepare(tick)
+        if (ready) return ready
         // Against several the apple comes before anything to drink.
         const bite = !this.throwing && this.duelMeal(e, d, tick)
         if (bite) return bite
       }
-      const potion = this.potions(e, d, tick)
+      const fire = this.tactics.hazard && this.hazard(e, d, tick)
+      if (fire) return fire
+      const potion = !this.pressing && this.potions(e, d, tick)
       if (potion) return potion
-      const bite = this.duelMeal(e, d, tick)
+      const bite = !this.pressing && this.duelMeal(e, d, tick)
       if (bite) return bite
     }
-    const group = this.duel && this.tactics.many && this.foes()
-    if (group && group.length > 1) return this.outnumbered(group, tick)
+    const arrow = this.tactics.volleyCover && d > 4.6 && this.incoming(tick)
+    if (arrow) {
+      this.draw = null
+      this.holdReady()
+      const look = bot.face({ x: arrow.e.pos.x, y: arrow.e.pos.y + 1, z: arrow.e.pos.z })
+      const step = this.charge(e, look)
+      return { look, move: step?.move, jump: step?.jump, sneak: true, slow: SNEAK_SLOW }
+    }
+    // Only who is near enough to join in makes it several; one near and the rest far off is a duel.
+    const group = this.duel && this.tactics.many && this.foes().filter(f => f.d <= this.tactics.manyAt)
+    const prey = group && group.length > 1 && this.archers(group)
+    if (prey) ({ e, d } = prey)
+    else if (group && group.length > 1) return this.outnumbered(group, tick)
     this.eating = null
     const s0 = this.tactics
-    const run = this.duel && s0.chase && this.closeIn(e, d, tick)
+    const run = this.duel && s0.chase && !this.pressing && this.closeIn(e, d, tick)
     if (run) return run
-    const cover = this.duel && !s0.chase && this.behindShield(e, d, tick)
+    const cover = this.duel && !s0.chase && !this.pressing && this.behindShield(e, d, tick)
     if (cover) return cover
-    const shot = this.duel && this.tactics.rush && this.shielded() ? null : this.shoot(e, d, tick)
+    const shot = this.pressing || (this.duel && this.tactics.rush && this.shielded()) ? null : this.shoot(e, d, tick)
     if (shot) return shot
     inventory.readyWeapon()
     this.holdReady()
@@ -609,7 +782,7 @@ class Survival {
     const reach = this.skilled ? SKILLED_REACH : REACH
     const close = this.crowd(reach)
     if (!HOSTILE.has(e.type) && d <= reach) close.unshift({ e, d })
-    if (this.skilled && e.type !== 'creeper' && close.length < SURROUNDED && this.health > 6 && !RANGED.has(e.type)) {
+    if (this.skilled && e.type !== 'creeper' && close.length < SURROUNDED && (this.health > 6 || (this.duel && this.tactics.steady)) && !RANGED.has(e.type)) {
       const step = this.skilledFight(e, d, close, tick)
       if (step) return step
     }
@@ -636,25 +809,170 @@ class Survival {
     return this.duel ? this.charge(e, look, true) || { look } : { look }
   }
 
+  // All of them keep their distance and shoot: the one to run down (we stay after the same one), or null.
+  archers (group) {
+    const n = this.tactics.hunt
+    if (!n || !group.every(f => (f.life?.shots ?? 0) >= n) || group.filter(f => f.d < 3.5).length > 1) return null
+    const one = group.find(f => f.e.id === this.quarry && f.d < group[0].d + 5) || group[0]
+    this.quarry = one.e.id
+    return one
+  }
+
+  // On the way up: a moment later the same blow does half as much again.
+  climbing (tick) {
+    const n = BigInt(this.tactics.hopWait)
+    return n > 0n && !this.bot.onGround() && !this.bot.falling() && tick - (this.blockedAt ?? -1000n) <= n
+  }
+
+  // A shield covers all of the half we face: turn away from the nearest just so far that the next one is in it too.
+  // Whoever has his bow out goes before someone who only stands there.
+  spanned (step, tick) {
+    const span = this.tactics.span
+    if (!span || !this.duel || !step?.sneak || !step.look || this.lastAttack === tick) return step
+    const list = this.foes()
+    if (list.length < 2) return step
+    const me = this.bot.position(), turn = a => ((a % 360) + 540) % 360 - 180
+    const to = f => Math.atan2(-(f.e.pos.x - me.x), f.e.pos.z - me.z) * 180 / Math.PI
+    const armed = f => f.life?.held === 'bow' || tick <= (f.life?.lands ?? -1n)
+    const [first, ...rest] = list, from = to(first)
+    const next = rest.filter(f => f.d < 24 && Math.abs(turn(to(f) - from)) < 2 * span).sort((a, b) => armed(b) - armed(a) || a.d - b.d)[0]
+    if (!next) return step
+    const off = turn(to(next) - from), yaw = Math.abs(off) > span ? from + Math.sign(off) * (Math.abs(off) - span) : null
+    return yaw === null ? step : { ...step, look: { ...step.look, yaw: turn(yaw) } }
+  }
+
+  // The chance of being hit while our shield is down after a swing now: learned from simulated fights (guards/fit-risk.js),
+  // by when each of them last swung, how far off they are and whether their shield is up.
+  risk (list, tick) {
+    if (!RISK || tick - this.lastHurt <= 4n) return 0
+    let sum = RISK.base
+    for (const f of list) if (f.d < 6) sum += RISK.w[riskBin(f.d, tick - (this.others.get(String(f.e.id))?.swungAt ?? -1000n), f.life?.blocking)] || 0
+    return 1 / (1 + Math.exp(-sum))
+  }
+
+  tooRisky (list, tick) {
+    const s = this.tactics
+    if (!s.dare) return false
+    const falling = !this.bot.onGround() && this.bot.falling()
+    return this.risk(list, tick) > s.dare * (falling ? s.dareFall : 1)
+  }
+
+  // An opening: taken at once, or kept until we're coming down. Says whether to swing now.
+  worth (open, tick) {
+    const n = BigInt(this.tactics.owe)
+    if (!n) return open
+    if (this.owedTo !== undefined && tick > this.owedTo) this.owedTo = undefined
+    const up = !this.bot.onGround() && !this.bot.falling()
+    if (open && up && this.owedTo === undefined) this.owedTo = tick + n
+    if (this.owedTo === undefined) return open
+    if (up && tick < this.owedTo) return false
+    return true
+  }
+
+  // Would someone's next blow find our shield still down? Swinging is safe when everybody near has just swung, or isn't swinging at all.
+  exposed (list, tick) {
+    const n = BigInt(this.tactics.rhythm)
+    return n > 0n && list.some(f => {
+      if (f.d > 4.6) return false
+      const ago = tick - (this.others.get(String(f.e.id))?.swungAt ?? -1000n)
+      return ago > n && ago < 40n
+    })
+  }
+
+  // Has someone in reach swung, and his blow neither been blocked nor hurt us yet?
+  landing (tick) {
+    const n = BigInt(this.tactics.letLand)
+    return n > 0n && this.foes().some(f => {
+      const at = this.others.get(String(f.e.id))?.swungAt
+      return f.d < 4.6 && at !== undefined && tick - at < n && (this.blockedAt ?? -1n) < at && this.lastHurt < at
+    })
+  }
+
+  // Someone's arrow is about to be here: when they let go, or have nearly drawn, until it has flown.
+  incoming (tick) {
+    const from = BigInt(this.tactics.volleyCover)
+    if (!from || !this.duel || !this.shielded()) return null
+    let worst = null
+    const all = this.foes()
+    // One who keeps shooting is an archer: every crouch gives them room, so run them down instead.
+    const hunting = all.length > 1 && this.archers(all)
+    if (all.length === 1 && this.volleys >= this.tactics.volleyMax) return null
+    for (const f of all) {
+      if (f.d < 5) continue
+      const bow = f.life?.held === 'bow'
+      if (bow && f.life.using) { f.life.drew = f.life.since; if (tick - f.life.since >= from) worst ??= f }
+      else if (f.life?.drew) { if (tick - f.life.drew >= 8n) this.volleys++, f.life.shots = (f.life.shots || 0) + 1, f.life.lands = tick + BigInt(Math.ceil(f.d / ARROW_SPEED) + 3); f.life.drew = null }
+      if (tick <= (f.life?.lands ?? -1n)) worst ??= f
+    }
+    return hunting ? null : worst
+  }
+
   // Behind the shield: let them hit it, then strike before they can swing again.
   // (A swing lowers it for 6 ticks, and they need 10.)
   counter (e, d, target, look, tick) {
     const s = this.tactics
     if (!this.shielded() || d > s.counterGap) { this.waiting = null; return null }
+    // (off doing something else in between: the wait starts again)
+    if (this.countered !== undefined && tick - this.countered > 20n) this.waiting = null
+    this.countered = tick
     this.waiting ??= tick
     const ready = target && tick - (target.e.hit ?? -1000n) >= ATTACK_TICKS && this.canSee(target.e)
-    const open = tick - (this.blockedAt ?? -1000n) <= 5n || tick - this.lastHurt <= 4n
-    if (!open && tick - this.waiting > BigInt(s.patience)) return null
-    if (open && ready) {
+    const open = tick - (this.blockedAt ?? -1000n) <= BigInt(s.hitBlock) || tick - this.lastHurt <= BigInt(s.hitHurt) || (s.punish > 0 && tick - (this.others.get(String(target?.e.id))?.swungAt ?? -1000n) <= BigInt(s.punish)) || (ready && s.axe && (this.canBreak(target.e) || (s.axePress && this.isBroken(target.e))))
+    const swing = this.worth((open || (ready && this.spentSwing(target.e, tick))) && ready, tick) && !this.bait(target.e, d, tick)
+    const up = this.others.get(String(e.id))?.blocking
+    if (!up || this.tapped === undefined) this.tapped = tick
+    const tap = s.tap > 0 && ready && up && tick - this.tapped >= BigInt(s.tap) && !this.bait(target.e, d, tick)
+    if (tap) this.tapped = tick
+    if (!open && !tap && tick - this.waiting > BigInt(s.patience)) return null
+    const risky = this.landing(tick) || (s.rhythm > 0 && this.exposed(target ? [{ e, d }] : [], tick)) || this.climbing(tick) || (s.dare > 0 && this.tooRisky(this.foes(), tick))
+    if (((swing && ready) || tap) && !risky) {
+      this.owedTo = undefined
       this.waiting = tick
       this.lastAttack = tick
       target.e.hit = tick
       this.attack(target.e)
     }
     const me = this.bot.position()
+    if (s.dash && d > SKILLED_REACH && d < SKILLED_REACH + 1.3 && !up && tick - (e.hit ?? -1000n) >= ATTACK_TICKS && tick - this.lastAttack > 8n &&
+      tick - (this.others.get(String(e.id))?.swungAt ?? -1000n) <= BigInt(s.dash)) {
+      const go = { x: e.pos.x - me.x, y: 0, z: e.pos.z - me.z }
+      if (this.bot.safeStep(go)) return { look, sprint: true, move: go }
+    }
+    const round = s.flank && this.flankStep(e, d)
+    if (round) return { look, ...round }
+    if (s.dance && up && !open && d > s.dance - 1.2) {
+      const tx = (e.pos.x - me.x) / (d || 1), tz = (e.pos.z - me.z) / (d || 1), go = Math.max(-1, Math.min(1, d - s.dance))
+      if (tick % 31n === 0n && Math.random() < 0.5) this.side = -this.side
+      for (const side of [this.side, -this.side]) {
+        const dir = { x: tx * go - tz * s.danceTurn * side, y: 0, z: tz * go + tx * s.danceTurn * side }
+        if (!this.bot.safeStep(dir)) continue
+        this.side = side
+        return { look, move: dir }
+      }
+    }
     const push = Math.max(-1, Math.min(1, (d - s.near) * 1.5))
     const dir = { x: (e.pos.x - me.x) / (d || 1) * push, y: 0, z: (e.pos.z - me.z) / (d || 1) * push }
-    return { look, sneak: true, slow: SNEAK_SLOW, move: this.bot.safeStep(dir) ? dir : undefined }
+    return { look, sneak: true, jump: d < s.hop2 && this.bot.onGround() && !this.bot.lowCeiling?.(), slow: SNEAK_SLOW, move: this.bot.safeStep(dir) ? dir : undefined }
+  }
+
+  // Friends fighting the same one: the nearest to it holds the front, the other goes round behind it.
+  flankStep (e, d) {
+    const s = this.tactics
+    const me = this.bot.position()
+    const mates = (this.bot.friends?.() || this.bot.players()).filter(p => !this.isFoe(p))
+      .map(p => ({ p, d: Math.hypot(p.x - e.pos.x, p.z - e.pos.z) })).filter(m => m.d < 7 && m.d > 0.1 && m.d <= d).sort((a, b) => a.d - b.d)
+    const m = mates[0]
+    if (!m || d < 0.1) return null
+    const ax = (m.p.x - e.pos.x) / m.d; const az = (m.p.z - e.pos.z) / m.d
+    const bx = (me.x - e.pos.x) / d; const bz = (me.z - e.pos.z) / d
+    if (ax * bx + az * bz < Math.cos(s.flank * Math.PI / 180)) return null // far enough round
+    const side = ax * bz - az * bx >= 0 ? 1 : -1
+    const r = Math.max(-1, Math.min(1, (d - s.flankAt) * 1.5))
+    for (const turn of [side, -side]) {
+      const dir = { x: -bz * turn - bx * r, y: 0, z: bx * turn - bz * r }
+      if (this.bot.safeStep(dir)) return d < 4.2 && this.shielded() ? { sneak: true, slow: SNEAK_SLOW, move: dir } : { sprint: true, move: dir }
+    }
+    return null
   }
 
   // Everyone still against us in this duel, nearest first.
@@ -671,7 +989,10 @@ class Survival {
       if (!e || e.id !== BigInt(o.id)) duel.known.set(name, e = { id: BigInt(o.id), type: 'player', name })
       e.pos = { x: o.pos.x, y: o.pos.y - EYE_HEIGHT, z: o.pos.z }
       const d = this.distanceTo(e)
-      if (d < 48) list.push({ e, d, life, left: (life?.health ?? 20) + (life?.absorption ?? 0) })
+      // Facing away from us (at someone else): his shield covers nothing on our side.
+      const me = this.bot.position(), to = Math.atan2(-(me.x - o.pos.x), me.z - o.pos.z) * 180 / Math.PI
+      const back = o.yaw != null && Math.abs(((o.yaw - to) % 360 + 540) % 360 - 180) > 100
+      if (d < (this.duel?.toDeath ? 160 : 48)) list.push({ e, d, life, back, left: (life?.health ?? 20) + (life?.absorption ?? 0) })
     }
     return list.sort((a, b) => a.d - b.d)
   }
@@ -683,10 +1004,18 @@ class Survival {
     const { bot } = this
     const s = this.tactics
     this.eating = null
-    this.draw = null
     // A better idea from whoever knows the ground (high ground, pillars, bridges): bot.vantage(list) -> a step or null.
     const plan = bot.vantage?.(list)
-    if (plan) return plan
+    if (plan) { this.draw = null; return plan }
+    // Nobody near yet: an arrow for one of them. It hurts, or he slows down behind his shield and they don't arrive together.
+    if (s.volley && list[0].d > (this.draw ? s.volleyKeep : s.volley)) {
+      const open = list.filter(f => !f.life?.blocking)
+      const t = list.find(f => f.e.id === this.draw?.id) || (s.volleyFar ? open[open.length - 1] : open[0]) || list[0]
+      if (this.motion?.id !== t.e.id) this.trackMotion(t.e, tick)
+      const shot = this.shoot(t.e, t.d, tick)
+      if (shot) return shot
+    }
+    this.draw = null
     this.inventory.readyWeapon()
     const me = bot.position()
     const near = list[0]
@@ -712,24 +1041,38 @@ class Survival {
     // Nobody has got at us for a while: start it ourselves, when as many are in reach as we can expect.
     const late = !hiding && close.length > 0 && close.length <= s.openMost && this.waiting != null && tick - this.waiting > BigInt(s.waitOut) && tick - this.lastAttack > BigInt(s.waitOut)
     if (late) this.burstUntil = tick + BigInt(s.burst)
+    // Nobody swinging at anyone for a while (all shielded at the edge of reach): we start it.
+    // Several still standing: let them wear each other down; we don't open the fighting.
+    const crowd = this.foes().length
+    const stale = s.stepIn && crowd <= s.crowd && !hiding && this.waiting != null && tick - this.waiting > BigInt(s.stepIn) && tick - this.lastAttack > BigInt(s.stepIn) && tick - this.lastHurt > BigInt(s.stepIn)
     let swung = false
     // Being hurt throws us up in the air: hitting on the way down does half as much again, and nobody can hurt us yet.
-    const rising = s.fallHit && hurt <= BigInt(s.fallHit) && !bot.onGround() && !bot.falling()
-    if (!rising && (open || late) && tick - this.lastAttack >= BigInt(s.swingGap)) {
+    const rising = this.climbing(tick) || s.fallHit && hurt <= BigInt(s.fallHit) && !bot.onGround() && !bot.falling()
+    // (not while another one who hasn't just swung could hit us in the meantime: punishSafe, how long ago he may have swung)
+    const swungIn = (f, n) => tick - (this.others.get(String(f.e.id))?.swungAt ?? -1000n) <= BigInt(n)
+    const spent = f => s.punish > 0 && swungIn(f, s.punish) && (!s.punishSafe || hurt <= 8n || !list.some(g => g !== f && g.d < 4 && !swungIn(g, s.punishSafe)))
+    const backs = close.some(f => spent(f) && tick - (f.e.hit ?? -1000n) >= ATTACK_TICKS) || s.backstab && close.some(f => f.back && tick - (f.e.hit ?? -1000n) >= ATTACK_TICKS)
+    const axe = s.axe && !hiding && close.length <= s.openMost && close.some(f => tick - (f.e.hit ?? -1000n) >= ATTACK_TICKS && (this.canBreak(f.e) || (s.axePress && this.isBroken(f.e))))
+    if (!rising && !this.landing(tick) && !this.tooRisky(list, tick) && this.worth(close.length > 0 && (open || late || backs || stale || axe), tick) && !(close.length === 1 && this.bait(close[0].e, close[0].d, tick)) && !(s.rhythm > 0 && this.exposed(list, tick)) && tick - this.lastAttack >= BigInt(s.swingGap)) {
       const ready = close.filter(f => tick - (f.e.hit ?? -1000n) >= ATTACK_TICKS && this.canSee(f.e))
-        .filter(f => !s.skipShield || !f.life?.blocking || (f === near && after <= BigInt(s.riposte))) // who has just swung can't block yet
-        .sort((a, b) => (a.life?.blocking ? 100 : 0) + a.left - (b.life?.blocking ? 100 : 0) - b.left)
+        .filter(f => !s.skipShield || !f.life?.blocking || spent(f) || (s.backstab && f.back) || stale || (s.axe && (this.canBreak(f.e) || this.isBroken(f.e))) || (f === near && after <= BigInt(s.riposte))) // who has just swung can't block yet
+        .sort((a, b) => (s.backstab && a.back ? -50 : 0) + (a.life?.blocking ? 100 : 0) + a.left - (s.backstab && b.back ? -50 : 0) - (b.life?.blocking ? 100 : 0) - b.left)
       const t = ready[0]
       if (t) {
         this.lastAttack = tick
         t.e.hit = tick
         swung = true
+        this.owedTo = undefined
         look = bot.face({ x: t.e.pos.x, y: t.e.pos.y + 1, z: t.e.pos.z })
         this.attack(t.e)
       }
     }
     if (process.env.BOT_DEBUG) console.log(`MANY ${tick} block ${after < 99n ? after : '-'} hurt ${hurt < 99n ? hurt : '-'} ${list.map(f => `${f.d.toFixed(1)}${f.life?.blocking ? 'b' : ''}/${tick - (f.e.hit ?? -1000n) < 99n ? tick - f.e.hit : '-'}`).join(' ')}${swung ? ' SWUNG' : ''}`)
     if (!swung) this.holdReady()
+    if (s.backOff && !hiding && tick - this.lastAttack < BigInt(s.backOff) && near.d < s.backFrom && hurt > 3n) {
+      const flee = { x: -x, y: 0, z: -z }
+      if (bot.safeStep(flee)) return { move: flee, look: s.backRun && !swung ? bot.face({ x: me.x - x, y: me.y, z: me.z - z }) : look, sprint: !!(s.backRun && !swung) }
+    }
     // Somewhere with walls at our back, if we can be there before they're on us.
     const spot = s.spot ? this.corner(s.spot, list, tick) : null
     if (spot) {
@@ -748,10 +1091,35 @@ class Survival {
     if (run && bot.safeStep(away)) return { move: away, sprint: true, look: bot.face({ x: me.x - x, y: me.y, z: me.z - z }), jump: false }
     // Blocked, but pushed out of our reach: after them while they're open.
     if (s.lunge && !swung && !hiding && after <= BigInt(s.lunge) && near.d > SKILLED_REACH && near.d < SKILLED_REACH + 1 && bot.safeStep({ x: near.e.pos.x - me.x, z: near.e.pos.z - me.z })) return { look, sprint: true, move: { x: near.e.pos.x - me.x, y: 0, z: near.e.pos.z - me.z } }
-    const push = Math.max(-1, Math.min(1, near.d - s.hold))
-    const len = Math.hypot(near.e.pos.x - me.x, near.e.pos.z - me.z) || 1
-    const dir = { x: (near.e.pos.x - me.x) / len * push, y: 0, z: (near.e.pos.z - me.z) / len * push }
-    const jump = s.jumpHit && bot.onGround() && near.d < 3.6 && !shield
+    // The same after a blow of his, as long as nobody else can hit us meanwhile.
+    const gone = s.dash && !swung && !hiding && tick - this.lastAttack > 8n && !this.exposed(list, tick) && list.find(f => f.d > SKILLED_REACH && f.d < SKILLED_REACH + 1.3 && !f.life?.blocking && swungIn(f, s.dash) && tick - (f.e.hit ?? -1000n) >= ATTACK_TICKS)
+    if (gone) {
+      const go = { x: gone.e.pos.x - me.x, y: 0, z: gone.e.pos.z - me.z }
+      if (bot.safeStep(go)) return { look: bot.face({ x: gone.e.pos.x, y: gone.e.pos.y + 1, z: gone.e.pos.z }), sprint: true, move: go }
+    }
+    // They're coming from two sides: back off so both are in front of us again.
+    const pair = s.front && list.length > 1 && list[1].d < 6 && list.slice(0, 2).map(f => ({ x: (f.e.pos.x - me.x) / (f.d || 1), z: (f.e.pos.z - me.z) / (f.d || 1) }))
+    if (pair && pair[0].x * pair[1].x + pair[0].z * pair[1].z < Math.cos(s.front * Math.PI / 180)) {
+      const bx = -(pair[0].x + pair[1].x); const bz = -(pair[0].z + pair[1].z); const l = Math.hypot(bx, bz) || 1
+      const dir = { x: bx / l, y: 0, z: bz / l }
+      if (bot.safeStep(dir)) return { look, sneak: shield, slow: shield ? SNEAK_SLOW : 1, move: dir }
+    }
+    // One facing someone else is open from here: go and hit him. And if all just stand off at the edge of reach, step in.
+    // (but not while another one has us in front of him: going in shows him our back)
+    const prey = s.backstab && !hiding ? list.find(f => f.back && f.d < 7 && !list.some(g => g !== f && !g.back && g.d < 6)) : null
+    const goal = prey || near, keep = prey || stale ? 2.4 : s.hold
+    const push = Math.max(-1, Math.min(1, goal.d - keep))
+    const len = Math.hypot(goal.e.pos.x - me.x, goal.e.pos.z - me.z) || 1
+    const dir = { x: (goal.e.pos.x - me.x) / len * push, y: 0, z: (goal.e.pos.z - me.z) / len * push }
+    const next = s.lineUp && !prey && list.find(f => f !== near && f.d < 9)
+    if (next) {
+      // Round the nearest, away from the side the next one is on, until they're in line.
+      const ux = (near.e.pos.x - me.x) / len, uz = (near.e.pos.z - me.z) / len
+      const side = ux * (next.e.pos.z - me.z) - uz * (next.e.pos.x - me.x), off = Math.max(-1, Math.min(1, side)) * s.lineUp
+      const to = { x: dir.x + uz * off, y: 0, z: dir.z - ux * off }
+      if (bot.safeStep(to)) { dir.x = to.x; dir.z = to.z }
+    }
+    const jump = (s.jumpHit && bot.onGround() && near.d < 3.6 && !shield) || (shield && near.d < s.hop2 && bot.onGround() && !bot.lowCeiling?.())
     return { look, jump, sneak: shield && near.d < 6, slow: shield && near.d < 6 ? SNEAK_SLOW : 1, sprint: near.d > 6, move: bot.safeStep(dir) ? dir : undefined }
   }
 
@@ -816,6 +1184,22 @@ class Survival {
   }
 
   // ---- Totems and potions ----
+  // One mace smash can take all our health, whatever we're doing with the hand: against or with a mace a totem goes
+  // in the off hand, a new one as soon as it's used; else the shield.
+  readyOffhand () {
+    const { inventory } = this
+    if (!inventory.offhand) return false
+    const off = inventory.nameOf(inventory.offhand[0])
+    const find = what => inventory.items.findLastIndex(i => inventory.nameOf(i) === what)
+    const totem = find('totem_of_undying')
+    if (this.plans('offTotem') && this.duel?.toDeath && (this.maceFoe || find('mace') >= 0 || (this.plans('crystal') && find('end_crystal') >= 0) || (this.plans('cart') && find('tnt_minecart') >= 0)) && (totem >= 0 || off === 'totem_of_undying')) {
+      return off !== 'totem_of_undying' && inventory.move({ slot: totem }, { offhand: true, slot: 0 }, 'totem in the off hand')
+    }
+    const shield = find('shield')
+    if (off === 'totem_of_undying' && shield >= 0) return inventory.move({ slot: shield }, { offhand: true, slot: 0 }, 'shield in the off hand')
+    return inventory.readyShield?.()
+  }
+
   // Between swings we hold a totem if we have one: it works from either hand,
   // and changing to the sword for just the tick we swing costs nothing. That
   // leaves the off hand for the shield.
@@ -900,6 +1284,160 @@ class Survival {
   }
 
   // Use a potion if this is the moment. Returns the step, or null.
+  // Lava and fire (tactic hazard, off by default), to finish someone off or to wall off a chaser, plus the
+  // counters: water under us, a fire-resistance drink, stepping out of fire. Only inside the walled terrain
+  // arena, never on or next to glass, and never near a player who isn't a foe.
+  hazard (e, d, tick) {
+    const s = this.tactics
+    const { bot, inventory } = this
+    const world = bot.world
+    const me = bot.position()
+    const feetY = me.y - EYE_HEIGHT
+    const block = (x, y, z) => world.getBlock(Math.floor(x), Math.floor(y), Math.floor(z))
+    const inArena = (p) => p.x >= HAZARD_BOX.x0 && p.x <= HAZARD_BOX.x1 && p.z >= HAZARD_BOX.z0 && p.z <= HAZARD_BOX.z1
+    if (!inArena(me)) return null
+    const slotOf = (name) => inventory.items.findIndex((i, n) => n < 36 && inventory.nameOf(i) === name)
+    // Put a block of something (lava, water, fire) on top of the solid block at p.
+    const place = (name, p, why) => {
+      const slot = slotOf(name)
+      if (slot < 0 || !this.hold(slot)) return null
+      const under = { x: Math.floor(p.x), y: Math.floor(p.y) - 1, z: Math.floor(p.z) }
+      const b = world.getBlock(under.x, under.y, under.z)
+      bot.client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: {
+        action_type: 'click_block', trigger_type: 'player_input', block_position: under, face: 1, hotbar_slot: inventory.held, hand: 'main_hand',
+        held_item: inventory.heldItem(), player_pos: me, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: world.runtimeIdOf(b), client_prediction: 'success', client_cooldown_state: 'off' } } })
+      this.stats[why] = (this.stats[why] || 0) + 1
+      this.hazardAt = tick
+      if (name !== 'flint_and_steel') this.spilt.push({ ...under, y: under.y + 1, name, at: tick })
+      return { look: bot.face({ x: under.x + 0.5, y: under.y + 1, z: under.z + 0.5 }) }
+    }
+    // Somewhere it's safe to put lava or fire: solid ground, no glass round it, no friend near.
+    const safe = (p) => {
+      const x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z)
+      if (!inArena(p) || world.getBlock(x, y - 1, z)?.boundingBox !== 'block') return false
+      const here = world.getBlock(x, y, z)?.name || ''
+      if (here !== 'air' && !/grass$|fern|flower/.test(here)) return false
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = -2; dy <= 1; dy++) if (/glass/.test(world.getBlock(x + dx, y + dy, z + dz)?.name || '')) return false
+      return !bot.players().some(o => !this.isFoe(o) && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 8)
+    }
+    this.spilt ??= []
+    // Counters first. Burning or standing in fire: water under us, or a drink, or step out.
+    const here = block(me.x, feetY + 0.2, me.z)?.name || ''
+    const burning = /lava|fire/.test(here) || this.burning
+    if (burning) {
+      if (/lava/.test(here) || (this.burning && !this.has('fire'))) {
+        if (!this.has('fire')) { const slot = this.potion('fire', false); if (slot >= 0 && d > 3) return this.drink(slot, e, d, tick) }
+        if (tick - (this.hazardAt ?? -99n) > 10n && safe({ x: me.x, y: feetY + 0.2, z: me.z }) !== false) { const w = place('water_bucket', { x: me.x, y: feetY + 0.2, z: me.z }, 'doused'); if (w) return w }
+      }
+      if (/lava|fire/.test(here)) {
+        // Out the way we came in, away from them.
+        const ax = me.x - e.pos.x, az = me.z - e.pos.z, l = Math.hypot(ax, az) || 1
+        return { move: { x: ax / l, y: 0, z: az / l }, sprint: true, jump: bot.onGround() }
+      }
+    }
+    // A foe holding lava or a lighter close by: drink fire resistance while there's room.
+    const foe = this.others.get(String(e.id))
+    if (/lava_bucket|flint_and_steel/.test(foe?.held || '') && d > 4 && d < 10 && !this.has('fire')) {
+      const slot = this.potion('fire', false)
+      if (slot >= 0) return this.drink(slot, e, d, tick)
+    }
+    // Take back what we spilt once it's done its work.
+    const old = this.spilt.find(p => tick - p.at > 40n && Math.hypot(p.x + 0.5 - me.x, p.z + 0.5 - me.z) < 4.5)
+    if (old) {
+      const slot = slotOf('bucket')
+      this.spilt = this.spilt.filter(p => p !== old)
+      if (slot >= 0 && this.hold(slot)) {
+        const b = world.getBlock(old.x, old.y, old.z)
+        bot.client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: {
+          action_type: 'click_block', trigger_type: 'player_input', block_position: { x: old.x, y: old.y - 1, z: old.z }, face: 1, hotbar_slot: inventory.held, hand: 'main_hand',
+          held_item: inventory.heldItem(), player_pos: me, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: world.runtimeIdOf(b), client_prediction: 'success', client_cooldown_state: 'off' } } })
+        return { look: bot.face({ x: old.x + 0.5, y: old.y + 0.5, z: old.z + 0.5 }) }
+      }
+    }
+    if (tick - (this.hazardAt ?? -99n) < BigInt(s.hazardRest)) return null
+    const fireproof = foe && this.has('fire', foe)
+    // Escape: hurt and being run down, lava between us.
+    if (this.health <= s.wallAt && d < 5 && d > 1.8 && !fireproof) {
+      const gx = (e.pos.x - me.x) / d, gz = (e.pos.z - me.z) / d
+      const spot = { x: me.x + gx * 1.5, y: feetY + 0.2, z: me.z + gz * 1.5 }
+      if (safe(spot)) { const r = place(slotOf('lava_bucket') >= 0 ? 'lava_bucket' : 'flint_and_steel', spot, 'walls'); if (r) return { ...r, move: { x: -gx, y: 0, z: -gz }, sprint: true } }
+    }
+    // Finisher: at reach, them low or on the ground, under their feet.
+    const theirs = foe ? foe.health + foe.absorption : 20
+    if (d < 4.2 && d > 1.5 && !fireproof && (theirs <= s.finishAt || s.finishAt >= 20) && !foe?.blocking) {
+      const spot = { x: e.pos.x, y: e.pos.y + 0.2, z: e.pos.z }
+      if (safe(spot)) return place(slotOf('lava_bucket') >= 0 ? 'lava_bucket' : 'flint_and_steel', spot, 'finishers')
+    }
+    return null
+  }
+
+  // Before we let several of them get at us: keep away, drinking whenever there's room, until we're ready (prep) or theirs has run out (outrun).
+  prepare (tick) {
+    const s = this.tactics
+    this.running = false
+    if (!(s.prep || s.outrun) || this.duel.prepared) return null
+    const list = this.foes()
+    const near = list[0]
+    if (!near) return null
+    const began = this.duel.began ??= tick
+    const apple = this.absorption <= 0 && this.inventory.items.some(i => this.inventory.nameOf(i) === 'enchanted_golden_apple')
+    const want = ['speed', 'strength'].filter(k => !this.has(k) && this.potion(k, false) >= 0)
+    const theirs = list.some(f => this.has('regen', f.life) || (s.outrunAll && this.has('strength', f.life)))
+    let waiting = s.outrun && tick - began < BigInt(s.outrun) && (theirs || tick - began < 200n)
+    const drinking = s.prep && tick - began < BigInt(s.prep) && (want.length || apple)
+    // Speed at once; the rest only when the running is over, so that it lasts through the fight.
+    const next = waiting && !drinking ? want.filter(k => k === 'speed') : want
+    if (this.eating) {
+      const e = near.e
+      if (this.eating.name.startsWith('potion')) { if (tick <= this.eating.until + 5n) return this.drinkOn(e, tick) } else return this.duelMeal(e, near.d, tick)
+    }
+    if (waiting && !drinking && s.noFlee && !theirs && list.filter(f => f.life?.held === 'bow' && f.life.using).length >= s.noFlee) waiting = false
+    if (!waiting && !drinking) { this.duel.prepared = true; this.stats.prepared = Number(tick - began); return null }
+    if (near.d >= s.prepGap) {
+      if (next.length) return this.drink(this.potion(next[0], false), near.e, near.d, tick)
+      if (apple && !waiting) { const bite = this.duelMeal(near.e, 99, tick); if (bite) return bite }
+    }
+    if (s.coverRun && this.shielded() && near.d > 4.6) {
+      const arrow = this.incoming(tick)
+      if (arrow) {
+        this.draw = null
+        this.holdReady()
+        return { look: this.bot.face({ x: arrow.e.pos.x, y: arrow.e.pos.y + 1, z: arrow.e.pos.z }), sneak: true, slow: SNEAK_SLOW }
+      }
+    }
+    const dir = this.wayOut(list)
+    if (!dir) return null
+    this.running = true
+    this.draw = null
+    const me = this.bot.position()
+    return { look: this.bot.face({ x: me.x + dir.x * 4, y: me.y + 1.6, z: me.z + dir.z * 4 }), move: dir, sprint: true, jump: false }
+  }
+
+  // The direction that keeps us furthest from all of them without running into a wall or a corner.
+  wayOut (list) {
+    const world = this.bot.world()
+    const me = this.bot.position()
+    const y = Math.floor(me.y + 0.01)
+    const solid = (x, z) => [y, y + 1].some(h => world?.getBlock(Math.floor(x), h, Math.floor(z))?.boundingBox === 'block')
+    let best = null
+    for (let i = 0; i < 24; i++) {
+      const a = i * Math.PI / 12
+      const dir = { x: Math.cos(a), y: 0, z: Math.sin(a) }
+      if (!this.bot.safeStep(dir)) continue
+      let room = 0
+      while (room < 12 && !solid(me.x + dir.x * (room + 1), me.z + dir.z * (room + 1))) room++
+      if (room < 2) continue
+      // How near they'd get to us along the way, them coming straight at us just as fast.
+      let gap = 99
+      for (let t = 1; t <= Math.min(room, 8); t++) for (const f of list) gap = Math.min(gap, Math.hypot(me.x + dir.x * t - f.e.pos.x, me.z + dir.z * t - f.e.pos.z) - t * 0.6)
+      const keep = this.lastOut ? (dir.x * this.lastOut.x + dir.z * this.lastOut.z) : 0
+      const score = Math.min(gap, 10) + room * 0.5 + keep
+      if (!best || score > best.score) best = { score, dir }
+    }
+    this.lastOut = best?.dir
+    return best?.dir || null
+  }
+
   potions (e, d, tick) {
     const s = this.tactics
     const { bot } = this
@@ -912,10 +1450,29 @@ class Survival {
       const slot = this.potion('heal', true)
       if (slot >= 0) return this.toss(tick, slot, { yaw: bot.face(facing).yaw, pitch: 89 })
     }
+    const several = this.duel?.names?.length > 1
+    if (s.harmPick && several && d <= s.harmMax + 4 && this.potion('harm', true) >= 0) {
+      const all = this.foes()
+      const near = (a, b) => Math.hypot(a.e.pos.x - b.e.pos.x, a.e.pos.z - b.e.pos.z) < 2
+      const worth = f => f.left - (all.some(o => o !== f && near(o, f)) ? 8 : 0)
+      const best = all.filter(f => f.d >= 3.5 && f.d <= s.harmMax && this.canSee(f.e) && this.clearSplash(f.e.pos) && this.clearShot(f.e)).sort((a, b) => worth(a) - worth(b))[0]
+      if (best) { e = best.e; d = best.d }
+    }
+    // Both for the one we're after, and only when they can finish him: whatever is done to someone with apples left, he heals.
+    let hold = false
+    if (s.harmAt && several) {
+      const all = this.foes()
+      let mark = all.find(f => String(f.e.id) === this.duel.mark)
+      if (!mark || (mark.left > s.harmAt && all.some(f => f.left < mark.left - 4))) mark = all.slice().sort((a, b) => a.left - b.left)[0]
+      this.duel.mark = mark && String(mark.e.id)
+      hold = !mark || mark.left > s.harmAt
+      if (!hold && mark.d <= s.harmMax) { e = mark.e; d = mark.d }
+    }
     // Throw at them: not so close that we'd get a good part of it ourselves.
     if (d >= 3.5 && d <= Math.max(s.harmMax, s.curseMax) && this.canSee(e) && this.clearSplash(e.pos) && this.clearShot(e)) {
       let slot = -1
-      if (d <= s.harmMax && tick - (this.lastHarm ?? -1000n) >= 12n) {
+      const curse = s.curseFirst && d <= s.curseMax && !this.has('weakness', this.others.get(String(e.id))) && this.potion('weakness', true) >= 0
+      if (!hold && !curse && d <= s.harmMax && tick - (this.lastHarm ?? -1000n) >= 12n) {
         slot = this.potion('harm', true)
         if (slot >= 0 && slot < 9) this.lastHarm = tick
       }
@@ -940,6 +1497,12 @@ class Survival {
       if (slot >= 0) return this.drink(slot, e, d, tick)
     }
     return null
+  }
+
+  // Carry on drinking what we've started.
+  drinkOn (e, tick) {
+    const step = this.eat(tick, true)
+    return step && { ...step, slow: USE_SLOW, look: this.bot.face({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z }) }
   }
 
   drink (slot, e, d, tick) {
@@ -1011,25 +1574,63 @@ class Survival {
     const bow = foe?.held === 'bow'
     const c = this.chasing?.id === e.id && tick - this.chasing.seen < 40n ? this.chasing : (this.chasing = { id: e.id, best: d, since: tick })
     c.seen = tick
+    const at = bot.position()
+    const pace = c.at ? Math.hypot(at.x - c.at.x, at.z - c.at.z) : 0
+    c.at = { x: at.x, z: at.z }
     if (d < c.best - 1) { c.best = d; c.since = tick }
     const stuck = tick - c.since > BigInt(s.back)
-    if (d < 4.5 || (!bow && !stuck)) { if (d < 4.5) this.chasing = null; c.drawn = null; this.draw = null; return null }
+    // Running from us, or busy with their bow: no reason to wait behind the shield.
+    const mine = bot.position()
+    const going = this.motion?.id === e.id ? (this.motion.x * (e.pos.x - mine.x) + this.motion.z * (e.pos.z - mine.z)) / (d || 1) : 0
+    // Only someone who shoots: backing off with a sword is how two of them draw us in (1v2 for real: 1 of 5 with this for everyone, 4 of 6 without).
+    if (bow && foe.using) this.archer = { id: e.id, at: tick }
+    const hound = s.hound && this.archer?.id === e.id && tick - this.archer.at < 200n
+    // (steady: someone swinging at us is no runaway: it's our own hit or shield that throws him back)
+    const fights = s.steady && !bow && (tick - (foe?.swungAt ?? -1000n) <= 30n || tick - (e.hit ?? -1000n) <= 15n || tick - (this.blockedAt ?? -1000n) <= 15n)
+    const prey = hound && !fights && !foe?.blocking && (going > 0.12 || (bow && foe.using))
+    // Just out of reach and not getting closer: an arrow in the back.
+    const back = stuck && s.back < 1000 && going > 0.12 && d > SKILLED_REACH + 0.2
+    if (prey && d < 4.5 && !back) {
+      const look = bot.face({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z })
+      this.draw = null
+      this.holdReady()
+      if (d <= SKILLED_REACH && tick - (e.hit ?? -1000n) >= ATTACK_TICKS && tick - this.lastAttack >= SWING_TICKS && this.canSee(e)) {
+        this.lastAttack = tick
+        e.hit = tick
+        this.attack(e)
+      }
+      const at = { x: e.pos.x + this.motion.x * 3, y: e.pos.y, z: e.pos.z + this.motion.z * 3 }
+      const step = this.charge({ ...e, pos: at }, look, true)
+      if (step) return { ...step, jump: step.jump || (d > 3 && bot.onGround() && !bot.lowCeiling?.()) }
+    }
+    const coming = hound && tick <= (c.lands ?? -1n) // they may have put the bow away, but the arrow is on its way
+    if ((d < 4.5 && !back) || (!bow && !stuck && !prey && !coming)) { if (d < 4.5) this.chasing = null; c.drawn = null; this.draw = null; return null }
     // When their arrow can be here: from nearly drawn until it has had time to fly.
-    if (foe.using) c.drawn = foe.since
-    else if (c.drawn) { if (tick - c.drawn >= 8n) c.lands = tick + BigInt(Math.ceil(d / ARROW_SPEED) + 2); c.drawn = null }
+    if (bow && foe.using) c.drawn = c.began = foe.since
+    else if (c.drawn) { if (tick - c.drawn >= 8n) c.lands = tick + this.flight(d) + (hound ? 3n : 2n); c.drawn = null }
     const drawn = c.drawn ? Number(tick - c.drawn) : -1
-    const due = (drawn >= s.upAt && drawn <= s.upAt + s.upMax) || tick <= (c.lands ?? -1n)
+    // An arrow takes its time to fly: the further off, the later we need the shield.
+    const from = s.upAt + (s.airCover ? Math.floor(d / ARROW_SPEED) : 0)
+    if (this.blockedAt > (c.began ?? tick)) c.lands = -1n // that was it
+    const due = (drawn >= from && drawn <= from + s.upMax) || tick <= (c.lands ?? -1n)
     const look = bot.face({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z })
+    // Their arrow would be here before ours is away and the shield up again: let ours go.
+    if (hound && this.draw && drawn >= 0 && 20 - Number(tick - this.draw.at) + 8 > 20 - drawn + d / ARROW_SPEED) this.draw = null
+    const late = hound && !this.draw && drawn >= 0
     if (due && d >= s.coverFrom && this.shielded() && !this.draw) {
       this.stats.covers = (this.stats.covers || 0) + 1
       this.holdReady()
       const step = this.charge(e, look)
+      // Leap into it: sneaking costs hardly any speed in the air, and the shield is up before we land.
+      if (s.airCover && !c.leapt && d > s.airCover && bot.onGround() && !bot.lowCeiling?.() && step) { c.leapt = true; return { ...step, look, sprint: true, jump: true } }
+      c.leapt = true
       return { look, move: step?.move, jump: step?.jump, sneak: true, slow: SNEAK_SLOW }
     }
+    c.leapt = false
     // We don't get any closer: an arrow in the back then.
-    if (stuck && s.back < 1000) {
+    if (stuck && !late && s.back < 1000) {
       const shots = this.stats.shots
-      const shot = this.shoot(e, d, tick)
+      const shot = this.shoot(e, d, tick, back)
       if (this.stats.shots !== shots) { c.since = tick; c.best = d }
       if (shot) return shot
     }
@@ -1045,7 +1646,13 @@ class Survival {
     }
     const step = (this.canSee(e) && this.charge({ ...e, pos: to }, look, true)) || this.travel(`mob ${e.id}`, e.pos, tick)
     if (!step) return null
-    return { ...step, look, sprint: true, jump: step.jump || (!!s.hop && bot.onGround() && d > 5 && !bot.lowCeiling?.()) }
+    return { ...step, look, sprint: true, jump: step.jump || (!!s.hop && bot.onGround() && d > 5 && !bot.lowCeiling?.() && (!hound || (pace > 0.2 && (drawn < 0 || from - drawn > 11)))) }
+  }
+
+  // Ticks until an arrow let go this far off is here. On the real server later than its speed says, more so from far (landsLate).
+  flight (d) {
+    const late = this.tactics.landsLate || 0
+    return BigInt(Math.ceil(d / ARROW_SPEED * (late ? 1.5 : 1)) + late)
   }
 
   // They've nearly drawn their bow: shield up until the arrow has come.
@@ -1058,7 +1665,7 @@ class Survival {
     // Once they've let go, long enough for the arrow to get here.
     else if (this.coverFrom && this.loosed === undefined) this.loosed = tick
     if (foe.using) this.loosed = undefined
-    if (!this.coverFrom || tick - this.coverFrom > BigInt(s.coverFor) || (this.loosed !== undefined && tick - this.loosed > BigInt(Math.ceil(d / ARROW_SPEED)))) return null
+    if (!this.coverFrom || tick - this.coverFrom > BigInt(s.coverFor) || (this.loosed !== undefined && tick - this.loosed > this.flight(d))) return null
     this.stats.covers = (this.stats.covers || 0) + 1
     this.holdReady()
     const look = this.bot.face({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z })
@@ -1073,9 +1680,10 @@ class Survival {
     const first = d >= s.firstBite && this.absorption <= 0 && this.inventory.items.some(i => this.inventory.nameOf(i) === 'enchanted_golden_apple')
     // With several on us there's never any room: the enchanted one is worth being hit for.
     const brave = s.brave && this.duel?.names?.length > 1 && this.health + this.absorption <= s.brave && this.inventory.items.some(i => this.inventory.nameOf(i) === 'enchanted_golden_apple')
-    if (!this.eating && !((this.health <= s.eatAt && d >= s.eatGap) || first || brave)) return null
+    const plain = s.bravePlain && this.duel?.names?.length > 1 && this.health + this.absorption <= s.bravePlain
+    if (!this.eating && !((this.health <= s.eatAt && d >= s.eatGap) || first || brave || plain)) return null
     if (tick < this.nextRescue || (!this.eating && !this.inventory.healingFood())) return null
-    if (this.eating && !s.brave && d < 3.2 && tick - this.eating.began < 22n) { this.eating = null; this.nextRescue = tick + 40n; return null } // caught: fight on
+    if (this.eating && !s.brave && !(s.bail && this.health + this.absorption <= s.bailLife) && d < 3.2 && tick - this.eating.began < 22n) { this.eating = null; this.nextRescue = tick + 40n; return null } // caught: fight on
     this.draw = null
     const step = this.eat(tick, true)
     if (!step) return null
@@ -1094,21 +1702,28 @@ class Survival {
     const look = bot.face({ x: e.pos.x, y: e.pos.y + 1.1, z: e.pos.z })
     const target = close.find(m => m.e.id === e.id) || close[0]
     const ready = tick - ((target?.e || e).hit ?? -1000n)
-    const s = this.tactics
-    const back = this.duel && s.counter && this.counter(e, d, target, look, tick)
+    const s = this.mixed(tick)
+    const back = this.duel && s.counter && !this.pressing && this.counter(e, d, target, look, tick)
     if (back) return back
     // Don't swing at a raised shield, unless they hide behind it for long.
     if (this.duel && s.respect && this.others.get(String(e.id))?.blocking) this.hiding = (this.hiding || 0) + 1
     else this.hiding = 0
     // One more hit finishes them: no more holding back.
     const foe = this.duel && this.others.get(String(e.id))
-    const finish = foe && foe.health + foe.absorption <= s.finish
+    const finish = this.pressing || foe && foe.health + foe.absorption <= s.finish
     const wall = !finish && this.hiding > 0 && this.hiding < s.respect
     const air = !bot.onGround()
     const since = tick - this.lastHurt // they can hurt us again ten ticks after a hit
-    if (target && !wall && ready >= ATTACK_TICKS && tick - this.lastAttack >= SWING_TICKS && this.canSee(target.e) &&
+    const lull = target && ready >= ATTACK_TICKS && this.bait(target.e, d, tick)
+    const gap = target && this.duel && this.spentSwing(target.e, tick)
+    if (lull) {
+      this.holdReady()
+      const me = bot.position(), far = Math.max(-1, Math.min(1, (d - s.near) * 1.5)), to = { x: (e.pos.x - me.x) / (d || 1) * far, y: 0, z: (e.pos.z - me.z) / (d || 1) * far }
+      return { look, sneak: true, slow: SNEAK_SLOW, move: bot.safeStep(to) ? to : undefined }
+    }
+    if (target && (!wall || gap) && ready >= ATTACK_TICKS && tick - this.lastAttack >= SWING_TICKS && this.canSee(target.e) &&
       // On the way down it's a critical. On the way up, wait a moment at most.
-      (!air || bot.falling() || Number(tick - this.jumpedAt) >= 7 - s.wait)) {
+      (!air || gap || bot.falling() || Number(tick - this.jumpedAt) >= 7 - s.wait)) {
       this.lastAttack = tick
       target.e.hit = tick
       this.attack(target.e)
@@ -1154,12 +1769,51 @@ class Survival {
     return { look, jump, sneak, slow, move: bot.safeStep({ x: to.x * push, z: to.z * push }) ? { x: to.x * push, y: 0, z: to.z * push } : undefined }
   }
 
+  // An axe (in the hotbar) for a shield that's up and that we haven't just broken.
+  axeSlot () { return this.inventory.items.findIndex((i, n) => n > 0 && n < 9 && /_axe$/.test(this.inventory.nameOf(i) || '')) }
+  canBreak (e) {
+    if (!this.tactics.axe || !this.duel || !this.others.get(String(e.id))?.blocking || this.isBroken(e)) return false
+    return this.axeSlot() > 0
+  }
+
+  isBroken (e) { this.broken ??= new Map(); return this.bot.tick() - (this.broken.get(String(e.id)) ?? -1000n) < 90n }
+
   attack (e) {
     this.stats.hits++
     if (process.env.BOT_DEBUG && this.duel) this.bot.log(`swing at ${e.type}, ${this.distanceTo(e).toFixed(2)} away, ${this.bot.onGround() ? "on the ground" : this.bot.falling() ? "falling" : "rising"}`)
     this.lastTarget = String(e.id)
     const { client } = this.bot
-    this.inventory.holdWeapon()
+    if (this.canBreak(e)) {
+      this.inventory.hold(this.axeSlot())
+      this.broken.set(String(e.id), this.bot.tick())
+      e.hit = this.bot.tick() - ATTACK_TICKS + 4n // a blocked hit leaves no time they can't be hurt: the sword follows at once
+      this.count('axe')
+    } else this.inventory.holdWeapon()
+    this.hitWith(e)
+    this.holdReady()
+  }
+
+  // Their shield is up and so is ours: let them swing first. Never the same wait twice, so two who wait don't fall into step.
+  bait (e, d, tick) {
+    const n = this.tactics.bait
+    if (!n || !this.duel || !this.shielded()) return false
+    const o = this.others.get(String(e.id))
+    if (!o?.blocking || this.canBreak(e) || this.isBroken(e) || this.spentSwing(e, tick)) { this.baited = null; return false }
+    const b = this.baited
+    if (b?.id !== e.id || tick - b.seen > 12n || this.lastAttack > b.seen) this.baited = { id: e.id, till: tick + BigInt(Math.floor(Math.random() * (n + 1))), seen: tick }
+    this.baited.seen = tick
+    return tick < this.baited.till
+  }
+
+  // They have just swung, so their shield is down for a moment.
+  spentSwing (e, tick) {
+    const ago = tick - (this.others.get(String(e.id))?.swungAt ?? -1000n)
+    return this.tactics.bait > 0 && ago >= 0n && ago <= BigInt(this.tactics.baitFor)
+  }
+
+  // The blow itself, with whatever is in hand.
+  hitWith (e) {
+    const { client } = this.bot
     client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: client.entityId, data: 0, has_swing_source: false, hand: 'main_hand' })
     client.queue('inventory_transaction', {
       transaction: {
@@ -1177,7 +1831,6 @@ class Survival {
         }
       }
     })
-    this.holdReady()
   }
 
   // One step towards the safest open ground nearby: away from mobs, not into a
@@ -1351,4 +2004,9 @@ class Survival {
   }
 }
 
+// The fighting parts kept in files of their own. A name used twice would quietly replace the other one, so that stops us here.
+for (const part of [require('./smash'), require('./press'), require('./crystal'), require('./cart')]) {
+  for (const name of Object.keys(part)) if (name in Survival.prototype) throw new Error(`${name} is in Survival twice`)
+  Object.assign(Survival.prototype, part)
+}
 module.exports = { Survival, TACTICS }

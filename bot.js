@@ -6,6 +6,7 @@
 
 const nodePath = require('path')
 const bedrock = require('bedrock-protocol')
+require('./lean.js') // the library takes far too much memory for each packet
 const config = require(process.env.BOT_CONFIG || './config.json')
 
 // How button presses (input_data in player_auth_input) are encoded.
@@ -114,6 +115,7 @@ const { useHttpSignalling } = require('./http-signalling')
 const { Survival } = require('./survival')
 const { loginSkin, skinRefused } = require('./skin')
 const { Body } = require('./physics')
+const AIR = { name: 'air', boundingBox: 'empty' }
 const { Worker, SOURCES, ALIASES, STAND_BACK } = require('./worker')
 const WALK_SPEED = 0.2158 // blocks per tick: normal walking, about 4.3 blocks a second
 const ARRIVE_DISTANCE = 0.6 // horizontal blocks from the target that count as "there"
@@ -1033,10 +1035,21 @@ async function connect () {
     face,
     // Where the player we're guarding is, if we're on duty.
     // Us and any other bots nearby.
-    player: (name) => { for (const [id, p] of players) if (p.name === name && p.pos && !p.gone) return { id, pos: p.pos }; return null },
+    player: (name) => { for (const [id, p] of players) if (p.name === name && p.pos && !p.gone) return { id, pos: p.pos, yaw: p.yaw }; return null },
     announce: (message) => { const was = quiet; quiet = false; say(message); quiet = was },
     onGround: () => !!body?.onGround,
     falling: () => !!body && body.vel.y < 0,
+    speedUp: () => body?.vel.y ?? 0,
+    // Where we'd be when we've come down to this eye height, pushing this way.
+    fallTo: (dir, y) => {
+      const ghost = new Body(() => AIR, () => false)
+      ghost.vel = { ...body.vel }
+      ghost.onGround = false
+      let p = position
+      let ticks = 0
+      do p = ghost.step(p, dir, { sprint: !!dir }); while (++ticks < 60 && !(ghost.vel.y < 0 && p.y <= y))
+      return { ...p, ticks }
+    },
     lowCeiling: () => { const f = feetOf(position); return world?.getBlock(f.x, f.y + 2, f.z)?.boundingBox === 'block' },
     // Moves for fighting (moves.js), and the step of the one under way.
     moves: () => moves,
@@ -1178,7 +1191,7 @@ async function connect () {
     if (isMe(packet.runtime_id)) position = packet.position
     else {
       const p = players.get(String(packet.runtime_id))
-      if (p) p.pos = packet.position
+      if (p) { p.pos = packet.position; p.yaw = packet.head_yaw ?? packet.yaw }
     }
   })
   let corrections = 0

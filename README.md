@@ -178,6 +178,10 @@ While the bot runs, open http://localhost:8420 to see its health, hunger, gear w
 
 Against one or two opponents the bot backs off while only they can hit, then steps in and strikes first. The numbers behind that (`TACTICS` in `survival.js`) came from `sparring.js`, which plays a few thousand duels a second using the bot's own fighting code and physics. `node sparring.js` checks the current style, and `node sparring.js 60` spends a minute looking for a better one. Check any winner in real duels on flat ground: uneven ground decides them by itself.
 
+The best numbers so far are in `combat-settings.json`, which goes over the defaults in `survival.js`. With shields up on both sides the bot waits for the other to swing first, and hits while their shield is down.
+
+These parts can do more, and are off unless `combat-settings.json` turns them on: `smash.js` (mace and wind charges), `crystal.js` (end crystals), `cart.js` (TNT minecarts) and `press.js` (ender pearls, pressing after a totem, punishing eating). Some of their ideas come from the AI PvP Bot by Ash Blast; the code is our own.
+
 `!duel` spars with you, and `!duel <bot>` with another of the bots, until one is down to 7 health. They won't fight anyone who hasn't asked.
 
 ## Bodyguards

@@ -17,7 +17,7 @@ const DIST = path.join(ROOT, 'dist')
 const OUT = path.join(DIST, 'Bot Console')
 const APP = path.join(OUT, 'app')
 const ZIP = path.join(DIST, 'BotConsole.zip')
-const PAGES = ['console.html', 'console.css', 'console-page.js', 'panel.html']
+const PAGES = ['console.html', 'console.css', 'console-page.js', 'panel.html', 'combat-settings.json']
 // All of these allow passing on copies, if the licence text comes along.
 const ALLOWED = new Set(['MIT', 'ISC', '0BSD', 'BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Unlicense'])
 // Only for roles we don't play: native networking (the bots use jsp-raknet).
