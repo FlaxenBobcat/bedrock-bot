@@ -90,10 +90,10 @@ const TACTICS = {
   flank: 0, flankAt: 4, front: 0,
   surround: 0, fallHit: 0, lunge: 0, riposte: 3, brave: 12, skipShield: 1,
   // Someone who keeps away and shoots: run them down, the shield up only from this many ticks into their draw, for at most so long.
-  // lead: aim this many ticks ahead of them. dodge: sidestep while they draw. back: shoot back after this long without getting closer.
+  // lead: aim this many ticks ahead of them. sidestep: while they draw, run at a point this share of the distance to one side of them (0: straight at them). back: shoot back after this long without getting closer.
   // airCover: go into cover with a sprint jump (the shield works in the air and the speed stays), not by crawling.
   // hound: whoever turns their back or draws is run down and hit at once, instead of waiting behind the shield.
-  chase: 1, airCover: 5, hound: 1, upAt: 14, upMax: 20, lead: 8, hop: 1, dodge: 0, back: 25, swerve: 9, coverFrom: 0 }
+  chase: 1, airCover: 5, hound: 1, upAt: 14, upMax: 20, lead: 8, hop: 1, sidestep: 0, back: 25, swerve: 9, coverFrom: 0 }
 // The tuned settings (guards/tune.js keeps what wins) go over the defaults above.
 try { Object.assign(TACTICS, JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'combat-settings.json'), 'utf8'))) } catch {}
 // Potion numbers by what they do.
@@ -1639,9 +1639,9 @@ class Survival {
     const m = this.motion?.id === e.id ? this.motion : { x: 0, z: 0 }
     const ahead = Math.min(s.lead, d)
     let to = { x: e.pos.x + m.x * ahead, y: e.pos.y, z: e.pos.z + m.z * ahead }
-    if (s.dodge && (drawn >= 0 || due)) {
+    if (s.sidestep && (drawn >= 0 || due)) {
       const me = bot.position()
-      const side = (tick / BigInt(s.swerve)) % 2n ? s.dodge : -s.dodge
+      const side = (tick / BigInt(s.swerve)) % 2n ? s.sidestep : -s.sidestep
       to = { x: to.x - (to.z - me.z) * side, y: to.y, z: to.z + (to.x - me.x) * side }
     }
     const step = (this.canSee(e) && this.charge({ ...e, pos: to }, look, true)) || this.travel(`mob ${e.id}`, e.pos, tick)
