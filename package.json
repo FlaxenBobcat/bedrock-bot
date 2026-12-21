@@ -1,8 +1,7 @@
 {
   "name": "bedrock-bot",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Helper bots for Minecraft Bedrock servers, run from a web page",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
   },
