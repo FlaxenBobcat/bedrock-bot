@@ -31,7 +31,7 @@ class World {
     this.stats = { chunks: 0, modes: {}, requested: 0, replies: 0, results: {}, decoded: 0, errors: 0, lastError: '' }
 
     client.on('start_game', (p) => {
-      this.dimension = p.dimension === 'nether' ? 1 : p.dimension === 'the_end' ? 2 : 0
+      this.dimension = p.dimension === 'nether' ? 1 : p.dimension === 'end' ? 2 : 0
       // Loads the runtime-id -> block table (hashed ids on newer servers).
       reg.handleStartGame({ itemstates: [], block_network_ids_are_hashes: p.block_network_ids_are_hashes })
       this.ready = true
