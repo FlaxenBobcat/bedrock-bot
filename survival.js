@@ -530,7 +530,10 @@ class Survival {
   // ---- Sparring ----
   // The player we agreed to spar with, dressed up as something to fight.
   rival () {
-    if (!this.duel) return null
+    if (!this.duel) {
+      if (this.tactics === this.picked) this.tactics = this.plain
+      return null
+    }
     const { duel } = this
     const wait = Number((duel.starts ?? 0n) - this.bot.tick())
     if (wait > 0) {

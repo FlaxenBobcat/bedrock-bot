@@ -88,3 +88,18 @@ test('every fighting setting that is off by default can be switched on', (t) => 
   }
   assert.deepEqual(broken, [])
 })
+
+test('when a duel is over a bot fights with its usual settings again', (t) => {
+  seed(t)
+  const arena = new Arena()
+  const pair = [fighter(arena, { team: 0 }), fighter(arena, { team: 1, z: 20.5 })]
+  const usual = pair.map(f => f.survival.tactics)
+  for (const [i, f] of pair.entries()) f.survival.duel = { name: pair[1 - i].name, names: [pair[1 - i].name], until: 40n }
+  arena.run(30)
+  for (const [i, f] of pair.entries()) assert.notEqual(f.survival.tactics, usual[i], `${f.name} did not take up the settings for a duel`)
+  arena.run(80)
+  for (const [i, f] of pair.entries()) {
+    assert.equal(f.survival.duel, null, `${f.name} is still in its duel`)
+    assert.equal(f.survival.tactics, usual[i], `${f.name} still has the settings of its duel`)
+  }
+})
