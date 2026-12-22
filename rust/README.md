@@ -64,7 +64,7 @@ You can also give orders in game chat. Bots added in the console answer to `#`, 
 ## Good to know
 
 - Bots look after themselves: they eat, wear their best gear, fight off mobs, and rejoin and go on after a disconnect.
-- They dig, bridge, climb, swim and open wooden doors to get where they're going. They try not to damage anything that looks built.
+- They dig, bridge, climb, swim, dive and open wooden doors to get where they're going. They try not to damage anything that looks built.
 - They only fight players who ask for a duel.
 - They can't fish yet.
 
