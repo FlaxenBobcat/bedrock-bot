@@ -35,6 +35,7 @@ use crate::bot::report::{Place, Thing};
 use crate::bot::run::Order;
 use crate::fleet::Fleet;
 use crate::net::identity::GAME_VERSION;
+use crate::pictures::Pictures;
 use crate::skin::{Arms, Skin};
 
 const USUAL_PORT: u16 = 8440;
@@ -180,6 +181,7 @@ pub struct Console {
     fixed: Option<Map<String, Value>>,
     fleet: Fleet,
     items: Items,
+    pictures: Pictures,
     members: RefCell<BTreeMap<String, Rc<Member>>>,
     max_players: Cell<u32>,
     next_id: Cell<u64>,
@@ -238,6 +240,7 @@ struct Person {
 impl Console {
     pub fn new(paths: Paths, fixed: Option<Map<String, Value>>) -> Rc<Console> {
         let console = Rc::new(Console {
+            pictures: Pictures::new(&paths.bots),
             paths,
             fixed,
             fleet: Fleet::default(),
@@ -324,7 +327,7 @@ impl Console {
     fn share_names(&self) {
         let names: BTreeSet<String> = self.all().iter().flat_map(|m| [m.name.clone(), m.player.borrow().clone()]).collect();
         let names = json!(names);
-        if let Err(e) = fs::create_dir_all(&self.paths.bots).and_then(|()| crate::replace_file(&self.names_file(), &names.to_string())) {
+        if let Err(e) = fs::create_dir_all(&self.paths.bots).and_then(|()| crate::replace_file(&self.names_file(), names.to_string())) {
             self.log(format!("Could not save the bots' names: {e}"));
         }
     }
@@ -761,7 +764,7 @@ impl Console {
     /// The picture for the page.
     fn skin_of(&self, name: &str) -> Reply {
         let skin = Skin::read(&self.skin_file(&self.member(name)?.name)).or_else(|why| refuse(400, why))?;
-        Ok(skin.map_or(json!({ "arms": null }), |s| json!({ "arms": s.arms, "rgba": s.picture() })))
+        Ok(skin.map_or(json!({ "arms": null }), |s| s.for_page()))
     }
 
     /// The id changes with every new skin. "waiting": the bot joined before this one was chosen.
@@ -859,6 +862,7 @@ impl Console {
             "absorption": report.map_or(0.0, |r| r.absorption),
             "held_slot": report.map_or(0, |r| r.held),
             "armour": report.map_or(&nothing, |r| &r.armour),
+            "offhand": report.and_then(|r| r.offhand.as_ref()),
             "items": report.map(|r| &r.items[..]).unwrap_or_default(),
             "log": log,
         });

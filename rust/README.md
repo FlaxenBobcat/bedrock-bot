@@ -27,9 +27,11 @@ To keep `online-mode=true`, each bot needs its own Microsoft account, and the se
 
 ## The console
 
-- **Bots:** see each bot's health, food, position and current task. Open one for its inventory, queue, log and skin.
+- **Bots:** see each bot's health, food, position and current task. Open one to see it in its skin and armour, with its inventory, queue and log.
 - **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
 - **Map:** click a spot to send a bot there.
+
+The pictures of the items belong to Mojang, so they aren't part of this program. It gets each one from [Mojang's own repository](https://github.com/Mojang/bedrock-samples) when a page first shows it, and keeps it in `bots/.pictures`. Without internet access you see the items' names instead.
 
 You can run up to 48 bots at once. When the console closes, the bots leave the server. When it starts again, they come back and go on with what they were doing.
 
@@ -108,7 +110,7 @@ These environment variables put things elsewhere: `CONSOLE_PORT` (8440), `CONSOL
 | `src/bot` | A bot: what it senses, decides and does |
 | `src/console` | The console: the bots and their queues |
 | `pages` | The web pages |
-| `data` | The game's data, made by `tools/gen-data.js` |
+| `data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item, made by `tools/gen-pictures.js` |
 
 Each bot runs on one thread and shares nothing with the others but the game's data. A job is written as a plain sequence of steps that wait for the next tick.
 

@@ -6,6 +6,8 @@
 <title>Bot console</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/console.css">
+<link rel="stylesheet" href="/bag.css">
+<script src="/bag.js" defer></script>
 <script src="/console.js" defer></script>
 </head>
 <body>
@@ -147,24 +149,17 @@
       <ul id="open-history"></ul>
     </div>
     <div>
-      <h3>Armour</h3>
-      <div class="slots armour" id="open-armour"></div>
       <h3>Inventory</h3>
-      <div class="slots" id="open-hotbar"></div>
-      <div class="slots" id="open-bag"></div>
-      <h3>Skin</h3>
-      <div id="skin">
-        <canvas id="skin-view" width="36" height="32" role="img" aria-label="The skin, front and back"></canvas>
-        <div>
-          <p id="skin-text"></p>
-          <p class="dim">A PNG of 64 by 64 pixels, or 64 by 32 for an old one.</p>
-          <div class="buttons">
-            <button type="button" id="skin-choose">Choose a picture</button>
-            <button type="button" id="skin-arms"></button>
-            <button type="button" id="skin-reset">Use the default skin</button>
-          </div>
-          <input type="file" id="skin-file" accept="image/png,.png" hidden>
+      <div id="open-bag">
+        <h3>Skin</h3>
+        <p id="skin-text"></p>
+        <p class="dim">A PNG of 64 by 64 pixels, or 64 by 32 for an old one.</p>
+        <div class="buttons">
+          <button type="button" id="skin-choose">Choose a picture</button>
+          <button type="button" id="skin-arms"></button>
+          <button type="button" id="skin-reset">Use the default skin</button>
         </div>
+        <input type="file" id="skin-file" accept="image/png,.png" hidden>
       </div>
     </div>
     <div class="full">

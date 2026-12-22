@@ -1,4 +1,4 @@
-mod https;
+pub(crate) mod https;
 pub mod identity;
 pub mod link;
 pub mod login;

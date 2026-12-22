@@ -20,14 +20,13 @@ use tokio::time::Interval;
 
 /// How much of a message that's too long we still read. Without that, the sender never gets to see our answer.
 const PATIENCE: usize = 5_000_000;
-const HEADERS: [(&str, &str); 5] = [
-    ("cache-control", "no-store"),
+const HEADERS: [(&str, &str); 4] = [
     ("x-content-type-options", "nosniff"),
     ("x-frame-options", "DENY"),
     ("referrer-policy", "no-referrer"),
     (
         "content-security-policy",
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     ),
 ];
 
@@ -43,11 +42,13 @@ pub struct Reply {
     status: StatusCode,
     kind: &'static str,
     body: Answer,
+    /// It never changes, so the browser needn't ask again.
+    is_lasting: bool,
 }
 
 impl Reply {
     pub fn text(kind: &'static str, text: impl Into<Bytes>) -> Reply {
-        Reply { status: StatusCode::OK, kind, body: Answer::Whole(Some(text.into())) }
+        Reply { status: StatusCode::OK, kind, body: Answer::Whole(Some(text.into())), is_lasting: false }
     }
 
     pub fn json(value: &impl Serialize) -> Reply {
@@ -73,7 +74,12 @@ impl Reply {
             status: StatusCode::OK,
             kind: "text/event-stream",
             body: Answer::Open { beat: tokio::time::interval(Duration::from_secs(20)), _held: Box::new(held) },
+            is_lasting: false,
         }
+    }
+
+    pub fn to_keep(self) -> Reply {
+        Reply { is_lasting: true, ..self }
     }
 }
 
@@ -168,7 +174,8 @@ where
                     Err(refusal) => refusal,
                 };
                 let mut response = Response::builder().status(reply.status).header("content-type", format!("{}; charset=utf-8", reply.kind));
-                for (name, value) in HEADERS {
+                let keep = if reply.is_lasting { "private, max-age=604800" } else { "no-store" };
+                for (name, value) in HEADERS.into_iter().chain([("cache-control", keep)]) {
                     response = response.header(name, HeaderValue::from_static(value));
                 }
                 Ok::<_, Infallible>(response.body(reply.body).expect("the parts of a reply are valid"))

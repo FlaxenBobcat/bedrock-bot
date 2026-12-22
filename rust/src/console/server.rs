@@ -132,12 +132,12 @@ impl Console {
                     "/api/settings" => Ok(self.shown_settings()),
                     "/api/bot" => self.details(name),
                     "/api/skin" => self.skin_of(name),
-                    path => return self.answer_for_bot(path, &ask).await,
+                    path => return self.answer_other(path, &ask).await,
                 }
             }
             Ask::Post(path, body) => match path.strip_prefix("/api/") {
                 Some(what) => self.obey(what, body).await,
-                None => return self.answer_for_bot(path, &ask).await,
+                None => return self.answer_other(path, &ask).await,
             },
         };
         match result {
@@ -147,11 +147,16 @@ impl Console {
     }
 
     /// Each bot's own page is at /bot/<name>/.
-    async fn answer_for_bot(&self, path: &str, ask: &Ask) -> Reply {
+    async fn answer_other(&self, path: &str, ask: &Ask) -> Reply {
+        if let Ask::Get(..) = ask
+            && let Some(reply) = self.pictures.answer(path.trim_start_matches('/')).await
+        {
+            return reply;
+        }
         let Some((name, rest)) = path.strip_prefix("/bot/").and_then(|p| p.split_once('/')) else { return Reply::not_found() };
         let handle = self.member(name).ok().and_then(|m| m.state.borrow().handle());
         match handle {
-            Some(handle) => panel::answer(&handle, rest, ask).await,
+            Some(handle) => panel::answer(&handle, &self.pictures, rest, ask).await,
             None => Reply::error(503, panel::GONE),
         }
     }

@@ -46,6 +46,12 @@ A "data" folder from the first version of Bot Console works here too.
 
 To remove the program, quit it and delete the folder.
 
+PICTURES OF ITEMS
+They belong to Mojang, so they aren't in this download. The program gets each
+one from Mojang's page on GitHub (github.com/Mojang/bedrock-samples) when it's
+first shown, and keeps it in the "data" folder. Without internet access you see
+the items' names instead.
+
 IF SOMETHING GOES WRONG
 - data\console.log is the program's own log, and data\bots\<name>\bot.log is
   each bot's.

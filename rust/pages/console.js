@@ -430,27 +430,13 @@ new ResizeObserver(showMap).observe($('map'))
 let opened = null
 let lastLine = 0
 let drawn = {}
-const ARMOUR = ['No helmet', 'No chestplate', 'No leggings', 'No boots']
-
-function slot (item, empty = '') {
-  const s = el('div', item ? item.name : empty, `slot${item ? '' : ' dim'}`)
-  if (!item) return s
-  s.title = item.name
-  if (item.count > 1) s.append(el('span', item.count, 'count'))
-  if (item.max) {
-    const left = Math.max(0, item.max - item.damage)
-    s.title += `: ${left} of ${item.max} uses left`
-    const track = el('div', null, `track ${left / item.max <= 0.2 ? 'low' : left / item.max <= 0.5 ? 'half' : ''}`), fill = el('i')
-    fill.style.width = `${100 * left / item.max}%`
-    track.append(fill); s.append(track)
-  }
-  return s
-}
+const drawBag = showBag($('open-bag'))
 
 function openBot (name) {
   opened = name
   lastLine = 0
   drawn = {}
+  drawBag({ armour: [], items: [], offhand: null, skin: undefined })
   $('open-log').replaceChildren()
   put($('open-name'), name)
   showOpened()
@@ -503,13 +489,7 @@ async function showOpened () {
       ? b.history.map(h => { const li = el('li'); li.append(el('b', RESULT[h.result] || '', h.result), ` ${new Date(h.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${h.label}`); if (h.message) li.append(el('div', h.message, 'dim')); return li })
       : [el('li', 'None yet.', 'dim')]))
   }
-  if (changed('armour', b.armour)) $('open-armour').replaceChildren(...b.armour.map((i, n) => slot(i, ARMOUR[n])))
-  if (changed('items', [b.items, b.held_slot])) {
-    const all = b.items.map(i => slot(i))
-    all[b.held_slot]?.classList.add('held')
-    $('open-hotbar').replaceChildren(...all.slice(0, 9))
-    $('open-bag').replaceChildren(...all.slice(9))
-  }
+  drawBag({ armour: b.armour, offhand: b.offhand, items: b.items, held: b.held_slot })
   if (changed('page', [name, up])) {
     const a = el('a', 'Its own page'); a.href = `/bot/${name}/`; a.target = '_blank'
     $('open-page').replaceChildren(...(up ? [a, ' has buttons for single orders.'] : []))
@@ -538,43 +518,15 @@ $('open-clear').onclick = () => order('clear', { bots: [opened] }, 'Queue cleare
 // ---- Skins ----
 async function showSkin (name, { id, waiting }) {
   let skin = { arms: null }
-  if (id) try { skin = await (await fetch(`/api/skin?name=${encodeURIComponent(name)}`)).json() } catch { return }
+  if (id) try { skin = await (await fetch(`/api/skin?name=${encodeURIComponent(name)}`)).json() } catch { delete drawn.skin; return }
   if (opened !== name) return
-  $('skin-view').hidden = !skin.arms
+  drawBag({ skin })
   $('skin-arms').hidden = !skin.arms
   $('skin-reset').hidden = !id
   put($('skin-text'), skin.error || (!skin.arms ? 'The default skin.' : `Its own skin, with ${skin.arms} arms.${waiting ? ' Others will see it the next time the bot joins.' : ''}`))
   if (!skin.arms) return
   put($('skin-arms'), skin.arms === 'slim' ? 'Use wide arms' : 'Use slim arms')
   $('skin-arms').onclick = () => order('skin', { bot: name, arms: skin.arms === 'slim' ? 'wide' : 'slim' }, 'Saved. It shows the next time the bot joins.')
-  drawSkin(skin)
-}
-
-function drawSkin ({ arms, rgba }) {
-  const sheet = new OffscreenCanvas(64, 64)
-  sheet.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(rgba), c => c.charCodeAt(0)), 64, 64), 0, 0)
-  const view = $('skin-view').getContext('2d')
-  const a = arms === 'slim' ? 3 : 4
-  view.clearRect(0, 0, 36, 32)
-  const part = (sx, sy, w, h, x, y) => view.drawImage(sheet, sx, sy, w, h, x, y, w, h)
-  // Where each part is on the sheet, then its place in the picture; the layer over it second.
-  for (const over of [false, true]) {
-    const o = (x, y) => over ? y : x
-    // From the front: the bot's right side is on our left.
-    part(o(8, 40), 8, 8, 8, 5, 0)
-    part(20, o(20, 36), 8, 12, 5, 8)
-    part(44, o(20, 36), a, 12, 5 - a, 8)
-    part(o(36, 52), 52, a, 12, 13, 8)
-    part(4, o(20, 36), 4, 12, 5, 20)
-    part(o(20, 4), 52, 4, 12, 9, 20)
-    // From behind.
-    part(o(24, 56), 8, 8, 8, 23, 0)
-    part(32, o(20, 36), 8, 12, 23, 8)
-    part(48 + a, o(20, 36), a, 12, 31, 8)
-    part(o(40, 56) + a, 52, a, 12, 23 - a, 8)
-    part(12, o(20, 36), 4, 12, 27, 20)
-    part(o(28, 12), 52, 4, 12, 23, 20)
-  }
 }
 
 $('skin-choose').onclick = () => $('skin-file').click()

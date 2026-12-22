@@ -8,6 +8,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::bot::life::Journal;
 use crate::bot::report::Report;
 use crate::bot::run::{Answer, Order};
+use crate::pictures::Pictures;
+use crate::skin::Skin;
 use crate::web::{Ask, Reply};
 
 pub const LONGEST_ORDER: usize = 2000;
@@ -52,7 +54,7 @@ impl Handle {
 }
 
 /// Answers the page of one bot. `path` starts after the address of the page itself.
-pub async fn answer(bot: &Handle, path: &str, ask: &Ask) -> Reply {
+pub async fn answer(bot: &Handle, pictures: &Pictures, path: &str, ask: &Ask) -> Reply {
     match (ask, path) {
         (Ask::Get(..), "") => Reply::text("text/html", include_str!("../pages/panel.html")),
         (Ask::Get(..), "panel.css") => Reply::text("text/css", include_str!("../pages/panel.css")),
@@ -61,6 +63,11 @@ pub async fn answer(bot: &Handle, path: &str, ask: &Ask) -> Reply {
             Some(report) => Reply::json(&Report { log: bot.journal.recent(), ..report }),
             None => Reply::error(503, GONE),
         },
+        (Ask::Get(..), "skin") => {
+            let file = bot.state().await.and_then(|report| report.skin_file);
+            Reply::json(&file.and_then(|f| Skin::read(&f).ok()?).map(|s| s.for_page()))
+        }
+        (Ask::Get(..), path) if let Some(reply) = pictures.answer(path).await => reply,
         (Ask::Post(_, body), "command") => {
             let Ok(Command { name, args }) = serde_json::from_slice(body) else { return Reply::error(400, "Bad command") };
             let args = args

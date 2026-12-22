@@ -11,6 +11,8 @@
   --health: light-dark(#b8352f, #e0675f);
   --hunger: light-dark(#a0661a, #d99a4a);
   --good: light-dark(#3d8a4c, #6fb97c);
+  --warn: var(--hunger);
+  --bad: var(--health);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
@@ -30,15 +32,6 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 .bar i { display: block; height: 100%; width: 0; transition: width .25s; }
 #health i { background: var(--health); }
 #hunger i { background: var(--hunger); }
-.slots { display: grid; gap: 5px; grid-template-columns: repeat(9, minmax(0, 1fr)); }
-.armour { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.slot { position: relative; background: var(--slot); border: 1px solid transparent; border-radius: 4px; min-height: 60px; padding: 4px; font-size: 10px; line-height: 1.25; overflow: hidden; overflow-wrap: break-word; }
-.slot.held { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.slot .count { position: absolute; right: 5px; bottom: 5px; font-weight: 700; font-size: 13px; }
-.slot .wear { position: absolute; left: 5px; right: 5px; bottom: 5px; height: 4px; background: var(--line); border-radius: 2px; }
-.slot .wear i { display: block; height: 100%; border-radius: 2px; }
-.armour .slot { font-size: 13px; min-height: 64px; }
-.gap { height: 8px; }
 button { font: inherit; font-weight: 600; color: var(--text); background: var(--slot); border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -56,7 +49,5 @@ label { flex: 1; min-width: 70px; font-size: 13px; color: var(--dim); }
 #log time { color: var(--dim); margin-right: 8px; }
 @media (max-width: 800px) {
   main { grid-template-columns: minmax(0, 1fr); }
-  .slots:not(.armour) { grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); }
-  .armour { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

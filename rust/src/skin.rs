@@ -112,12 +112,16 @@ impl Skin {
     }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
-        crate::replace_file(file, &json!(Saved { arms: self.arms, rgba: self.picture() }).to_string())
+        crate::replace_file(file, json!(Saved { arms: self.arms, rgba: self.picture() }).to_string())
     }
 
     /// The pixels as text.
     pub fn picture(&self) -> String {
         b64(&self.rgba)
+    }
+
+    pub fn for_page(&self) -> Value {
+        json!({ "arms": self.arms, "rgba": self.picture() })
     }
 
     /// The skin's part of the login, in place of the default one.

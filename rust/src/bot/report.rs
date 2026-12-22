@@ -68,6 +68,7 @@ pub struct Report {
     pub hunger: f64,
     pub held: usize,
     pub armour: Vec<Option<Thing>>,
+    pub offhand: Option<Thing>,
     pub items: Vec<Option<Thing>>,
     pub players: Vec<Person>,
     pub log: Vec<Line>,
@@ -79,6 +80,8 @@ pub struct Report {
     pub player: String,
     #[serde(skip)]
     pub progress: Progress,
+    #[serde(skip)]
+    pub skin_file: Option<PathBuf>,
 }
 
 impl Report {
@@ -94,6 +97,7 @@ impl Report {
             items: vec![None; BAG_SIZE],
             progress: life.progress.borrow().clone(),
             sign_in: life.sign_in.borrow().clone(),
+            skin_file: life.settings.skin_file.clone(),
             ..Default::default()
         }
     }
@@ -175,6 +179,7 @@ impl Bot {
             hunger: self.hunger.get(),
             held: self.bag.held.get(),
             armour: (0..4).map(|i| self.describe_item(&self.bag.item(Slot::Armour(i)))).collect(),
+            offhand: self.describe_item(&self.bag.item(Slot::Offhand)),
             items: self.bag.items().iter().map(|i| self.describe_item(i)).collect(),
             players,
             stuck: self.is_stuck(),

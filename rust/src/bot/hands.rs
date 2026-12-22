@@ -374,7 +374,7 @@ impl Bot {
                     for dy in [0, 1, -1] {
                         let f = self.feet();
                         let p = pos(f.x + dx, f.y + dy, f.z + dz);
-                        if let Some(at) = self.place_at(p, name, cut).await? {
+                        if let Some(at) = self.place_at(p, name, cut, round == 2).await? {
                             return Ok(at);
                         }
                     }
@@ -391,10 +391,10 @@ impl Bot {
         GiveUp::because(format!("I couldn't find a spot for the {}", spaced(name)))
     }
 
-    /// `cut`: dig away what's there first, rather than using an empty spot.
-    async fn place_at(&self, p: Pos, name: Token, cut: bool) -> Outcome<Option<Pos>> {
+    /// `cut`: dig away what's there first, rather than using an empty spot. `wet`: one under water will do.
+    async fn place_at(&self, p: Pos, name: Token, cut: bool, wet: bool) -> Outcome<Option<Pos>> {
         let below = pos(p.x, p.y - 1, p.z);
-        let Some(here) = self.kind(p).filter(|k| !k.water && !k.danger) else { return Ok(None) };
+        let Some(here) = self.kind(p).filter(|k| (wet || !k.water) && !k.danger) else { return Ok(None) };
         // Clicking on some blocks would open them, not build on them.
         if !self.is_solid(below) || opens(self.block_name(below)) || here.bulk != cut {
             return Ok(None);

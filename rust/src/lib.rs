@@ -8,7 +8,7 @@ macro_rules! name_is {
 }
 
 /// Writes a file in one go, so that nobody ever finds half of it.
-pub fn replace_file(file: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub fn replace_file(file: &std::path::Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     let new = file.with_added_extension("new");
     std::fs::write(&new, text)?;
     std::fs::rename(new, file)
@@ -68,6 +68,7 @@ pub mod mistake;
 pub mod net;
 pub mod panel;
 pub mod path;
+pub mod pictures;
 pub mod proto;
 pub mod skin;
 pub mod web;

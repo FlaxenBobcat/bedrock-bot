@@ -93,9 +93,12 @@ impl Bot {
         self.travel(Goal { reached: Rc::new(move |p| reached(p) && !bot.is_water(p)), guess: goal.guess }, 1).await
     }
 
-    /// A few steps away from here.
+    /// A few steps away from here, and out of the water if we're in it.
     pub async fn step_aside(self: &Rc<Self>) {
         let f = self.feet();
+        if self.in_water() && self.go_dry(Goal::off(f, 1.0)).await {
+            return;
+        }
         let off = move |p: Pos| (p.x - f.x).abs() + (p.z - f.z).abs();
         let goal = Goal { reached: Rc::new(move |p| off(p) >= 3), guess: Rc::new(move |p| f64::from((3 - off(p)).max(0)) * STEP) };
         self.pop_over(goal, 1).await;

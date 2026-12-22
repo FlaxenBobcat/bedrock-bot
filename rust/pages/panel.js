@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id)
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e }
-const ARMOUR = ['No helmet', 'No chestplate', 'No leggings', 'No boots']
+const drawBag = showBag($('bag'))
 
 async function command (name, ...args) {
   $('reply').textContent = ''
@@ -10,22 +10,6 @@ async function command (name, ...args) {
     $('reply').textContent = j.reply || j.error || ''
   } catch { $('reply').textContent = "Couldn't reach the bot." }
   refresh()
-}
-
-function slot (item, empty = '') {
-  const s = el('div', item ? item.name : empty, 'slot' + (item ? '' : ' dim'))
-  if (!item) return s
-  s.title = item.name
-  if (item.count > 1) s.append(el('span', item.count, 'count'))
-  if (item.max) {
-    const left = Math.max(0, item.max - item.damage)
-    s.title += `: ${left} of ${item.max} durability left`
-    const wear = el('div', null, 'wear'), i = el('i')
-    i.style.width = 100 * left / item.max + '%'
-    i.style.background = left / item.max > 0.5 ? 'var(--good)' : left / item.max > 0.2 ? 'var(--hunger)' : 'var(--health)'
-    wear.append(i); s.append(wear)
-  }
-  return s
 }
 
 // Only touch parts of the page that changed, so buttons keep focus.
@@ -53,12 +37,10 @@ function show (s) {
   $('order').textContent = s.order || ''
   meter('health', s.health, s.absorption)
   meter('hunger', s.hunger)
-  draw('armour', s.armour, () => $('armour').replaceChildren(...s.armour.map((i, n) => slot(i, ARMOUR[n]))))
-  draw('items', [s.items, s.held], () => {
-    const all = s.items.map((i) => slot(i))
-    all[s.held]?.classList.add('held')
-    $('hotbar').replaceChildren(...all.slice(0, 9))
-    $('bag').replaceChildren(...all.slice(9))
+  drawBag({ armour: s.armour, offhand: s.offhand, items: s.items, held: s.held })
+  // It wears a new skin from the next time it joins.
+  draw('skin', s.online, async () => {
+    try { drawBag({ skin: await (await fetch('skin')).json() }) } catch { delete shown.skin }
   })
   draw('players', [s.players.map(p => p.name), s.following], () => {
     $('players').replaceChildren(...(s.players.length

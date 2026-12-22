@@ -18,6 +18,8 @@ use super::Failure;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const LONGEST: usize = 1 << 20;
+/// Pictures are small, and a page is waiting for them.
+const LITTLE_PATIENCE: Duration = Duration::from_secs(8);
 
 /// Something posted to an address.
 #[derive(Clone, Debug)]
@@ -83,6 +85,18 @@ impl Https {
         });
         let connector = HttpsConnectorBuilder::new().with_tls_config(tls.clone()).https_only().enable_http1().build();
         Https(Client::builder(TokioExecutor::new()).build(connector))
+    }
+
+    /// What's at an address.
+    pub async fn get(&self, url: &str) -> Result<Bytes, Failure> {
+        let exchange = async {
+            let response = self.0.request(Request::get(url).body(Full::default())?).await?;
+            if !response.status().is_success() {
+                return Err(format!("{url}: {}", response.status()).into());
+            }
+            Ok::<_, Failure>(Limited::new(response.into_body(), LONGEST).collect().await?.to_bytes())
+        };
+        tokio::time::timeout(LITTLE_PATIENCE, exchange).await.map_err(|_| format!("{url}: no answer"))?
     }
 }
 
