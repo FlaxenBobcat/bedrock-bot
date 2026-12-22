@@ -216,8 +216,11 @@ class Router {
       // Step up, as on a staircase.
       const rise = 1 + (this.kind(nx, y + 1, nz)?.low ?? 0) - low
       if (kn.solid && rise <= 1.2) {
-        t = feet(nx, y + 1, nz) + this.clear(nx, y + 2, nz) + this.clear(x, y + 2, z)
-        if (t < Infinity) reach(hanging ? 'mount' : 'up', nx, y + 1, nz, (hanging ? CLIMB + 4 : run + 3) + t, [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz]])
+        // Onto a slab we end up half a block higher, and the head reaches into one more cell at both ends.
+        const head = (this.kind(nx, y + 1, nz)?.low ?? 0) - 0.2
+        const over = [[x, y + 3, z], [nx, y + 3, nz]].filter(p => (this.kind(...p)?.under ?? 0) < head)
+        t = feet(nx, y + 1, nz) + this.clear(nx, y + 2, nz) + this.clear(x, y + 2, z) + sum(over)
+        if (t < Infinity) reach(hanging ? 'mount' : 'up', nx, y + 1, nz, (hanging ? CLIMB + 4 : run + 3) + t, [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz], ...over])
       }
       // Step down, cutting a stair.
       const kd = this.kind(nx, y - 1, nz)
@@ -257,6 +260,23 @@ class Router {
       const t = this.clear(x, y + 2, z)
       if (t < Infinity) reach('pillar', x, y + 1, z, 11 + t + price, [[x, y + 2, z]], { place: { on: [x, y - 1, z], at: [x, y, z], side: 1 } })
     }
+  }
+
+  // The one plain step from a feet block into the column gx, gz, as a step of a route, or null. It digs and builds
+  // nothing, opens no door, and ends on firm ground (not on leaves, nor holding on to a ladder) or in water.
+  stepInto (x, y, z, gx, gz) {
+    let step = null
+    this.expand({ x, y, z, used: 0 }, (kind, a, b, c, cost, need) => {
+      if (step || a !== gx || c !== gz || kind === 'door' || Math.abs(b - y) > 1) return
+      const low = this.kind(a, b, c)?.low ?? 0
+      const ground = this.kind(a, b - 1, c)
+      if (!low && !this.float(a, b, c) && (!ground?.solid || ground.leaves)) return
+      // On a slab the head is higher, also on the way there and across the corner of one.
+      if (low > 0.2 && !this.open(x, y + 2, z)) return
+      if (a !== x && c !== z && [[a, y, z], [x, y, c]].some(p => this.kind(...p)?.low > 0.2)) return
+      if (need.every(p => this.open(...p) || (low && p[0] === a && p[1] === b && p[2] === c))) step = { x: a, y: b, z: c, kind, cost, need, dig: [] }
+    }, 1, 0, 0)
+    return step
   }
 
   // Jumps from c across a gap of 1 to MAX_GAP blocks, down one, (up to 3)

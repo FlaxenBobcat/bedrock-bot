@@ -50,9 +50,11 @@ function kindOf (b) {
   const facing = half === 'door' ? DOOR_WAY[way] : way
   const boxes = half || climb || water ? [] : b.shapes?.length ? b.shapes : b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
   let top = 0
+  let under = boxes.length ? Infinity : 0
   let wide = false // whether the top is broad enough to stand on
   for (const x of boxes) {
     if (x[4] > top) top = x[4]
+    if (x[1] < under) under = x[1]
     if (x[0] <= 0.1 && x[2] <= 0.1 && x[3] >= 0.9 && x[5] >= 0.9) wide = true
   }
   const stairs = /stairs$/.test(name) && boxes.length > 1
@@ -69,6 +71,8 @@ function kindOf (b) {
     // A floor for the cell above it.
     solid: !danger && !tall && !half && !climb && (wide || stairs) && top > 0.8,
     top,
+    // How far up its cell it starts: half a block for an upper slab.
+    under,
     // A thin floor inside its own cell, such as a carpet or a bottom slab.
     low: !danger && !tall && !half && wide && !stairs && top > 0 && top <= 0.5625 ? top : 0,
     leaves: /leaves/.test(name),

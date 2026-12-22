@@ -151,8 +151,11 @@ class Mover {
       else this.nearest = found.left
     }
     this.partial = !!found.partial
-    if (s.joint >= 0) this.path = this.path.slice(0, s.joint + 1).concat(found)
-    else {
+    if (s.joint >= 0) {
+      const start = this.path.start
+      this.path = this.path.slice(0, s.joint + 1).concat(found)
+      this.path.start = start
+    } else {
       this.path = found
       this.path.start = s.start
       this.index = 0
