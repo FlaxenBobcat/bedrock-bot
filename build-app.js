@@ -217,7 +217,7 @@ const all = files(OUT)
     for (const f of ['config.json', 'config-local.json']) {
       try { for (const v of [json(path.join(dir, f)).host]) words.add(v) } catch {}
     }
-    try { for (const v of json(path.join(dir, 'bots', 'names.json'))) if (!require('./names').BUILT_IN.test(v)) words.add(v) } catch {}
+    try { for (const v of json(path.join(dir, 'bots', 'names.json'))) if (!require('./orders').BUILT_IN.test(v)) words.add(v) } catch {}
   }
   const look = [...words].filter(w => w && w.length > 3 && !/^(127\.0\.0\.1|localhost)$/.test(w)).map(w => new RegExp(`(?<![a-z0-9])${w.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![a-z0-9])`, 'i'))
   for (const f of all) {

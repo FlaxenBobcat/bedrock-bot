@@ -33,6 +33,9 @@ const prefix = config.commandPrefix || '!'
 let client = null
 let position = null // last known {x, y, z} of the bot
 let reconnectTimer = null
+let failures = 0 // tries to join since we were last in the game
+let joinTimer = null
+const JOIN_SECONDS = config.joinSeconds || 45
 let tickTimer = null
 let tick = 0n // game tick counter sent with each input packet
 let dead = false
@@ -106,17 +109,16 @@ function findPlayer (name) {
 //
 // Routes come from the planner (router.js) over the block map built in world.js,
 // and mover.js follows them. Without map data, or with no route, the bot walks straight.
-const { Pathfinder, isWater, goalTest, guess } = require('./pathfinder')
-const { Mover } = require('./mover')
-const { Moves } = require('./moves')
-const { STEP } = require('./router')
+const { Mover, Moves, Body, walker } = require('./mover')
+const { Pathfinder, STEP, isWater, goalTest, guess } = require('./router')
+const orders = require('./orders')
 const { World } = require('./world')
 const { useHttpSignalling } = require('./http-signalling')
+const { rejoinWait } = require('./server-check')
 const { Survival } = require('./survival')
 const { loginSkin, skinRefused } = require('./skin')
-const { Body } = require('./physics')
 const AIR = { name: 'air', boundingBox: 'empty' }
-const { Worker, SOURCES, ALIASES, STAND_BACK, giveOrder } = require('./worker')
+const { Worker, SOURCES, ALIASES, STAND_BACK, giveOrder, bench, ITEMS } = require('./worker')
 const WALK_SPEED = 0.2158 // blocks per tick: normal walking, about 4.3 blocks a second
 const ARRIVE_DISTANCE = 0.6 // horizontal blocks from the target that count as "there"
 const EYE_HEIGHT = 1.62 // reported positions are at eye level
@@ -127,12 +129,12 @@ let pathfinder = null
 let target = null // { x, z, label }: where we're ultimately going
 let mover = null // plans and follows routes (mover.js)
 const ownBlocks = new Set() // what we've put down on the way, kept when we reconnect
-let moves = null // and moves for fighting (moves.js)
+let moves = null // and moves for fighting (Moves in mover.js)
 let replans = 0
 let yaw = 0
 let pitch = 0 // looking up (negative) or down
 let worker = null // gathering and crafting jobs (worker.js)
-let body = null // momentum and collisions (physics.js)
+let body = null // momentum and collisions (Body in mover.js)
 let survival = null // gear, eating and fighting (survival.js)
 let lastProgress = null // { index or dist, tick } for stuck detection
 let lastShort = null // { dist, tick } for "should I jump?" checks (straight walking)
@@ -142,7 +144,9 @@ let buttonsOK = false // true once input_data can carry button presses
 // Stays FOLLOW_DISTANCE away and never gives up until !stop.
 const FOLLOW_DISTANCE = 2
 let following = null // player name
-const BOT_NAMES = require('./names').botNames(config.namesFile)
+const BOT_NAMES = orders.botNames(config.namesFile)
+// Who may give orders in game chat: nobody, unless "listenTo" in the config names them.
+const listensTo = orders.listeners(nodePath.resolve(__dirname, config.listenFile || process.env.BOT_CONFIG || 'config.json'))
 const COUNTDOWN = 100n // ticks before a duel with a person starts
 let ward = null // the player we're guarding, if any
 let lastFollowPlan = 0n
@@ -435,7 +439,7 @@ function canSprint (route, i) {
   return Math.abs(a.y - (position.y - EYE_HEIGHT)) < 0.1
 }
 
-const walkTo = require('./walk')({ position: () => position, body: () => body, buttons: () => buttonsOK, push: moveToward, yaw: () => yaw })
+const walkTo = walker({ position: () => position, body: () => body, buttons: () => buttonsOK, push: moveToward, yaw: () => yaw })
 
 // One tick of walking. Returns { move, jump } for this tick, or null if standing still.
 function stepWalking () {
@@ -720,10 +724,9 @@ const commands = {
     if (survival) survival.skilled = args[0] !== 'off'
     say(`Fighting ${survival?.skilled ? 'with' : 'without'} crits and footwork.`)
   },
-  // For testing: time how long a fixed list of items takes (see bench.js).
+  // For testing: time how long a fixed list of items takes (see worker.js).
   bench: (args) => {
     if (!worker) return say('I need my map and inventory for that, and they are not ready.')
-    const { bench, ITEMS } = require('./bench')
     const [version, x, z, ...names] = args
     const list = names[0] === 'all' ? Object.keys(ITEMS) : names.filter(n => ITEMS[n])
     if (!list.length) return say(`Usage: ${prefix}bench <version> <start x> <start z> all|${Object.keys(ITEMS).join('|')}`)
@@ -742,7 +745,7 @@ const commands = {
 }
 
 // "!duel" is for whoever has that prefix; "!Rex duel" or "#Rex duel" is for Rex only.
-// inLog: answer in the log, for orders from the CMD file.
+// inLog: for orders from the CMD file. They're answered in the log, and need no place on the list.
 function handleChat (sender, message, inLog = false) {
   const words = message.replace(/^[!#]/, '').trim().split(/\s+/)
   const named = /^[!#]/.test(message) && words[0].toLowerCase() === config.username.toLowerCase()
@@ -750,13 +753,14 @@ function handleChat (sender, message, inLog = false) {
   const [name, ...args] = named ? words.slice(1) : message.slice(prefix.length).trim().split(/\s+/)
   const cmd = commands[(name || '').toLowerCase()]
   if (cmd) {
+    if (!inLog && !listensTo(sender)) return log(`Ignored an order from ${sender}, who is not on the list of players to listen to.`)
     log(`Command from ${sender}: ${message}`)
     quiet = inLog
     cmd(args, sender)
   }
 }
 
-// ---- Control panel (panel.js) ----
+// ---- Control panel (startPanel in orders.js) ----
 // (Some of these may not exist in this version; the state lists those that do.)
 const PANEL_COMMANDS = new Set(['duel', 'skill', 'deposit', 'give', 'surface', 'guard', 'follow', 'come', 'goto', 'stop', 'mine', 'gear', 'move', 'get', 'plan', 'farm', 'home', 'take', 'harvest', 'plant'])
 
@@ -819,6 +823,7 @@ function panelState () {
     hunger: survival?.hunger ?? 0,
     held: inv?.held ?? 0,
     armour: inv ? inv.armour.map(item) : [null, null, null, null],
+    offhand: inv ? item(inv.offhand[0]) : null,
     items: inv ? inv.items.map(item) : new Array(36).fill(null),
     players: position
       ? [...players.values()].filter(p => p.pos && (!p.gone || roster.has(p.unique)))
@@ -1034,9 +1039,21 @@ async function connect () {
     // Where the Microsoft sign-in token is cached (online mode only).
     profilesFolder: config.signInFolder || nodePath.join(__dirname, 'auth-cache'),
     // The console looks for this line, and shows the page and code.
-    onMsaCode: (c) => log(`Microsoft sign-in: open ${c.verification_uri} and enter the code ${c.user_code}`),
+    onMsaCode: (c) => { clearTimeout(joinTimer); log(`Microsoft sign-in: open ${c.verification_uri} and enter the code ${c.user_code}`) },
     // When the server can't be found, give up after this long.
     connectTimeout: 15000
+  })
+  // The library's limit ends once the server picks up, but a server that is still
+  // starting picks up and then never answers. So limit each step until we spawn.
+  // (Not the wait for a person to enter a sign-in code.)
+  const nextStep = () => limitJoining(client)
+  nextStep()
+  client.on('session', nextStep)
+  client.on('start_game', nextStep)
+  client.on('spawn', () => {
+    client.off('start_game', nextStep) // (it can come after this, though rarely)
+    clearTimeout(joinTimer)
+    failures = 0
   })
   useHttpSignalling(client)
   survival = config.survival === false ? null : new Survival({
@@ -1069,7 +1086,7 @@ async function connect () {
       return { ...p, ticks }
     },
     lowCeiling: () => { const f = feetOf(position); return world?.getBlock(f.x, f.y + 2, f.z)?.boundingBox === 'block' },
-    // Moves for fighting (moves.js), and the step of the one under way.
+    // Moves for fighting (Moves in mover.js), and the step of the one under way.
     moves: () => moves,
     vantage: (foes) => moves?.vantage(foes.map(f => ({ ...f.e.pos, name: f.e.name, d: f.d, left: f.left }))) ?? null,
     // Whether pushing this way keeps us on solid ground.
@@ -1300,6 +1317,7 @@ async function connect () {
   client.on('error', (err) => log('Error:', err.message || err))
   client.on('close', () => {
     log('Disconnected.')
+    clearTimeout(joinTimer)
     clearInterval(tickTimer)
     tickTimer = null
     clearTimeout(respawnRetry)
@@ -1312,8 +1330,29 @@ async function connect () {
 
 function scheduleReconnect () {
   if (stopping || reconnectTimer || !config.reconnectSeconds) return
-  log(`Reconnecting in ${config.reconnectSeconds}s (Ctrl+C to quit)`)
-  reconnectTimer = setTimeout(connect, config.reconnectSeconds * 1000)
+  const seconds = rejoinWait(config.reconnectSeconds, failures++)
+  log(`Reconnecting in ${Math.round(seconds)}s (Ctrl+C to quit)`)
+  reconnectTimer = setTimeout(join, seconds * 1000)
+}
+
+function limitJoining (c) {
+  clearTimeout(joinTimer)
+  joinTimer = setTimeout(() => {
+    log('Error: Joining timed out, the server stopped answering')
+    c.close()
+  }, JOIN_SECONDS * 1000)
+}
+
+// A connection that can't even be set up counts as one that failed.
+function join () {
+  connect().catch((e) => {
+    log('Error:', e.message || e)
+    clearTimeout(joinTimer)
+    const c = client
+    client = survival = worker = null
+    try { c?.close() } catch {}
+    scheduleReconnect()
+  })
 }
 
 // Leave the server properly. If the process is just killed, the server keeps a
@@ -1353,7 +1392,7 @@ setInterval(() => {
   }
 }, 1000)
 
-const panel = config.panelPort !== false && require('./panel').startPanel({ port: config.panelPort || 8420, state: panelState, command: panelCommand, log })
+const panel = config.panelPort !== false && orders.startPanel({ port: config.panelPort || 8420, state: panelState, command: panelCommand, log })
 
 // In a group (group.js) the process goes on without this bot, so nothing of it may stay open.
 process.on('exit', () => {
@@ -1362,4 +1401,4 @@ process.on('exit', () => {
   if (panel) { panel.close(); panel.closeAllConnections() }
 })
 
-connect()
+join()

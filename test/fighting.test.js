@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { Arena, Fighter, duel, KITS, KINDS, many, item } = require('../sparring')
+const { Arena, Fighter, duel, KITS, KINDS, many, item } = require('../dev')
 const { TACTICS } = require('../survival')
 
 function seed (t, n = 1) {
@@ -102,4 +102,85 @@ test('when a duel is over a bot fights with its usual settings again', (t) => {
     assert.equal(f.survival.duel, null, `${f.name} is still in its duel`)
     assert.equal(f.survival.tactics, usual[i], `${f.name} still has the settings of its duel`)
   }
+})
+
+// Two bots a few blocks apart. How sets up the duel; the answer is the fighter with the kit and what it clicked on or used, in order.
+function special (bag, { toDeath = true, others = 0, apart = 4, ticks = 12, prepare = () => {} } = {}) {
+  const arena = new Arena()
+  const me = fighter(arena, { team: 0, kit: { bag, offhand: 'shield' } })
+  const foes = Array.from({ length: 1 + others }, (_, i) => fighter(arena, { team: 1, x: 0.5 + i * 3, z: 0.5 + apart }))
+  // (not in the simulator: putting blocks down, and being thrown up by a wind charge)
+  arena.world.runtimeIdOf = () => 1
+  Object.assign(me.survival.bot, { speedUp: () => 0, fallTo: () => ({ ...me.pos, ticks: 1 }) })
+  prepare(arena, me, foes[0])
+  me.survival.duel = { name: foes[0].name, names: foes.map(f => f.name), until: 100000n, toDeath }
+  const done = []
+  for (let i = 0; i < ticks; i++) {
+    arena.now = BigInt(++arena.t)
+    const { e, d } = me.survival.foes()[0]
+    me.out.length = 0
+    me.survival.fight({ e, d }, arena.now)
+    for (const [name, p] of me.out) if (name === 'inventory_transaction') done.push({ type: p.transaction.transaction_type, action: p.transaction.transaction_data.action_type, with: me.inv.nameOf(p.transaction.transaction_data.held_item), at: p.transaction.transaction_data.block_position })
+  }
+  return { me, done }
+}
+const uses = ({ done }, what) => done.filter(a => a.with === what)
+
+test('one against one to the death the special styles are on, and in every other fight they are not', () => {
+  const layer = TACTICS.when.oneDeath
+  assert.ok(layer.gear && layer.pearl)
+  for (const [how, on] of [[{}, true], [{ toDeath: false }, false], [{ others: 1 }, false]]) {
+    for (const bag of [['iron_sword'], ['iron_sword', ['splash_potion', 1, 22]]]) {
+      const { tactics } = special(bag, { ...how, ticks: 1 }).me.survival
+      for (const [name, value] of Object.entries(layer)) assert.equal(tactics[name], on ? value : TACTICS[name], `${name}, ${JSON.stringify(how)}`)
+    }
+  }
+})
+
+test('with crystals and obsidian it puts down obsidian by their feet, then a crystal on it', () => {
+  const bag = ['iron_sword', ['obsidian', 8], ['end_crystal', 8]]
+  assert.ok(uses(special(bag), 'obsidian').some(a => a.action === 'click_block' && a.at), 'no obsidian went down')
+  const built = special(bag, {
+    prepare: (arena) => {
+      const was = arena.world.getBlock
+      arena.world.getBlock = (x, y, z) => { const b = was(x, y, z); return b.boundingBox === 'block' ? { ...b, name: 'obsidian' } : b }
+    }
+  })
+  assert.ok(uses(built, 'end_crystal').some(a => a.action === 'click_block' && a.at), 'no crystal went down')
+  assert.deepEqual(uses(special(bag, { toDeath: false }), 'obsidian'), [], 'obsidian in a friendly duel')
+  assert.deepEqual(uses(special(bag, { others: 1 }), 'obsidian'), [], 'obsidian against two')
+})
+
+test('a crystal that stands by them is set off', () => {
+  const { me } = special(['iron_sword', ['end_crystal', 8]], {
+    prepare: (arena, me, foe) => me.emit('add_entity', { runtime_id: 900n, unique_id: 900n, entity_type: 'minecraft:ender_crystal', position: { x: foe.pos.x + 0.5, y: 64, z: foe.pos.z - 0.5 }, velocity: { x: 0, y: 0, z: 0 }, metadata: [], attributes: [] })
+  })
+  assert.ok(me.survival.stats.used?.blast, 'it left the crystal standing')
+})
+
+test('with TNT carts, rails and a bow with Flame it lays a rail by their feet', () => {
+  const bag = ['iron_sword', ['rail', 8], ['tnt_minecart', 1], 'bow', ['arrow', 16]]
+  const enchant = (id) => (arena, me) => { me.inv.items[3].extra = { nbt: { nbt: { value: { ench: { type: 'list', value: { type: 'compound', value: [{ id: { type: 'short', value: id }, lvl: { type: 'short', value: 1 } }] } } } } } } }
+  const flame = enchant(21)
+  assert.ok(uses(special(bag, { prepare: flame }), 'rail').some(a => a.action === 'click_block'), 'no rail went down')
+  assert.deepEqual(uses(special(bag, { prepare: flame, others: 1 }), 'rail'), [])
+  assert.deepEqual(uses(special(bag), 'rail'), [], 'a plain arrow does nothing to a cart')
+  assert.deepEqual(uses(special(bag, { prepare: enchant(19) }), 'rail'), [], 'nor one with only Power')
+})
+
+test('when the server refuses its rails it goes back to the sword', () => {
+  const { me } = special(['iron_sword', ['rail', 8], ['tnt_minecart', 1], 'bow', ['arrow', 16]], {
+    ticks: 200,
+    prepare: (arena, me) => { me.inv.items[3].extra = { nbt: { nbt: { value: { ench: { type: 'list', value: { type: 'compound', value: [{ id: { type: 'short', value: 21 }, lvl: { type: 'short', value: 1 } }] } } } } } } }
+  })
+  const { used } = me.survival.stats
+  assert.ok(used['cart pause'], 'it never gave up')
+  assert.ok(used.rail < 60, `it clicked ${used.rail} times`)
+  assert.equal(me.survival.cartFight(...Object.values(me.survival.foes()[0]).slice(0, 2), 201n), null)
+})
+
+test('with a mace and wind charges it takes off', () => {
+  const bag = ['iron_sword', ['wind_charge', 8], '', '', '', '', '', '', 'mace']
+  assert.ok(special(bag, { apart: 6 }).me.survival.stats.used?.launch, 'it stayed on the ground')
+  assert.ok(!special(bag, { apart: 6, toDeath: false }).me.survival.stats.used?.launch)
 })

@@ -6,11 +6,10 @@
 
 const fs = require('fs')
 const path = require('path')
-const { NATURAL, WALK } = require('./tunnel')
-const { isWater } = require('./pathfinder')
-const { weaponScore } = require('./inventory')
-const { GROUPS, ANIMALS, KEEP_ANIMALS, CROPS, RIPE, PICKS, LUCK, furnacesFor } = require('./planner')
-const { Failure, EYE_HEIGHT, REACH, PLACE_SLOT } = require('./common')
+const { NATURAL } = require('./world')
+const { isWater, STEP: WALK } = require('./router')
+const { weaponScore, FOOD, RAW } = require('./inventory')
+const { Failure, EYE_HEIGHT, REACH, PLACE_SLOT, GROUPS, ANIMALS, KEEP_ANIMALS, CROPS, RIPE, PICKS, LUCK, furnacesFor } = require('./planner')
 
 let config = {}
 try { config = require(process.env.BOT_CONFIG || './config.json') } catch {}
@@ -20,7 +19,13 @@ const KEEP_AWAY = config.keepAway || []
 const COMMON = /^(rock|cobblestone|cobbled_deepslate|dirt|netherrack)$/ // picked up along the way to other things
 // Signs that someone built here. Mines have planks and rails, so ores don't count.
 const BUILT = /planks$|_stairs|_slab|door|glass|fence|bricks$|^bed$|^torch$|chest|barrel|carpet|ladder|lantern|crafting_table|furnace|_wool$|^campfire|_sign|bookshelf/
-const FOOD_POINTS = { cooked_beef: 8, cooked_porkchop: 8, cooked_mutton: 6, cooked_chicken: 6, cooked_rabbit: 5, cooked_cod: 5, cooked_salmon: 6, bread: 5, baked_potato: 5, apple: 4, carrot: 3, beef: 3, porkchop: 3, mutton: 2, rabbit: 3, melon_slice: 2, sweet_berries: 2 }
+// Food, in hunger points (a steak is 8, a full bar is 20). Below the first number we
+// top up during a job, below the second when idle; then up to the third or fourth.
+const LARDER = { low: 24, idleLow: 64, job: 80, full: 160 }
+const GAME = ['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom']
+const MEATS = ['beef', 'porkchop', 'mutton', 'chicken', 'rabbit'].flatMap(n => [n, 'cooked_' + n])
+// Ready to eat: raw meat is left alone until we're starving, so it doesn't count.
+const mealPoints = (name) => RAW.test(name) ? 0 : FOOD[name] || 0
 const thing = (t) => t.replace(/_/g, ' ')
 const keyOf = (p) => `${p.x},${p.y},${p.z}`
 const HOMES = path.join(process.env.BOT_COMMANDS || __dirname, 'homes.json')
@@ -128,7 +133,19 @@ module.exports = {
       const me = this.bot.position()
       list.push({ ...e, key: k, entity: e, shear, d: Math.hypot(e.pos.x - me.x, e.pos.y + 1 - me.y, e.pos.z - me.z) })
     }
-    return list.sort((a, b) => a.d - b.d)
+    list.sort((a, b) => a.d - b.d)
+    return this.larder && !this.larder.all ? this.leaveSome(list) : list
+  },
+
+  // Without the last few of each kind, so that there will be more later.
+  leaveSome (list) {
+    const left = new Map()
+    for (const e of list) left.set(e.type, (left.get(e.type) || 0) + 1)
+    const seen = new Map()
+    return list.filter(e => {
+      seen.set(e.type, (seen.get(e.type) || 0) + 1)
+      return seen.get(e.type) <= left.get(e.type) - KEEP_ANIMALS
+    })
   },
 
   bag () {
@@ -420,6 +437,10 @@ module.exports = {
   // map loads about 10 chunks ahead, choosing the one with the least water.
   * search (jobs) {
     const names = jobs.map(j => thing(j.token)).join(', ')
+    // Topping up isn't worth a long walk: make do with what there was.
+    if (this.larder && !this.larder.far && jobs.some(j => j.kind === 'hunt')) {
+      throw Object.assign(new Failure('there is no more game close by'), { blocks: jobs.filter(j => j.kind === 'hunt').map(j => 'hunt ' + j.token) })
+    }
     // A field that's still growing is worth waiting for.
     if (jobs.every(j => j.blocks && CROPS[j.blocks[0]]) && this.bot.world.find(new RegExp(`^(${jobs.flatMap(j => j.blocks).join('|')})$`), this.bot.position(), 1).length) {
       this.say(`Waiting for ${names} to grow`)
@@ -681,27 +702,61 @@ module.exports = {
     return false
   },
 
-  foodPoints () { return this.inv.items.reduce((t, i) => t + (FOOD_POINTS[this.inv.nameOf(i)] || 0) * (i.count || 0), 0) },
+  // How much there is to eat in the bag, in hunger points.
+  foodPoints () { return this.inv.items.reduce((t, i) => t + mealPoints(this.inv.nameOf(i)) * (i.count || 0), 0) },
 
-  // Nothing to eat and getting hungry: see to that first, if there's any game about.
+  // During a job: see to food first when there's none and we're hungry, or when
+  // it's running low and there's game right here.
   * feed () {
-    const s = this.bot.survival
-    const near = () => this.prey(['cow', 'pig', 'sheep', 'chicken', 'mooshroom']).some(e => e.d < 20)
-    if (s.hunger > 10 || (s.hunger > 6 && !near()) || this.foodPoints() || (this.nextFeed ?? -1n) > this.bot.tick()) return false
-    this.nextFeed = this.bot.tick() + 2400n
-    return yield * this.stockUp(4)
+    const t = this.bot.tick()
+    if ((this.nextFeed ?? -1n) > t) return false
+    if (MEATS.some(n => this.inv.ordered?.(n))) return false // already getting meat, and it isn't ours to cook
+    const { hunger } = this.bot.survival
+    const points = this.foodPoints()
+    const raw = this.count('raw_meat') > 0
+    let how = null
+    if (!points && hunger <= 10) {
+      const far = hunger <= 6
+      if (far || raw || this.prey(GAME).some(e => e.d < 20)) how = { all: true, far }
+    } else if (config.autoFood !== false && points < LARDER.low && (hunger <= 14 || Date.now() - this.began > 120000)) {
+      // (Not for a job of a minute or two on a full stomach.)
+      if (raw || this.leaveSome(this.prey(GAME)).some(e => e.d < 24)) how = {}
+    }
+    if (!how) return false
+    yield * this.stockUp(LARDER.job, how)
+    this.nextFeed = this.bot.tick() + (this.foodPoints() > points ? 2400n : 12000n)
+    return true
   },
 
-  * stockUp (count) {
-    const game = this.prey(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'])
-    if (!game.length) return false
+  // Hunt and cook until there's this much to eat. A few at a time, so there's
+  // something to show for it if we're interrupted.
+  // far: go looking when there's no game about. all: also take the last few animals.
+  * stockUp (points, { far = false, all = false } = {}) {
+    const began = this.bot.tick()
+    let hunting = true
     this.sparing = true
+    this.larder = { far, all }
     this.bot.log('Seeing to some food first')
-    try { yield * this.obtain('cooked_meat', this.count('cooked_meat') + count) } catch (e) {
-      if (!(e instanceof Failure)) throw e
-      this.bot.log(`No luck with food: ${e.message}`)
-    } finally { this.sparing = false }
-    return true
+    try {
+      while (this.bot.tick() - began < 6000n) { // five minutes; orders may be waiting
+        const short = points - this.foodPoints()
+        if (short <= 0) return
+        const raw = this.count('raw_meat')
+        const game = hunting ? this.prey(GAME).filter(e => e.d < 60 && e.type !== 'rabbit').length : 0 // at least one piece each
+        let n = Math.min(Math.ceil(short / 7), raw + game, 10)
+        if (!n && far && hunting && !this.foodPoints()) n = 4
+        if (!n) return
+        try { yield * this.obtain('cooked_meat', this.count('cooked_meat') + n) } catch (e) {
+          if (!(e instanceof Failure)) throw e
+          this.bot.log(`No luck with food: ${e.message}`)
+          if (!hunting) return
+          hunting = false // cook what we did get
+        }
+      }
+    } finally {
+      this.sparing = false
+      this.larder = null
+    }
   },
 
   // With nothing to do, keep the larder stocked. Called each tick we're free.
@@ -710,12 +765,24 @@ module.exports = {
     const t = this.bot.tick()
     if (t < (this.nextLook ?? 0n)) return
     this.nextLook = t + 200n
-    const s = this.bot.survival
-    const starving = s.hunger <= 6 && !this.foodPoints()
-    if (!starving && !(this.bot.free?.() && this.foodPoints() < 16)) return
-    if (!this.prey(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom']).some(e => e.d < 60)) return
-    this.nextLook = t + 6000n // not again for five minutes
-    this.start('stocking up on food', function * () { yield * this.stockUp(starving ? 4 : 8) }.bind(this), true)
+    const { hunger } = this.bot.survival
+    const points = this.foodPoints()
+    const free = !!this.bot.free?.()
+    const starving = hunger <= 6 && !points
+    if (!starving && !(free && points < LARDER.idleLow)) return
+    if (!starving && this.isNight() && this.poorlyEquipped()) return // it can wait until morning
+    const far = free && !points && hunger <= 10 // rather than starve on the spot
+    const game = starving ? this.prey(GAME) : this.leaveSome(this.prey(GAME))
+    if (!far && !this.count('raw_meat') && !game.some(e => e.d < 60)) return
+    this.nextLook = t + 6000n // not again for five minutes, if something stops us
+    const from = this.bot.feet()
+    this.start('stocking up on food', function * () {
+      yield * this.stockUp(free ? LARDER.full : LARDER.job, { far, all: starving })
+      this.nextLook = this.bot.tick() + (this.foodPoints() > points ? 2400n : 12000n)
+      // Back to where we were left.
+      const f = this.bot.feet()
+      if (free && Math.hypot(f.x - from.x, f.z - from.z) > 16) yield * this.travel((x, y, z) => Math.hypot(x - from.x, z - from.z) <= 4 && Math.abs(y - from.y) <= 4, this.estimateTo(from), 4)
+    }.bind(this), true)
   },
 
   dayTime () { return this.time === undefined ? 0 : (this.time + Math.round((Date.now() - this.timeAt) / 50)) % 24000 },
@@ -1052,15 +1119,17 @@ module.exports = {
     return chest
   },
 
-  // What to hang on to when emptying the bag: the best of each tool, a meal, and
-  // what it takes to replace a tool on the spot.
+  // What to hang on to when emptying the bag: the best of each tool, our
+  // food, and what it takes to replace a tool on the spot.
   keepSlots () {
     const keep = new Set()
     for (const kind of ['sword', 'pickaxe', 'axe', 'shovel', 'hoe']) {
       const best = this.inv.best(n => { const m = new RegExp(`^([a-z]+)_${kind}$`).exec(n); return m ? PICKS[m[1]] || 0 : 0 })
       if (best) keep.add(best.slot)
     }
-    for (const test of [n => FOOD_POINTS[n] || 0, n => n === 'crafting_table' ? 1 : 0, n => n === 'furnace' ? 1 : 0, n => n === 'shears' ? 1 : 0,
+    const meals = this.inv.items.map((i, slot) => ({ slot, points: mealPoints(this.inv.nameOf(i)) * (i.count || 0) })).filter(m => m.points).sort((a, b) => b.points - a.points)
+    for (let i = 0, kept = 0; i < meals.length && kept < LARDER.job; i++) { keep.add(meals[i].slot); kept += meals[i].points }
+    for (const test of [n => meals.length ? 0 : FOOD[n] || 0, n => n === 'crafting_table' ? 1 : 0, n => n === 'furnace' ? 1 : 0, n => n === 'shears' ? 1 : 0,
       n => GROUPS.log.test(n) ? 2 : GROUPS.planks.test(n) ? 1 : 0, n => GROUPS.fuel.test(n) ? 1 : 0, n => n === 'bow' ? 1 : 0, n => n === 'arrow' ? 1 : 0]) {
       const best = this.inv.best(test)
       if (best) keep.add(best.slot)

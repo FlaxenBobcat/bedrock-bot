@@ -280,8 +280,7 @@ class Inventory {
   has (name) { return this.items.findIndex(i => this.nameOf(i) === name) }
 
   // Get the bow into the hand. Returns true once it's held.
-  holdBow () {
-    const slot = this.has('bow')
+  holdBow (slot = this.has('bow')) {
     if (slot < 0) return false
     if (slot >= 9) {
       this.move({ slot }, { slot: BOW_SLOT }, 'bow ready to use')
@@ -391,4 +390,4 @@ class Inventory {
   }
 }
 
-module.exports = { Inventory, isUseful, armourOf, weaponScore }
+module.exports = { Inventory, isUseful, armourOf, weaponScore, FOOD, RAW }

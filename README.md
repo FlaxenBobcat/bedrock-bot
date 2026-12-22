@@ -26,9 +26,11 @@ To keep `online-mode=true`, each bot needs its own Microsoft account. On 1.26.70
 
 ## The console
 
-- **Bots:** see each bot's health, food, position and current task. Open one for its inventory, queue, log and skin.
+- **Bots:** see each bot's health, food, position and current task. Open one for its inventory (laid out as in the game, with the bot in its skin and armour), queue and log.
 - **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
 - **Map:** click a spot to send a bot there.
+
+The pictures of items and armour come from [Mojang's samples on GitHub](https://github.com/Mojang/bedrock-samples). The console downloads each one the first time it's needed, keeps it, and gets it again when Mojang brings out a new version. They are subject to the [Minecraft licence](https://www.minecraft.net/en-us/eula), which you agree to by downloading them. Without internet, items are shown by name and armour as plain shapes.
 
 You can run up to 48 bots at once. When you close the console, you can leave the bots playing.
 
@@ -36,7 +38,9 @@ The console puts up to 12 bots into one Node.js process, where they share the ga
 
 ## Chat commands
 
-You can also give orders in game chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
+Bots ignore orders in game chat until you say who they should listen to. In the console, add players under **Who can give orders in game chat**. A change counts within a few seconds, also for bots that are already playing. The bots go by name only, and on a server with `online-mode=false` anyone can join under any name, so only use the list where you trust everyone who can join.
+
+Players on the list type their orders in chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
 
 | Command | What it does |
 |---|---|
@@ -66,7 +70,7 @@ You can also give orders in game chat. Bots added in the console answer to `#`, 
 
 - Bots look after themselves: they eat, wear their best gear, fight off mobs and rejoin after a disconnect.
 - They dig, bridge, climb, swim and open wooden doors to get where they're going. They try not to damage anything that looks built.
-- They only fight players who ask for a duel.
+- They only fight players who are on the list and ask for a duel.
 - They can't fish yet.
 
 ## Run it from the code
@@ -89,11 +93,13 @@ To run a single bot without the console, use `node bot.js`. Its own page is at h
 | `version` | The game version, as above |
 | `username` | The bot's name, when run without the console |
 | `offline` | `false` to sign in with a Microsoft account. Keep the `auth-cache` folder this makes private. |
-| `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. |
+| `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. After failed tries in a row the wait doubles, up to 2 minutes. |
+| `joinSeconds` | How long each step of joining may take before the bot gives up and tries again, `45` unless you set it |
 | `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
+| `listenTo` | The players who may give orders in game chat, such as `["Steve"]`. Nobody unless you set it. The console changes this for you. |
 | `panelPort` | The port of the bot's own page, `8420` unless you set it. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
-| `autoFood` | `false` to stop it hunting for food when it has nothing to do |
+| `autoFood` | `false` to stop it stocking up on food ahead of time. It then hunts only during a job, when it is hungry and has nothing to eat. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 ## If something goes wrong

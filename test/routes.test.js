@@ -1,9 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { kindOf } = require('../blocks')
-const { Mover } = require('../mover')
-const { Pathfinder } = require('../pathfinder')
-const { Body } = require('../physics')
+const { kindOf } = require('../world')
+const { Mover, Body } = require('../mover')
+const { Pathfinder } = require('../router')
 
 const STONE = { name: 'stone', boundingBox: 'block' }
 const AIR = { name: 'air', boundingBox: 'empty' }
@@ -79,7 +78,7 @@ test('a step up from slab to slab is planned only where the body can make it', (
 })
 
 const { Router } = require('../router')
-const { goalTest, guess } = require('../pathfinder')
+const { goalTest, guess } = require('../router')
 
 const PLANKS = { name: 'oak_planks', boundingBox: 'block' }
 const LOG = { name: 'oak_log', boundingBox: 'block' }

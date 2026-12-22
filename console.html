@@ -117,6 +117,20 @@
     <div id="map"></div>
     <p class="dim" id="map-note"></p>
   </section>
+
+  <section id="chat" aria-labelledby="chat-title">
+    <div class="bar">
+      <h2 id="chat-title">Who can give orders in game chat</h2>
+      <form id="listen">
+        <label for="listen-name" class="hidden">Player to listen to</label>
+        <input id="listen-name" list="listen-names" placeholder="Player's name" maxlength="32" autocomplete="off" spellcheck="false" required>
+        <datalist id="listen-names"></datalist>
+        <button>Add player</button>
+      </form>
+    </div>
+    <p id="chat-note" class="dim"></p>
+    <ul id="listeners"></ul>
+  </section>
 </main>
 
 <dialog id="open" aria-labelledby="open-name">
@@ -147,24 +161,26 @@
       <ul id="open-history"></ul>
     </div>
     <div>
-      <h3>Armour</h3>
-      <div class="slots armour" id="open-armour"></div>
       <h3>Inventory</h3>
-      <div class="slots" id="open-hotbar"></div>
-      <div class="slots" id="open-bag"></div>
-      <h3>Skin</h3>
-      <div id="skin">
-        <canvas id="skin-view" width="36" height="32" role="img" aria-label="The skin, front and back"></canvas>
-        <div>
-          <p id="skin-text"></p>
-          <p class="dim">A PNG of 64 by 64 pixels, or 64 by 32 for an old one.</p>
-          <div class="buttons">
-            <button type="button" id="skin-choose">Choose a picture</button>
-            <button type="button" id="skin-arms"></button>
-            <button type="button" id="skin-reset">Use the default skin</button>
+      <div id="inventory">
+        <div class="slots" id="open-worn">
+          <div id="open-armour"></div>
+          <canvas id="model" width="400" height="540" tabindex="0" role="img" title="Drag to turn"></canvas>
+          <div id="open-offhand"></div>
+          <div id="skin">
+            <h3>Skin</h3>
+            <p id="skin-text"></p>
+            <p class="dim">A PNG of 64 by 64 pixels, or 64 by 32 for an old one.</p>
+            <div class="buttons">
+              <button type="button" id="skin-choose">Choose a picture</button>
+              <button type="button" id="skin-arms"></button>
+              <button type="button" id="skin-reset">Use the default skin</button>
+            </div>
+            <input type="file" id="skin-file" accept="image/png,.png" hidden>
           </div>
-          <input type="file" id="skin-file" accept="image/png,.png" hidden>
         </div>
+        <div class="slots" id="open-bag"></div>
+        <div class="slots" id="open-hotbar"></div>
       </div>
     </div>
     <div class="full">

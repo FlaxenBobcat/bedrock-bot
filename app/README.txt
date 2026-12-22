@@ -56,5 +56,9 @@ owner is happy with it.
 
 LICENCES
 This program uses the work of others: Node.js, bedrock-protocol, minecraft-data
-and more. See the "licenses" folder. Not an official Minecraft product. Not
-approved by or associated with Mojang or Microsoft.
+and more. See the "licenses" folder.
+It downloads the pictures of items and armour from Mojang's samples on GitHub
+when it needs them. By downloading them you agree to the Minecraft licence:
+https://www.minecraft.net/en-us/eula
+Not an official Minecraft product. Not approved by or associated with Mojang
+or Microsoft.

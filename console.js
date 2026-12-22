@@ -14,8 +14,8 @@ const fs = require('fs')
 const net = require('net')
 const path = require('path')
 const { spawn } = require('child_process')
-const jobs = require('./swarm-jobs')
-const { badName } = require('./names')
+const jobs = require('./orders')
+const { badName, badPlayer, changeListeners, listenedTo, MOST_LISTENED } = jobs
 const skins = require('./skin')
 
 const { check, explain, GAME } = require('./server-check') // GAME: item names come from this version
@@ -100,7 +100,7 @@ function load () {
   setTimeout(() => { for (const b of bots.values()) if (!reachable(b) && Date.now() - b.launched > 60000) b.pid = null }, 15000)
 }
 
-// The bots read this, to know each other as friends (names.js).
+// The bots read this, to know each other as friends (orders.js).
 function shareNames () {
   jobs.named.clear()
   for (const name of bots.keys()) jobs.named.add(name)
@@ -175,6 +175,7 @@ function tidy (s) {
     hunger: num(s.hunger),
     held: num(s.held),
     armour: [0, 1, 2, 3].map(i => item(s.armour?.[i])),
+    offhand: item(s.offhand),
     items: list(s.items, 36).map(item),
     players: list(s.players, 200).map(p => ({ name: str(p?.name, 32), distance: num(p?.distance), at: spot(p), seen: p?.seen !== false })).filter(p => p.name),
     log: list(s.log, 200).map(l => ({ id: num(l?.id), time: str(l?.time, 20), text: str(l?.text, 500) }))
@@ -428,7 +429,7 @@ async function launch (b, base) {
   fs.mkdirSync(home, { recursive: true })
   for (const f of ['STOP', 'CMD']) fs.rmSync(path.join(home, f), { force: true })
   // Only HelperBot answers to "!" in chat, or they'd all obey at once.
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...base, username: b.name, namesFile, skinFile: skinFile(b), commandPrefix: b.name === 'HelperBot' ? base.commandPrefix || '!' : '#', panelPort: port }, null, 2))
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...base, username: b.name, namesFile, listenTo: undefined, listenFile: path.resolve(BASE_CONFIG), skinFile: skinFile(b), commandPrefix: b.name === 'HelperBot' ? base.commandPrefix || '!' : '#', panelPort: port }, null, 2))
   Object.assign(b, { home, pid: null })
   const group = openGroups().find(g => join(b, g)) || await newGroup()
   if (b.pid !== group.pid && !join(b, group)) throw new Error('Its process did not start.')
@@ -439,10 +440,19 @@ async function launch (b, base) {
   save()
 }
 
+// When the bots' code last changed, also in folders. Not the packages, nor what the bots keep.
+function codeChanged (dir) {
+  let at = 0
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name)
+    if (e.isDirectory()) { if (!/^(\.|(node_modules|bots|guards|arena|dist|test)$)/.test(e.name) && f !== DATA) at = Math.max(at, codeChanged(f)) } else if (e.name.endsWith('.js')) at = Math.max(at, fs.statSync(f).mtimeMs)
+  }
+  return at
+}
+
 // Processes with room for another bot that run the code as it is now.
 function openGroups () {
-  const code = path.dirname(BOT_SCRIPT)
-  const changed = Math.max(...fs.readdirSync(code).filter(f => f.endsWith('.js')).map(f => fs.statSync(path.join(code, f)).mtimeMs))
+  const changed = codeChanged(path.dirname(BOT_SCRIPT))
   const groups = new Map()
   for (const b of bots.values()) {
     if (!(b.groupSince > changed) || !processRuns(b)) continue
@@ -501,6 +511,14 @@ function skinFile (b) {
   return path.join(DATA, b.name, 'skin.json')
 }
 
+const samples = skins.samples(path.join(DATA, '.pictures'), log)
+const armourArt = skins.armourArt(samples)
+const game = require('minecraft-data')(`bedrock_${GAME}`)
+const itemArt = skins.itemArt(samples, (id) => { // the boxes that a block is made of
+  const { blocks, shapes } = game.blockCollisionShapes
+  return Object.hasOwn(blocks, id) ? shapes[[blocks[id]].flat()[0]] : undefined
+})
+
 // The id changes with every new skin. "waiting": the bot joined before this one was chosen.
 function skinInfo (b) {
   try {
@@ -509,11 +527,13 @@ function skinInfo (b) {
   } catch { return { id: 0, waiting: false } }
 }
 
+// What the page draws the bot with; "own" is false for the default skin.
 function skinOf (name) {
   const b = bots.get(name)
   if (!b) throw oops(404, 'No such bot.')
   const skin = skins.read(skinFile(b))
-  return skin ? { arms: skin.arms, rgba: skin.rgba.toString('base64') } : { arms: null }
+  const { arms, rgba } = skin || skins.defaultSkin(game.defaultSkin) || { arms: 'wide' }
+  return { own: !!skin, arms, rgba: rgba?.toString('base64') }
 }
 
 // A clean goodbye: bot.js looks for this file every second. Killing it instead
@@ -601,6 +621,7 @@ function overview () {
     places: { used: who.known ? who.names.length : null, max: maxPlayers },
     free: NAMES.filter(n => { const b = bots.get(n); return !b && !who.names.includes(n) }).slice(0, 12),
     maxBots: MAX_BOTS,
+    listeners: listenedTo(settings()),
     app: APP ? { ready: !!settings() } : undefined
   }
 }
@@ -616,7 +637,7 @@ function details (name) {
       lines = fs.readFileSync(path.join(DATA, b.name, 'bot.log'), 'utf8').trim().split(/\r?\n/).slice(-60).map((l, i) => ({ id: i + 1, time: '', text: l.slice(0, 500) }))
     } catch {}
   }
-  return { ...brief(b), skin: skinInfo(b), absorption: s?.absorption || 0, held_slot: s?.held || 0, armour: s?.armour || [null, null, null, null], items: s?.items || [], log: lines }
+  return { ...brief(b), skin: skinInfo(b), absorption: s?.absorption || 0, held_slot: s?.held || 0, armour: s?.armour || [null, null, null, null], offhand: s?.offhand || null, items: s?.items || [], log: lines }
 }
 
 // ---- Orders from the page ----
@@ -732,12 +753,31 @@ const orders = {
     maxPlayers = n
     save()
     return { done: 1 }
+  },
+  // Who the bots listen to in game chat. They read it from the same file.
+  listen (body) {
+    const bad = badPlayer(body.name)
+    if (bad) throw oops(400, bad)
+    if (typeof body.on !== 'boolean') throw oops(400, 'Listen to them or not?')
+    let old
+    try { old = JSON.parse(fs.readFileSync(BASE_CONFIG, 'utf8')) } catch (e) {
+      throw oops(409, e.code === 'ENOENT' ? APP ? 'Open Settings first and say which server to join.' : "There's no config.json in the bot's folder yet. README.md shows what goes in it." : `config.json can't be read: ${e.message}`)
+    }
+    const listenTo = changeListeners(listenedTo(old), body.name.trim(), body.on)
+    if (listenTo.length > MOST_LISTENED) throw oops(400, `The bots can listen to ${MOST_LISTENED} players at most.`)
+    saveSettings({ ...old, listenTo })
+    return { done: 1 }
   }
 }
 
 // ---- The portable program: settings and quitting ----
 function settings () {
   try { return JSON.parse(fs.readFileSync(BASE_CONFIG, 'utf8')) } catch { return null }
+}
+
+function saveSettings (all) {
+  fs.writeFileSync(BASE_CONFIG + '.new', JSON.stringify(all, null, 2))
+  fs.renameSync(BASE_CONFIG + '.new', BASE_CONFIG)
 }
 
 function readServer (body) {
@@ -759,8 +799,7 @@ if (APP) {
       const server = readServer(body)
       orders.places(body)
       const old = settings()
-      fs.writeFileSync(BASE_CONFIG + '.new', JSON.stringify({ reconnectSeconds: 10, autoRespawn: true, commandPrefix: '!', ...old, ...server }, null, 2))
-      fs.renameSync(BASE_CONFIG + '.new', BASE_CONFIG)
+      saveSettings({ reconnectSeconds: 10, autoRespawn: true, commandPrefix: '!', ...old, ...server })
       const moved = old && ['host', 'port', 'offline'].some(k => old[k] !== server[k])
       return { done: 1, restart: !!moved && running().length > 0 }
     },
@@ -837,7 +876,7 @@ const server = http.createServer(async (req, res) => {
     res.end(typeof body === 'string' ? body : JSON.stringify(body))
   }
   try {
-    // As in panel.js: other websites can reach this PC's ports, but can't fake
+    // As in orders.js: other websites can reach this PC's ports, but can't fake
     // this host name or send this header.
     if (!hosts.has(req.headers.host)) return reply(403, { error: 'Wrong address' })
     const url = new URL(req.url, 'http://localhost')
@@ -852,6 +891,15 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/state') return reply(200, overview())
       if (url.pathname === '/api/items') return reply(200, itemList)
       if (url.pathname === '/api/skin') return reply(200, skinOf(url.searchParams.get('name')))
+      if (url.pathname === '/api/pictures') {
+        const ids = (url.searchParams.get('ids') || '').split(',').slice(0, 60).filter(id => Object.hasOwn(game.itemsByName, id))
+        const found = await Promise.all(ids.map(async id => [id, await itemArt(id)]))
+        return reply(200, Object.fromEntries(found))
+      }
+      if (url.pathname === '/api/armour') {
+        const art = Object.entries(await armourArt())
+        return reply(200, Object.fromEntries(art.map(([what, pictures]) => [what, pictures.map(p => p && p.toString('base64'))])))
+      }
       if (url.pathname === '/api/bot') return reply(200, details(url.searchParams.get('name')))
     }
     const order = /^\/api\/(\w+)$/.exec(url.pathname)?.[1]
