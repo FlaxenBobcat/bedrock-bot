@@ -93,7 +93,7 @@ To run a single bot without the console, use `node bot.js`. Its own page is at h
 | `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
 | `panelPort` | The port of the bot's own page, `8420` unless you set it. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
-| `autoFood` | `false` to stop it hunting for food when it has nothing to do |
+| `autoFood` | `false` to stop it stocking up on food ahead of time. It then hunts only during a job, when it is hungry and has nothing to eat. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 ## If something goes wrong
