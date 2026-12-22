@@ -16,8 +16,8 @@ use crate::proto::{Pos, pos};
 pub const STEP: f64 = 3.6;
 /// And in water.
 const SWIM: f64 = 9.0;
-/// Digging takes so many times longer under water, and as many again afloat.
-const WET: f64 = 5.0;
+/// Digging takes so many times longer under water, and as many again with nothing to stand on.
+const SLOWED: f64 = 5.0;
 /// And up a ladder.
 const CLIMB: f64 = 8.5;
 /// To open a door and shut it behind us.
@@ -241,7 +241,7 @@ struct Digging<'a> {
     options: &'a Options,
     ticks: &'a dyn Fn(&'static Kind) -> f64,
     times: &'a RefCell<FxHashMap<u16, f64>>,
-    /// How many times longer it takes from where we are: under water, and afloat.
+    /// How many times longer it takes from where we are: under water, afloat, and on a ladder.
     slower: Cell<f64>,
 }
 
@@ -310,7 +310,8 @@ impl Digging<'_> {
         let k0 = w.kind(x, y, z);
         let wet = k0.is_some_and(|k| k.water);
         let under = wet && w.kind(x, y + 1, z).is_some_and(|k| k.water);
-        self.slower.set(if under { WET } else { 1.0 } * if wet && !w.solid(x, y - 1, z) { WET } else { 1.0 });
+        let hanging = k0.is_some_and(|k| k.climb);
+        self.slower.set(if under { SLOWED } else { 1.0 } * if (wet || hanging) && !w.solid(x, y - 1, z) { SLOWED } else { 1.0 });
         // Under water we float up before anything else, unless there's a roof over it.
         if under {
             let (up, head) = (pos(x, y + 1, z), pos(x, y + 2, z));
@@ -331,7 +332,6 @@ impl Digging<'_> {
             reach(Move::Swim, down, SWIM, Need::NONE, More::default());
         }
         let low = k0.map_or(0.0, |k| k.low);
-        let hanging = k0.is_some_and(|k| k.climb);
         let full = c.placed || w.solid(x, y - 1, z);
         let can_place = c.used < o.blocks;
         let run = if wet { SWIM } else { STEP };

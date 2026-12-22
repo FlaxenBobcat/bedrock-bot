@@ -55,13 +55,15 @@ pub struct Effort {
     pub floating: bool,
     /// Sneaking in water.
     pub diving: bool,
+    /// Sneaking on a ladder or a vine.
+    pub holding: bool,
     /// Below 1 while sneaking or using something.
     pub slow: f64,
 }
 
 impl Default for Effort {
     fn default() -> Self {
-        Effort { jump: false, sprint: false, floating: false, diving: false, slow: 1.0 }
+        Effort { jump: false, sprint: false, floating: false, diving: false, holding: false, slow: 1.0 }
     }
 }
 
@@ -204,12 +206,12 @@ impl Body {
         v[0] += ux * force;
         v[2] += uz * force;
 
-        // On a ladder or a vine we slide down slowly.
+        // On a ladder or a vine we slide down slowly, unless we hold on.
         let rung = ground.kind(floor(p[0]), floor(p[1]), floor(p[2])).is_some_and(|k| k.climb);
         if rung {
             v[0] = v[0].clamp(-0.15, 0.15);
             v[2] = v[2].clamp(-0.15, 0.15);
-            v[1] = v[1].max(-0.15);
+            v[1] = v[1].max(if how.holding { 0.0 } else { -0.15 });
         }
         let mut boxes = Vec::new();
         let mut at = Body::slide(ground, p, v, &mut boxes);
@@ -250,5 +252,30 @@ impl Body {
         }
         self.vel = vec3(v[0] * drag, v[1], v[2] * drag);
         vec3(at[0], at[1] + EYE, at[2])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ladder without end.
+    struct Shaft;
+
+    impl Ground for Shaft {
+        fn kind(&self, x: i32, _: i32, z: i32) -> Option<&'static Kind> {
+            Some(kind_of(data().block(if (x, z) == (0, 0) { "ladder" } else { "air" })?.state))
+        }
+    }
+
+    #[test]
+    fn a_ladder_holds_whoever_sneaks() {
+        let top = vec3(0.5, 50.0 + EYE, 0.5);
+        let after_two_seconds = |holding| {
+            let mut body = Body::default();
+            (0..40).fold(top, |p, _| body.step(&Shaft, p, None, Effort { holding, ..Default::default() })).y
+        };
+        assert_eq!(after_two_seconds(true), top.y);
+        assert!(after_two_seconds(false) < top.y - 5.0);
     }
 }

@@ -205,7 +205,15 @@ impl Bot {
             let is_under = self.is_water(eyes);
             // Under water we hold on to the bottom, if it's close: afloat it takes five times as long.
             let dive = is_under && (2..4).any(|d| self.is_solid(pos(eyes.x, eyes.y - d, eyes.z)));
-            for _ in 0..if dive { 30 } else { 15 } {
+            // On a ladder or a vine we stay where we are.
+            let hangs = !self.on_ground() && self.kind(self.feet()).is_some_and(|k| k.climb);
+            for _ in 0..if hangs {
+                0
+            } else if dive {
+                30
+            } else {
+                15
+            } {
                 if self.on_ground() {
                     break;
                 }
@@ -221,7 +229,7 @@ impl Bot {
             ticks += f64::from(attempt * 4); // the server counts a little differently now and then
             let side = side_facing(p, me);
             let look = self.face(middle(p));
-            let still = Step { dive, ..Step::look(look) };
+            let still = Step { dive, sneak: hangs, ..Step::look(look) };
             let act = |action| Step { actions: vec![BlockAction { action, at: p, face: side.into() }], ..still.clone() };
             let server_times = self.server_times_digging.get();
             turn(act(action::START_BREAK)).await;

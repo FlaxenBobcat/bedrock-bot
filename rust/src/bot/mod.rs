@@ -444,7 +444,7 @@ impl Bot {
         self.resume();
         let step = self.choose_step().unwrap_or_default();
         let floating = !self.is_dead.get() && !step.dive && self.in_water();
-        let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, slow: step.slow * self.pace() };
+        let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, holding: step.sneak, slow: step.slow * self.pace() };
         if !self.is_dead.get() {
             let p = self.body.borrow_mut().step(&*self.world.borrow(), self.position.get(), step.push, how);
             self.position.set(p);
