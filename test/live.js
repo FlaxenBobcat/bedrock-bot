@@ -18,8 +18,8 @@ const { values: opt } = parseArgs({
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
-    rounds: { type: 'string', default: '1' }, // how often to fight in each style
-    pairs: { type: 'string', default: '2' }, // how many of the fights go on at the same time
+    rounds: { type: 'string', default: '1' }, // how often every pair fights
+    pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
     tactics: { type: 'string', default: '{}' }, // changes to the settings for a duel to the death (when.oneDeath), for the first of each pair
     against: { type: 'string', default: '{}' }, // and for the other
     restart: { type: 'boolean', default: false }, // only the restart of the server
@@ -28,7 +28,7 @@ const { values: opt } = parseArgs({
 })
 
 const MARK = 'made-by-live-test.txt' // only a folder with this file in it is ever cleaned
-const RUN_LIMIT = (opt.duels ? 120000 + 200000 * Math.ceil(opt.duels.split(',').length * opt.rounds / opt.pairs) : 240000) + (Number(opt.food) || 0) * 1000
+const RUN_LIMIT = (opt.duels ? 240000 + 300000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000
 const EXE = process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
@@ -114,8 +114,8 @@ async function copyServer (base) {
     'force-gamemode': false,
     gamemode: 'survival',
     difficulty: 'easy',
-    'max-players': 40,
-    'view-distance': 10,
+    'max-players': 100,
+    'view-distance': opt.duels ? 5 : 10,
     'player-idle-timeout': 0
   }
   let text = fs.readFileSync(path.join(source, 'server.properties'), 'utf8')
@@ -387,86 +387,103 @@ const STYLES = {
   pearls: { kit: { ender_pearl: 16, bow: 1, arrow: 32 }, used: ['pearl'] }
 }
 
-// Two bots with the same things in a walled place in the air. Each pair has a place of its own.
-const fights = [] // { style, end, seconds, used }, end as the first of the pair sees it
-async function dueling (server, pair, style, x) {
-  const { kit, flame } = STYLES[style]
-  await check(`fights with ${style}`, async () => {
-    const at = pair.map((b, i) => ({ x, z: 1000 + i * 16 }))
-    // A stone floor in a box of bedrock, or they blow a hole in it, or knock each other off.
-    // The first try may be too early: whoever died has to be back, and the place loaded.
-    await until('the floor', 40, async () => {
-      for (const [i, b] of pair.entries()) {
-        server.tell(`clear ${b.name}`)
-        server.tell(`effect ${b.name} resistance 30 255 true`)
-        server.tell(`tp ${b.name} ${at[i].x} 151 ${at[i].z}`)
-      }
-      await sleep(1000)
-      const from = server.log.length
-      server.tell(`fill ${x - 20} 145 988 ${x + 20} 158 1028 bedrock`)
-      server.tell(`fill ${x - 19} 146 989 ${x + 19} 149 1027 stone`)
-      server.tell(`fill ${x - 19} 150 989 ${x + 19} 158 1027 air`)
-      await sleep(700)
-      return (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length === 3
-    })
-    for (const [i, b] of pair.entries()) {
-      server.tell(`tp ${b.name} ${at[i].x} 150 ${at[i].z}`)
-      for (const [slot, piece] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) server.tell(`replaceitem entity ${b.name} slot.armor.${slot} 0 diamond_${piece}`)
-      // (it only enchants what's in the hand, so the bow comes first)
-      if (flame) {
-        let slot = -1
-        await until('the bow enchanted', 20, () => {
-          if (slot >= 0) server.tell(`replaceitem entity ${b.name} slot.hotbar ${slot} air`)
-          slot = (slot + 1) % 9 // whichever it holds
-          server.tell(`replaceitem entity ${b.name} slot.hotbar ${slot} bow`)
-          return server.ask(`enchant ${b.name} flame 1`, /Enchanting succeeded for (\S+)/i, 0.6).then(m => m[1] === b.name, () => null)
+// Many fights at once, two bots each, both with the same things, each pair in a walled place of its own in the air.
+// The server's console takes about one order a tick, so whatever goes for everyone is said once.
+async function duels (server, bots) {
+  const styles = opt.duels.split(',')
+  const pairs = bots.filter((b, i) => i % 2 === 0).map((a, n) => ({ both: [a, bots[n * 2 + 1]], style: styles[n % styles.length], x: 1000 + n * 200 }))
+  const fights = [] // { style, end, seconds, used }, end as the first of the pair sees it
+  const rates = []
+  const give = (who, items) => { for (const [item, n] of Object.entries(items)) for (let k = 0; k < (/totem|cart/.test(item) ? n : 1); k++) server.tell(`give ${who} ${item} ${/totem|cart/.test(item) ? 1 : n}`) }
+  const clock = async () => { const m = await server.ask('time query gametime', /(?:Gametime|game ?time)\D*(\d+)/i, 20); return { ticks: Number(m[1]), at: Date.now() } }
+  const cores = () => os.cpus().reduce(([idle, all], { times }) => [idle + times.idle, all + Object.values(times).reduce((a, b) => a + b)], [0, 0])
+  for (const { both, style } of pairs) for (const b of both) server.tell(`tag ${b.name} add ${style}`)
+
+  for (let round = 0; round < Number(opt.rounds); round++) {
+    const ready = await check(`round ${round + 1} set up`, async () => {
+      // A stone floor in a box of bedrock, or they blow a hole in it, or knock each other off. The first try may be too
+      // early: whoever died has to be back, and the place loaded. Three places in turn: what lies about stays behind.
+      server.tell('clear @a')
+      server.tell('effect @a resistance 1000 255 true')
+      let left = pairs
+      await until('the floors', 60, async () => {
+        for (const p of left) for (const [k, b] of p.both.entries()) server.tell(`tp ${b.name} ${p.x + round % 3 * 60} 151 ${1000 + k * 16}`)
+        await server.ask('time query gametime', /game ?time/i, 30)
+        await sleep(1500)
+        for (const p of left) {
+          const [a, b] = [p.x + round % 3 * 60 - 20, p.x + round % 3 * 60 + 20]
+          const from = server.log.length
+          server.tell(`fill ${a} 145 988 ${b} 158 1028 bedrock`)
+          server.tell(`fill ${a + 1} 146 989 ${b - 1} 149 1027 stone`)
+          server.tell(`fill ${a + 1} 150 989 ${b - 1} 158 1027 air`)
+          await server.ask('time query gametime', /game ?time/i, 30)
+          p.floor = (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length === 3
+        }
+        left = left.filter(p => !p.floor)
+        return !left.length
+      })
+      for (const p of pairs) for (const [k, b] of p.both.entries()) server.tell(`tp ${b.name} ${p.x + round % 3 * 60} 150 ${1000 + k * 16}`)
+      // It only enchants what's in the hand.
+      for (const style of new Set(pairs.map(p => p.style)).values()) {
+        if (!STYLES[style].flame) continue
+        server.tell('tag @a remove lit')
+        const names = new Set(pairs.filter(p => p.style === style).flatMap(p => p.both.map(b => b.name)))
+        const who = `@a[tag=${style},tag=!lit]`
+        let tries = 0
+        await until('the bows enchanted', 60, async () => {
+          if (tries++ % 8 === 0) { server.tell(`clear ${who}`); server.tell(`give ${who} bow 1`) } // (into the first slot, which is the one it holds)
+          await sleep(500)
+          const from = server.log.length
+          server.tell(`enchant ${who} flame 1`)
+          await server.ask('time query gametime', /game ?time/i, 30)
+          for (const line of server.log.slice(from).split('\n')) if (/Enchanting succeeded/i.test(line)) for (const name of names) if (new RegExp(`\\b${name}\\b`).test(line)) { names.delete(name); server.tell(`tag ${name} add lit`) }
+          return !names.size
         })
       }
-      for (const [item, n] of Object.entries({ diamond_sword: 1, shield: 1, golden_apple: 8, totem_of_undying: 3, ...kit })) {
-        if (/totem|shield|sword|cart|mace/.test(item)) for (let k = 0; k < n; k++) server.tell(`give ${b.name} ${item} 1`)
-        else server.tell(`give ${b.name} ${item} ${n}`)
-      }
-    }
-    await until('their things', 15, async () => (await Promise.all(pair.map(b => b.has(new RegExp(`^(${Object.keys(kit).join('|')})$`))))).every(n => n > 0))
-    await Promise.all(pair.map(b => until('the map there', 15, () => seesGround(b))))
-    await sleep(3000) // to put on the shield, and to sort the hotbar
-    for (const b of pair) server.tell(`effect ${b.name} clear`)
-    const from = pair.map(b => b.log.length)
-    const start = Date.now()
-    await Promise.all(pair.map((b, i) => b.order('duel', pair[1 - i].name)))
-    const result = b => /RESULT (\{.*\})/.exec(b.log.slice(from[pair.indexOf(b)]))
-    await until('the end of the duel', 160, () => pair.every(b => result(b)))
-    const [mine, theirs] = pair.map(b => JSON.parse(result(b)[1]))
-    const total = {}
-    for (const r of [mine, theirs]) for (const [k, n] of Object.entries(r.used || {})) total[k] = (total[k] || 0) + n
-    const end = mine.end === theirs.end ? mine.end === 'lost' ? 'both died' : mine.end : mine.end === 'won' || theirs.end === 'lost' ? 'won' : 'lost'
-    fights.push({ style, end, seconds: (Date.now() - start) / 1000, used: total })
-    return `${end}, ${JSON.stringify(total)}`
-  })
-}
+      for (const [slot, piece] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) server.tell(`replaceitem entity @a slot.armor.${slot} 0 diamond_${piece}`)
+      give('@a', { diamond_sword: 1, shield: 1, golden_apple: 8, totem_of_undying: 3 })
+      for (const style of new Set(pairs.map(p => p.style))) give(`@a[tag=${style}]`, STYLES[style].kit)
+      await server.ask('time query gametime', /game ?time/i, 60)
+      await Promise.all(pairs.flatMap(({ both, style }) => both.map(async b => {
+        for (const item of Object.keys(STYLES[style].kit)) await until(`${item} for ${b.name}`, 20, () => b.has(new RegExp(`^${item}$`)).catch(() => 0))
+        await until(`the floor under ${b.name}`, 20, async () => (await b.state()).position?.y === 150)
+      })))
+      await sleep(3000) // to put on the shield, and to sort the hotbar
+      server.tell('effect @a clear')
+      await server.ask('time query gametime', /game ?time/i, 30)
+    })
+    if (!ready) continue
+    const [idle, all] = cores()
+    const from = await clock()
+    await Promise.all(pairs.map(({ both, style }) => check(`fight with ${style}`, async () => {
+      const start = Date.now()
+      const logs = both.map(b => b.log.length)
+      const result = k => /RESULT (\{.*\})/.exec(both[k].log.slice(logs[k]))
+      await Promise.all(both.map((b, k) => b.order('duel', both[1 - k].name)))
+      await until('the end of the duel', 170, () => result(0) && result(1))
+      const [mine, theirs] = [0, 1].map(k => JSON.parse(result(k)[1]))
+      const used = {}
+      for (const r of [mine, theirs]) for (const [k, n] of Object.entries(r.used || {})) used[k] = (used[k] || 0) + n
+      const end = mine.end === theirs.end ? mine.end === 'lost' ? 'both died' : mine.end : mine.end === 'won' || theirs.end === 'lost' ? 'won' : 'lost'
+      fights.push({ style, end, seconds: (Date.now() - start) / 1000, used })
+      return `${end}, ${JSON.stringify(used)}`
+    })))
+    const to = await clock()
+    const [idle2, all2] = cores()
+    rates.push((to.ticks - from.ticks) / (to.at - from.at) * 1000)
+    say(`Round ${round + 1}: ${pairs.length} fights at once, ${rates.at(-1).toFixed(1)} of 20 server ticks a second, the PC ${(100 - 100 * (idle2 - idle) / (all2 - all)).toFixed(0)}% busy`)
+  }
 
-// All the fights, several at a time, each pair with a place of its own.
-async function duels (server, bots) {
-  const todo = Array.from({ length: Number(opt.rounds) }, () => opt.duels.split(',')).flat()
-  const cores = () => os.cpus().reduce(([idle, all], { times }) => [idle + times.idle, all + Object.values(times).reduce((a, b) => a + b)], [0, 0])
-  const [idle, all] = cores()
-  await Promise.all(Array.from({ length: bots.length / 2 }, async (_, n) => {
-    // (three places in turn: what lies about from one round isn't there in the next)
-    for (let i = 0; todo.length; i++) await dueling(server, bots.slice(n * 2, n * 2 + 2), todo.shift(), 1000 + n * 200 + i % 3 * 60)
-  }))
-  const [idle2, all2] = cores()
-  for (const style of new Set(fights.map(f => f.style))) {
+  for (const style of styles) {
     const mine = fights.filter(f => f.style === style)
+    if (!mine.length) continue
     const n = end => mine.filter(f => f.end === end).length
     say(`${style}: ${n('won')} won, ${n('lost')} lost, ${n('both died')} both died, ${n('time is up')} out of time, of ${mine.length}; ${(mine.reduce((a, f) => a + f.seconds, 0) / mine.length).toFixed(0)} s each`)
-    if (opt.against === '{}') {
-      await check(`used its ${style}`, async () => {
-        const missing = STYLES[style].used.filter(u => !mine.some(f => f.used[u]))
-        if (missing.length) throw new Error(`never did: ${missing.join(', ')}`)
-      })
-    }
+    await check(`used its ${style}`, async () => {
+      const missing = STYLES[style].used.filter(u => !mine.some(f => f.used[u]))
+      if (missing.length) throw new Error(`never did: ${missing.join(', ')}`)
+    })
   }
-  say(`The PC was ${(100 - 100 * (idle2 - idle) / (all2 - all)).toFixed(0)}% busy`)
 }
 
 async function main () {
@@ -490,10 +507,10 @@ async function main () {
   const settings = opt.duels && JSON.parse(fs.readFileSync(path.join(opt.bot, 'combat-settings.json'), 'utf8')).when
   const sided = more => ({ BOT_TACTICS: JSON.stringify({ when: { ...settings, oneDeath: { ...settings.oneDeath, ...JSON.parse(more) } } }) })
   const bots = opt.duels
-    ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(`TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 4 + i, { reconnectSeconds: 10 }, sided(i % 2 ? opt.against : opt.tactics)))
+    ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(`TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }, sided(i % 2 ? opt.against : opt.tactics)))
     : (opt.food ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
-    await until('all bots spawning', opt.duels ? 120 : 45, () => {
+    await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
       if (lost) throw new Error(`${lost.name} ended (${lost.exit}): ${lost.log.slice(-800)}`)
       return bots.every(b => b.spawns() > 0)
