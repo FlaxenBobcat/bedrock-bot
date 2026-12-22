@@ -1,9 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { kindOf } = require('../blocks')
-const { Mover } = require('../mover')
+const { kindOf } = require('../world')
+const { Mover, Body } = require('../mover')
 const { Pathfinder } = require('../router')
-const { Body } = require('../physics')
 
 const STONE = { name: 'stone', boundingBox: 'block' }
 const AIR = { name: 'air', boundingBox: 'empty' }

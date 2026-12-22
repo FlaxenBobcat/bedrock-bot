@@ -106,15 +106,15 @@ function findPlayer (name) {
 //
 // Routes come from the planner (router.js) over the block map built in world.js,
 // and mover.js follows them. Without map data, or with no route, the bot walks straight.
-const { Mover, Moves, walker } = require('./mover')
+const { Mover, Moves, Body, walker } = require('./mover')
 const { Pathfinder, STEP, isWater, goalTest, guess } = require('./router')
+const orders = require('./orders')
 const { World } = require('./world')
 const { useHttpSignalling } = require('./http-signalling')
 const { Survival } = require('./survival')
 const { loginSkin, skinRefused } = require('./skin')
-const { Body } = require('./physics')
 const AIR = { name: 'air', boundingBox: 'empty' }
-const { Worker, SOURCES, ALIASES, STAND_BACK, giveOrder } = require('./worker')
+const { Worker, SOURCES, ALIASES, STAND_BACK, giveOrder, bench, ITEMS } = require('./worker')
 const WALK_SPEED = 0.2158 // blocks per tick: normal walking, about 4.3 blocks a second
 const ARRIVE_DISTANCE = 0.6 // horizontal blocks from the target that count as "there"
 const EYE_HEIGHT = 1.62 // reported positions are at eye level
@@ -130,7 +130,7 @@ let replans = 0
 let yaw = 0
 let pitch = 0 // looking up (negative) or down
 let worker = null // gathering and crafting jobs (worker.js)
-let body = null // momentum and collisions (physics.js)
+let body = null // momentum and collisions (Body in mover.js)
 let survival = null // gear, eating and fighting (survival.js)
 let lastProgress = null // { index or dist, tick } for stuck detection
 let lastShort = null // { dist, tick } for "should I jump?" checks (straight walking)
@@ -140,9 +140,9 @@ let buttonsOK = false // true once input_data can carry button presses
 // Stays FOLLOW_DISTANCE away and never gives up until !stop.
 const FOLLOW_DISTANCE = 2
 let following = null // player name
-const BOT_NAMES = require('./names').botNames(config.namesFile)
+const BOT_NAMES = orders.botNames(config.namesFile)
 // Who may give orders in game chat: nobody, unless "listenTo" in the config names them.
-const listensTo = require('./names').listeners(nodePath.resolve(__dirname, config.listenFile || process.env.BOT_CONFIG || 'config.json'))
+const listensTo = orders.listeners(nodePath.resolve(__dirname, config.listenFile || process.env.BOT_CONFIG || 'config.json'))
 const COUNTDOWN = 100n // ticks before a duel with a person starts
 let ward = null // the player we're guarding, if any
 let lastFollowPlan = 0n
@@ -720,10 +720,9 @@ const commands = {
     if (survival) survival.skilled = args[0] !== 'off'
     say(`Fighting ${survival?.skilled ? 'with' : 'without'} crits and footwork.`)
   },
-  // For testing: time how long a fixed list of items takes (see bench.js).
+  // For testing: time how long a fixed list of items takes (see worker.js).
   bench: (args) => {
     if (!worker) return say('I need my map and inventory for that, and they are not ready.')
-    const { bench, ITEMS } = require('./bench')
     const [version, x, z, ...names] = args
     const list = names[0] === 'all' ? Object.keys(ITEMS) : names.filter(n => ITEMS[n])
     if (!list.length) return say(`Usage: ${prefix}bench <version> <start x> <start z> all|${Object.keys(ITEMS).join('|')}`)
@@ -757,7 +756,7 @@ function handleChat (sender, message, inLog = false) {
   }
 }
 
-// ---- Control panel (panel.js) ----
+// ---- Control panel (startPanel in orders.js) ----
 // (Some of these may not exist in this version; the state lists those that do.)
 const PANEL_COMMANDS = new Set(['duel', 'skill', 'deposit', 'give', 'surface', 'guard', 'follow', 'come', 'goto', 'stop', 'mine', 'gear', 'move', 'get', 'plan', 'farm', 'home', 'take', 'harvest', 'plant'])
 
@@ -1354,7 +1353,7 @@ setInterval(() => {
   }
 }, 1000)
 
-const panel = config.panelPort !== false && require('./panel').startPanel({ port: config.panelPort || 8420, state: panelState, command: panelCommand, log })
+const panel = config.panelPort !== false && orders.startPanel({ port: config.panelPort || 8420, state: panelState, command: panelCommand, log })
 
 // In a group (group.js) the process goes on without this bot, so nothing of it may stay open.
 process.on('exit', () => {

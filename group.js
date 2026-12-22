@@ -16,7 +16,7 @@ const FOLDER = path.join(path.resolve(process.argv[2]), String(process.pid))
 const SCRIPT = path.resolve(process.argv[3])
 const CODE = path.dirname(SCRIPT)
 // Everything else in the bot's folder is loaded for each bot, because it may remember things about that bot.
-const SHARED = new Set(['lean.js', 'world.js', 'blocks.js'].map(f => path.join(CODE, f)))
+const SHARED = new Set(['lean.js', 'world.js'].map(f => path.join(CODE, f)))
 // Our own code, also in a folder, but not the packages.
 const ours = (file) => { const f = path.relative(CODE, file); return f.endsWith('.js') && !path.isAbsolute(f) && !/^\.\.[\\/]|(^|[\\/])node_modules[\\/]/.test(f) }
 const GIVEN = ['exports', 'require', 'module', '__filename', '__dirname', 'process', 'console', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']

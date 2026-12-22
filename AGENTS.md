@@ -42,9 +42,9 @@ Change these only when a failing test shows a bug in them, and then change as li
 
 ## Things that go wrong easily
 
-- **Three files are shared between bots.** `group.js` runs up to 12 bots in one process and gives each its own copy of our code, except `lean.js`, `world.js` and `blocks.js` (`SHARED`). Anything those three, or a package, remember at the top of the file is remembered for all of the bots.
+- **Two files are shared between bots.** `group.js` runs up to 12 bots in one process and gives each its own copy of our code, except `lean.js` and `world.js` (`SHARED`). Anything those two, or a package, remember at the top of the file is remembered for all of the bots.
 - `group.js` hands modules their own `process`, `console` and timers. Use those, not `globalThis.setTimeout` or `require('node:timers')`, or a timer outlives its bot.
-- The console reads the bots' log lines and answers (`outcome` and `readReply` in `swarm-jobs.js`, `explain` in `server-check.js`). Changing the words of a message can break the console.
+- The console reads the bots' log lines and answers (`outcome` and `readReply` in `orders.js`, `explain` in `server-check.js`). Changing the words of a message can break the console.
 - `build-app.js` finds files by the text of each `require('...')`. A path put together at run time is left out of the Windows program.
 - A job in `worker.js` or `jobs.js` is a generator that runs one step a tick. Nothing in a tick may wait or take long: there are 50 ms for all of the bots in the process.
 

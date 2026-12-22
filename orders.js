@@ -1,5 +1,133 @@
+// Orders to a bot: who may give them, the page that takes them, and the jobs that the console makes of them.
+
+const http = require('http')
+const fs = require('fs')
+const path = require('path')
+
+// ---- Names ----
+// Which players are our own bots. They count as friends, and may be sparred with
+// without asking. The console lets people name bots, and keeps the names it
+// knows in a file that every bot reads.
+const BUILT_IN = /^(HelperBot|Guard(One|Two|Three|Four|Five|Six|Seven|Eight)|TestBot\w*)$/
+const NAMES_FILE = path.join(__dirname, 'bots', 'names.json')
+
+// What's wrong with a name for a new bot, or null. (It's also a folder's name.)
+function badName (name) {
+  if (!/^[A-Za-z]\w{2,15}$/.test(name)) return 'A name needs 3 to 16 letters, numbers or underscores, starting with a letter. No spaces.'
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) return "Windows doesn't allow that name. Choose another."
+  return null
+}
+
+// A list to ask: test(name). Looks at the file again at most every 2 seconds.
+function botNames (file = NAMES_FILE) {
+  let names = new Set()
+  let looked = 0
+  let changed = 0
+  return {
+    test (name) {
+      if (BUILT_IN.test(name)) return true
+      if (Date.now() - looked > 2000) {
+        looked = Date.now()
+        try {
+          const at = fs.statSync(file).mtimeMs
+          if (at !== changed) { names = new Set(JSON.parse(fs.readFileSync(file, 'utf8'))); changed = at }
+        } catch (e) { if (e.code === 'ENOENT') names = new Set() } // (half written: keep what we had)
+      }
+      return names.has(name)
+    }
+  }
+}
+
+// ---- Who may give orders in game chat ----
+const MOST_LISTENED = 50
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase()
+
+// What's wrong with a player's name, or null.
+function badPlayer (name) {
+  if (typeof name === 'string' && name.trim() && name.length <= 32 && !/[\p{C}§]/u.test(name)) return null
+  return "Type the player's name as it shows in the game, up to 32 characters."
+}
+
+// The names in "listenTo" of a config. Anything else in there counts for nobody.
+function listenedTo (config) {
+  return Array.isArray(config?.listenTo) ? config.listenTo.filter(n => !badPlayer(n)).map(n => n.trim()) : []
+}
+
+// The list with one player added or taken off. Doing it twice changes nothing more.
+function changeListeners (list, name, on) {
+  const others = list.filter(n => !sameName(n, name))
+  if (!on) return others
+  return others.length < list.length ? list : [...list, name]
+}
+
+// To ask whether a player is in "listenTo" of a config file. Looks at the file
+// again at most every 2 seconds, so a change also counts for bots already playing.
+function listeners (file) {
+  let names = []
+  let looked = 0
+  let changed = 0
+  return (name) => {
+    if (Date.now() - looked > 2000) {
+      looked = Date.now()
+      try {
+        const at = fs.statSync(file).mtimeMs
+        if (at !== changed) { names = listenedTo(JSON.parse(fs.readFileSync(file, 'utf8'))); changed = at }
+      } catch { names = []; changed = 0 } // no list to be read: listen to nobody
+    }
+    return names.some(n => sameName(n, name))
+  }
+}
+
+// ---- The bot's own page ----
+// The control panel: a small web page served by the bot, for this PC only.
+// GET /state returns what the bot is doing; POST /command tells it what to do.
+const PAGE = path.join(__dirname, 'panel.html')
+
+function startPanel ({ port, state, command, log }) {
+  const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`])
+
+  const server = http.createServer(async (req, res) => {
+    const send = (code, body, type = 'application/json') => {
+      res.writeHead(code, {
+        'content-type': `${type}; charset=utf-8`,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'x-frame-options': 'DENY'
+      })
+      res.end(typeof body === 'string' ? body : JSON.stringify(body))
+    }
+    // Other websites open in the same browser can reach this PC's ports. The
+    // host check stops them reading the panel under another name, and the
+    // custom header can't be sent from another site, so they can't give orders.
+    if (!hosts.has(req.headers.host)) return send(403, { error: 'Wrong address' })
+    const url = req.url.split('?')[0]
+    if (req.method === 'GET' && url === '/') return send(200, fs.readFileSync(PAGE, 'utf8'), 'text/html')
+    if (req.method === 'GET' && url === '/state') return send(200, state())
+    if (req.method === 'POST' && url === '/command') {
+      if (req.headers['x-panel'] !== '1') return send(403, { error: 'Not from the panel' })
+      let body = ''
+      for await (const chunk of req) {
+        body += chunk
+        if (body.length > 2000) return send(413, { error: 'Too long' })
+      }
+      try {
+        const { name, args = [] } = JSON.parse(body)
+        if (typeof name !== 'string' || !Array.isArray(args)) throw new Error('Bad command')
+        return send(200, { reply: command(name, args.map(String)) })
+      } catch (e) {
+        return send(400, { error: e.message })
+      }
+    }
+    send(404, { error: 'Not found' })
+  })
+  server.on('error', (e) => log(`Control panel not available: ${e.code === 'EADDRINUSE' ? `port ${port} is already in use` : e.message}`))
+  server.listen(port, '127.0.0.1', () => log(`Control panel: http://localhost:${port}`))
+  return server
+}
+
+// ---- Jobs ----
 // Jobs the console can give a bot, in plain terms, and how to tell from a bot's
-// state and log when one has finished. No networking here: see console.js.
+// state and log when one has finished.
 //
 // A job is a list of steps, and each step is one bot command. Steps are:
 //   work  a gathering or crafting job, over when the bot stops naming it
@@ -224,4 +352,8 @@ function warnings (s) {
   return out
 }
 
-module.exports = { plan, commandFor, cantDo, carrying, busyWith, jobLabel, walking, readReply, outcome, warnings, commandsOf, mineWord, isBot, named, BOT_NAMES, BadJob }
+module.exports = {
+  plan, commandFor, cantDo, carrying, busyWith, jobLabel, walking, readReply, outcome, warnings, commandsOf, mineWord, isBot, named, BOT_NAMES, BadJob,
+  BUILT_IN, MOST_LISTENED, badName, badPlayer, botNames, changeListeners, listenedTo, listeners,
+  startPanel
+}

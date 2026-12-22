@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { outcome } = require('../swarm-jobs')
+const { outcome } = require('../orders')
 
 const walk = { kind: 'walk', name: 'goto' }
 const onTheWay = { task: 'Walking to 9.5, 9.5', order: 'Walking to 9.5, 9.5' }

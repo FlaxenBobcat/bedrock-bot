@@ -24,7 +24,7 @@ Where the code stands, and how to get to fewer files with clear borders in small
 - Bot: `BOT_CONFIG`, `BOT_COMMANDS`, `BOT_DEBUG`, `BOT_TRACE`, `BOT_TACTICS`, `BOT_BENCH`, `DEBUG_PACKETS`, `DIG_SLACK`
 - Console: `CONSOLE_PORT`, `CONSOLE_BOT_PORTS`, `CONSOLE_GROUP`, `CONSOLE_CONFIG`, `CONSOLE_DATA`, `CONSOLE_BOT_SCRIPT`, `CONSOLE_APP`, `CONSOLE_DEBUG`
 - Docker: `MC_HOST`, `MC_PORT`, `MC_VERSION`, `PANEL_HOSTS`, `BOT_ROOT`, `BOT_DIR`, `PUID`, `PGID`, `TZ`
-- `dev.js arena`: `BDS`, `PROFILE`. `sparring.js` has about twenty more, for tuning fights.
+- `dev.js arena`: `BDS`, `PROFILE`. `dev.js spar` has more, for tuning fights.
 
 **Orders** (`commands`, `bot.js:501`): `help`, `pos`, `map`, `status`, `say`, `move`, `goto`, `come`, `follow`, `gear`, `mine`, `get`, `plan`, `farm`, `home`, `take`, `harvest`, `plant`, `guard`, `surface`, `give`, `deposit`, `duel`, `skill`, `bench`, `stop`. They come in by game chat (`handleChat`), the bot's page (`panelCommand`), or a file named `CMD`.
 
@@ -39,9 +39,9 @@ Those marked **seen** were reproduced with a pretend client. The rest come from 
 | 1 | **Seen.** Rejoining always waits the same time: no growing wait, no spread between bots, no limit. After a server restart all bots come back on the same beat. | `scheduleReconnect`, `bot.js:1313` |
 | 2 | **Seen.** If making the client throws, the bot's process ends (code 1) instead of trying again. | `connect`, `bot.js:999` |
 | 3 | No time limit between "connected" and "spawned". The library's own limit stops counting once the connection is open. | `connect` |
-| 4 | Orders in chat only count from players in `listenTo` (`listeners` in `names.js`), but there's no limit on how often. | `handleChat` in `bot.js` |
+| 4 | Orders in chat only count from players in `listenTo` (`listeners` in `orders.js`), but there's no limit on how often. | `handleChat` in `bot.js` |
 | 5 | **Seen.** A `CMD` file that can't be read ends the bot. | `bot.js:1347` |
-| 6 | Orders are checked one by one inside each command, and answer with a sentence. The console works out the result by matching those sentences. | `bot.js:501`, `swarm-jobs.js` |
+| 6 | Orders are checked one by one inside each command, and answer with a sentence. The console works out the result by matching those sentences. | `bot.js:501`, `orders.js` |
 | 7 | An error thrown by an order from chat has no `catch` of its own, so it goes up through the library's packet reading. | `handleChat` |
 | 8 | Logs are plain text without a level or a reason code. Some failures are swallowed: block changes that can't be stored (`world.js:166`), damaged `combat-settings.json` (`survival.js:98`), damaged `homes.json` (`jobs.js:884`, which then writes a new one over it). | |
 | 9 | State lives in about 25 variables at the top of `bot.js`, which any function can change. | `bot.js:33-130` |
@@ -53,7 +53,7 @@ Those marked **seen** were reproduced with a pretend client. The rest come from 
 
 The aim is half as many files. What was measured, in the 38 `.js` files the root had:
 
-- **Files: 38 became 26,** a third fewer, without rewriting any code or touching the protected files. Going on to 19 would mean files of 2,000 to 4,000 lines (`worker.js` with `jobs.js`, `inventory.js` with `survival.js`), which are harder to work in, for people and for AI tools.
+- **Files: 38 became 20,** 47% fewer, by moving code and not rewriting it. The protected code is unchanged. Going further would mean files of 2,000 to 4,000 lines (`worker.js` with `jobs.js`, `inventory.js` with `survival.js`), which are harder to work in, for people and for AI tools.
 - **Lines: half isn't realistic without losing features.** There are 10,779 lines of code. A search for repeated blocks of six lines or more found 18 lines, and one for functions nobody calls found 2 (`floatable` in `router.js`, `recipeFor` in `worker.js`). Merging files moves lines, it doesn't remove them.
 
 | New file | Made of | Files saved |
@@ -61,15 +61,18 @@ The aim is half as many files. What was measured, in the 38 `.js` files the root
 | `combat.js` | `smash.js`, `press.js`, `crystal.js`, `cart.js` | 3 |
 | `router.js` | and `pathfinder.js`, `tunnel.js` | 2 |
 | `planner.js` | and `common.js` | 1 |
-| `mover.js` | and `moves.js`, `walk.js` | 2 |
-| `dev.js` | `arena.js`, `guards.js`, `trips.js`, `cmd.js`, `skin-samples.js`, as `node dev.js arena` and so on | 4 |
+| `mover.js` | and `moves.js`, `walk.js`, `physics.js` | 3 |
+| `dev.js` | `arena.js`, `guards.js`, `trips.js`, `cmd.js`, `skin-samples.js`, `sparring.js`, as `node dev.js arena` and so on | 5 |
+| `world.js` | and `blocks.js` | 1 |
+| `worker.js` | and `bench.js` | 1 |
+| `orders.js` | `swarm-jobs.js`, `names.js`, `panel.js` | 2 |
 
-Watch out for: `group.js` shares `lean.js`, `world.js` and `blocks.js` between bots by name, so nothing that remembers a bot may be merged into those. `bench.js` stays apart from `dev.js`, or the Windows program would carry the developer's tools along. `names.js` stays too: it holds who may give orders, which is no business of the console's job list.
+Watch out for: `group.js` shares `lean.js` and `world.js` between bots by name, so nothing that remembers a bot may be merged into those. Nothing the bots or the console need may go into `dev.js`, or the Windows program would carry the developer's tools along.
 
 **Features that could go, if they aren't wanted.** This is the only real saving in lines, and Brad's choice:
 
 - Fighting with crystals, TNT minecarts, pearls and our own mace: 34 of the 165 fighting settings are off in every kind of fight, and only the `BOT_TACTICS` variable turns them on. Roughly 600 lines. Dodging someone else's mace is on, and stays.
-- The developer's tools: `dev.js`, `bench.js` and `sparring.js` (which the fighting tests use), about 1,250 lines.
+- The developer's tools: `dev.js` (which the fighting tests use), about 1,100 lines.
 
 Both together are about 1,850 of 12,829 lines, or 14%.
 

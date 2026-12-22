@@ -14,8 +14,8 @@ const fs = require('fs')
 const net = require('net')
 const path = require('path')
 const { spawn } = require('child_process')
-const jobs = require('./swarm-jobs')
-const { badName, badPlayer, changeListeners, listenedTo, MOST_LISTENED } = require('./names')
+const jobs = require('./orders')
+const { badName, badPlayer, changeListeners, listenedTo, MOST_LISTENED } = jobs
 const skins = require('./skin')
 
 const { check, explain, GAME } = require('./server-check') // GAME: item names come from this version
@@ -100,7 +100,7 @@ function load () {
   setTimeout(() => { for (const b of bots.values()) if (!reachable(b) && Date.now() - b.launched > 60000) b.pid = null }, 15000)
 }
 
-// The bots read this, to know each other as friends (names.js).
+// The bots read this, to know each other as friends (orders.js).
 function shareNames () {
   jobs.named.clear()
   for (const name of bots.keys()) jobs.named.add(name)
@@ -865,7 +865,7 @@ const server = http.createServer(async (req, res) => {
     res.end(typeof body === 'string' ? body : JSON.stringify(body))
   }
   try {
-    // As in panel.js: other websites can reach this PC's ports, but can't fake
+    // As in orders.js: other websites can reach this PC's ports, but can't fake
     // this host name or send this header.
     if (!hosts.has(req.headers.host)) return reply(403, { error: 'Wrong address' })
     const url = new URL(req.url, 'http://localhost')

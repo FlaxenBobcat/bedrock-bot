@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { Arena, Fighter, duel, KITS, KINDS, many, item } = require('../sparring')
+const { Arena, Fighter, duel, KITS, KINDS, many, item } = require('../dev')
 const { TACTICS } = require('../survival')
 
 function seed (t, n = 1) {

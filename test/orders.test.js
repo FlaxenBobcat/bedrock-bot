@@ -2,9 +2,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const http = require('node:http')
-const { plan, commandFor, readReply, BadJob } = require('../swarm-jobs')
-const { badName } = require('../names')
-const { startPanel } = require('../panel')
+const { plan, commandFor, readReply, BadJob, badName, startPanel } = require('../orders')
 
 const items = new Map([['bread', 'Bread'], ['oak_log', 'Oak Log']])
 

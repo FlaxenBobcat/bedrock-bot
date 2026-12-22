@@ -6,7 +6,7 @@
 
 const fs = require('fs')
 const path = require('path')
-const { NATURAL } = require('./blocks')
+const { NATURAL } = require('./world')
 const { isWater, STEP: WALK } = require('./router')
 const { weaponScore, FOOD, RAW } = require('./inventory')
 const { Failure, EYE_HEIGHT, REACH, PLACE_SLOT, GROUPS, ANIMALS, KEEP_ANIMALS, CROPS, RIPE, PICKS, LUCK, furnacesFor } = require('./planner')

@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
-const { badPlayer, changeListeners, listenedTo, listeners } = require('../names')
+const { badPlayer, changeListeners, listenedTo, listeners } = require('../orders')
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 async function until (what, about = () => '') {

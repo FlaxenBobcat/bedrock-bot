@@ -12,7 +12,7 @@ const HOSTILE = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombie
 // Only fought once something has hurt the bot and one of these is right there.
 const NEUTRAL = new Set(['enderman', 'zombie_pigman', 'piglin', 'polar_bear'])
 // How it fights one or two opponents. Found by playing thousands of simulated
-// duels (sparring.js), not by guessing.
+// duels (node dev.js spar), not by guessing.
 const TACTICS = {
   // Technique (combat.js), all off.
   pearl: 0, pearlHurt: 10, pearlLife: 11, pearlFlee: 0, pearlSave: 0, offTotem: 0, gear: 0, crystal: 0, crystalMin: 20, crystalOwn: 0.7, crystalNear: 2.6, crystalFar: 4, cart: 0, cartMin: 18, cartHit: 0, cartBehind: 0, cartNear: 3, cartFar: 4.2, cartDraw: 8, press: 0, pressLife: 6, punishEat: 0, save: 0, tidy: 0, stall: 0, stallFor: 25, stallPress: 0, bail: 0, bailLife: 6, mix: 0, refill: 0,

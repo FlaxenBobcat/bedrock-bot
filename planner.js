@@ -3,7 +3,7 @@
 //
 // A "token" is an item name, or a group (GROUPS) when any of several will do.
 
-const { NATURAL } = require('./blocks')
+const { NATURAL } = require('./world')
 
 // What counts as an ingredient, for recipes that accept several things.
 const GROUPS = {
@@ -82,7 +82,7 @@ const CROPS = {
 }
 const RIPE = 7
 
-// Plants and the like that grow wild and may be taken (on top of blocks.js's
+// Plants and the like that grow wild and may be taken (on top of world.js's
 // natural blocks, which are also dug through).
 const WILD = new RegExp('^(' + [
   'reeds', 'cactus', 'pumpkin', 'melon_block', 'brown_mushroom', 'red_mushroom', 'sweet_berry_bush', 'bamboo', 'kelp', 'waterlily', 'cocoa',
