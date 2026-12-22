@@ -19,5 +19,6 @@ services:
     ports:
       - "8440:8440" # the console
       - "8420-8439:8420-8439" # each bot's own page
+      - "8520-8549:8520-8549"
     volumes:
       - ${BOT_DIR:-/mnt/user/appdata/bedrock-bot}:/srv/bot # the code, with bots/ in it

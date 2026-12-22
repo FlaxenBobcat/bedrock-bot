@@ -1324,6 +1324,13 @@ setInterval(() => {
   }
 }, 1000)
 
-if (config.panelPort !== false) require('./panel').startPanel({ port: config.panelPort || 8420, state: panelState, command: panelCommand, log })
+const panel = config.panelPort !== false && require('./panel').startPanel({ port: config.panelPort || 8420, state: panelState, command: panelCommand, log })
+
+// In a group (group.js) the process goes on without this bot, so nothing of it may stay open.
+process.on('exit', () => {
+  stopping = true
+  client?.close()
+  if (panel) { panel.close(); panel.closeAllConnections() }
+})
 
 connect()

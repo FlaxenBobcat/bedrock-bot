@@ -40,7 +40,7 @@ if (!fs.existsSync(path.join(ROOT, 'node_modules', 'bedrock-protocol'))) stop('r
 const NODE_LICENSE = path.join(ROOT, 'app', 'node-LICENSE.txt')
 if (!fs.existsSync(NODE_LICENSE)) stop(`app/node-LICENSE.txt is missing. It's the LICENSE file of Node.js ${process.version}.`)
 
-// ---- What do we use? Follow every require from the two programs we run ----
+// ---- What do we use? Follow every require from the programs we run ----
 const own = new Set()
 const packages = new Map() // folder -> its package.json
 const needed = [] // the files of those that get loaded
@@ -53,7 +53,7 @@ function packageOf (file) {
 }
 {
   const seen = new Set()
-  const todo = ['console.js', 'bot.js'].map(f => path.join(ROOT, f))
+  const todo = ['console.js', 'group.js', 'bot.js'].map(f => path.join(ROOT, f))
   while (todo.length) {
     const f = todo.pop()
     if (seen.has(f)) continue
@@ -243,7 +243,7 @@ const all = files(OUT)
     const c = require('bedrock-protocol')
     new (require('./world').World)({ on () {}, once () {} }, '${GAME}', () => {})
     require('jsp-raknet'); require('nethernet')
-    for (const f of ${JSON.stringify([...own].filter(f => !['console.js', 'bot.js'].includes(f)))}) require('./' + f)
+    for (const f of ${JSON.stringify([...own].filter(f => !['console.js', 'group.js', 'bot.js'].includes(f)))}) require('./' + f)
     const { createSerializer } = require('bedrock-protocol/src/transforms/serializer'); createSerializer('${GAME}')
     for (const f of Object.keys(require.cache)) if (!f.startsWith(process.cwd())) throw new Error('from elsewhere: ' + f)
     process.exit(0)`
