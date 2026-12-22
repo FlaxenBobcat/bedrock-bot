@@ -153,7 +153,9 @@ impl Bot {
                 senses.tally.borrow_mut().blocks += 1;
             }
             Event::EntityEvent { id, event: entity_event::TOTEM, .. } if *id == me => self.used("totem"),
-            Event::EntityEvent { id, event: entity_event::DEATH, .. } if self.entities.borrow_mut().remove(id).is_some_and(|e| tick - e.hit < KILL_TICKS) => {
+            Event::EntityEvent { id, event: entity_event::DEATH, .. }
+                if self.entities.borrow_mut().remove(id).is_some_and(|e| tick - e.hit < KILL_TICKS) =>
+            {
                 senses.tally.borrow_mut().kills += 1;
             }
             _ => {}

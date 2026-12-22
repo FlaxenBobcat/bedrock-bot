@@ -35,7 +35,11 @@ pub type Answer = Result<(String, Progress), String>;
 /// What others may ask of a running bot.
 pub enum Order {
     /// An order from the panel, with where its answer goes.
-    Command { name: String, args: Vec<String>, reply: oneshot::Sender<Answer> },
+    Command {
+        name: String,
+        args: Vec<String>,
+        reply: oneshot::Sender<Answer>,
+    },
     State(oneshot::Sender<Report>),
     Leave,
 }
@@ -134,7 +138,13 @@ fn dress(life: &Life) -> serde_json::Map<String, serde_json::Value> {
 /// One connection, from joining to its end.
 async fn live(life: &Rc<Life>, orders: &mut mpsc::Receiver<Order>) -> Ended {
     let settings = &life.settings;
-    life.log(format!("Connecting to {}:{} as {} ({})...", settings.host, settings.port, settings.username, if settings.offline { "offline" } else { "Microsoft account" }));
+    life.log(format!(
+        "Connecting to {}:{} as {} ({})...",
+        settings.host,
+        settings.port,
+        settings.username,
+        if settings.offline { "offline" } else { "Microsoft account" }
+    ));
     let key = Key::default();
     let papers = Papers::offline(&settings.username, &key);
     let link = match meanwhile(life, orders, Link::connect(&settings.host, settings.port, &key, &papers.token)).await {
@@ -142,7 +152,8 @@ async fn live(life: &Rc<Life>, orders: &mut mpsc::Receiver<Order>) -> Ended {
         Some(Err(why)) => return Ended::Lost(why),
         None => return Ended::Left,
     };
-    let login = Login { key: &key, papers: &papers, account: &settings.username, server: format!("{}:{}", settings.host, settings.port), skin: dress(life) };
+    let login =
+        Login { key: &key, papers: &papers, account: &settings.username, server: format!("{}:{}", settings.host, settings.port), skin: dress(life) };
     let bot = Bot::new(life.clone());
     let mut session = Session { bot: bot.clone(), link, login, spawned: false, began: Instant::now() };
     let ended = session.run(orders).await.unwrap_or_else(Ended::Lost);
@@ -227,7 +238,9 @@ impl Session<'_> {
                     match packets::read(packet) {
                         Ok(Some(event)) => self.react(event)?,
                         Ok(None) => {}
-                        Err(e) => self.bot.log(format!("A message of the server makes no sense ({}): {e}", packet.first().copied().unwrap_or_default())),
+                        Err(e) => {
+                            self.bot.log(format!("A message of the server makes no sense ({}): {e}", packet.first().copied().unwrap_or_default()))
+                        }
                     }
                 }
             }

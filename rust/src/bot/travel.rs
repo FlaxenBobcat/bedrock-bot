@@ -149,7 +149,9 @@ impl Bot {
             let feet = vec3(me.x, me.y - EYE, me.z);
             let nearest = {
                 let (entities, lost) = (self.entities.borrow(), self.work.lost.borrow());
-                let around = entities.iter().filter(|(id, e)| e.item.as_ref().is_some_and(|i| wanted(self.bag.name_of(i))) && lost.get(id).is_none_or(|&until| until <= t));
+                let around = entities
+                    .iter()
+                    .filter(|(id, e)| e.item.as_ref().is_some_and(|i| wanted(self.bag.name_of(i))) && lost.get(id).is_none_or(|&until| until <= t));
                 around.map(|(&id, e)| (id, e.pos, distance(e.pos, feet))).filter(|d| d.2 <= range).min_by(|a, b| a.2.total_cmp(&b.2))
             };
             let Some((id, at, _)) = nearest else { return };
@@ -229,7 +231,8 @@ impl Bot {
         let names = self.bag.slot_names();
         let mut slots = Vec::new();
         for kind in ["sword", "pickaxe"] {
-            let mut all: Vec<(u8, usize)> = names.iter().enumerate().map(|(i, n)| (super::planner::tool_level(n, kind), i)).filter(|l| l.0 > 0).collect();
+            let mut all: Vec<(u8, usize)> =
+                names.iter().enumerate().map(|(i, n)| (super::planner::tool_level(n, kind), i)).filter(|l| l.0 > 0).collect();
             all.sort_by_key(|&(level, slot)| (std::cmp::Reverse(level), slot));
             slots.extend(all.iter().skip(1).filter(|l| l.0 >= 3).map(|l| l.1));
         }

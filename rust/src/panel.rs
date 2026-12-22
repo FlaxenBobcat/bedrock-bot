@@ -63,7 +63,13 @@ pub async fn answer(bot: &Handle, path: &str, ask: &Ask) -> Reply {
         },
         (Ask::Post(_, body), "command") => {
             let Ok(Command { name, args }) = serde_json::from_slice(body) else { return Reply::error(400, "Bad command") };
-            let args = args.into_iter().map(|a| match a { Word::Text(text) => text, Word::Number(number) => number.to_string() }).collect();
+            let args = args
+                .into_iter()
+                .map(|a| match a {
+                    Word::Text(text) => text,
+                    Word::Number(number) => number.to_string(),
+                })
+                .collect();
             match bot.command(name, args).await {
                 Ok((reply, _)) => Reply::json(&serde_json::json!({ "reply": reply })),
                 Err(why) => Reply::error(400, why),

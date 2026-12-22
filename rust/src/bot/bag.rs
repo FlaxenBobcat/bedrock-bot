@@ -180,9 +180,18 @@ struct Request {
 type MoveKey = (Slot, Slot, Option<i32>, Option<i32>);
 
 enum Then {
-    Moved { from: Slot, to: Slot, source: Item, there: Item, key: MoveKey },
+    Moved {
+        from: Slot,
+        to: Slot,
+        source: Item,
+        there: Item,
+        key: MoveKey,
+    },
     /// `made`: what a slot holds that was empty before.
-    Told { made: Option<Item>, answer: Rc<Cell<Option<bool>>> },
+    Told {
+        made: Option<Item>,
+        answer: Rc<Cell<Option<bool>>>,
+    },
 }
 
 #[derive(Default)]
@@ -209,7 +218,12 @@ pub struct Bag {
 
 impl Bag {
     pub fn new() -> Bag {
-        Bag { items: RefCell::new(vec![Item::default(); BAG_SIZE]), armour: RefCell::new(vec![Item::default(); 4]), last_id: Cell::new(1), ..Default::default() }
+        Bag {
+            items: RefCell::new(vec![Item::default(); BAG_SIZE]),
+            armour: RefCell::new(vec![Item::default(); 4]),
+            last_id: Cell::new(1),
+            ..Default::default()
+        }
     }
 
     pub fn learn_names(&self, list: &[(String, i32)]) {
@@ -611,7 +625,9 @@ impl Bot {
                 return false;
             }
             let better = self.bag.best(|n| armour_of(n).filter(|a| a.0 == i).map_or(0.0, |a| a.1));
-            better.is_some_and(|b| b.score > worn.map_or(0.0, |w| w.1) && self.move_item(Slot::Bag(b.slot), Slot::Armour(i), format!("put on {}", b.name)))
+            better.is_some_and(|b| {
+                b.score > worn.map_or(0.0, |w| w.1) && self.move_item(Slot::Bag(b.slot), Slot::Armour(i), format!("put on {}", b.name))
+            })
         })
     }
 
@@ -677,7 +693,11 @@ impl Bag {
                         offhand = self.offhand.borrow_mut();
                         Some(&mut offhand)
                     }
-                    container::CONTAINER | container::BARREL | container::FURNACE_FUEL | container::FURNACE_INGREDIENT | container::FURNACE_OUTPUT => {
+                    container::CONTAINER
+                    | container::BARREL
+                    | container::FURNACE_FUEL
+                    | container::FURNACE_INGREDIENT
+                    | container::FURNACE_OUTPUT => {
                         if i >= container.len() {
                             container.resize(i + 1, Item::default());
                         }

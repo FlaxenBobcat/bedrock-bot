@@ -5,7 +5,7 @@ use std::rc::Rc;
 use super::Bot;
 use super::bag::{BAG_SIZE, Slot, open_place, spaced};
 use super::hands::{REACH, is_axe};
-use super::planner::{Test, Token, Way, filled, fits, furnaces_for, is_coal, is_log, is_planks, tool_level, token_of};
+use super::planner::{Test, Token, Way, filled, fits, furnaces_for, is_coal, is_log, is_planks, token_of, tool_level};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
 use super::work::{GiveUp, Outcome};
@@ -106,7 +106,14 @@ impl Bot {
         };
         let Some(to) = to else { return 0 };
         let mut changes = vec![Change::Craft { recipe: recipe.network_id, times: batch as u8, squares: squares.items }];
-        changes.extend(squares.taken.iter().enumerate().filter(|t| *t.1 > 0).map(|(slot, &n)| Change::Consume { count: n as u8, from: open_place(&self.bag, slot) }));
+        changes.extend(
+            squares
+                .taken
+                .iter()
+                .enumerate()
+                .filter(|t| *t.1 > 0)
+                .map(|(slot, &n)| Change::Consume { count: n as u8, from: open_place(&self.bag, slot) }),
+        );
         let from = Place { kind: container::CREATED, slot: 50, stack_id: self.bag.next_id() };
         changes.push(Change::Put { count: total as u8, from, to: open_place(&self.bag, to) });
         let what = if total > 1 { format!("crafted {name} x{total}") } else { format!("crafted {name}") };

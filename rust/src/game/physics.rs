@@ -100,9 +100,14 @@ impl Body {
                         continue;
                     }
                     let corner = [f64::from(x), f64::from(y), f64::from(z)];
-                    boxes_at(|p| ground.kind(p.x, p.y, p.z), k, pos(x, y, z), |b| {
-                        found.push(Area { from: std::array::from_fn(|i| corner[i] + b[i]), to: std::array::from_fn(|i| corner[i] + b[i + 3]) });
-                    });
+                    boxes_at(
+                        |p| ground.kind(p.x, p.y, p.z),
+                        k,
+                        pos(x, y, z),
+                        |b| {
+                            found.push(Area { from: std::array::from_fn(|i| corner[i] + b[i]), to: std::array::from_fn(|i| corner[i] + b[i + 3]) });
+                        },
+                    );
                 }
             }
         }

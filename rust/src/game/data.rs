@@ -104,11 +104,7 @@ pub fn default_skin() -> &'static Map<String, Value> {
 impl Data {
     /// The state behind the number the server uses for it.
     pub fn state_of(&self, network_id: u32, hashed: bool) -> Option<u16> {
-        if hashed {
-            self.by_hash.get(&network_id).copied()
-        } else {
-            u16::try_from(network_id).ok().filter(|&s| usize::from(s) < self.states.len())
-        }
+        if hashed { self.by_hash.get(&network_id).copied() } else { u16::try_from(network_id).ok().filter(|&s| usize::from(s) < self.states.len()) }
     }
 
     pub fn network_id(&self, state: u16, hashed: bool) -> u32 {

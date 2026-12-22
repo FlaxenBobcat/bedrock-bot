@@ -123,7 +123,8 @@ impl State {
         if !was_leaving && !is_closing {
             let lines = self.journal.as_ref().map(|j| j.recent()).unwrap_or_default();
             let why = lines.iter().rev().find(|l| l.text.starts_with("Disconnected: "));
-            self.failed = Some(why.map_or("It stopped by itself. Its log may say why.".into(), |l| explain(&l.text, name).replace(" It keeps trying.", "")));
+            self.failed =
+                Some(why.map_or("It stopped by itself. Its log may say why.".into(), |l| explain(&l.text, name).replace(" It keeps trying.", "")));
             self.wanted = false;
         }
     }

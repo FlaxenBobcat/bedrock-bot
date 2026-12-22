@@ -179,7 +179,8 @@ impl Bot {
                     }
                     continue;
                 }
-                let has_room = world.passable(x, f.y, z) && world.passable(x, f.y + 1, z) && world.kind(x, f.y - 1, z).is_some_and(|k| k.replaceable && !k.lava);
+                let has_room =
+                    world.passable(x, f.y, z) && world.passable(x, f.y + 1, z) && world.kind(x, f.y - 1, z).is_some_and(|k| k.replaceable && !k.lava);
                 let on = pos(x - dx, f.y - 1, z - dz);
                 if laid >= most || !has_room || laid == 0 && !world.at(on).is_some_and(|k| k.solid) {
                     break;

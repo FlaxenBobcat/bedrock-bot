@@ -33,9 +33,15 @@ pub fn items() -> Items {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Step {
-    Order { name: String, args: Vec<String> },
+    Order {
+        name: String,
+        args: Vec<String>,
+    },
     /// Get so many of an item. After an interruption only what's still missing.
-    Collect { item: String, count: i32 },
+    Collect {
+        item: String,
+        count: i32,
+    },
     /// Back to where the job began.
     Return,
 }
@@ -120,9 +126,10 @@ impl Wish {
                         let to = self.player()?;
                         once(format!("Farm {count} {label}, then give it to {to}"), vec![collect, Step::order("give", &[id, &count.to_string(), to])])
                     }
-                    ("chest", Some(near)) => {
-                        once(format!("Farm {count} {label}, then empty the bag into a chest near {near}"), vec![collect, Step::order("deposit", &[near])])
-                    }
+                    ("chest", Some(near)) => once(
+                        format!("Farm {count} {label}, then empty the bag into a chest near {near}"),
+                        vec![collect, Step::order("deposit", &[near])],
+                    ),
                     ("chest", None) => {
                         let label = format!("Farm {count} {label}, then empty the bag into the chest by the starting point");
                         once(label, vec![collect, Step::Return, Step::order("deposit", &[])])

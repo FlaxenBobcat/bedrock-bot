@@ -143,10 +143,19 @@ pub fn resend_inventory() -> Writer {
 
 #[derive(Clone, Copy, Debug)]
 pub enum UseOn {
-    Block { at: Pos, face: u8, click: Vec3, block: u32 },
+    Block {
+        at: Pos,
+        face: u8,
+        click: Vec3,
+        block: u32,
+    },
     Air,
     /// Breaks a block, on servers that leave the timing to us.
-    Break { at: Pos, face: u8, block: u32 },
+    Break {
+        at: Pos,
+        face: u8,
+        block: u32,
+    },
 }
 
 pub fn use_item(on: UseOn, held: usize, item: &Item, me: Vec3) -> Writer {
@@ -222,12 +231,29 @@ pub struct Place {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
-    Put { count: u8, from: Place, to: Place },
-    Swap { from: Place, to: Place },
-    Drop { count: u8, from: Place },
-    Consume { count: u8, from: Place },
+    Put {
+        count: u8,
+        from: Place,
+        to: Place,
+    },
+    Swap {
+        from: Place,
+        to: Place,
+    },
+    Drop {
+        count: u8,
+        from: Place,
+    },
+    Consume {
+        count: u8,
+        from: Place,
+    },
     /// Which item goes in each square of the recipe, and how many.
-    Craft { recipe: u32, times: u8, squares: Vec<(String, u16)> },
+    Craft {
+        recipe: u32,
+        times: u8,
+        squares: Vec<(String, u16)>,
+    },
 }
 
 pub fn item_request(id: i32, changes: &[Change]) -> Writer {

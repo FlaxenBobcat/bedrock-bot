@@ -252,7 +252,8 @@ impl Bot {
     /// An axe for a lot of wood, or a shovel for a lot of sand: it pays for itself. (The planner sees to pickaxes.)
     async fn tool_up(self: &Rc<Self>, token: Token, count: i32) {
         // Wool without killing the sheep, and they grow it again.
-        if (token == "wool" || token.ends_with("_wool")) && self.count("shears") == 0 && (count > 8 || self.prey(Some(&["sheep"]), false).is_empty()) {
+        if (token == "wool" || token.ends_with("_wool")) && self.count("shears") == 0 && (count > 8 || self.prey(Some(&["sheep"]), false).is_empty())
+        {
             return self.try_for("shears", 1).await;
         }
         let Some(block) = first_source(token).and_then(|b| data().block(b)) else { return };
@@ -291,7 +292,9 @@ impl Bot {
         self.obtain("chest", 1).await?;
         let bot = self.clone();
         // Clear of the places we're to leave alone, with a few blocks to spare.
-        let out = move |p: Pos| bot.life.settings.keep_away.iter().map(|k| k.r + 4.0 - (f64::from(p.x) - k.x).hypot(f64::from(p.z) - k.z)).fold(0.0, f64::max);
+        let out = move |p: Pos| {
+            bot.life.settings.keep_away.iter().map(|k| k.r + 4.0 - (f64::from(p.x) - k.x).hypot(f64::from(p.z) - k.z)).fold(0.0, f64::max)
+        };
         if out(self.feet()) > 0.0 {
             let far = out.clone();
             let goal = Goal { reached: Rc::new(move |p| out(p) == 0.0), guess: Rc::new(move |p| far(p) * STEP) };

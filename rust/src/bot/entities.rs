@@ -70,7 +70,10 @@ impl Bot {
         match event {
             Event::AddEntity { unique_id, id, kind, position, velocity, metadata, .. } => {
                 let kind = lasting(kind.strip_prefix("minecraft:").unwrap_or(kind));
-                self.add_entity(*id, Entity { unique: *unique_id, kind, pos: *position, velocity: *velocity, item: None, born: tick, hit: LONG_AGO, seen: LONG_AGO });
+                self.add_entity(
+                    *id,
+                    Entity { unique: *unique_id, kind, pos: *position, velocity: *velocity, item: None, born: tick, hit: LONG_AGO, seen: LONG_AGO },
+                );
                 self.note_animal(*id, metadata);
                 if detail(metadata, meta::FLAGS).is_some_and(|f| f & flag::BABY != 0) {
                     self.work.young.borrow_mut().insert(*unique_id);
@@ -78,7 +81,19 @@ impl Bot {
             }
             Event::AddItem { unique_id, id, item, position } => {
                 let velocity = Vec3::default();
-                self.add_entity(*id, Entity { unique: *unique_id, kind: "item", pos: *position, velocity, item: Some(item.clone()), born: tick, hit: LONG_AGO, seen: LONG_AGO });
+                self.add_entity(
+                    *id,
+                    Entity {
+                        unique: *unique_id,
+                        kind: "item",
+                        pos: *position,
+                        velocity,
+                        item: Some(item.clone()),
+                        born: tick,
+                        hit: LONG_AGO,
+                        seen: LONG_AGO,
+                    },
+                );
             }
             Event::RemoveEntity { unique_id } => {
                 self.entities.borrow_mut().retain(|_, e| e.unique != *unique_id);

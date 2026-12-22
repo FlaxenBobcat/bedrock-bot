@@ -33,7 +33,11 @@ struct Scene<'a> {
 impl Scene<'_> {
     /// Has just swung, so can't block yet, and nobody else is about to hit us.
     fn is_spent(&self, f: &Foe, hurt: i64) -> bool {
-        let is_safe = || self.s.punish_safe == 0 || hurt <= 8 || self.foes.iter().all(|g| g.id == f.id || g.far >= 4.0 || g.has_swung_within(self.s.punish_safe, self.tick));
+        let is_safe = || {
+            self.s.punish_safe == 0
+                || hurt <= 8
+                || self.foes.iter().all(|g| g.id == f.id || g.far >= 4.0 || g.has_swung_within(self.s.punish_safe, self.tick))
+        };
         self.s.punish > 0 && f.has_swung_within(self.s.punish, self.tick) && is_safe()
     }
 
@@ -145,8 +149,9 @@ impl Bot {
         // Being hurt throws us up in the air: hitting on the way down does half as much again, and nobody can hurt us yet.
         let is_rising = self.is_climbing(s) || s.fall_hit > 0 && hurt <= s.fall_hit && !self.on_ground() && !self.is_falling();
         let can_axe = |f: &Foe| s.axe && (self.axe_for(duel, f).is_some() || s.axe_press && self.is_broken(f));
-        let has_chance =
-            close.iter().any(|f| f.can_be_hurt(*tick) && (scene.is_spent(f, hurt) || s.backstab && f.turned || !scene.is_hiding && is_few && can_axe(f)));
+        let has_chance = close
+            .iter()
+            .any(|f| f.can_be_hurt(*tick) && (scene.is_spent(f, hurt) || s.backstab && f.turned || !scene.is_hiding && is_few && can_axe(f)));
         if close.is_empty()
             || is_rising
             || !(is_open || is_late || scene.is_stale || has_chance)

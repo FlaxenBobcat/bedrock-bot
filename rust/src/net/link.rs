@@ -277,9 +277,8 @@ fn whole(reply: &[u8]) -> Result<Option<(u16, String)>, Failure> {
     let head = String::from_utf8_lossy(&reply[..end]);
     let mut lines = head.lines();
     let status = lines.next().and_then(|l| l.split(' ').nth(1)?.parse().ok()).ok_or("the server doesn't speak HTTP there")?;
-    let header = |name: &str| {
-        lines.clone().filter_map(|l| l.split_once(':')).find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_owned())
-    };
+    let header =
+        |name: &str| lines.clone().filter_map(|l| l.split_once(':')).find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_owned());
     let mut body = &reply[end + 4..];
     if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
         let mut text = Vec::new();

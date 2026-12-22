@@ -66,8 +66,26 @@ fn blocks_mean_the_same() {
     for (state, index) in list(&r["kinds"]).iter().enumerate() {
         let k = kind_of(state as u16);
         let flags = [
-            k.water, k.danger, k.lava, k.climb, k.open, k.solid, k.leaves, k.full, k.door == Some(Half::Door), k.door == Some(Half::Gate), k.upper,
-            k.is_open, k.axis == Axis::X, k.opens, k.natural, k.falling, k.built, k.maybe_built, k.replaceable, k.web,
+            k.water,
+            k.danger,
+            k.lava,
+            k.climb,
+            k.open,
+            k.solid,
+            k.leaves,
+            k.full,
+            k.door == Some(Half::Door),
+            k.door == Some(Half::Gate),
+            k.upper,
+            k.is_open,
+            k.axis == Axis::X,
+            k.opens,
+            k.natural,
+            k.falling,
+            k.built,
+            k.maybe_built,
+            k.replaceable,
+            k.web,
         ];
         let flags: String = flags.iter().map(|&f| if f { '1' } else { '0' }).collect();
         let mut boxes = Vec::new();
@@ -156,9 +174,14 @@ fn routes_are_the_same() {
             assert!((num(&t["left"]) - found.left).abs() < 1e-5, "route {n}: {} left, but it was {}", found.left, t["left"]);
         }
         if let Some(column) = t["intoColumn"].as_array() {
-            let step = step_into(world, &own, start, int(&column[0]), int(&column[1])).unwrap_or_else(|| panic!("route {n}: no step into {column:?}"));
+            let step =
+                step_into(world, &own, start, int(&column[0]), int(&column[1])).unwrap_or_else(|| panic!("route {n}: no step into {column:?}"));
             let want = &t["into"];
-            assert_eq!((name(step.kind).as_str(), step.at), (want[0].as_str().unwrap(), pos(int(&want[1]), int(&want[2]), int(&want[3]))), "route {n}");
+            assert_eq!(
+                (name(step.kind).as_str(), step.at),
+                (want[0].as_str().unwrap(), pos(int(&want[1]), int(&want[2]), int(&want[3]))),
+                "route {n}"
+            );
         }
     }
 }

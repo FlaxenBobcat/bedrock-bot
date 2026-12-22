@@ -69,7 +69,11 @@ impl Reply {
 
     /// Never ends, until the page is closed. `held` is let go then.
     pub fn open(held: impl Sized + 'static) -> Reply {
-        Reply { status: StatusCode::OK, kind: "text/event-stream", body: Answer::Open { beat: tokio::time::interval(Duration::from_secs(20)), _held: Box::new(held) } }
+        Reply {
+            status: StatusCode::OK,
+            kind: "text/event-stream",
+            body: Answer::Open { beat: tokio::time::interval(Duration::from_secs(20)), _held: Box::new(held) },
+        }
     }
 }
 

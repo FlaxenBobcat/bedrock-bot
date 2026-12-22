@@ -53,7 +53,11 @@ const NAMES: [&str; 9] = ["HelperBot", "GuardOne", "GuardTwo", "GuardThree", "Gu
 
 /// Names to offer for new bots.
 fn usual_names() -> impl Iterator<Item = String> {
-    NAMES.iter().map(|n| n.to_string()).chain(["TestBotNine", "TestBotTen", "TestBotEleven"].map(Into::into)).chain((13..=MOST_BOTS).map(|n| format!("TestBot{n}")))
+    NAMES
+        .iter()
+        .map(|n| n.to_string())
+        .chain(["TestBotNine", "TestBotTen", "TestBotEleven"].map(Into::into))
+        .chain((13..=MOST_BOTS).map(|n| format!("TestBot{n}")))
 }
 
 /// What's wrong with a name for a new bot. (It's also the name of a folder.)
@@ -101,14 +105,19 @@ struct Setup {
 impl Setup {
     fn from_environment() -> Result<Setup, String> {
         let text = |name: &str| std::env::var(name).ok().filter(|t| !t.trim().is_empty());
-        let port = |name: &str, usual: u16| text(name).map_or(Ok(usual), |t| t.trim().parse().map_err(|_| format!("{name} has to be a port number.")));
+        let port =
+            |name: &str, usual: u16| text(name).map_or(Ok(usual), |t| t.trim().parse().map_err(|_| format!("{name} has to be a port number.")));
         let path = |name: &str, usual: &str| std::env::var_os(name).map_or_else(|| PathBuf::from(usual), PathBuf::from);
         let fixed = match text("MC_HOST") {
             Some(host) => Some(Map::from_iter([("host".into(), json!(host.trim())), ("port".into(), json!(port("MC_PORT", 19132)?))])),
             None => None,
         };
         let hosts = text("PANEL_HOSTS").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect();
-        let paths = Paths { config: path("CONSOLE_CONFIG", "config.json"), bots: path("CONSOLE_DATA", "bots"), sign_in: path("CONSOLE_SIGN_IN", "auth-cache") };
+        let paths = Paths {
+            config: path("CONSOLE_CONFIG", "config.json"),
+            bots: path("CONSOLE_DATA", "bots"),
+            sign_in: path("CONSOLE_SIGN_IN", "auth-cache"),
+        };
         Ok(Setup { paths, port: port("CONSOLE_PORT", USUAL_PORT)?, fixed, hosts })
     }
 }
@@ -266,7 +275,14 @@ impl Console {
         self.is_saving.set(false);
         let note = |m: &Rc<Member>| {
             let s = m.state.borrow();
-            SavedBot { name: m.name.clone(), wanted: s.wanted, current: s.current.clone(), queue: s.queue.clone(), held: s.is_held, history: s.history.clone() }
+            SavedBot {
+                name: m.name.clone(),
+                wanted: s.wanted,
+                current: s.current.clone(),
+                queue: s.queue.clone(),
+                held: s.is_held,
+                history: s.history.clone(),
+            }
         };
         let saved = Saved { max_players: self.max_players.get(), next_id: self.next_id.get(), bots: self.all().iter().map(note).collect() };
         let text = serde_json::to_string_pretty(&saved).expect("our notes have a JSON form");
@@ -335,7 +351,8 @@ impl Console {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return refuse(409, "Open Settings first and say which server to join."),
             Err(e) => return refuse(409, format!("{} can't be read: {e}", self.paths.config.display())),
         };
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).or_else(|e| refuse(409, format!("{} can't be read: {e}", self.paths.config.display())))
+        serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .or_else(|e| refuse(409, format!("{} can't be read: {e}", self.paths.config.display())))
     }
 
     /// Starts those that were in the game when the console ended.
@@ -427,7 +444,9 @@ impl Console {
             }
         }
         let home = &settings.folder;
-        let file = fs::create_dir_all(home).and_then(|()| fs::File::create(home.join("bot.log"))).map_err(|e| format!("Can't write to {}: {e}", home.display()))?;
+        let file = fs::create_dir_all(home)
+            .and_then(|()| fs::File::create(home.join("bot.log")))
+            .map_err(|e| format!("Can't write to {}: {e}", home.display()))?;
         let file = SyncMutex::new(file);
         let journal = Journal::new(move |line| {
             // A full disk shouldn't end the bot.
@@ -692,7 +711,9 @@ impl Console {
     }
 
     fn set_places(self: &Rc<Self>, max: Option<f64>) -> Reply {
-        let Some(max) = max.filter(|n| n.fract() == 0.0 && (1.0..=200.0).contains(n)) else { return refuse(400, "Players allowed has to be from 1 to 200.") };
+        let Some(max) = max.filter(|n| n.fract() == 0.0 && (1.0..=200.0).contains(n)) else {
+            return refuse(400, "Players allowed has to be from 1 to 200.");
+        };
         self.max_players.set(max as u32);
         self.save();
         Ok(json!({ "done": 1 }))
@@ -837,7 +858,13 @@ impl Console {
         let mut new = old.clone();
         new.extend([("host".into(), json!(host)), ("port".into(), json!(port)), ("offline".into(), json!(offline))]);
         let text = serde_json::to_string_pretty(&new).expect("settings have a JSON form");
-        let saved = self.paths.config.parent().filter(|p| !p.as_os_str().is_empty()).map_or(Ok(()), fs::create_dir_all).and_then(|()| crate::replace_file(&self.paths.config, &text));
+        let saved = self
+            .paths
+            .config
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| crate::replace_file(&self.paths.config, &text));
         saved.or_else(|e| refuse(500, format!("Can't save the settings: {e}")))?;
         let has_moved = !old.is_empty() && ["host", "port", "offline"].iter().any(|k| old.get(*k) != new.get(*k));
         Ok(json!({ "done": 1, "restart": has_moved && !self.running().is_empty() }))

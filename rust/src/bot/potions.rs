@@ -77,13 +77,25 @@ impl Bot {
     /// Keeps one of each thing we might want in a hurry in the hotbar. Returns whether it has started a move.
     pub(super) fn ready_kit(&self) -> bool {
         const ORDER: [&str; 12] = [
-            TOTEM, "splash_potion heal", "splash_potion harm", "potion strength", BEST_APPLE, "golden_apple", "potion speed", "potion regen", "splash_potion poison",
-            "splash_potion slowness", "splash_potion weakness", "potion heal",
+            TOTEM,
+            "splash_potion heal",
+            "splash_potion harm",
+            "potion strength",
+            BEST_APPLE,
+            "golden_apple",
+            "potion speed",
+            "potion regen",
+            "splash_potion poison",
+            "splash_potion slowness",
+            "splash_potion weakness",
+            "potion heal",
         ];
         const PLACES: [usize; 7] = [2, 3, 4, 5, 7, 8, 1];
         let rank = |item: &Item| {
             let name = self.bag.name_of(item);
-            ORDER.iter().position(|o| *o == name || o.strip_prefix(name).and_then(|o| o.strip_prefix(' ')).is_some_and(|what| what == does(item.meta)))
+            ORDER
+                .iter()
+                .position(|o| *o == name || o.strip_prefix(name).and_then(|o| o.strip_prefix(' ')).is_some_and(|what| what == does(item.meta)))
         };
         let ranks: Vec<Option<usize>> = self.bag.items().iter().map(rank).collect();
         let carried: Vec<usize> = (0..ORDER.len()).filter(|r| ranks.contains(&Some(*r))).take(PLACES.len()).collect();
@@ -152,7 +164,13 @@ impl Bot {
         let drinks = tick - began < s.prep && (!wanted.is_empty() || has_apple);
         let meal = self.survival.eating.borrow().clone();
         if let Some(meal) = meal {
-            return if !meal.is_drink { self.duel_meal(duel, near, near.far) } else if tick <= meal.until() + 5 { self.drink_on(near) } else { None };
+            return if !meal.is_drink {
+                self.duel_meal(duel, near, near.far)
+            } else if tick <= meal.until() + 5 {
+                self.drink_on(near)
+            } else {
+                None
+            };
         }
         if !waits && !drinks {
             duel.is_prepared.set(true);
@@ -182,7 +200,8 @@ impl Bot {
         let y = feet_of(me).y;
         let is_wall = |x: f64, z: f64| (0..2).any(|up| self.is_solid(pos(x.floor() as i32, y + up, z.floor() as i32)));
         let last = duel.way_out.get();
-        let ways = (0..24).map(|i| (f64::from(i) * std::f64::consts::TAU / 24.0).sin_cos()).map(|(z, x)| (x, z)).filter(|d| self.is_safe_way(d.0, d.1));
+        let ways =
+            (0..24).map(|i| (f64::from(i) * std::f64::consts::TAU / 24.0).sin_cos()).map(|(z, x)| (x, z)).filter(|d| self.is_safe_way(d.0, d.1));
         let scored = ways.filter_map(|(x, z)| {
             let room = (1..=12).take_while(|&t| !is_wall(me.x + x * f64::from(t), me.z + z * f64::from(t))).count();
             if room < 2 {
@@ -208,7 +227,10 @@ impl Bot {
             return None;
         }
         let health = self.health.get();
-        if health + self.absorption.get() <= s.heal_at && health <= 14.0 && let Some(slot) = self.potion("heal", true) {
+        if health + self.absorption.get() <= s.heal_at
+            && health <= 14.0
+            && let Some(slot) = self.potion("heal", true)
+        {
             // At our own feet.
             return self.toss(slot, Look { pitch: 89.0, ..self.face(foe.chest()) }, None);
         }

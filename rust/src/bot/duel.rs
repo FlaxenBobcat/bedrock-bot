@@ -10,7 +10,7 @@ use serde_json::json;
 use super::Bot;
 use super::bag::Slot;
 use super::entities::LONG_AGO;
-use super::fight::{ARROW_SPEED, Foe, behind_shield, SKILLED_REACH, SNEAK_SLOW, SWING_TICKS};
+use super::fight::{ARROW_SPEED, Foe, SKILLED_REACH, SNEAK_SLOW, SWING_TICKS, behind_shield};
 use super::life::End;
 use super::script::{Look, Step};
 use super::senses::Tally;
@@ -238,7 +238,14 @@ impl Bot {
         self.survival.throwing.set(None);
         self.survival.fight.stop();
         let (name, health) = (duel.name.borrow(), self.health.get().ceil());
-        self.life.conclude(duel.order, End::Done(match why { "won" => "Won.".into(), "yield" => "Lost.".into(), _ => format!("The fight is over: {why}.") }));
+        self.life.conclude(
+            duel.order,
+            End::Done(match why {
+                "won" => "Won.".into(),
+                "yield" => "Lost.".into(),
+                _ => format!("The fight is over: {why}."),
+            }),
+        );
         match why {
             // With a person there was a countdown. Between bots nobody needs to read who won, but giving in does count: the
             // other bot listens for that.
@@ -285,7 +292,20 @@ impl Bot {
                 let towards_us = heading(me.x - p.pos.x, me.z - p.pos.z);
                 let turned = p.yaw.is_some_and(|yaw| turn(yaw - towards_us).abs() > 100.0);
                 let left = o.health + o.absorption;
-                let foe = Foe { id, kind: "player", at, far: self.reach_to(at), hit: o.hit, held: o.held, using: o.using, blocking: o.blocking, swung: o.swung, broken: o.broken, left, turned };
+                let foe = Foe {
+                    id,
+                    kind: "player",
+                    at,
+                    far: self.reach_to(at),
+                    hit: o.hit,
+                    held: o.held,
+                    using: o.using,
+                    blocking: o.blocking,
+                    swung: o.swung,
+                    broken: o.broken,
+                    left,
+                    turned,
+                };
                 (o.health > 0.0 && foe.far < most).then_some(foe)
             })
             .collect();
@@ -339,7 +359,9 @@ impl Bot {
         let name_of = |id: u64| self.players.borrow().iter().find(|p| p.id == Some(id)).map(|p| p.name.clone()).unwrap_or_default();
         // The nearest, or a weak one not much further off. Doesn't keep changing, and one who's busy with someone else is
         // the cheap one to go for.
-        let cost = |f: &Foe| flat(f.at, me) + f.left * 0.15 - if *duel.name.borrow() == name_of(f.id) { 1.5 } else { 0.0 } - if f.turned { busy } else { 0.0 };
+        let cost = |f: &Foe| {
+            flat(f.at, me) + f.left * 0.15 - if *duel.name.borrow() == name_of(f.id) { 1.5 } else { 0.0 } - if f.turned { busy } else { 0.0 }
+        };
         let Some(foe) = self.rivals(&duel).into_iter().min_by(|a, b| cost(a).total_cmp(&cost(b))) else {
             if !duel.to_death || duel.met.get().is_some_and(|m| tick - m.0 > MISSING) {
                 self.end_duel("time is up");
@@ -391,7 +413,10 @@ impl Bot {
         let Some(duel) = self.survival.duel() else { return Step::default() };
         self.read_manner(&duel);
         self.begin_fight(&foe);
-        if duel.to_death && self.bag.name_in(Slot::Offhand) == "totem_of_undying" && let Some(shield) = self.bag.has("shield") {
+        if duel.to_death
+            && self.bag.name_in(Slot::Offhand) == "totem_of_undying"
+            && let Some(shield) = self.bag.has("shield")
+        {
             self.move_item(Slot::Bag(shield), Slot::Offhand, "shield in the off hand".into());
         }
         let step = self.duel_step(&duel, foe);
@@ -587,7 +612,13 @@ impl Bot {
         let out = ((d - s.flank_at) * 1.5).clamp(-1.0, 1.0);
         let push = [side, -side].into_iter().find_map(|t| self.safe_push(-bz * t - bx * out, bx * t - bz * out))?;
         let behind_shield = d < 4.2 && self.bag.has_shield();
-        Some(Step { push: Some(push), sneak: behind_shield, sprint: !behind_shield, slow: if behind_shield { SNEAK_SLOW } else { 1.0 }, ..Default::default() })
+        Some(Step {
+            push: Some(push),
+            sneak: behind_shield,
+            sprint: !behind_shield,
+            slow: if behind_shield { SNEAK_SLOW } else { 1.0 },
+            ..Default::default()
+        })
     }
 
     /// The way to the target, bent away from where our friends are.

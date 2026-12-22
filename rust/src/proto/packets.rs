@@ -368,12 +368,7 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         }
         52 => Event::Crafting(crafting(r)?),
         58 => level_chunk(r)?,
-        61 => Event::ChangeDimension {
-            dimension: r.zigzag32()?,
-            position: r.vec3()?,
-            respawn: r.bool()?,
-            loading_screen: r.option(Reader::lu32)?,
-        },
+        61 => Event::ChangeDimension { dimension: r.zigzag32()?, position: r.vec3()?, respawn: r.bool()?, loading_screen: r.option(Reader::lu32)? },
         63 => Event::PlayerList(player_list(r)?),
         111 => {
             let id = r.varint64()?;

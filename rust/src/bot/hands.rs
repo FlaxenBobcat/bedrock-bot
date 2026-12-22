@@ -34,7 +34,10 @@ fn tool_slot(name: &str) -> usize {
 
 /// Blocks that a click opens or uses.
 fn opens(name: &str) -> bool {
-    name_is!(name, r"crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|stonecutter|loom|shulker")
+    name_is!(
+        name,
+        r"crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|stonecutter|loom|shulker"
+    )
 }
 
 pub fn is_axe(name: &str) -> bool {
@@ -283,7 +286,15 @@ impl Bot {
 
     /// Clicks on a side of a block to put another one there.
     pub fn click_beside(&self, at: Pos, side: u8) {
-        let along = |low, high| if side == low { 0.0 } else if side == high { 1.0 } else { 0.5 };
+        let along = |low, high| {
+            if side == low {
+                0.0
+            } else if side == high {
+                1.0
+            } else {
+                0.5
+            }
+        };
         self.click_at(at, side, vec3(along(4, 5), if side == 1 { 1.0 } else { 0.5 }, along(2, 3)));
     }
 
@@ -291,7 +302,13 @@ impl Bot {
     pub fn click_open(&self, door: Pos) {
         let (me, c) = (self.position.get(), middle(door));
         let (dx, dz) = (me.x - c.x, me.z - c.z);
-        let side = if dx.abs() > dz.abs() { if dx > 0.0 { 5 } else { 4 } } else if dz > 0.0 { 3 } else { 2 };
+        let side = if dx.abs() > dz.abs() {
+            if dx > 0.0 { 5 } else { 4 }
+        } else if dz > 0.0 {
+            3
+        } else {
+            2
+        };
         self.click_at(door, side, vec3(0.5, 0.5, 0.5));
     }
 
@@ -430,8 +447,9 @@ impl Bot {
         };
         let lesser = |n: &str| name_is!(n, r"^(sand|red_sand|cobbled_deepslate|wheat_seeds|beetroot_seeds|spider_eye|dandelion|poppy)$");
         // Stone is useful, but one stack is plenty.
-        let second_stone =
-            || if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).nth(1) };
+        let second_stone = || {
+            if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).nth(1) }
+        };
         let Some(slot) = biggest(junk).or_else(|| biggest(lesser)).or_else(second_stone) else {
             return if self.bag.free_slots() > 0 { Ok(()) } else { Err(GiveUp::Full) };
         };

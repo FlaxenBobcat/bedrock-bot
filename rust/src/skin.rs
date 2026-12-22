@@ -90,7 +90,9 @@ impl Skin {
     /// Copies a limb's picture, mirrored: old skins have one arm and one leg for both sides.
     fn mirror(&mut self, from: (usize, usize), to: (usize, usize)) {
         // Where each part is and where it goes. The outer and inner side change places.
-        for ((x, y, w, h), into) in [((4, 0, 4, 4), 4), ((8, 0, 4, 4), 8), ((0, 4, 4, 12), 8), ((4, 4, 4, 12), 4), ((8, 4, 4, 12), 0), ((12, 4, 4, 12), 12)] {
+        for ((x, y, w, h), into) in
+            [((4, 0, 4, 4), 4), ((8, 0, 4, 4), 8), ((0, 4, 4, 12), 8), ((4, 4, 4, 12), 4), ((8, 4, 4, 12), 0), ((12, 4, 4, 12), 12)]
+        {
             for (j, i) in (0..h).flat_map(|j| (0..w).map(move |i| (j, i))) {
                 let source = ((from.1 + y + j) * SIZE + from.0 + x + i) * 4;
                 self.rgba.copy_within(source..source + 4, ((to.1 + y + j) * SIZE + to.0 + into + w - 1 - i) * 4);
@@ -127,8 +129,18 @@ impl Skin {
             Arms::Wide => (16, "geometry.humanoid.custom"),
         };
         let body = [
-            (8, 0, 16, 8), (0, 8, 32, 8), (4, 16, 8, 4), (0, 20, 16, 12), (20, 16, 16, 4), (16, 20, 24, 12), (44, 16, arm - 8, 4), (40, 20, arm, 12),
-            (20, 48, 8, 4), (16, 52, 16, 12), (36, 48, arm - 8, 4), (32, 52, arm, 12),
+            (8, 0, 16, 8),
+            (0, 8, 32, 8),
+            (4, 16, 8, 4),
+            (0, 20, 16, 12),
+            (20, 16, 16, 4),
+            (16, 20, 24, 12),
+            (44, 16, arm - 8, 4),
+            (40, 20, arm, 12),
+            (20, 48, 8, 4),
+            (16, 52, 16, 12),
+            (36, 48, arm - 8, 4),
+            (32, 52, arm, 12),
         ];
         body.into_iter().for_each(|part| solid.paint(part, |p| p[3] = 255));
         let digest = Sha256::new().chain_update(self.arms.name()).chain_update(&solid.rgba).finalize();

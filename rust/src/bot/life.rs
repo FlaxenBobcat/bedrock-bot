@@ -90,7 +90,8 @@ impl Settings {
     pub fn read(file: &Path, folder: PathBuf) -> Result<Settings, String> {
         let text = std::fs::read_to_string(file).map_err(|e| format!("{} can't be read: {e}", file.display()))?;
         // Notepad likes to put a mark in front that no JSON may have.
-        let settings: Settings = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{} can't be read: {e}", file.display()))?;
+        let settings: Settings =
+            serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{} can't be read: {e}", file.display()))?;
         Ok(Settings { folder, ..settings })
     }
 
@@ -301,7 +302,9 @@ mod tests {
     #[test]
     fn settings_have_the_names_they_always_had() {
         let read = |text: &str| serde_json::from_str::<Settings>(text).unwrap();
-        let s = read(r#"{ "host": "mc.example", "port": 19140, "reconnectSeconds": 10, "keepAway": [{ "x": 0, "z": 5, "r": 50 }], "panelPort": false, "somethingElse": 1 }"#);
+        let s = read(
+            r#"{ "host": "mc.example", "port": 19140, "reconnectSeconds": 10, "keepAway": [{ "x": 0, "z": 5, "r": 50 }], "panelPort": false, "somethingElse": 1 }"#,
+        );
         assert_eq!((s.host.as_str(), s.port, s.reconnect_seconds, s.panel_port), ("mc.example", 19140, 10, None));
         assert_eq!(s.keep_away[0].r, 50.0);
         assert_eq!(read(r#"{ "panelPort": 8431 }"#).panel_port, Some(8431));

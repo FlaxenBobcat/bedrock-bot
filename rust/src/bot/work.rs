@@ -26,7 +26,11 @@ pub enum GiveUp {
     Told,
     Because(String),
     /// These can't be had from the ground, or from animals. There may be other ways to get them.
-    OutOf { why: String, gather: Vec<Token>, hunt: Vec<Token> },
+    OutOf {
+        why: String,
+        gather: Vec<Token>,
+        hunt: Vec<Token>,
+    },
 }
 
 impl GiveUp {
@@ -175,7 +179,9 @@ impl Bot {
                 }
                 return Some(step);
             }
-            Ok(Next::Done(Ok(()))) if quiet => End::Done(Some(self.life.last_reply.borrow().clone()).filter(|r| !r.is_empty()).unwrap_or_else(|| format!("Finished {label}."))),
+            Ok(Next::Done(Ok(()))) if quiet => {
+                End::Done(Some(self.life.last_reply.borrow().clone()).filter(|r| !r.is_empty()).unwrap_or_else(|| format!("Finished {label}.")))
+            }
             Ok(Next::Done(Ok(()))) => {
                 let s = began.elapsed().as_secs();
                 let time = if s >= 60 { format!("{}m {}s", s / 60, s % 60) } else { format!("{s}s") };

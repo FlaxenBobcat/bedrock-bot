@@ -216,7 +216,8 @@ impl Bot {
         let (x, z) = t.column();
         // Something may be in the way at the very spot: next to it will do. Also when we don't know how high it is, and
         // `step_in` does the rest.
-        let is_full = t.y.is_none_or(|y| self.kind(pos(x, y, z)).is_some_and(|k| !k.open && !k.climb && k.low == 0.0 && !k.water && k.door.is_none()));
+        let is_full =
+            t.y.is_none_or(|y| self.kind(pos(x, y, z)).is_some_and(|k| !k.open && !k.climb && k.low == 0.0 && !k.water && k.door.is_none()));
         let goal = Goal { reached: goal_near(x, t.y, z, (t.is_someone || is_full).into()), guess: guess_to(x, t.y, z) };
         let mut trip = Trip::new(goal);
         trip.near = 2.2 * STEP;

@@ -189,10 +189,7 @@ impl World {
     /// Whether the bot can be in a feet block without doing anything to it first.
     pub fn stand(&self, x: i32, y: i32, z: i32) -> bool {
         self.kind(x, y, z).is_some_and(|k| {
-            (k.open || k.climb || k.low > 0.0)
-                && self.passable(x, y + 1, z)
-                && (k.low <= 0.2 || self.passable(x, y + 2, z))
-                && self.floor(x, y, z)
+            (k.open || k.climb || k.low > 0.0) && self.passable(x, y + 1, z) && (k.low <= 0.2 || self.passable(x, y + 2, z)) && self.floor(x, y, z)
         })
     }
 

@@ -256,7 +256,12 @@ impl Mover {
             return self.plan(bot, self.on_the_way(), false);
         }
         self.ahead.set(2);
-        bot.log(format!("Route to: {} ({}, at most {:.1} ms a tick)", describe(found.as_ref()), search.stats(), self.slowest.get().as_secs_f64() * 1000.0));
+        bot.log(format!(
+            "Route to: {} ({}, at most {:.1} ms a tick)",
+            describe(found.as_ref()),
+            search.stats(),
+            self.slowest.get().as_secs_f64() * 1000.0
+        ));
         let Some(found) = found else {
             if joint.is_some() {
                 self.partial.set(false);
@@ -502,7 +507,14 @@ impl Mover {
             }
 
             // Drifted, or the straight way is no longer level: aim for an earlier step.
-            if since & 3 == 2 && n.kind == Move::Walk && ground && !wet && f.y == n.at.y && flat(me, middle(n.at)) > 1.6 && !is_visible(&bot, me, n.at, f.y) {
+            if since & 3 == 2
+                && n.kind == Move::Walk
+                && ground
+                && !wet
+                && f.y == n.at.y
+                && flat(me, middle(n.at)) > 1.6
+                && !is_visible(&bot, me, n.at, f.y)
+            {
                 let earlier = {
                     let path = self.path.borrow();
                     (index.saturating_sub(11)..index).rev().find(|&j| is_visible(&bot, me, path[j].at, f.y))
@@ -632,13 +644,18 @@ impl Mover {
         {
             let world = bot.world.borrow();
             if let Some(k) = world.at(door) {
-                boxes_at(|p| world.at(p), k, door, |b| {
-                    if b[side] > 0.5 {
-                        high = high.min(b[side]);
-                    } else {
-                        low = low.max(b[side + 3]);
-                    }
-                });
+                boxes_at(
+                    |p| world.at(p),
+                    k,
+                    door,
+                    |b| {
+                        if b[side] > 0.5 {
+                            high = high.min(b[side]);
+                        } else {
+                            low = low.max(b[side + 3]);
+                        }
+                    },
+                );
             }
         }
         let (across_at, along_at, across_me, along_me) = if along_x { (door.z, door.x, me.z, me.x) } else { (door.x, door.z, me.x, me.z) };

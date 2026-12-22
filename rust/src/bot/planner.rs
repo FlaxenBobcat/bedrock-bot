@@ -663,7 +663,8 @@ impl Planner {
             }
         }
         cost.retain(|_, c| c.is_finite());
-        let groups: Vec<(Token, &Arc<Way>)> = GROUPS.iter().flat_map(|&(g, _)| self.crafts.get(g).into_iter().flatten().filter(move |w| w.token != g).map(move |w| (g, w))).collect();
+        let groups: Vec<(Token, &Arc<Way>)> =
+            GROUPS.iter().flat_map(|&(g, _)| self.crafts.get(g).into_iter().flatten().filter(move |w| w.token != g).map(move |w| (g, w))).collect();
         let all: Vec<(Token, &Arc<Way>)> = self.usable.iter().map(|w| (w.token, w)).chain(groups).collect();
         for _ in 0..12 {
             let mut changed = false;
@@ -849,7 +850,10 @@ impl Planning<'_> {
             let some = if seen.is_empty() { sources.iter().filter(|s| !s.is_crop && !is_rare(s.block)).collect() } else { seen };
             if !some.is_empty() {
                 let tool = |s: &Source| if s.pick > level { [0.0, 5.0, 10.0, 60.0, 400.0][usize::from(s.pick.min(4))] } else { 0.0 };
-                let near = some.iter().map(|s| sight.blocks.get(s.block).copied().unwrap_or(UNSEEN / TICKS_PER_BLOCK) + tool(s)).fold(f64::INFINITY, f64::min);
+                let near = some
+                    .iter()
+                    .map(|s| sight.blocks.get(s.block).copied().unwrap_or(UNSEEN / TICKS_PER_BLOCK) + tool(s))
+                    .fold(f64::INFINITY, f64::min);
                 let best = some.iter().copied().reduce(|a, b| if b.each > a.each { b } else { a }).expect("there's at least one");
                 let dig = 8.0 + best.hardness * if best.pick > 0 { 10.0 } else { 25.0 };
                 let act = Act::Gather { pick: some.iter().map(|s| s.pick).min().unwrap_or(0), blocks: some.iter().map(|s| s.block).collect() };

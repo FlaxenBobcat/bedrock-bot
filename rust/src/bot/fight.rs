@@ -60,9 +60,37 @@ pub(super) const ARROW_SPEED: f64 = 3.0;
 fn is_hostile(kind: &str) -> bool {
     matches!(
         kind,
-        "zombie" | "husk" | "drowned" | "zombie_villager" | "zombie_villager_v2" | "skeleton" | "stray" | "bogged" | "parched" | "wither_skeleton"
-            | "spider" | "cave_spider" | "creeper" | "silverfish" | "endermite" | "witch" | "slime" | "magma_cube" | "phantom" | "pillager" | "vindicator"
-            | "evocation_illager" | "vex" | "ravager" | "hoglin" | "zoglin" | "piglin_brute" | "blaze" | "guardian" | "breeze" | "creaking"
+        "zombie"
+            | "husk"
+            | "drowned"
+            | "zombie_villager"
+            | "zombie_villager_v2"
+            | "skeleton"
+            | "stray"
+            | "bogged"
+            | "parched"
+            | "wither_skeleton"
+            | "spider"
+            | "cave_spider"
+            | "creeper"
+            | "silverfish"
+            | "endermite"
+            | "witch"
+            | "slime"
+            | "magma_cube"
+            | "phantom"
+            | "pillager"
+            | "vindicator"
+            | "evocation_illager"
+            | "vex"
+            | "ravager"
+            | "hoglin"
+            | "zoglin"
+            | "piglin_brute"
+            | "blaze"
+            | "guardian"
+            | "breeze"
+            | "creaking"
     )
 }
 
@@ -278,7 +306,8 @@ impl Bot {
 
     /// Dangerous mobs within a distance, closest first.
     pub(super) fn crowd(&self, range: f64) -> Vec<Foe> {
-        let mut all: Vec<Foe> = self.entities.borrow().iter().filter(|(_, e)| is_hostile(e.kind)).map(|(&id, e)| self.mob(id, e)).filter(|m| m.far <= range).collect();
+        let mut all: Vec<Foe> =
+            self.entities.borrow().iter().filter(|(_, e)| is_hostile(e.kind)).map(|(&id, e)| self.mob(id, e)).filter(|m| m.far <= range).collect();
         all.sort_by(|a, b| a.far.total_cmp(&b.far));
         all
     }
@@ -359,7 +388,8 @@ impl Bot {
         }
         let entities = self.entities.borrow();
         let from_ward = |e: &Entity| super::walk::distance(vec3(e.pos.x, e.pos.y + EYE, e.pos.z), ward);
-        let mut mobs: Vec<(f64, u64, Vec3)> = entities.iter().filter(|(_, e)| is_hostile(e.kind)).map(|(&id, e)| (from_ward(e), id, e.pos)).filter(|m| m.0 <= LEASH).collect();
+        let mut mobs: Vec<(f64, u64, Vec3)> =
+            entities.iter().filter(|(_, e)| is_hostile(e.kind)).map(|(&id, e)| (from_ward(e), id, e.pos)).filter(|m| m.0 <= LEASH).collect();
         mobs.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, id, at) in mobs {
             let Some(nearest) = (0..team.len()).min_by(|&a, &b| flat(team[a].1, at).total_cmp(&flat(team[b].1, at))) else { break };
@@ -527,7 +557,9 @@ impl Bot {
         } else {
             s.mid
         };
-        if s.surround && let Some(duel) = duel {
+        if s.surround
+            && let Some(duel) = duel
+        {
             to = self.round_from_friends(duel, foe.at, to);
         }
         let push = ((foe.far - want) * 1.5).clamp(-1.0, 1.0);

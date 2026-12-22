@@ -166,7 +166,9 @@ impl Bot {
                     there.label = sender.into();
                     self.go_to(there);
                 }
-                None => self.refuse_for_now(format!("I can't see you, {sender}. Try {}goto with your coordinates.", self.life.settings.command_prefix)),
+                None => {
+                    self.refuse_for_now(format!("I can't see you, {sender}. Try {}goto with your coordinates.", self.life.settings.command_prefix))
+                }
             },
             "follow" => self.order_follow(args.first().copied().unwrap_or(sender)),
             "guard" => self.order_guard(args.first().copied().unwrap_or(sender)),
@@ -191,7 +193,12 @@ impl Bot {
             }
             "give" => self.order_give(args, sender),
             "deposit" => {
-                let who = [args.first().copied(), Some(sender)].into_iter().flatten().map(str::to_owned).chain(self.course.following()).find(|n| self.find_player(n).is_some());
+                let who = [args.first().copied(), Some(sender)]
+                    .into_iter()
+                    .flatten()
+                    .map(str::to_owned)
+                    .chain(self.course.following())
+                    .find(|n| self.find_player(n).is_some());
                 self.start_job("putting things away", false, move |bot| {
                     let who = who.clone();
                     async move {
@@ -218,9 +225,28 @@ impl Bot {
     fn say_help(&self) {
         let p = &self.life.settings.command_prefix;
         let all = [
-            "pos", "goto <x> <z> (or x y z)", "come", "follow", "mine <what> [count]", "get <item> [count]", "farm <item> [count]", "plan <item> [count]",
-            "home", "take <item> [count]", "harvest", "plant <crop>", "gear iron|diamond", "guard [player]", "duel [bot]", "surface",
-            "give gear (or <item> [count])", "deposit", "stop", "status", "map", "say <text>",
+            "pos",
+            "goto <x> <z> (or x y z)",
+            "come",
+            "follow",
+            "mine <what> [count]",
+            "get <item> [count]",
+            "farm <item> [count]",
+            "plan <item> [count]",
+            "home",
+            "take <item> [count]",
+            "harvest",
+            "plant <crop>",
+            "gear iron|diamond",
+            "guard [player]",
+            "duel [bot]",
+            "surface",
+            "give gear (or <item> [count])",
+            "deposit",
+            "stop",
+            "status",
+            "map",
+            "say <text>",
         ];
         self.say(format!("Commands: {p}{}", all.join(&format!(", {p}"))));
     }
@@ -317,7 +343,9 @@ impl Bot {
         let word = args.first().map(|a| a.to_lowercase()).unwrap_or_default();
         let plain = raw_material(&word).filter(|_| args.len() <= 2).map(|token| (token, args.get(1).map_or(Some(16), |n| n.parse().ok()), word));
         let found = plain.or_else(|| self.wanted(args, 16).map(|w| (w.token, Some(w.count), spaced(w.token))));
-        let Some((token, count, asked)) = found.and_then(|(t, n, a)| Some((t, n.filter(|n| (1..=640).contains(n))?, a))).filter(|f| first_source(f.0).is_some()) else {
+        let Some((token, count, asked)) =
+            found.and_then(|(t, n, a)| Some((t, n.filter(|n| (1..=640).contains(n))?, a))).filter(|f| first_source(f.0).is_some())
+        else {
             return self.usage("mine <wood|cobble|coal|iron|copper|gold|redstone|lapis|diamond|emerald|sand|dirt|...> [how many]");
         };
         self.stand_down("starting a job");
@@ -345,7 +373,9 @@ impl Bot {
         if args.is_empty() {
             return self.usage("farm <item> [how many]");
         }
-        let Some(Wanted { token, count, label }) = self.wanted(args, 0) else { return self.refuse(format!("I don't know what \"{}\" is.", args.join(" "))) };
+        let Some(Wanted { token, count, label }) = self.wanted(args, 0) else {
+            return self.refuse(format!("I don't know what \"{}\" is.", args.join(" ")));
+        };
         let plan = match self.explain(token, count.max(1)) {
             Ok(plan) => plan,
             Err(why) => return self.refuse(why),
@@ -452,7 +482,8 @@ impl Bot {
                 if let Some(p) = place() {
                     for y in (p.y - 2..=p.y + 2).rev() {
                         let at = pos(p.x, y, p.z);
-                        let text = self.kind(at).map_or("unknown".into(), |k| format!("{}, open {}, solid {}, low {}", k.name, k.open, k.solid, k.low));
+                        let text =
+                            self.kind(at).map_or("unknown".into(), |k| format!("{}, open {}, solid {}, low {}", k.name, k.open, k.solid, k.low));
                         self.log(format!("Map: {},{y},{} {text}", p.x, p.z));
                     }
                 }

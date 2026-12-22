@@ -139,7 +139,10 @@ fn is_wood(job: &PlanStep) -> bool {
 fn looks_man_made(k: &Kind) -> bool {
     k.name != "air"
         && !k.natural
-        && name_is!(k.name, r"planks$|_stairs|_slab|door|glass|fence|bricks$|^bed$|^torch$|chest|barrel|carpet|ladder|lantern|crafting_table|furnace|_wool$|^campfire|_sign|bookshelf")
+        && name_is!(
+            k.name,
+            r"planks$|_stairs|_slab|door|glass|fence|bricks$|^bed$|^torch$|chest|barrel|carpet|ladder|lantern|crafting_table|furnace|_wool$|^campfire|_sign|bookshelf"
+        )
 }
 
 /// Whether there's something to harvest. Whatever isn't a crop always is.
@@ -311,7 +314,8 @@ impl Bot {
         let (t, me) = (self.tick.get(), self.position.get());
         let mut list = Vec::new();
         for (&id, e) in self.entities.borrow().iter().filter(|(_, e)| e.item.is_none()) {
-            let is_unwanted = kinds.is_some_and(|k| !k.contains(&e.kind)) || self.work.young.borrow().contains(&e.unique) || self.is_forbidden(e.pos.x, e.pos.z);
+            let is_unwanted =
+                kinds.is_some_and(|k| !k.contains(&e.kind)) || self.work.young.borrow().contains(&e.unique) || self.is_forbidden(e.pos.x, e.pos.z);
             if is_unwanted || self.work.gather.skip_mobs.borrow().get(&id).is_some_and(|&until| until > t) {
                 continue;
             }
@@ -349,7 +353,13 @@ impl Bot {
 
     pub fn plan_for(&self, targets: &[(Token, i32)], blocked: &Blocked) -> Result<Vec<PlanStep>, String> {
         let planner = self.planner().ok_or("I have not learned the recipes yet")?;
-        let means = Means { have: self.belongings(), sight: self.sight(), pick: self.pick_level(), table: self.near_table().is_some(), blocked: blocked.clone() };
+        let means = Means {
+            have: self.belongings(),
+            sight: self.sight(),
+            pick: self.pick_level(),
+            table: self.near_table().is_some(),
+            blocked: blocked.clone(),
+        };
         planner.plan(targets, &means)
     }
 
@@ -526,7 +536,8 @@ impl Bot {
         let world = self.world.borrow();
         let is_one = |k: &Kind| blocks.contains(&k.name);
         let is_there = |x, y, z| world.kind(x, y, z).is_some_and(is_one);
-        let mut found: Vec<Found> = world.find(|k| is_one(k) && is_ripe(k), self.position.get(), limit).into_iter().map(|(at, away)| Found { at, away }).collect();
+        let mut found: Vec<Found> =
+            world.find(|k| is_one(k) && is_ripe(k), self.position.get(), limit).into_iter().map(|(at, away)| Found { at, away }).collect();
         found.retain(|f| self.may_go(f.at));
         // Those that pass, if there are any.
         let prefer = |found: &mut Vec<Found>, test: &dyn Fn(Pos) -> bool| {
@@ -585,7 +596,8 @@ impl Bot {
         }
         // Everything we're after within reach, before moving on.
         let mine = blocks_of(&job);
-        let also: Vec<&'static str> = jobs.iter().filter(|j| j.token != job.token && !is_common(j.token)).flat_map(|j| blocks_of(j).iter().copied()).collect();
+        let also: Vec<&'static str> =
+            jobs.iter().filter(|j| j.token != job.token && !is_common(j.token)).flat_map(|j| blocks_of(j).iter().copied()).collect();
         let pick = pick_for(&job);
         let is_dry = !is_beside_water(&self.world.borrow(), first.at); // digging under water takes five times as long
         let mut broke = 0;
@@ -700,7 +712,8 @@ impl Bot {
             }
             let (dx, dz) = (ahead.cos(), ahead.sin());
             let along = move |p: Pos| f64::from(p.x - f.x) * dx + f64::from(p.z - f.z) * dz;
-            let goal = Goal { reached: Rc::new(move |p| along(p) >= 32.0 && p.y >= 50), guess: Rc::new(move |p| (32.0 - along(p)).max(0.0) * STEP * 1.1) };
+            let goal =
+                Goal { reached: Rc::new(move |p| along(p) >= 32.0 && p.y >= 50), guess: Rc::new(move |p| (32.0 - along(p)).max(0.0) * STEP * 1.1) };
             let ok = self.travel(goal, 1).await;
             memory.census.take();
             if self.choose(jobs).is_some() || self.look_after(jobs).await? {
@@ -827,7 +840,8 @@ impl Bot {
             return self.wasted(token);
         }
         self.work.gather.note_progress();
-        let drops = || self.entities.borrow().values().any(|e| e.item.as_ref().is_some_and(|i| fits(token, self.bag.name_of(i))) && flat(e.pos, last) < 5.0);
+        let drops =
+            || self.entities.borrow().values().any(|e| e.item.as_ref().is_some_and(|i| fits(token, self.bag.name_of(i))) && flat(e.pos, last) < 5.0);
         until(30, || drops() || self.count(token) > had).await;
         let useful = |n: &str| name_is!(n, r"^(leather|feather|beef|porkchop|mutton|chicken|rabbit|string|bone|arrow|gunpowder|\w+_wool)$");
         self.collect(&|n| fits(token, n) || useful(n), 7.0).await;

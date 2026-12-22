@@ -120,13 +120,18 @@ pub async fn check(host: &str, port: u16, offline: bool) -> Verdict {
         if !offline && !is_this_pc(host) {
             return Verdict::no(NEEDS_THIS_PC);
         }
-        return Verdict::yes("Found the server. It doesn't say which version it runs or whether it has an allow list; the first bot will tell.", None);
+        return Verdict::yes(
+            "Found the server. It doesn't say which version it runs or whether it has an allow list; the first bot will tell.",
+            None,
+        );
     }
     if let Ok(Ok(pong)) = old {
         // It would answer over the web if it spoke the way we do.
         return match (pong.used, pong.max) {
             _ if !pong.version.split('.').take(3).eq(GAME_VERSION.split('.')) => Verdict::no(other_version(&pong.version)),
-            (Some(used), Some(max)) if used >= max => Verdict { is_full: true, ..Verdict::no(format!("The server is full: {used} of {max} players.")) },
+            (Some(used), Some(max)) if used >= max => {
+                Verdict { is_full: true, ..Verdict::no(format!("The server is full: {used} of {max} players.")) }
+            }
             (used, max) => {
                 let places = used.zip(max).map(|(used, max)| format!(", with {used} of {max} players")).unwrap_or_default();
                 let name = if pong.name.is_empty() { "the server" } else { &pong.name };
@@ -140,7 +145,9 @@ pub async fn check(host: &str, port: u16, offline: bool) -> Verdict {
     if lookup_host((host, port)).await.is_err() {
         return Verdict::no(format!("There's no computer called “{host}”. Check the address."));
     }
-    Verdict::no(format!("Nothing answers at {host}, port {port}. Is the server on, and are the address and port right? A firewall can also be in the way."))
+    Verdict::no(format!(
+        "Nothing answers at {host}, port {port}. Is the server on, and are the address and port right? A firewall can also be in the way."
+    ))
 }
 
 /// Why a bot isn't in the game, from the last thing it wrote about that.
@@ -151,13 +158,19 @@ pub fn explain(text: &str, name: &str) -> String {
         t if name_is!(t, r"(?i)not_?allowed|not invited|allow-?_?list|white-?_?list") => {
             format!("Can't join: the server only lets in players on its allow list. Ask its owner to add {name}.")
         }
-        t if name_is!(t, r"(?i)outdated|(older|newer) version|unsupported (server )?(protocol|version)|incompatible") => format!("Can't join. {}", other_version("")),
+        t if name_is!(t, r"(?i)outdated|(older|newer) version|unsupported (server )?(protocol|version)|incompatible") => {
+            format!("Can't join. {}", other_version(""))
+        }
         t if name_is!(t, r"(?i)not_?authenticated|authenticate to microsoft|requires? (xbox|microsoft)") => {
             "Can't join: the server wants players to sign in with a Microsoft account. You can choose that in Settings.".into()
         }
         t if name_is!(t, r"(?i)isn't protected") => format!("Can't join. {NEEDS_THIS_PC}"),
-        t if name_is!(t, r"(?i)server_?id_?conflict|logged_?in_?other") => format!("Can't join: the server says {name} is already playing. It keeps trying."),
-        t if name_is!(t, r"(?i)can't reach|in time|connection is lost|closed the connection|has no address") => "Can't reach the server. Is it on? It keeps trying.".into(),
+        t if name_is!(t, r"(?i)server_?id_?conflict|logged_?in_?other") => {
+            format!("Can't join: the server says {name} is already playing. It keeps trying.")
+        }
+        t if name_is!(t, r"(?i)can't reach|in time|connection is lost|closed the connection|has no address") => {
+            "Can't reach the server. Is it on? It keeps trying.".into()
+        }
         t => format!("Can't join. {t}"),
     }
 }
@@ -194,7 +207,10 @@ mod tests {
             for kind in ["text/html", "application/json"] {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let _ = stream.read(&mut [0; 1000]).await.unwrap();
-                stream.write_all(format!("HTTP/1.1 404 Not Found\r\nContent-Type: {kind}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                stream
+                    .write_all(format!("HTTP/1.1 404 Not Found\r\nContent-Type: {kind}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes())
+                    .await
+                    .unwrap();
             }
         });
         assert!(check("127.0.0.1", port, true).await.text.contains("a website"));

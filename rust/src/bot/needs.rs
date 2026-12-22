@@ -58,7 +58,12 @@ impl Bot {
             return Ok(true);
         }
         let ours = self.pick_level();
-        let level = plan.iter().filter_map(|s| if let Act::Gather { pick, .. } = s.act { Some(pick) } else { None }).filter(|&p| p <= ours).max().unwrap_or(0);
+        let level = plan
+            .iter()
+            .filter_map(|s| if let Act::Gather { pick, .. } = s.act { Some(pick) } else { None })
+            .filter(|&p| p <= ours)
+            .max()
+            .unwrap_or(0);
         if level == 0 || self.uses_left("pickaxe", level) >= 12 {
             return Ok(false);
         }
