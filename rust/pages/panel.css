@@ -50,7 +50,7 @@ h2 + form { margin-top: 0; }
 label { flex: 1; min-width: 70px; font-size: 13px; color: var(--dim); }
 .player { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .player:first-child { border-top: 0; padding-top: 0; }
-.player span { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
+.player span { flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; }
 #reply { min-height: 1.45em; margin: 12px 0 0; }
 #log { height: 300px; overflow-y: auto; font: 12.5px/1.5 Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
 #log time { color: var(--dim); margin-right: 8px; }
