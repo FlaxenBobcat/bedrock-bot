@@ -56,5 +56,9 @@ owner is happy with it.
 
 LICENCES
 This program uses the work of others: Node.js, bedrock-protocol, minecraft-data
-and more. See the "licenses" folder. Not an official Minecraft product. Not
-approved by or associated with Mojang or Microsoft.
+and more. See the "licenses" folder. The first time you open a bot, it
+downloads the pictures of armour from Mojang's samples on GitHub, and later
+checks once a day for newer ones. By downloading them you agree to the
+Minecraft licence: https://www.minecraft.net/en-us/eula
+Not an official Minecraft product. Not approved by or associated with Mojang
+or Microsoft.

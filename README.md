@@ -30,6 +30,8 @@ To keep `online-mode=true`, each bot needs its own Microsoft account. On 1.26.70
 - **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
 - **Map:** click a spot to send a bot there.
 
+The first time you open a bot, the console downloads the pictures of armour (about 25 kB) from [Mojang's samples on GitHub](https://github.com/Mojang/bedrock-samples), and later checks once a day for newer ones. They are subject to the [Minecraft licence](https://www.minecraft.net/en-us/eula), which you agree to by downloading them. Without internet, armour is drawn as plain shapes.
+
 You can run up to 48 bots at once. When you close the console, you can leave the bots playing.
 
 The console puts up to 12 bots into one Node.js process, where they share the game data and the map. Each bot then takes about 40 MB of memory. If that process dies, its 12 bots leave together. For smaller groups, start the console with the environment variable `CONSOLE_GROUP` set to another number, for example `1` for a process per bot.
