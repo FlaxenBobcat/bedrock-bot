@@ -25,8 +25,8 @@ const TICK: Duration = Duration::from_millis(50);
 const LONGEST_PAUSE: Duration = Duration::from_millis(500);
 /// Time to leave before the next tick when thinking about a route.
 const SPARE: Duration = Duration::from_millis(3);
-/// How long the server gets to let us in.
-const JOIN_TIME: Duration = Duration::from_secs(30);
+/// The wait before joining again doubles with every try that comes to nothing, up to this.
+const LONGEST_WAIT: f64 = 120.0;
 const FILES_EVERY: Duration = Duration::from_secs(1);
 
 /// What the bot said to an order and how far the order has got, or why it isn't one.
@@ -48,6 +48,14 @@ enum Ended {
     /// We left ourselves.
     Left,
     Lost(Failure),
+}
+
+/// How long to wait before joining again, after so many tries in a row that came to nothing. Up to a fifth more, so that
+/// bots don't all come back at once.
+fn wait_to_rejoin(seconds: u64, failures: u32, chance: f64) -> Duration {
+    let seconds = seconds as f64;
+    let wait = (seconds * 2f64.powi(failures.min(20) as i32)).min(seconds.max(LONGEST_WAIT));
+    Duration::from_secs_f64(wait * (1.0 + chance / 5.0))
 }
 
 /// Runs a bot until it's told to leave, or until it has lost its connection and isn't to join again.
@@ -74,12 +82,13 @@ pub async fn run(life: Rc<Life>, mut orders: mpsc::Receiver<Order>) {
             }
             Err(why) => life.log(format!("Disconnected: {why}")),
         }
-        let pause = life.settings.reconnect_seconds;
-        if pause == 0 {
+        if life.settings.reconnect_seconds == 0 {
             return;
         }
-        life.log(format!("Reconnecting in {pause}s"));
-        if meanwhile(&life, &mut orders, tokio::time::sleep(Duration::from_secs(pause))).await.is_none() {
+        let failures = life.failures.replace(life.failures.get() + 1);
+        let pause = wait_to_rejoin(life.settings.reconnect_seconds, failures, rand::random());
+        life.log(format!("Reconnecting in {:.0}s", pause.as_secs_f64()));
+        if meanwhile(&life, &mut orders, tokio::time::sleep(pause)).await.is_none() {
             return;
         }
     }
@@ -239,7 +248,7 @@ impl Session<'_> {
                 due += TICK;
                 if self.spawned {
                     self.bot.run_tick();
-                } else if self.began.elapsed() > JOIN_TIME {
+                } else if self.began.elapsed().as_secs() >= self.bot.life.settings.join_seconds {
                     return Err("the server did not let me in in time".into());
                 }
                 self.flush()?;
@@ -302,6 +311,7 @@ impl Session<'_> {
         self.bot.on(event);
         if step == Step::Spawned && !self.spawned {
             self.spawned = true;
+            self.bot.life.failures.set(0);
             self.bot.on_spawned();
         }
         Ok(())
@@ -318,5 +328,18 @@ impl Session<'_> {
             Some(Order::Leave) | None => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_longer_after_every_failure() {
+        let waits = |seconds| [0, 1, 2, 3, 4, 9, 1000].map(|failures| wait_to_rejoin(seconds, failures, 0.0).as_secs());
+        assert_eq!(waits(10), [10, 20, 40, 80, 120, 120, 120]);
+        assert_eq!(waits(300), [300; 7]);
+        assert_eq!(wait_to_rejoin(10, 0, 1.0).as_secs(), 12);
     }
 }

@@ -4,7 +4,7 @@ Helper bots for Minecraft **Bedrock** servers. Each bot joins as its own player,
 
 Works with Bedrock 1.26.70 and 1.26.71.
 
-This is the Rust version: one program without any other files. The JavaScript version is in the folder above. The two read each other's settings, queues and homes, so you can switch. Only the list of players who may give orders in game chat (`listenTo`) doesn't count here yet.
+This is the Rust version: one program without any other files. The JavaScript version is in the folder above. The two read each other's settings, queues and homes, so you can switch.
 
 ## Get started on Windows
 
@@ -37,9 +37,9 @@ You can run up to 48 bots at once. When the console closes, the bots leave the s
 
 ## Chat commands
 
-You can also give orders in game chat. **These bots take orders from everyone on the server**, unlike those of the JavaScript version, so only bring them where you trust everyone who can join.
+Bots ignore orders in game chat until you say who they should listen to. In the console, add players under **Who can give orders in game chat**. A change counts within a few seconds, also for bots that are already playing. The bots go by name only, and on a server with `online-mode=false` anyone can join under any name, so only use the list where you trust everyone who can join.
 
-Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
+Players on the list type their orders in chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
 
 | Command | What it does |
 |---|---|
@@ -69,7 +69,7 @@ Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot 
 
 - Bots look after themselves: they eat, wear their best gear, fight off mobs, and rejoin and go on after a disconnect.
 - They dig, bridge, climb, swim, dive and open wooden doors to get where they're going. They try not to damage anything that looks built.
-- They only fight players who ask for a duel.
+- They only fight players who are on the list and ask for a duel.
 - They can't fish yet.
 
 ## Run it from the code
@@ -92,7 +92,9 @@ They're in `config.json`, in the folder the program is started from.
 | `host`, `port` | The server's address |
 | `username` | The bot's name, when run without the console |
 | `offline` | `false` to sign in with a Microsoft account. Keep the `auth-cache` folder this makes private. |
-| `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. |
+| `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. After failed tries in a row the wait doubles, up to 2 minutes. |
+| `joinSeconds` | How long joining may take before the bot gives up and tries again, `45` unless you set it |
+| `listenTo` | The players who may give orders in game chat, such as `["Steve"]`. Nobody unless you set it. The console changes this for you. |
 | `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
 | `panelPort` | The port of the bot's own page, when run without the console. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |

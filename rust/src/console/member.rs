@@ -115,14 +115,14 @@ impl State {
         self.report = Some(report);
     }
 
-    /// The bot has ended.
-    pub fn is_gone(&mut self, name: &str, is_closing: bool) {
+    /// The bot has ended. `comes_back`: right away, or when the console starts the next time.
+    pub fn is_gone(&mut self, name: &str, comes_back: bool) {
         let was_leaving = self.running.take().is_some_and(|r| r.is_leaving);
         self.report = None;
         if let Some(job) = &mut self.current {
             job.order = None;
         }
-        if !was_leaving && !is_closing {
+        if !was_leaving && !comes_back {
             let lines = self.journal.as_ref().map(|j| j.recent()).unwrap_or_default();
             let why = lines.iter().rev().find(|l| l.text.starts_with("Disconnected: "));
             self.failed =

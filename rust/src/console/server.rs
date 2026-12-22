@@ -105,6 +105,7 @@ impl Console {
             "leave" => self.leave(&bots()?).await,
             "remove" => self.remove(&bots()?).await,
             "places" => self.set_places(order.max),
+            "listen" => self.set_listener(&order.name, order.on),
             "quit" if self.fixed.is_some() => refuse(409, "This program is started and stopped from outside."),
             "quit" => {
                 self.log("Closing.");

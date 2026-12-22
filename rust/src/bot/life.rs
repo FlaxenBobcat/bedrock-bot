@@ -1,6 +1,6 @@
 //! What a bot keeps when a connection ends: its settings and log, who its friends are, and what it was in the middle of.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
 use super::chests::read_home;
 use super::course::Plans;
@@ -35,12 +36,16 @@ pub struct Settings {
     pub offline: bool,
     /// Join again this long after losing the connection. 0: don't.
     pub reconnect_seconds: u64,
+    /// How long the server gets to let us in.
+    pub join_seconds: u64,
     pub auto_respawn: bool,
     pub command_prefix: String,
     /// Whether to fight, eat and pick things up unasked.
     pub survival: bool,
     /// Where the names of the other bots are.
     pub names_file: Option<PathBuf>,
+    /// Whose `listenTo` says who may give orders in the game's chat, if not in this file.
+    pub listen_file: Option<PathBuf>,
     pub sign_in_folder: Option<PathBuf>,
     pub skin_file: Option<PathBuf>,
     #[serde(deserialize_with = "port_or_off")]
@@ -60,10 +65,12 @@ impl Default for Settings {
             username: "HelperBot".into(),
             offline: true,
             reconnect_seconds: 0,
+            join_seconds: 45,
             auto_respawn: true,
             command_prefix: "!".into(),
             survival: true,
             names_file: None,
+            listen_file: None,
             sign_in_folder: None,
             skin_file: None,
             panel_port: Some(8420),
@@ -94,7 +101,8 @@ impl Settings {
         // Notepad likes to put a mark in front that no JSON may have.
         let settings: Settings =
             serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{} can't be read: {e}", file.display()))?;
-        Ok(Settings { folder, ..settings })
+        let listen_file = settings.listen_file.clone().or_else(|| Some(file.into()));
+        Ok(Settings { folder, listen_file, ..settings })
     }
 
     /// For a bot by itself: `BOT_CONFIG` names the settings, `BOT_COMMANDS` the bot's folder. Usually both are right here.
@@ -159,44 +167,95 @@ pub fn is_usual_name(name: &str) -> bool {
     name_is!(name, r"^(HelperBot|Guard(One|Two|Three|Four|Five|Six|Seven|Eight)|TestBot\w*)$")
 }
 
-/// Which players are bots of ours. They count as friends, and may be sparred with without asking. The console keeps the
-/// names people give them in a file.
+/// What a file says that others may change while we're running. We look again every other second at most.
 #[derive(Default)]
-pub struct Friends {
+struct Watched<T> {
     file: Option<PathBuf>,
-    names: RefCell<HashSet<String>>,
+    content: RefCell<T>,
     looked: Cell<Option<Instant>>,
     changed: Cell<Option<SystemTime>>,
 }
 
+impl<T: Default> Watched<T> {
+    fn new(file: Option<PathBuf>) -> Self {
+        Watched { file, ..Default::default() }
+    }
+
+    /// `read` gets the file's text, or nothing if there's no such file. When it makes nothing of that, what we knew
+    /// before still counts.
+    fn look(&self, read: impl Fn(&str) -> Option<T>) -> Ref<'_, T> {
+        if let Some(file) = &self.file
+            && self.looked.get().is_none_or(|at| at.elapsed() >= Duration::from_secs(2))
+        {
+            self.looked.set(Some(Instant::now()));
+            let changed = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+            if changed != self.changed.get()
+                && let Some(content) = read(&std::fs::read_to_string(file).unwrap_or_default())
+            {
+                self.content.replace(content);
+                self.changed.set(changed);
+            }
+        }
+        self.content.borrow()
+    }
+}
+
+/// Which players are bots of ours. They count as friends, and may be sparred with without asking. The console keeps the
+/// names people give them in a file.
+pub struct Friends(Watched<HashSet<String>>);
+
 impl Friends {
     pub fn new(file: Option<PathBuf>) -> Friends {
-        Friends { file, ..Default::default() }
+        Friends(Watched::new(file))
     }
 
     pub fn include(&self, name: &str) -> bool {
-        if is_usual_name(name) {
-            return true;
-        }
-        self.look_again();
-        self.names.borrow().contains(name)
+        is_usual_name(name) || self.0.look(|text| serde_json::from_str(text).ok()).contains(name)
+    }
+}
+
+// ---- Who may give orders in the game's chat ----
+
+pub const MOST_LISTENED: usize = 50;
+
+/// What's wrong with the name of a player to listen to.
+pub fn player_trouble(name: &str) -> Option<&'static str> {
+    let is_good = !name.trim().is_empty() && name.encode_utf16().count() <= 32 && !name_is!(name, r"[\p{C}§]");
+    (!is_good).then_some("Type the player's name as it shows in the game, up to 32 characters.")
+}
+
+/// The names under `listenTo` in the settings. Anything else there counts for nobody.
+pub fn listened_to(settings: &Map<String, Value>) -> Vec<String> {
+    let names = settings.get("listenTo").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    names.filter(|n| player_trouble(n).is_none()).map(|n| n.trim().to_owned()).collect()
+}
+
+fn is_same_player(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The list with one player added or taken off. Doing it twice changes nothing more.
+pub fn change_listened(mut names: Vec<String>, name: &str, on: bool) -> Vec<String> {
+    if !on {
+        names.retain(|n| !is_same_player(n, name));
+    } else if !names.iter().any(|n| is_same_player(n, name)) {
+        names.push(name.into());
+    }
+    names
+}
+
+/// The players whose orders in chat count. Nobody's do until the settings name them.
+pub struct Listeners(Watched<Vec<String>>);
+
+impl Listeners {
+    fn new(file: Option<PathBuf>) -> Listeners {
+        Listeners(Watched::new(file))
     }
 
-    fn look_again(&self) {
-        let Some(file) = &self.file else { return };
-        if self.looked.get().is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
-            return;
-        }
-        self.looked.set(Some(Instant::now()));
-        let changed = std::fs::metadata(file).and_then(|m| m.modified()).ok();
-        if changed == self.changed.get() {
-            return;
-        }
-        // Half written: keep what we had.
-        if let Some(names) = std::fs::read(file).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
-            self.names.replace(names);
-            self.changed.set(changed);
-        }
+    pub fn include(&self, name: &str) -> bool {
+        // Settings that can't be read name nobody.
+        let read = |text: &str| Some(serde_json::from_str(text.trim_start_matches('\u{feff}')).map(|s| listened_to(&s)).unwrap_or_default());
+        self.0.look(read).iter().any(|n| is_same_player(n, name))
     }
 }
 
@@ -239,6 +298,7 @@ pub struct Life {
     pub settings: Settings,
     pub journal: Arc<Journal>,
     pub friends: Friends,
+    pub listeners: Listeners,
     /// Blocks we've put down ourselves on the way.
     pub own: RefCell<Own>,
     /// The chest to fill.
@@ -250,6 +310,8 @@ pub struct Life {
     pub progress: RefCell<Progress>,
     /// Waiting for someone to sign in.
     pub sign_in: RefCell<Option<SignIn>>,
+    /// Tries to join that came to nothing since we were last in the game.
+    pub failures: Cell<u32>,
     /// What we're called in the game. A Microsoft account has a name of its own.
     player: RefCell<Rc<str>>,
     /// Who we are, as long as that's still good.
@@ -264,6 +326,7 @@ impl Life {
         let names_file = settings.names_file.clone().unwrap_or_else(|| settings.folder.join("bots").join("names.json"));
         Life {
             friends: Friends::new(Some(names_file)),
+            listeners: Listeners::new(settings.listen_file.clone()),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
             journal,
             own: RefCell::default(),
@@ -272,6 +335,7 @@ impl Life {
             unfinished: RefCell::default(),
             progress: RefCell::default(),
             sign_in: RefCell::default(),
+            failures: Cell::default(),
             player: RefCell::new(settings.username.as_str().into()),
             passport: RefCell::default(),
             settings,
@@ -326,6 +390,32 @@ mod tests {
         assert_eq!(s.keep_away[0].r, 50.0);
         assert_eq!(read(r#"{ "panelPort": 8431 }"#).panel_port, Some(8431));
         assert_eq!(read("{}").panel_port, Some(8420));
+    }
+
+    #[test]
+    fn only_players_on_the_list_are_listened_to() {
+        let read = |text: &str| listened_to(&serde_json::from_str(text).unwrap());
+        for nobody in ["{}", r#"{ "listenTo": "Alex" }"#, r#"{ "listenTo": { "0": "Alex" } }"#, r#"{ "listenTo": true }"#] {
+            assert!(read(nobody).is_empty(), "{nobody}");
+        }
+        let long = "x".repeat(33);
+        assert_eq!(
+            read(&format!(r#"{{ "listenTo": ["Alex", "", " ", 5, null, "{long}", "a\nb", "§cRed", " Steve Two "] }}"#)),
+            ["Alex", "Steve Two"]
+        );
+        let names = change_listened(vec!["Alex".into()], "alex", true);
+        assert_eq!(names, ["Alex"]);
+        let names = change_listened(names, "Steve Two", true);
+        assert_eq!(change_listened(names, "ALEX", false), ["Steve Two"]);
+
+        let file = std::env::temp_dir().join(format!("bedrock-bot-listen-{}.json", std::process::id()));
+        std::fs::write(&file, "\u{feff}{ \"listenTo\": [\"Alex\"] }").unwrap();
+        let listeners = Listeners::new(Some(file.clone()));
+        assert!(listeners.include("aLEX") && !listeners.include("Steve"));
+        // Broken or gone: nobody.
+        std::fs::remove_file(&file).unwrap();
+        listeners.0.looked.set(None);
+        assert!(!listeners.include("Alex"));
     }
 
     #[test]

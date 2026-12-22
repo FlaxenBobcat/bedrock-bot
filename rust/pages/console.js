@@ -542,6 +542,32 @@ $('skin-file').onchange = async () => {
 }
 $('skin-reset').onclick = () => order('skin', { bot: opened, reset: true }, 'Back to the default skin the next time the bot joins.')
 
+// ---- Who the bots listen to in game chat ----
+let shownListeners = ''
+function showListeners () {
+  const names = state.listeners
+  const others = state.people.filter(p => !p.bot && !names.some(n => n.toLowerCase() === p.name.toLowerCase())).map(p => p.name)
+  const key = JSON.stringify([names, others])
+  if (shownListeners === key) return
+  shownListeners = key
+  put($('chat-note'), names.length ? 'The bots only take orders in game chat from these players. Changes count within a few seconds.' : 'Nobody. The bots ignore all orders in game chat until you add a player here.')
+  $('listen-names').replaceChildren(...others.map(n => new Option(n)))
+  $('listeners').replaceChildren(...names.map(name => {
+    const li = el('li')
+    const remove = el('button', 'Remove')
+    remove.type = 'button'
+    remove.setAttribute('aria-label', `Stop listening to ${name}`)
+    remove.onclick = () => order('listen', { name, on: false }, `The bots no longer listen to ${name}.`)
+    li.append(el('span', name), remove)
+    return li
+  }))
+}
+$('listen').onsubmit = async (e) => {
+  e.preventDefault()
+  const name = $('listen-name').value.trim()
+  if (await order('listen', { name, on: true }, `The bots now listen to ${name}.`)) $('listen-name').value = ''
+}
+
 // ---- Settings and quitting ----
 let shown = false
 function showButtons () {
@@ -625,6 +651,7 @@ async function refresh () {
   }
   showBots()
   showPeople()
+  showListeners()
   choose()
   showMap()
   showOpened()

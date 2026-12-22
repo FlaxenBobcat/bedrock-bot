@@ -92,6 +92,10 @@ impl Bot {
         let Some((name, args)) = words.split_first() else { return };
         let name = name.to_lowercase();
         if FROM_PANEL.contains(&name.as_str()) || QUESTIONS.contains(&name.as_str()) {
+            // From the file, which only its owner can write, there's no need to be on the list.
+            if !quiet && !self.life.listeners.include(sender) {
+                return self.log(format!("Ignored an order from {sender}, who is not on the list of players to listen to."));
+            }
             self.log(format!("Command from {sender}: {message}"));
             self.life.quiet.set(quiet);
             self.order(&name, args, sender);
@@ -156,7 +160,7 @@ impl Bot {
             "pos" => self.say(format!("I'm at {}", self.place_text())),
             "map" => self.say_map(),
             "status" => self.say(self.status_text(self.life.quiet.get())),
-            "say" if !args.is_empty() => self.say(args.join(" ")),
+            "say" if !args.is_empty() => self.announce(args.join(" ")),
             "say" => {}
             "move" => self.order_move_of(args, sender),
             "goto" => self.order_goto(args),
