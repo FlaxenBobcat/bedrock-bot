@@ -396,6 +396,7 @@ async function dueling (server, pair, style, x) {
     // The first try may be too early: the place has to be loaded.
     await until('the floor', 20, async () => {
       const from = server.log.length
+      server.tell(`fill ${x - 20} 145 988 ${x + 20} 145 1028 bedrock`) // or they blow a hole in it and fall out
       server.tell(`fill ${x - 20} 146 988 ${x + 20} 149 1028 stone`)
       server.tell(`fill ${x - 20} 150 988 ${x + 20} 158 1028 air`)
       await sleep(700)
@@ -408,7 +409,7 @@ async function dueling (server, pair, style, x) {
       if (flame) {
         await server.ask(`give ${b.name} bow 1`, /Gave|given/i)
         await until('a bow in its bag', 10, () => b.has(/^bow$/))
-        await until('the bow enchanted', 10, () => server.ask(`enchant ${b.name} flame 1`, /Enchanting succeeded|cannot|not support|not hold|No targets/i).then(m => /succeeded/.test(m[0])))
+        await until('the bow enchanted', 20, () => server.ask(`enchant ${b.name} flame 1`, /Enchanting succeeded/i, 1).catch(() => null)) // once it's in the hand
       }
       for (const [item, n] of Object.entries({ diamond_sword: 1, shield: 1, golden_apple: 8, totem_of_undying: 3, ...kit })) {
         if (/totem|shield|sword|cart|mace/.test(item)) for (let k = 0; k < n; k++) server.tell(`give ${b.name} ${item} 1`)
