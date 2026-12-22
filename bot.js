@@ -143,6 +143,8 @@ let buttonsOK = false // true once input_data can carry button presses
 const FOLLOW_DISTANCE = 2
 let following = null // player name
 const BOT_NAMES = require('./names').botNames(config.namesFile)
+// Who may give orders in game chat: nobody, unless "listenTo" in the config names them.
+const listensTo = require('./names').listeners(nodePath.resolve(__dirname, config.listenFile || process.env.BOT_CONFIG || 'config.json'))
 const COUNTDOWN = 100n // ticks before a duel with a person starts
 let ward = null // the player we're guarding, if any
 let lastFollowPlan = 0n
@@ -742,7 +744,7 @@ const commands = {
 }
 
 // "!duel" is for whoever has that prefix; "!Rex duel" or "#Rex duel" is for Rex only.
-// inLog: answer in the log, for orders from the CMD file.
+// inLog: for orders from the CMD file. They're answered in the log, and need no place on the list.
 function handleChat (sender, message, inLog = false) {
   const words = message.replace(/^[!#]/, '').trim().split(/\s+/)
   const named = /^[!#]/.test(message) && words[0].toLowerCase() === config.username.toLowerCase()
@@ -750,6 +752,7 @@ function handleChat (sender, message, inLog = false) {
   const [name, ...args] = named ? words.slice(1) : message.slice(prefix.length).trim().split(/\s+/)
   const cmd = commands[(name || '').toLowerCase()]
   if (cmd) {
+    if (!inLog && !listensTo(sender)) return log(`Ignored an order from ${sender}, who is not on the list of players to listen to.`)
     log(`Command from ${sender}: ${message}`)
     quiet = inLog
     cmd(args, sender)

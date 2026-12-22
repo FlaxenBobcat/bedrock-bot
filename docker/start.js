@@ -16,7 +16,7 @@ const { spawn } = require('child_process')
 
 const ROOT = process.env.BOT_ROOT || '/srv/bot'
 const DATA = path.join(ROOT, 'bots')
-const CONFIG = path.join(os.tmpdir(), 'bedrock-bot.json')
+const CONFIG = path.join(DATA, 'config.json')
 const CONSOLE = Number(process.env.CONSOLE_PORT) || 8440
 const PORTS = (process.env.CONSOLE_BOT_PORTS || '8420-8439,8520-8549').split(',').flatMap(range => { // as in console.js
   const [first, last = first] = range.split('-').map(Number)
@@ -35,8 +35,11 @@ try {
   fs.accessSync(DATA, fs.constants.W_OK)
 } catch { fail(`Can't write to ${DATA}. Give the folder to the container's user: chown -R 99:100`) }
 
+// Who the bots listen to is chosen in the console, so keep that.
+let listenTo
+try { ({ listenTo } = JSON.parse(fs.readFileSync(CONFIG, 'utf8'))) } catch (e) { if (e.code !== 'ENOENT') log(`Could not read ${CONFIG}: ${e.message}`) }
 fs.writeFileSync(CONFIG, JSON.stringify({
-  host: MC_HOST, port: Number(MC_PORT), version: MC_VERSION, offline: true, reconnectSeconds: 10, autoRespawn: true, commandPrefix: '!'
+  host: MC_HOST, port: Number(MC_PORT), version: MC_VERSION, offline: true, reconnectSeconds: 10, autoRespawn: true, commandPrefix: '!', listenTo
 }, null, 2))
 
 // Process numbers from the last container mean nothing in this one.

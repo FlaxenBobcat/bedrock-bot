@@ -17,7 +17,7 @@ Where the code stands, and how to get to `protocol/`, `state/`, `tools/` and `ag
 
 **Packages (installed versions):** `bedrock-protocol` 3.62.0, `minecraft-data` 3.120.0, for game version 1.26.70. Without a `version` setting, bots use RakNet in plain JavaScript (`jsp-raknet`). With one they use NetherNet, with our own HTTP handshake.
 
-**Settings in `config.json`:** `host`, `port`, `version`, `username`, `offline`, `reconnectSeconds`, `autoRespawn`, `commandPrefix`, `panelPort`, `autoFood`, `keepAway`. Not in the README: `buttonFormat`, `buttons`, `survival`, and `namesFile`, `skinFile`, `signInFolder`, which the console fills in.
+**Settings in `config.json`:** `host`, `port`, `version`, `username`, `offline`, `reconnectSeconds`, `autoRespawn`, `commandPrefix`, `panelPort`, `autoFood`, `keepAway`, `listenTo`. Not in the README: `buttonFormat`, `buttons`, `survival`, and `namesFile`, `listenFile`, `skinFile`, `signInFolder`, which the console fills in.
 
 **Environment**
 
@@ -39,7 +39,7 @@ Those marked **seen** were reproduced with a pretend client. The rest come from 
 | 1 | **Seen.** Rejoining always waits the same time: no growing wait, no spread between bots, no limit. After a server restart all bots come back on the same beat. | `scheduleReconnect`, `bot.js:1313` |
 | 2 | **Seen.** If making the client throws, the bot's process ends (code 1) instead of trying again. | `connect`, `bot.js:999` |
 | 3 | No time limit between "connected" and "spawned". The library's own limit stops counting once the connection is open. | `connect` |
-| 4 | **Seen.** Any player on the server can give the bot orders in chat. There's no list of who may, and no limit on how often. | `handleChat`, `bot.js:746` |
+| 4 | Orders in chat only count from players in `listenTo` (`listeners` in `names.js`), but there's no limit on how often. | `handleChat` in `bot.js` |
 | 5 | **Seen.** A `CMD` file that can't be read ends the bot. | `bot.js:1347` |
 | 6 | Orders are checked one by one inside each command, and answer with a sentence. The console works out the result by matching those sentences. | `bot.js:501`, `swarm-jobs.js` |
 | 7 | An error thrown by an order from chat has no `catch` of its own, so it goes up through the library's packet reading. | `handleChat` |

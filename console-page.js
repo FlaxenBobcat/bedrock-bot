@@ -139,6 +139,7 @@ function showBots () {
   document.title = trouble ? `(${trouble}!) Bot console` : 'Bot console'
   if (document.activeElement !== $('max')) $('max').value = max
   if (state.app) showApp()
+  showListeners()
 
   const free = JSON.stringify(state.free)
   if ($('add').dataset.free !== free) {
@@ -154,6 +155,31 @@ $('add').onsubmit = async (e) => {
 }
 $('max').onchange = () => order('places', { max: Number($('max').value) }, 'Saved.')
 $('all').onchange = () => { picked = new Set($('all').checked ? state.bots.map(b => b.name) : []); choose() }
+
+// ---- Who the bots listen to in game chat ----
+function showListeners () {
+  const names = state.listeners
+  const others = state.people.filter(p => !p.bot && !names.some(n => n.toLowerCase() === p.name.toLowerCase())).map(p => p.name)
+  const shown = JSON.stringify([names, others])
+  if ($('listeners').dataset.shown === shown) return
+  $('listeners').dataset.shown = shown
+  put($('chat-note'), names.length ? 'The bots only take orders in game chat from these players. Changes count within a few seconds.' : 'Nobody. The bots ignore all orders in game chat until you add a player here.')
+  $('listen-names').replaceChildren(...others.map(n => new Option(n)))
+  $('listeners').replaceChildren(...names.map(name => {
+    const li = el('li')
+    const remove = el('button', 'Remove')
+    remove.type = 'button'
+    remove.setAttribute('aria-label', `Stop listening to ${name}`)
+    remove.onclick = () => order('listen', { name, on: false }, `The bots no longer listen to ${name}.`)
+    li.append(el('span', name), remove)
+    return li
+  }))
+}
+$('listen').onsubmit = async (e) => {
+  e.preventDefault()
+  const name = $('listen-name').value.trim()
+  if (await order('listen', { name, on: true }, `The bots now listen to ${name}.`)) $('listen-name').value = ''
+}
 
 // ---- Giving jobs ----
 // needs: the bot command it takes. fields: what to ask.

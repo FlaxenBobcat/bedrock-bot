@@ -36,7 +36,9 @@ The console puts up to 12 bots into one Node.js process, where they share the ga
 
 ## Chat commands
 
-You can also give orders in game chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
+Bots ignore orders in game chat until you say who they should listen to. In the console, add players under **Who can give orders in game chat**. A change counts within a few seconds, also for bots that are already playing. The bots go by name only, and on a server with `online-mode=false` anyone can join under any name, so only use the list where you trust everyone who can join.
+
+Players on the list type their orders in chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
 
 | Command | What it does |
 |---|---|
@@ -66,7 +68,7 @@ You can also give orders in game chat. Bots added in the console answer to `#`, 
 
 - Bots look after themselves: they eat, wear their best gear, fight off mobs and rejoin after a disconnect.
 - They dig, bridge, climb, swim and open wooden doors to get where they're going. They try not to damage anything that looks built.
-- They only fight players who ask for a duel.
+- They only fight players who are on the list and ask for a duel.
 - They can't fish yet.
 
 ## Run it from the code
@@ -91,6 +93,7 @@ To run a single bot without the console, use `node bot.js`. Its own page is at h
 | `offline` | `false` to sign in with a Microsoft account. Keep the `auth-cache` folder this makes private. |
 | `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. |
 | `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
+| `listenTo` | The players who may give orders in game chat, such as `["Steve"]`. Nobody unless you set it. The console changes this for you. |
 | `panelPort` | The port of the bot's own page, `8420` unless you set it. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it hunting for food when it has nothing to do |

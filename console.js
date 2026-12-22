@@ -15,7 +15,7 @@ const net = require('net')
 const path = require('path')
 const { spawn } = require('child_process')
 const jobs = require('./swarm-jobs')
-const { badName } = require('./names')
+const { badName, badPlayer, changeListeners, listenedTo, MOST_LISTENED } = require('./names')
 const skins = require('./skin')
 
 const { check, explain, GAME } = require('./server-check') // GAME: item names come from this version
@@ -428,7 +428,7 @@ async function launch (b, base) {
   fs.mkdirSync(home, { recursive: true })
   for (const f of ['STOP', 'CMD']) fs.rmSync(path.join(home, f), { force: true })
   // Only HelperBot answers to "!" in chat, or they'd all obey at once.
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...base, username: b.name, namesFile, skinFile: skinFile(b), commandPrefix: b.name === 'HelperBot' ? base.commandPrefix || '!' : '#', panelPort: port }, null, 2))
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...base, username: b.name, namesFile, listenTo: undefined, listenFile: path.resolve(BASE_CONFIG), skinFile: skinFile(b), commandPrefix: b.name === 'HelperBot' ? base.commandPrefix || '!' : '#', panelPort: port }, null, 2))
   Object.assign(b, { home, pid: null })
   const group = openGroups().find(g => join(b, g)) || await newGroup()
   if (b.pid !== group.pid && !join(b, group)) throw new Error('Its process did not start.')
@@ -601,6 +601,7 @@ function overview () {
     places: { used: who.known ? who.names.length : null, max: maxPlayers },
     free: NAMES.filter(n => { const b = bots.get(n); return !b && !who.names.includes(n) }).slice(0, 12),
     maxBots: MAX_BOTS,
+    listeners: listenedTo(settings()),
     app: APP ? { ready: !!settings() } : undefined
   }
 }
@@ -732,12 +733,31 @@ const orders = {
     maxPlayers = n
     save()
     return { done: 1 }
+  },
+  // Who the bots listen to in game chat. They read it from the same file.
+  listen (body) {
+    const bad = badPlayer(body.name)
+    if (bad) throw oops(400, bad)
+    if (typeof body.on !== 'boolean') throw oops(400, 'Listen to them or not?')
+    let old
+    try { old = JSON.parse(fs.readFileSync(BASE_CONFIG, 'utf8')) } catch (e) {
+      throw oops(409, e.code === 'ENOENT' ? APP ? 'Open Settings first and say which server to join.' : "There's no config.json in the bot's folder yet. README.md shows what goes in it." : `config.json can't be read: ${e.message}`)
+    }
+    const listenTo = changeListeners(listenedTo(old), body.name.trim(), body.on)
+    if (listenTo.length > MOST_LISTENED) throw oops(400, `The bots can listen to ${MOST_LISTENED} players at most.`)
+    saveSettings({ ...old, listenTo })
+    return { done: 1 }
   }
 }
 
 // ---- The portable program: settings and quitting ----
 function settings () {
   try { return JSON.parse(fs.readFileSync(BASE_CONFIG, 'utf8')) } catch { return null }
+}
+
+function saveSettings (all) {
+  fs.writeFileSync(BASE_CONFIG + '.new', JSON.stringify(all, null, 2))
+  fs.renameSync(BASE_CONFIG + '.new', BASE_CONFIG)
 }
 
 function readServer (body) {
@@ -759,8 +779,7 @@ if (APP) {
       const server = readServer(body)
       orders.places(body)
       const old = settings()
-      fs.writeFileSync(BASE_CONFIG + '.new', JSON.stringify({ reconnectSeconds: 10, autoRespawn: true, commandPrefix: '!', ...old, ...server }, null, 2))
-      fs.renameSync(BASE_CONFIG + '.new', BASE_CONFIG)
+      saveSettings({ reconnectSeconds: 10, autoRespawn: true, commandPrefix: '!', ...old, ...server })
       const moved = old && ['host', 'port', 'offline'].some(k => old[k] !== server[k])
       return { done: 1, restart: !!moved && running().length > 0 }
     },
