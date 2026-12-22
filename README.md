@@ -47,7 +47,7 @@ You can also give orders in game chat. Bots added in the console answer to `#`, 
 | `get <item> [count]` | Gets an item by mining, crafting, smelting, hunting or harvesting |
 | `plan <item> [count]` | Says what getting an item would take |
 | `mine <block> [count]` | Mines wood, stone, ore, sand or dirt |
-| `farm <item> [per trip]` | Keeps collecting an item and storing it in the home chest |
+| `farm <item> [count]` | Keeps collecting an item and storing it in the home chest. With a count it stops after that many. |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
 | `harvest` | Harvests ripe crops and replants them |
 | `plant <crop> [count]` | Plants wheat, carrots, potatoes or beetroot |
@@ -88,6 +88,8 @@ To run a single bot without the console, use `node bot.js`. Its own page is at h
 | `username` | The bot's name, when run without the console |
 | `offline` | `false` to sign in with a Microsoft account. Keep the `auth-cache` folder this makes private. |
 | `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. |
+| `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
+| `panelPort` | The port of the bot's own page, `8420` unless you set it. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it hunting for food when it has nothing to do |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |

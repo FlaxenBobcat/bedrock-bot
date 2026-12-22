@@ -1,6 +1,6 @@
 // Benchmark: how long it takes to get each of a fixed list of items, starting
-// from the same place with an empty bag. Run it with `bench all` (or `bench
-// <name>...`) in the CMD file. Each result is added to bench-results.jsonl;
+// from the same place with an empty bag. Run it with `bench <version> <x> <z>
+// all` (or names instead of `all`) in the CMD file. Each result is added to bench-results.jsonl;
 // `node bench.js` prints the table.
 
 const fs = require('fs')

@@ -160,7 +160,7 @@ module.exports = {
     f.top = Math.max(f.top, me.y)
     const falling = bot.falling()
     const fell = f.top - me.y
-    // Steer: of nine ways to push, the one that brings us closest when we're down at their height.
+    // Steer: of 17 ways to push, the one that brings us closest when we're down at their height.
     const goal = w.pos.y + s.smashAt + EYE
     let best = null
     for (let i = -1; i < 16; i++) {

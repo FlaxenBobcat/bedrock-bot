@@ -6,7 +6,7 @@
 //   node sparring.js against <folder>    current code against the code in another folder
 //
 // The "server" here follows what was measured on a real one (Bedrock 1.26.71):
-// a player can be hurt every 10 ticks, from up to 3 blocks, for 3.8 (iron sword
+// a player can be hurt every 10 ticks, from up to 6.2 blocks, for 3.8 (iron sword
 // on iron armour), half as much again when the attacker is falling; a shield
 // works from 6 ticks after it goes up and stops damage and knockback; drawing a
 // bow or eating slows you to a fifth; a full-draw arrow does 3.2 to 6.6.
