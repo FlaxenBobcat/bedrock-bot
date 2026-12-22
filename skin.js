@@ -213,6 +213,92 @@ function flatten (data) {
   return checked({ arms: data.ArmSize === 'slim' ? 'slim' : 'wide', rgba: out })
 }
 
+// ---- Armour ----
+// What armour looks like. A server doesn't have the pictures, as each player's own
+// game does, so they come from the samples that Mojang keeps up to date on GitHub.
+// They are Mojang's, under the Minecraft licence: each console downloads its own
+// copy, and they never go into this repository or the Windows program.
+const SAMPLES = 'https://raw.githubusercontent.com/Mojang/bedrock-samples/main/resource_pack/textures/models/armor/'
+const ART = { leather: 'leather', chain: 'chainmail', iron: 'iron', gold: 'golden', diamond: 'diamond', netherite: 'netherite', copper: 'copper', turtle: 'turtle' }
+const ART_FILES = Object.keys(ART).flatMap(what => (what === 'turtle' ? [1] : [1, 2]).map(n => `${what}_${n}.${what === 'leather' ? 'tga' : 'png'}`))
+const DAY = 24 * 3600 * 1000
+
+// Leather is a TGA. Its grey parts take the dye, and without one they're brown.
+function readTga (file) {
+  const from = 18 + file[0]
+  if (file[2] !== 2 || file.readUInt16LE(12) !== SIZE || file.readUInt16LE(14) !== SIZE / 2 || file[16] !== 32 || file.length < from + BYTES / 2) bad(BROKEN)
+  const out = Buffer.alloc(BYTES / 2)
+  for (let i = 0; i < out.length; i += 4) {
+    const row = Math.floor(i / (SIZE * 4))
+    const at = from + (file[17] & 32 ? i : i + (SIZE / 2 - 1 - 2 * row) * SIZE * 4) // usually from the bottom up
+    const [b, g, r, a] = file.subarray(at, at + 4)
+    if (a) out.set(a === 255 ? [r * 160 / 255, g * 101 / 255, b * 64 / 255, 255] : [r, g, b, 255], i)
+  }
+  return out
+}
+
+function readArt (name, file) {
+  if (name.endsWith('.tga')) return readTga(file)
+  const { height, rgba } = readPng(file)
+  if (height !== SIZE / 2) bad(BROKEN)
+  return rgba
+}
+
+async function download (name) {
+  const r = await fetch(SAMPLES + name, { redirect: 'error', signal: AbortSignal.timeout(10000) })
+  if (!r.ok) throw new Error(`GitHub answered ${r.status}`)
+  return Buffer.from(await r.arrayBuffer())
+}
+
+// Material -> its two pictures of 64 by 32, the second for leggings. They are kept
+// in a file, and once a day a look at the page fetches them again, for when the game
+// changes. That happens afterwards: only the first time does anybody wait for it.
+// Without internet it's what we have, or nothing. Never throws.
+function armourArt (file, log, get = download) {
+  let kept = {} // name -> the file, in base64
+  let at = 0 // when we got them
+  let tried = 0
+  let busy = null
+  try {
+    const d = JSON.parse(fs.readFileSync(file, 'utf8'))
+    for (const name of ART_FILES) try { readArt(name, Buffer.from(d.files[name], 'base64')); kept[name] = d.files[name] } catch {}
+    at = Number(d.at) || 0
+  } catch {} // none yet, or damaged: fetch them
+
+  async function update () {
+    const got = await Promise.allSettled(ART_FILES.map(async name => {
+      const f = await get(name)
+      readArt(name, f) // or it isn't a picture we can use
+      return [name, f.toString('base64')]
+    }))
+    const good = got.filter(g => g.status === 'fulfilled').map(g => g.value)
+    const wrong = got.find(g => g.status === 'rejected')?.reason
+    if (wrong) log(`Could not get ${ART_FILES.length - good.length} of the ${ART_FILES.length} armour pictures: ${wrong.message}`)
+    if (!good.length) return
+    kept = { ...kept, ...Object.fromEntries(good) }
+    if (!wrong) at = Date.now()
+    try {
+      fs.writeFileSync(file + '.new', JSON.stringify({ at, files: kept }))
+      fs.renameSync(file + '.new', file)
+    } catch (e) { log(`Could not save the armour pictures: ${e.message}`) }
+  }
+
+  return async () => {
+    const now = Date.now()
+    if (!busy && now - at > DAY && now - tried > 10 * 60 * 1000) {
+      tried = now
+      busy = update().finally(() => { busy = null })
+    }
+    if (busy && !Object.keys(kept).length) await busy
+    const out = {}
+    for (const name in kept) {
+      const [, what, n] = /^(\w+)_(\d)/.exec(name)
+      ;(out[ART[what]] ??= [null, null])[n - 1] = readArt(name, Buffer.from(kept[name], 'base64'))
+    }
+    return out
+  }
+}
+
 // The skin's part of the login, in place of the default one.
 function forLogin (skin) {
   const { arms } = checked(skin)
@@ -276,4 +362,4 @@ function skinRefused (message, reason, log) {
   log('The server does not accept this skin. Trying again with the default one.')
 }
 
-module.exports = { fromPng, defaultSkin, read, save, forLogin, loginSkin, skinRefused, BadSkin, MAX_FILE, ARMS }
+module.exports = { fromPng, defaultSkin, armourArt, read, save, forLogin, loginSkin, skinRefused, BadSkin, MAX_FILE, ARMS }

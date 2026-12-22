@@ -5,6 +5,7 @@ const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+const zlib = require('node:zlib')
 const { GAME } = require('../server-check')
 const skins = require('../skin')
 const { outcome } = require('../orders')
@@ -65,4 +66,57 @@ test('the default skin fills every side of the body', () => {
   const solid = (x, y, w, h) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) assert.equal(rgba[(j * 64 + i) * 4 + 3], 255, `${i}, ${j}`) }
   solid(8, 0, 16, 8); solid(0, 8, 32, 8) // head
   for (const [x, y, w] of [[16, 16, 8], [40, 16, 4], [32, 48, 4], [0, 16, 4], [16, 48, 4]]) { solid(x + 4, y, w * 2, 4); solid(x, y + 4, 8 + w * 2, 12) }
+})
+
+function png (color) {
+  const chunk = (type, data) => {
+    const b = Buffer.alloc(12 + data.length)
+    b.writeUInt32BE(data.length); b.write(type, 4); data.copy(b, 8)
+    b.writeUInt32BE(zlib.crc32(b.subarray(4, 8 + data.length)), 8 + data.length)
+    return b
+  }
+  const head = Buffer.from([0, 0, 0, 64, 0, 0, 0, 32, 8, 6, 0, 0, 0])
+  const line = Buffer.from([0, ...new Array(64).fill(color).flat()])
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.concat(new Array(32).fill(line)))), chunk('IEND', Buffer.alloc(0))])
+}
+
+test('armour is downloaded once, kept, and only replaced by pictures that are right', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'armour-'))
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const file = path.join(home, 'armour.json')
+  const tga = Buffer.alloc(18 + 64 * 32 * 4)
+  tga[2] = 2; tga[12] = 64; tga[14] = 32; tga[16] = 32; tga[17] = 8
+  tga.set([255, 255, 255, 255, 1, 2, 3, 1], 18 + 31 * 64 * 4) // the top row comes last: dyed, as it is, then nothing
+  let asked = 0
+  const site = (color, broken) => async (name) => { asked++; if (name === broken) return Buffer.from('<html>'); return name.endsWith('.tga') ? tga : png(color) }
+  const offline = async () => { asked++; throw new Error('no internet') }
+  const said = []
+  const log = (text) => said.push(text)
+
+  const without = skins.armourArt(file, log, offline)
+  assert.deepEqual(await without(), {})
+  assert.deepEqual(await without(), {})
+  assert.equal(asked, 15, 'it does not try again at once')
+  assert.match(said[0], /no internet/)
+
+  asked = 0
+  const first = await skins.armourArt(file, log, site([1, 1, 1, 255], 'gold_1.png'))()
+  assert.deepEqual(Object.keys(first).sort(), ['chainmail', 'copper', 'diamond', 'golden', 'iron', 'leather', 'netherite', 'turtle'])
+  assert.equal(first.golden[0], null)
+  assert.equal(first.turtle[1], null)
+  assert.deepEqual([...first.leather[0].subarray(0, 12)], [160, 101, 64, 255, 3, 2, 1, 255, 0, 0, 0, 0])
+
+  // One was missing, so the next start asks again, without making anybody wait.
+  const second = skins.armourArt(file, log, site([2, 2, 2, 255]))
+  assert.equal((await second()).iron[0][0], 1)
+  for (const end = Date.now() + 5000; Date.now() < end && (await second()).iron[0][0] !== 2;) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await second()).golden[0][0], 2)
+
+  // All there and new: nothing to ask for. A day later there is, and offline keeps what we have.
+  asked = 0
+  assert.equal((await skins.armourArt(file, log, offline)()).iron[0][0], 2)
+  assert.equal(asked, 0)
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), at: Date.now() - 25 * 3600 * 1000 }))
+  assert.equal((await skins.armourArt(file, log, offline)()).iron[0][0], 2)
+  assert.equal(asked, 15)
 })
