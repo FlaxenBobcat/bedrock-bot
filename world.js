@@ -8,7 +8,27 @@
 const REQUEST_ALL = 4294967295 // sub_chunk_count: client must request every section
 const REQUEST_UP_TO = 4294967294 // sub_chunk_count: request up to highest_subchunk_count
 
+const { createHash } = require('crypto')
 const { kindOf } = require('./blocks')
+
+// Bots in one process (group.js) use one copy of what is the same for all of them: the game's block tables, and every section of the
+// map that none of them has changed. A bot that changes a section gets a copy of its own first.
+const games = new Map() // version -> { registry, ChunkColumn, sections }
+function gameOf (version) {
+  if (games.has(version)) return games.get(version)
+  // prismarine-chunk lists Bedrock formats up to 1.21; the section format
+  // has not changed since 1.18, so newer versions use that decoder.
+  const data = require('prismarine-registry')('bedrock_' + version)
+  const registry = Object.create(data)
+  registry.version = Object.assign({}, data.version, { majorVersion: '1.21' })
+  const game = { registry, ChunkColumn: require('prismarine-chunk')(registry), sections: new Map(), hashes: null }
+  games.set(version, game)
+  return game
+}
+
+const common = new WeakSet() // sections that may be on several maps
+// Forget a section once no map has it any more.
+const unused = new FinalizationRegistry(({ sections, key }) => { if (!sections.get(key)?.deref()) sections.delete(key) })
 
 class World {
   constructor (client, version, log) {
@@ -19,13 +39,9 @@ class World {
     this.dimension = 0
     this.near = []
 
-    // prismarine-chunk lists Bedrock formats up to 1.21; the section format
-    // has not changed since 1.18, so newer versions use that decoder.
-    const registry = require('prismarine-registry')('bedrock_' + version)
-    const reg = Object.create(registry)
-    reg.version = Object.assign({}, registry.version, { majorVersion: '1.21' })
-    this.registry = reg
-    this.ChunkColumn = require('prismarine-chunk')(reg)
+    const game = this.game = gameOf(version)
+    this.registry = game.registry
+    this.ChunkColumn = game.ChunkColumn
     this.ready = false
     // Counters for troubleshooting (shown by !map).
     this.stats = { chunks: 0, modes: {}, requested: 0, replies: 0, results: {}, decoded: 0, errors: 0, lastError: '' }
@@ -33,7 +49,12 @@ class World {
     client.on('start_game', (p) => {
       this.dimension = p.dimension === 'nether' ? 1 : p.dimension === 'the_end' ? 2 : 0
       // Loads the runtime-id -> block table (hashed ids on newer servers).
-      reg.handleStartGame({ itemstates: [], block_network_ids_are_hashes: p.block_network_ids_are_hashes })
+      const hashes = !!p.block_network_ids_are_hashes
+      if (game.hashes !== hashes) {
+        game.registry.handleStartGame({ itemstates: [], block_network_ids_are_hashes: hashes })
+        game.sections.clear()
+        game.hashes = hashes
+      }
       this.ready = true
     })
     client.on('change_dimension', () => { this.columns.clear(); this.last = null; this.near = [] })
@@ -100,9 +121,34 @@ class World {
       const cz = p.origin.z + e.dz
       const column = this.columns.get(this.key(cx, cz))
       if (!column) continue
-      await column.networkDecodeSubChunkNoCache(p.origin.y + e.dy, e.payload)
+      await this.loadSection(column, p.origin.y + e.dy, e.payload)
       this.stats.decoded++
     }
+  }
+
+  async loadSection (column, y, payload) {
+    const { sections } = this.game
+    const key = y + ':' + createHash('sha1').update(payload).digest('base64')
+    let section = sections.get(key)?.deref()
+    if (!section) {
+      const alone = new this.ChunkColumn({ x: column.x, z: column.z })
+      await alone.networkDecodeSubChunkNoCache(y, payload)
+      section = alone.getSectionAtIndex(y)
+      common.add(section)
+      sections.set(key, new WeakRef(section))
+      unused.register(section, { sections, key })
+    }
+    column.setSection(y, section)
+  }
+
+  setState (column, pos, stateId) {
+    const y = pos.y >> 4
+    const s = column.getSectionAtIndex(y)
+    if (common.has(s)) {
+      if (s.getBlockStateId(0, pos.x & 15, pos.y & 15, pos.z & 15) === stateId) return
+      column.setSection(y, new column.Section(s.registry, s.Block, { y: s.y, subChunkVersion: s.subChunkVersion, blocks: s.blocks, palette: s.palette.map(layer => layer.map(entry => ({ ...entry }))) }))
+    }
+    column.setBlockStateId({ x: pos.x & 15, y: pos.y, z: pos.z & 15 }, stateId)
   }
 
   statsText () {
@@ -116,7 +162,7 @@ class World {
     const entry = this.registry.blocksByRuntimeId?.[runtimeId]
     if (!entry) return
     try {
-      column.setBlockStateId({ x: pos.x & 15, y: pos.y, z: pos.z & 15 }, entry.stateId)
+      this.setState(column, pos, entry.stateId)
     } catch {}
   }
 
@@ -136,6 +182,11 @@ class World {
   // the kinds of block in it, so most of the map is skipped without looking.
   find (pattern, from, limit) {
     const found = []
+    const known = new Map() // block state -> whether its name matches
+    const wanted = ({ stateId }) => {
+      if (!known.has(stateId)) known.set(stateId, pattern.test(this.nameOf(stateId)))
+      return known.get(stateId)
+    }
     const far = (p) => Math.hypot(p.x + 0.5 - from.x, (p.y + 0.5 - from.y) * 1.2, p.z + 0.5 - from.z)
     const chunks = []
     for (const [k, column] of this.columns) {
@@ -154,10 +205,9 @@ class World {
       for (let i = 0; i < column.sections.length; i++) {
         const s = column.sections[i]
         const palette = s?.palette?.[0]
-        if (!palette) continue
+        if (!palette?.some(wanted)) continue
         const ids = new Set()
-        palette.forEach((e, n) => { if (pattern.test(this.nameOf(e.stateId))) ids.add(n) })
-        if (!ids.size) continue
+        palette.forEach((e, n) => { if (wanted(e)) ids.add(n) })
         const y0 = column.minY + i * 16
         for (let x = 0; x < 16; x++) {
           for (let z = 0; z < 16; z++) {
@@ -221,7 +271,7 @@ class World {
   // Expect a block we've just put down, before the server says so.
   placed (x, y, z) {
     const column = this.columns.get(this.key(x >> 4, z >> 4))
-    column?.setBlockStateId({ x: x & 15, y, z: z & 15 }, this.registry.blocksByName.cobblestone.defaultState)
+    if (column) this.setState(column, { x, y, z }, this.registry.blocksByName.cobblestone.defaultState)
   }
 
   nameOfRuntime (id) { return this.registry.blocksByRuntimeId?.[id]?.name || String(id) }
@@ -230,7 +280,7 @@ class World {
 
   setAir (x, y, z) {
     const column = this.columns.get(this.key(x >> 4, z >> 4))
-    column?.setBlockStateId({ x: x & 15, y, z: z & 15 }, this.registry.blocksByName.air.defaultState)
+    if (column) this.setState(column, { x, y, z }, this.registry.blocksByName.air.defaultState)
   }
 
   // The id the server uses for a block.
