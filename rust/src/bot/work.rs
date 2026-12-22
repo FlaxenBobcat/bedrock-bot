@@ -135,6 +135,7 @@ impl Bot {
         drop(job);
         self.work.gather.farming.set(false);
         self.work.gather.dressing.set(false);
+        self.work.gather.pick.set(0);
     }
 
     pub fn stop_job(&self) {

@@ -56,6 +56,8 @@ pub struct Memory {
     pub farming: Cell<bool>,
     /// The armour we make is our own, to be put on at once.
     pub dressing: Cell<bool>,
+    /// How good a pickaxe we set out with. Without it we'd rather make another than go on digging by hand.
+    pub pick: Cell<u8>,
     pub next: super::needs::Next,
 }
 
@@ -606,7 +608,15 @@ impl Bot {
         // From dry land, if that will do: afloat, digging takes five times as long, or twenty-five.
         let goal = goal_at(vein.clone(), reach);
         let is_sunk = !is_dry && [1, 2].iter().all(|up| self.is_water(pos(first.at.x, first.at.y + up, first.at.z)));
-        let is_there = if is_sunk { self.dive(goal).await } else { is_dry && self.go_dry(goal.clone()).await || self.travel(goal, 2).await };
+        let level = self.pick_level();
+        let is_worn_out = || self.pick_level() < level;
+        self.work.gather.pick.set(level);
+        let is_there =
+            if is_sunk { self.dive(goal).await } else { is_dry && self.go_dry(goal.clone()).await || !is_worn_out() && self.travel(goal, 2).await };
+        self.work.gather.pick.set(0);
+        if !is_there && is_worn_out() {
+            return Ok(());
+        }
         if !is_there {
             vein.iter().for_each(|&p| self.skip(p, 2400));
             return self.wasted(job.token);

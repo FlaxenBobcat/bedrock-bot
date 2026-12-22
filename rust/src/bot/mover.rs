@@ -505,6 +505,10 @@ impl Mover {
                     if bot.kind(p).is_none() || !options.dig || !can_dig(&bot.world.borrow(), &bot.life.own.borrow(), &options, &bot.dig_table(), p) {
                         return self.lost(&bot, Why::WorldChanged);
                     }
+                    if bot.pick_level() < bot.work.gather.pick.get() {
+                        bot.log("The pickaxe is worn out");
+                        return self.finish(State::Failed);
+                    }
                     if !bot.dig(p).await {
                         return self.lost(&bot, Why::Other("could not dig"));
                     }

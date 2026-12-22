@@ -67,6 +67,8 @@ pub struct Course {
     misses: Cell<u32>,
     /// Close enough to whom we follow, so stay put until they've moved off a bit.
     settled: Cell<bool>,
+    /// Where whoever we follow last was on the move, and when.
+    moved: Cell<(Vec3, i64)>,
     /// Out of someone's way: the spot we're moving to, and until when.
     spot: Cell<Option<(Pos, i64)>>,
     planned: Cell<i64>,
@@ -311,9 +313,14 @@ impl Bot {
         let want = place.clone().unwrap_or_else(|| Target::beside(&p));
         let me = self.position.get();
         let was_settled = course.settled.get();
+        if flat(p.pos, course.moved.get().0) > 0.5 {
+            course.moved.set((p.pos, self.tick.get()));
+        }
+        // They get a longer lead while they walk, so that we don't stop and start all the way.
+        let lead = if self.tick.get() - course.moved.get().1 < 20 { 2.0 } else { 1.0 };
         let (off, near) = match &place {
             Some(place) => ((place.x - me.x).hypot(place.z - me.z), if was_settled { 1.8 } else { 0.5 }),
-            None => (flat(p.pos, me), if was_settled { FOLLOW_DISTANCE + 2.0 } else { FOLLOW_DISTANCE }),
+            None => (flat(p.pos, me), if was_settled { FOLLOW_DISTANCE + lead } else { FOLLOW_DISTANCE }),
         };
         // Close enough, and as high as they are. But finish a jump first, rather than letting go over the gap.
         if !self.is_mid_jump() && off <= near && want.y.is_none_or(|y| (self.feet().y - y).abs() <= 1) {
@@ -377,8 +384,12 @@ impl Bot {
                 }
                 let at = pos(f.x + dx, f.y, f.z + dz);
                 let c = middle(at);
+                // Not so far from them that we'd have to come back.
+                if flat(leader.pos, c) > FOLLOW_DISTANCE + 0.7 {
+                    continue;
+                }
                 // A little chance in it, so that two bots don't keep choosing the same spot.
-                let score = room(c.x, c.z) - (flat(leader.pos, c) - 3.0).max(0.0) * 2.0 + rand::random::<f64>() * 0.4;
+                let score = room(c.x, c.z) + rand::random::<f64>() * 0.4;
                 if best.is_none_or(|b| score > b.1) {
                     best = Some((at, score));
                 }
@@ -403,10 +414,12 @@ impl Bot {
         team
     }
 
-    /// Our own spot in a ring around someone when other bots are with them too. Every bot goes through the same names
-    /// in the same order, each taking the free block nearest to its place in the ring, so no two pick the same one.
+    /// Our own spot in a ring around someone when other bots are with them too, not counting them. Every bot goes
+    /// through the same names in the same order, each taking the free block nearest to its place in the ring, so no two
+    /// pick the same one.
     fn place_in_ring(&self, p: &Player) -> Option<Target> {
-        let team = self.team_around(p.pos, 16.0);
+        let mut team = self.team_around(p.pos, 16.0);
+        team.retain(|(name, _)| *name != p.name);
         if team.len() < 2 || distance(p.pos, self.position.get()) > 16.0 {
             return None;
         }
