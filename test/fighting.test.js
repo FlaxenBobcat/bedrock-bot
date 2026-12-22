@@ -158,10 +158,14 @@ test('a crystal that stands by them is set off', () => {
   assert.ok(me.survival.stats.used?.blast, 'it left the crystal standing')
 })
 
-test('with TNT carts, rails and a bow it lays a rail by their feet', () => {
+test('with TNT carts, rails and a bow with Flame it lays a rail by their feet', () => {
   const bag = ['iron_sword', ['rail', 8], ['tnt_minecart', 1], 'bow', ['arrow', 16]]
-  assert.ok(uses(special(bag), 'rail').some(a => a.action === 'click_block'), 'no rail went down')
-  assert.deepEqual(uses(special(bag, { others: 1 }), 'rail'), [])
+  const enchant = (id) => (arena, me) => { me.inv.items[3].extra = { nbt: { nbt: { value: { ench: { type: 'list', value: { type: 'compound', value: [{ id: { type: 'short', value: id }, lvl: { type: 'short', value: 1 } }] } } } } } } }
+  const flame = enchant(21)
+  assert.ok(uses(special(bag, { prepare: flame }), 'rail').some(a => a.action === 'click_block'), 'no rail went down')
+  assert.deepEqual(uses(special(bag, { prepare: flame, others: 1 }), 'rail'), [])
+  assert.deepEqual(uses(special(bag), 'rail'), [], 'a plain arrow does nothing to a cart')
+  assert.deepEqual(uses(special(bag, { prepare: enchant(19) }), 'rail'), [], 'nor one with only Power')
 })
 
 test('with a mace and wind charges it takes off', () => {

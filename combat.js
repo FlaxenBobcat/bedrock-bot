@@ -628,13 +628,17 @@ const crystal = {
 // ---- Carts ----
 // Fighting with TNT minecarts: a rail by their feet, a cart on it, a burning
 // arrow into the cart. Same sums as for crystals (above), a smaller blast.
-// Added to Survival; tactic `cart`, and only with carts, rails, a bow and
-// arrows in the bag.
+// Added to Survival; tactic `cart`, and only with carts, rails, arrows and a
+// bow with Flame in the bag: a plain arrow doesn't set a cart off.
 const CART_POWER = 8
 const CART = /tnt_minecart/
+const FLAME = 21
+const CART_TRIES = 3 // arrows for one cart before we leave it alone
 
 const cart = {
-  cartKit () { return this.armedWithBow() && this.bagged('tnt_minecart') >= 0 && (this.bagged('rail') >= 0 || this.railNear) },
+  flameBow () { return this.inventory.items.findIndex(i => this.inventory.nameOf(i) === 'bow' && i.extra?.nbt?.nbt?.value?.ench?.value?.value?.some(x => x.id?.value === FLAME)) },
+
+  cartKit () { return this.flameBow() >= 0 && this.bagged('arrow') >= 0 && this.bagged('tnt_minecart') >= 0 && (this.bagged('rail') >= 0 || this.railNear) },
 
   // One tick of it, or null to carry on as usual.
   cartFight (e, d, tick) {
@@ -650,15 +654,17 @@ const cart = {
       this.attack(e)
       return this.cartStep(e, d)
     }
+    // Did the one we shot at go off?
+    if (this.cartAim && ![...this.entities.values()].includes(this.cartAim)) { this.cartAim = null; this.count('cart blown') }
     // The best cart that stands: into it with an arrow.
     let best = null
     for (const c of this.entities.values()) {
       if (!CART.test(c.type) || Math.hypot(c.pos.x - me.x, c.pos.z - me.z) > 9) continue
-      if (this.screened(c.pos, e)) continue
+      if (c.shots >= CART_TRIES || this.screened(c.pos, e)) continue
       const w = this.blastWorth(c.pos, e.pos, me, CART_POWER, s.cartMin)
       if (w > (best?.w ?? 0)) best = { c, w }
     }
-    if (best && this.armedWithBow()) return this.fireAt(best.c, e, d, tick)
+    if (best && this.flameBow() >= 0 && this.bagged('arrow') >= 0) return this.fireAt(best.c, e, d, tick)
     this.cartDraw = null
     if (!this.cartKit() || d > REACH + 3) return null
     if (tick < (this.cartNext ?? 0n)) return this.cartStep(e, d)
@@ -688,7 +694,7 @@ const cart = {
     const pull = this.tactics.cartDraw / 20
     const look = this.lobArrow(c.pos, Math.min(1, (pull * pull + pull * 2) / 3) * 3)
     const step = { ...this.cartStep(e, d), look, slow: 0.2, sprint: false }
-    if (!inventory.holdBow()) return { ...step, slow: undefined }
+    if (!inventory.holdBow(this.flameBow())) return { ...step, slow: undefined }
     if (!this.cartDraw) {
       this.cartDraw = tick
       this.useItem()
@@ -697,6 +703,9 @@ const cart = {
     if (tick - this.cartDraw < BigInt(this.tactics.cartDraw)) return step
     this.cartDraw = null
     this.count('cart shot')
+    c.shots = (c.shots || 0) + 1
+    this.cartAim = c
+    if (process.env.BOT_TRACE) this.bot.log(`CART ${c.shots} from ${JSON.stringify(this.bot.position())} at ${JSON.stringify(c.pos)} look ${JSON.stringify(look)} arrows ${this.inventory.items[this.bagged('arrow')]?.count}`)
     bot.client.queue('inventory_transaction', {
       transaction: {
         legacy: { legacy_request_id: 0 },

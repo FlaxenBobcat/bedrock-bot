@@ -41,6 +41,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 ## Other ways to run it
 
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
+- `--duels crystals,carts,mace,pearls` only fights: pairs of bots to the death, in the styles you name. It passes if the server let them use those things, whoever wins.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.
 
@@ -50,4 +51,4 @@ A server accepts connections 2 to 3 seconds before it has finished starting. A b
 
 ## Not covered
 
-Microsoft sign-in, servers on another computer, the console (`console.js`) and groups of bots in one process, fights, and anything that takes hours.
+Microsoft sign-in, servers on another computer, the console (`console.js`) and groups of bots in one process, fights against people, and anything that takes hours.
