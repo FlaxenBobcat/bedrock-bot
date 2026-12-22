@@ -4,8 +4,10 @@ const { EventEmitter } = require('node:events')
 const bedrock = require('bedrock-protocol')
 
 let client
+let broken = Number(process.env.BROKEN_CLIENTS) || 0 // how many times making a client fails first
 bedrock.ping = async () => { throw new Error('no server in a test') }
 bedrock.createClient = (options) => {
+  if (broken-- > 0) throw new Error('no client in a test')
   const send = (name) => process.send({ sent: name })
   client = Object.assign(new EventEmitter(), {
     options,

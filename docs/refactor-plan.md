@@ -36,9 +36,9 @@ Those marked **seen** were reproduced with a pretend client. The rest come from 
 
 | # | Gap | Where |
 |---|---|---|
-| 1 | **Seen.** Rejoining always waits the same time: no growing wait, no spread between bots, no limit. After a server restart all bots come back on the same beat. | `scheduleReconnect`, `bot.js:1313` |
-| 2 | **Seen.** If making the client throws, the bot's process ends (code 1) instead of trying again. | `connect`, `bot.js:999` |
-| 3 | No time limit between "connected" and "spawned". The library's own limit stops counting once the connection is open. | `connect` |
+| 1 | **Fixed.** The wait before rejoining grows after failed tries, with some spread between bots. | `rejoinWait` in `server-check.js` |
+| 2 | **Fixed.** If making the client throws, the bot tries again. | `join` in `bot.js` |
+| 3 | **Fixed.** Each step of joining has a time limit (`joinSeconds`). | `limitJoining` in `bot.js` |
 | 4 | Orders in chat only count from players in `listenTo` (`listeners` in `orders.js`), but there's no limit on how often. | `handleChat` in `bot.js` |
 | 5 | **Seen.** A `CMD` file that can't be read ends the bot. | `bot.js:1347` |
 | 6 | Orders are checked one by one inside each command, and answer with a sentence. The console works out the result by matching those sentences. | `bot.js:501`, `orders.js` |
@@ -93,7 +93,7 @@ Each is one pull request that leaves `npm test` green. The protected list is in 
 
 1. **Done: `group.js` handles folders.** Two bots in one process used to share whatever a file in a folder remembered. The console now also sees changed code in folders. The new layout hardly needs this, but nobody can fall into it any more.
 2. **Done: files merged** as in the table, on top of the branches for who may command the bots and for food.
-3. **`state.js` for the connection,** with a growing, spread-out wait. Fixes gaps 1 to 3. The connection code itself stays the same.
+3. **`state.js` for the connection,** if still wanted: gaps 1 to 3 are fixed without it.
 4. **`tools.js`,** a few orders at a time, starting with `goto`, `stop` and `status`. Fixes gaps 5 to 7 and keeps the sentences the console reads.
 5. **Position and players** out of `bot.js` into `state.js`.
 6. **`agent.js`,** if wanted.

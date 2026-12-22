@@ -17,6 +17,7 @@ const { values: opt } = parseArgs({
     home: { type: 'string', default: path.join(os.homedir(), 'bedrock-bot-live') },
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
+    restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
@@ -25,7 +26,7 @@ const MARK = 'made-by-live-test.txt' // only a folder with this file in it is ev
 const RUN_LIMIT = 240000 + (Number(opt.food) || 0) * 1000
 const EXE = process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
-const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, with 1 they try while the server is still starting
+const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 const began = Date.now()
 const say = (text) => console.log(`[${((Date.now() - began) / 1000).toFixed(0).padStart(3)}s] ${text}`)
@@ -134,8 +135,20 @@ function start (file, args, options, logFile) {
   return p
 }
 
-async function startServer (folder, logFile) {
+// A server takes connections a while before it has finished starting. This door in front of it opens at that very moment,
+// so that the bots behind it always come too early.
+function gate (port, to) {
+  const g = { waiting: [], open: true }
+  g.pass = (c) => { const s = net.connect(to, '127.0.0.1'); for (const [a, b] of [[c, s], [s, c]]) a.on('error', () => b.destroy()).pipe(b) }
+  g.server = net.createServer((c) => { c.on('error', () => {}); if (g.open) g.pass(c); else g.waiting.push(c) }).listen(port, '127.0.0.1')
+  g.unlock = () => { g.open = true; for (const c of g.waiting.splice(0)) g.pass(c) }
+  return g
+}
+
+async function startServer (folder, logFile, accepting = () => {}) {
   const s = start(path.join(folder, EXE), [], { cwd: folder }, logFile)
+  let early = false
+  s.child.stdout.on('data', () => { if (!early && s.log.includes('Accepting clients')) { early = true; accepting() } })
   s.tell = (line) => s.child.stdin.write(line + '\n')
   s.child.stdin.on('error', () => {})
   // Give an order and wait for the answer.
@@ -316,7 +329,7 @@ async function chatting (food, port) {
   await check('takes orders in chat', async () => {
     people = await Promise.all(['TestPlayer', 'TestStranger'].map(n => joinPlayer(n, port)))
     const [player, other] = people
-    const hasList = !!require(path.join(path.resolve(opt.bot), 'names.js')).listeners
+    const hasList = ['orders.js', 'names.js'].map(f => path.join(path.resolve(opt.bot), f)).some(f => fs.existsSync(f) && require(f).listeners) // names.js: in older branches
     const obeys = async (from) => {
       const start = food.log.length
       from.type('!pos')
@@ -376,7 +389,8 @@ async function main () {
   for (const rule of ['gamerule domobspawning false', 'gamerule dodaylightcycle false', 'gamerule doweathercycle false', 'gamerule keepinventory true', 'gamerule spawnradius 3', 'time set day']) server.tell(rule)
 
   library()
-  const bots = (opt.food ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, base, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food }))
+  const door = gate(base + 6, base)
+  const bots = (opt.food ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -390,7 +404,7 @@ async function main () {
   if (joined && opt.food) await stocking(server, bots[0])
   else if (joined) {
     const [walk, mine, food, die] = bots
-    await Promise.all([
+    if (!opt.restart) await Promise.all([
       walking(server, walk),
       mining(server, mine),
       eating(server, food).then(() => chatting(food, base)),
@@ -402,12 +416,14 @@ async function main () {
       await new Promise(() => {})
     }
     const before = bots.map(b => b.spawns())
+    door.open = false
     await stopServer(server)
-    server = await startServer(folder, path.join(logs, 'server.log'))
-    await Promise.all([10, 1].map(wait => check(wait === 10 ? 'rejoins after a server restart' : 'rejoins if it tried while the server was still starting', async () => {
-      const some = bots.filter((b, i) => RETRY[i] === wait)
+    server = await startServer(folder, path.join(logs, 'server.log'), door.unlock)
+    await Promise.all([true, false].map(usual => check(usual ? 'rejoins after a server restart' : 'rejoins if it tried while the server was still starting', async () => {
+      const some = bots.filter((b, i) => (RETRY[i] === 10) === usual)
       await until('spawning again', 40, () => some.every(b => b.spawns() > before[bots.indexOf(b)]))
       await Promise.all(some.map(b => agree(server, b)))
+      if (!usual) return `${some.filter(b => b.log.includes('Joining timed out')).length} of ${some.length} got no answer at first`
     })))
   }
   const inside = joined ? (await Promise.all(bots.map(async b => b.exit === undefined && (await b.state()).online && b))).filter(Boolean) : []
@@ -419,11 +435,12 @@ async function main () {
     await until('the server seeing them go', 10, () => inside.every(b => new RegExp(`Player disconnected: ${b.name}`).test(server.log)))
   })
   await check('no errors in the logs', async () => {
-    const bad = bots.flatMap(b => b.log.split(/\r?\n/).filter(l => /Error|Kicked|Unhandled/.test(l) && !/fetch failed|ECONNREFUSED|host_disconnected/.test(l)).map(l => `${b.name} ${l}`))
+    const bad = bots.flatMap((b, i) => b.log.split(/\r?\n/).filter(l => /Error|Kicked|Unhandled/.test(l) && !/fetch failed|ECONNREFUSED|host_disconnected/.test(l) && !(RETRY[i] !== 10 && /Joining timed out/.test(l))).map(l => `${b.name} ${l}`))
     if (bad.length) throw new Error(`${bad.length} lines, such as:\n  ${bad.slice(0, 5).join('\n  ')}`)
   })
   await stopServer(server)
   lock.close()
+  door.server.close()
   const failed = results.filter(r => !r.ok)
   say(failed.length ? `${failed.length} of ${results.length} failed: ${failed.map(r => r.name).join(', ')}` : `All ${results.length} passed`)
   process.exitCode = failed.length ? 1 : 0

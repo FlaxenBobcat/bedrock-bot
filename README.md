@@ -91,7 +91,8 @@ To run a single bot without the console, use `node bot.js`. Its own page is at h
 | `version` | The game version, as above |
 | `username` | The bot's name, when run without the console |
 | `offline` | `false` to sign in with a Microsoft account. Keep the `auth-cache` folder this makes private. |
-| `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. |
+| `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. After failed tries in a row the wait doubles, up to 2 minutes. |
+| `joinSeconds` | How long each step of joining may take before the bot gives up and tries again, `45` unless you set it |
 | `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
 | `listenTo` | The players who may give orders in game chat, such as `["Steve"]`. Nobody unless you set it. The console changes this for you. |
 | `panelPort` | The port of the bot's own page, `8420` unless you set it. `false` turns the page off. |

@@ -5,16 +5,17 @@ const { fork } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { rejoinWait } = require('../server-check')
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
-async function bot (t, settings = {}) {
+async function bot (t, settings = {}, env = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'reconnect-'))
   const config = { host: 'server.test', port: 12345, username: 'TestBot', offline: true, reconnectSeconds: 0.3, panelPort: false, signInFolder: path.join(home, 'sign-in'), ...settings }
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config))
   const child = fork(path.join(__dirname, '..', 'bot.js'), [], {
     execArgv: ['--require', path.join(__dirname, 'fixtures', 'fake-library.js')],
-    env: { ...process.env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home },
+    env: { ...process.env, ...env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home },
     silent: true
   })
   const b = { home, config, child, clients: [], sent: [], log: '' }
@@ -54,6 +55,41 @@ describe('joining and leaving', { concurrency: true }, () => {
     assert.equal(b.clients.length, 4, 'one new connection for each one lost')
   })
 
+  test('a bot that gets no answer gives up and tries again, at every step until it is in the game', async (t) => {
+    const b = await bot(t, { joinSeconds: 0.5 })
+    await b.until(() => b.clients.length === 2) // the server never said anything
+    assert.match(b.log, /Error: Joining timed out/)
+    b.tell('start_game', { player_position: { x: 0, y: 70, z: 0 }, level_id: 'test' })
+    await b.until(() => b.clients.length === 3) // it let us in, and then nothing
+    assert.equal(b.log.split('Joining timed out').length - 1, 2)
+    b.tell('spawn')
+    await b.until(() => /Spawned/.test(b.log))
+    b.tell('start_game', { player_position: { x: 0, y: 70, z: 0 }, level_id: 'test' }) // it can come late
+    await sleep(900)
+    assert.equal(b.clients.length, 3, 'a bot in the game has no time limit')
+  })
+
+  test('a bot waits longer after each failed try, and starts afresh once it was in the game', async (t) => {
+    const b = await bot(t)
+    const waits = []
+    for (const spawns of [false, false, false, true]) {
+      if (spawns) { b.tell('spawn'); await b.until(() => /Spawned/.test(b.log)) }
+      const closed = Date.now()
+      const n = b.clients.length
+      b.tell('close')
+      await b.until(() => b.clients.length === n + 1)
+      waits.push(b.clients[n].at - closed)
+    }
+    assert.ok(waits[1] >= 580 && waits[2] >= 1180, `waited ${waits} ms`)
+    assert.ok(waits[3] < 1100, `waited ${waits} ms`)
+  })
+
+  test('a bot whose connection cannot be set up tries again', async (t) => {
+    const b = await bot(t, {}, { BROKEN_CLIENTS: '2' })
+    assert.equal(b.log.split('Error: no client in a test').length - 1, 2)
+    assert.equal(b.child.exitCode, null)
+  })
+
   test('an error alone does not make a second connection', async (t) => {
     const b = await bot(t)
     b.tell('error', { message: 'unreadable packet' })
@@ -79,4 +115,10 @@ describe('joining and leaving', { concurrency: true }, () => {
     assert.ok(b.sent.includes('disconnect'))
     assert.equal(b.clients.length, 1)
   })
+})
+
+test('the wait doubles up to two minutes, and differs a little between bots', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5000].map(n => rejoinWait(10, n, 0)), [10, 20, 40, 80, 120, 120])
+  assert.equal(rejoinWait(300, 3, 0), 300, 'never shorter than the setting')
+  assert.equal(rejoinWait(10, 0, 1), 12)
 })

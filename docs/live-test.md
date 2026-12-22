@@ -33,7 +33,7 @@ It only reads from the server folder you name. The run uses a copy in `bedrock-b
 | Respawns after dying, goes to the Nether and back | And can walk afterwards |
 | Takes orders in chat | Two pretend players type. If the branch has a list of who may give orders, the bot has to keep to it, also when the list changes. |
 | Rejoins after a server restart | With the usual wait of 10 seconds |
-| Rejoins if it tried while the server was still starting | With a wait of 1 second. **Fails at the moment, see below.** |
+| Rejoins if it tried while the server was still starting | Two bots connect the moment the server accepts connections, with a limit of 15 seconds on each step of joining. The result says how many bots the server left without an answer; if that is 0, the run missed the moment and proves nothing here. |
 | Leaves cleanly, no errors in the logs | The server has to see them go |
 
 The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. The logs of the server and of each bot are in `bedrock-bot-live/logs`.
@@ -41,12 +41,13 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 ## Other ways to run it
 
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
+- `--restart` only tries the restart of the server, in under a minute.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.
 
-## Known failure
+## Joining a server that is still starting
 
-A server accepts connections 2 to 3 seconds before it has finished starting. A bot that connects in that time gets no answer to its login and hangs. It was still hanging after 40 seconds, and nothing in the code would end the wait: the library's 15 second limit ends as soon as the connection is open. The log stops at "Connecting to". This is gap 3 in [refactor-plan.md](refactor-plan.md).
+A server accepts connections 2 to 3 seconds before it has finished starting. A bot that connects in that time gets no answer to its login, and the library's own time limit no longer counts then. Bots used to hang there. Now they give up after `joinSeconds` and try again.
 
 ## Not covered
 
