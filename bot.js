@@ -33,6 +33,9 @@ const prefix = config.commandPrefix || '!'
 let client = null
 let position = null // last known {x, y, z} of the bot
 let reconnectTimer = null
+let failures = 0 // tries to join since we were last in the game
+let joinTimer = null
+const JOIN_SECONDS = config.joinSeconds || 45
 let tickTimer = null
 let tick = 0n // game tick counter sent with each input packet
 let dead = false
@@ -111,6 +114,7 @@ const { Pathfinder, STEP, isWater, goalTest, guess } = require('./router')
 const orders = require('./orders')
 const { World } = require('./world')
 const { useHttpSignalling } = require('./http-signalling')
+const { rejoinWait } = require('./server-check')
 const { Survival } = require('./survival')
 const { loginSkin, skinRefused } = require('./skin')
 const AIR = { name: 'air', boundingBox: 'empty' }
@@ -1035,9 +1039,21 @@ async function connect () {
     // Where the Microsoft sign-in token is cached (online mode only).
     profilesFolder: config.signInFolder || nodePath.join(__dirname, 'auth-cache'),
     // The console looks for this line, and shows the page and code.
-    onMsaCode: (c) => log(`Microsoft sign-in: open ${c.verification_uri} and enter the code ${c.user_code}`),
+    onMsaCode: (c) => { clearTimeout(joinTimer); log(`Microsoft sign-in: open ${c.verification_uri} and enter the code ${c.user_code}`) },
     // When the server can't be found, give up after this long.
     connectTimeout: 15000
+  })
+  // The library's limit ends once the server picks up, but a server that is still
+  // starting picks up and then never answers. So limit each step until we spawn.
+  // (Not the wait for a person to enter a sign-in code.)
+  const nextStep = () => limitJoining(client)
+  nextStep()
+  client.on('session', nextStep)
+  client.on('start_game', nextStep)
+  client.on('spawn', () => {
+    client.off('start_game', nextStep) // (it can come after this, though rarely)
+    clearTimeout(joinTimer)
+    failures = 0
   })
   useHttpSignalling(client)
   survival = config.survival === false ? null : new Survival({
@@ -1301,6 +1317,7 @@ async function connect () {
   client.on('error', (err) => log('Error:', err.message || err))
   client.on('close', () => {
     log('Disconnected.')
+    clearTimeout(joinTimer)
     clearInterval(tickTimer)
     tickTimer = null
     clearTimeout(respawnRetry)
@@ -1313,8 +1330,29 @@ async function connect () {
 
 function scheduleReconnect () {
   if (stopping || reconnectTimer || !config.reconnectSeconds) return
-  log(`Reconnecting in ${config.reconnectSeconds}s (Ctrl+C to quit)`)
-  reconnectTimer = setTimeout(connect, config.reconnectSeconds * 1000)
+  const seconds = rejoinWait(config.reconnectSeconds, failures++)
+  log(`Reconnecting in ${Math.round(seconds)}s (Ctrl+C to quit)`)
+  reconnectTimer = setTimeout(join, seconds * 1000)
+}
+
+function limitJoining (c) {
+  clearTimeout(joinTimer)
+  joinTimer = setTimeout(() => {
+    log('Error: Joining timed out, the server stopped answering')
+    c.close()
+  }, JOIN_SECONDS * 1000)
+}
+
+// A connection that can't even be set up counts as one that failed.
+function join () {
+  connect().catch((e) => {
+    log('Error:', e.message || e)
+    clearTimeout(joinTimer)
+    const c = client
+    client = survival = worker = null
+    try { c?.close() } catch {}
+    scheduleReconnect()
+  })
 }
 
 // Leave the server properly. If the process is just killed, the server keeps a
@@ -1363,4 +1401,4 @@ process.on('exit', () => {
   if (panel) { panel.close(); panel.closeAllConnections() }
 })
 
-connect()
+join()

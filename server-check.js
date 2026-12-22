@@ -72,4 +72,10 @@ function explain (text, name) {
   return null
 }
 
-module.exports = { check, explain, GAME, LOOPBACK }
+// Seconds to wait before trying to join again, after this many failed tries in a row. Twice as long each time, up to two minutes
+// (or the setting, if that's longer), and up to a fifth more so that bots don't all come back at once.
+function rejoinWait (seconds, failures, random = Math.random()) {
+  return Math.min(seconds * 2 ** Math.min(failures, 20), Math.max(seconds, 120)) * (1 + random / 5)
+}
+
+module.exports = { check, explain, rejoinWait, GAME, LOOPBACK }
