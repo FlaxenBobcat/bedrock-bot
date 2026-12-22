@@ -32,8 +32,8 @@ CLOSING
 - With bots running, they play on, and there's an icon by the clock (perhaps
   behind the small arrow). Click it to open the window, right-click to quit.
 - "Quit" asks whether the bots should leave the server too. If they stay,
-  Windows lists each one as "Node.js" in Task Manager. Start BotConsole again
-  to see them and make them leave.
+  Windows lists each group of up to 12 as "Node.js" in Task Manager. Start
+  BotConsole again to see them and make them leave.
 
 YOUR FILES
 Settings, logs, queues and Microsoft sign-ins are in the "data" folder next to

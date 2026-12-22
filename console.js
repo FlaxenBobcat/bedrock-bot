@@ -1,6 +1,6 @@
 // The swarm console: node console.js, then open http://localhost:8440
 //
-// Finds every bot running on this PC (ports 8420 to 8439), shows them on one
+// Finds every bot running on this PC (ports 8420 to 8439 and 8520 to 8549), shows them on one
 // page, starts and stops them, and gives them jobs. Each bot keeps serving its
 // own page as before; the console talks to them the same way that page does.
 // Bots keep running when the console is closed, and their queues are saved.
@@ -23,14 +23,18 @@ const { check, explain, GAME } = require('./server-check') // GAME: item names c
 const APP = process.env.CONSOLE_APP === '1'
 let PORT = Number(process.env.CONSOLE_PORT) || (APP ? 8450 : 8440)
 const LAST_PORT = APP && !process.env.CONSOLE_PORT ? 8454 : PORT
-const [FIRST, LAST] = (process.env.CONSOLE_BOT_PORTS || (APP ? '8455-8469' : '8420-8439')).split('-').map(Number)
+const PORTS = (process.env.CONSOLE_BOT_PORTS || (APP ? '8455-8469,8550-8582' : '8420-8439,8520-8549')).split(',').flatMap(range => {
+  const [first, last = first] = range.split('-').map(Number)
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i)
+})
 const DATA = process.env.CONSOLE_DATA || path.join(__dirname, 'bots')
 const BASE_CONFIG = process.env.CONSOLE_CONFIG || path.join(__dirname, 'config.json')
 const BOT_SCRIPT = process.env.CONSOLE_BOT_SCRIPT || path.join(__dirname, 'bot.js')
-const MAX_BOTS = 12
+const MAX_BOTS = 48
+const GROUP = Number(process.env.CONSOLE_GROUP) || 12 // bots to a process (group.js)
 const MAX_QUEUE = 30
 const START_GAP = 4000 // between bots joining, so the server can keep up
-const NAMES = ['HelperBot', 'GuardOne', 'GuardTwo', 'GuardThree', 'GuardFour', 'GuardFive', 'GuardSix', 'GuardSeven', 'GuardEight', 'TestBotNine', 'TestBotTen', 'TestBotEleven']
+const NAMES = ['HelperBot', 'GuardOne', 'GuardTwo', 'GuardThree', 'GuardFour', 'GuardFive', 'GuardSix', 'GuardSeven', 'GuardEight', 'TestBotNine', 'TestBotTen', 'TestBotEleven', ...Array.from({ length: MAX_BOTS - 12 }, (_, i) => `TestBot${i + 13}`)]
 
 const LOG_FILE = APP && path.join(DATA, '..', 'console.log')
 const log = (...a) => {
@@ -59,6 +63,7 @@ const items = new Map()
 
 // ---- Bots ----
 const namesFile = path.join(DATA, 'names.json')
+const GROUPS = path.join(DATA, '.groups')
 // name -> { name, port, state, seen, home, pid, current, queue, held, history, ... }
 const bots = new Map()
 let maxPlayers = 10
@@ -77,8 +82,10 @@ function botNamed (name) {
 
 const reachable = (b) => Date.now() - b.seen < 6000
 const inGame = (b) => reachable(b) && !!b.state?.online
-// Signal 0 only asks whether the process is there.
-const processRuns = (b) => { if (!b.pid) return false; try { process.kill(b.pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
+// How the bot's last run ended, or the process it's in. Null for a bot with a process of its own, started by an older version.
+const runs = (b) => { try { return fs.readFileSync(path.join(b.home, 'RUNS'), 'utf8') } catch { return null } }
+// Signal 0 only asks whether the process is there. It may go on for other bots after this one has left.
+const processRuns = (b) => { if (!b.pid || ![null, String(b.pid)].includes(runs(b))) return false; try { process.kill(b.pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 
 function load () {
   let d
@@ -109,7 +116,7 @@ function save () { saveTimer ??= setTimeout(saveNow, 300) }
 function saveNow () {
   clearTimeout(saveTimer)
   saveTimer = null
-  const keep = [...bots.values()].map(({ name, home, pid, launched, current, queue, held, history }) => ({ name, home, pid, launched, current, queue, held, history }))
+  const keep = [...bots.values()].map(({ name, home, pid, groupSince, launched, current, queue, held, history }) => ({ name, home, pid, groupSince, launched, current, queue, held, history }))
   try {
     fs.mkdirSync(DATA, { recursive: true })
     fs.writeFileSync(saved + '.new', JSON.stringify({ maxPlayers, nextId, bots: keep }, null, 1))
@@ -200,18 +207,23 @@ function take (port, raw) {
   return b
 }
 
+const nobody = new Map() // port -> when we found nothing there
+
 async function poll (port) {
-  let wait = 1000
-  try {
-    const b = take(port, await ask(port, 'GET', '/state'))
-    if (b) await locked(b, () => advance(b))
-  } catch (e) {
-    if (process.env.CONSOLE_DEBUG && e.code !== 'ECONNREFUSED') log(`port ${port}: ${e.stack}`)
-    const b = [...bots.values()].find(b => b.port === port && reachable(b))
-    if (b && e.code === 'ECONNREFUSED') b.seen = 0 // the program has gone, not just slow
-    if (!b) wait = 2500
+  const theirs = () => [...bots.values()].find(b => b.port === port && (b.pid || reachable(b)))
+  // Seldom where no bot should be. Each try to connect can end Node 24.15 on Windows: its libuv 1.51 asks for the Windows version with a size it never set.
+  if (taken.has(port) || theirs() || !(Date.now() - nobody.get(port) < 10000)) {
+    try {
+      const b = take(port, await ask(port, 'GET', '/state'))
+      if (b) await locked(b, () => advance(b))
+    } catch (e) {
+      if (process.env.CONSOLE_DEBUG && e.code !== 'ECONNREFUSED') log(`port ${port}: ${e.stack}`)
+      const b = theirs()
+      if (b && e.code === 'ECONNREFUSED') b.seen = 0 // the program has gone, not just slow
+      nobody.set(port, Date.now())
+    }
   }
-  setTimeout(() => poll(port), wait)
+  setTimeout(() => poll(port), 1000)
 }
 
 // One thing at a time per bot, so a click can't land in the middle of a step.
@@ -407,9 +419,9 @@ async function launch (b, base) {
     if (quitting) return
   }
   let port = null
-  for (let p = FIRST; p <= LAST && !port; p++) {
+  for (const p of PORTS) {
     if (p === 8420 && b.name !== 'HelperBot') continue // its usual place
-    if (!taken.has(p) && await freePort(p)) port = p
+    if (!taken.has(p) && await freePort(p)) { port = p; break }
   }
   if (!port) throw new Error('No free port for its page.')
   const home = path.join(DATA, b.name)
@@ -417,29 +429,71 @@ async function launch (b, base) {
   for (const f of ['STOP', 'CMD']) fs.rmSync(path.join(home, f), { force: true })
   // Only HelperBot answers to "!" in chat, or they'd all obey at once.
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...base, username: b.name, namesFile, skinFile: skinFile(b), commandPrefix: b.name === 'HelperBot' ? base.commandPrefix || '!' : '#', panelPort: port }, null, 2))
-  const out = fs.openSync(path.join(home, 'bot.log'), 'w')
-  // On its own, so it stays in the game when the console closes.
-  const child = spawn(process.execPath, [BOT_SCRIPT], {
-    cwd: __dirname,
-    detached: true,
-    windowsHide: true,
-    stdio: ['ignore', out, out],
-    env: { ...process.env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home, ...(APP ? { BOT_BENCH: path.join(home, 'bench-results.jsonl') } : {}) }
-  })
-  fs.closeSync(out)
-  await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject))
+  Object.assign(b, { home, pid: null })
+  const group = openGroups().find(g => join(b, g)) || await newGroup()
+  if (b.pid !== group.pid && !join(b, group)) throw new Error('Its process did not start.')
   taken.add(port)
   setTimeout(() => taken.delete(port), 20000)
-  child.once('exit', (code) => {
-    if (b.pid === child.pid) b.pid = null
-    if (code) b.failed = `It stopped by itself (code ${code}). See ${path.join(home, 'bot.log')}`
-    save()
-  })
-  child.unref()
-  Object.assign(b, { pid: child.pid, home, launched: Date.now(), leaving: 0 })
+  Object.assign(b, { launched: Date.now(), leaving: 0 })
   log(`Started ${b.name}, page at http://localhost:${port}`)
   save()
 }
+
+// Processes with room for another bot that run the code as it is now.
+function openGroups () {
+  const code = path.dirname(BOT_SCRIPT)
+  const changed = Math.max(...fs.readdirSync(code).filter(f => f.endsWith('.js')).map(f => fs.statSync(path.join(code, f)).mtimeMs))
+  const groups = new Map()
+  for (const b of bots.values()) {
+    if (!(b.groupSince > changed) || !processRuns(b)) continue
+    const g = groups.get(b.pid) || { pid: b.pid, since: b.groupSince, size: 0 }
+    g.size++
+    groups.set(b.pid, g)
+  }
+  return [...groups.values()].filter(g => g.size < GROUP)
+}
+
+// False if the process has just ended.
+function join (b, { pid, since }) {
+  const file = path.join(GROUPS, String(pid), b.name)
+  try {
+    fs.writeFileSync(path.join(b.home, 'RUNS'), String(pid))
+    fs.writeFileSync(file, JSON.stringify({ home: b.home, env: APP ? { BOT_BENCH: path.join(b.home, 'bench-results.jsonl') } : {} }))
+    fs.renameSync(file, file + '.json')
+  } catch (e) {
+    if (e.code === 'ENOENT') return false
+    throw e
+  }
+  Object.assign(b, { pid, groupSince: since })
+  return true
+}
+
+async function newGroup () {
+  const since = Date.now()
+  fs.mkdirSync(GROUPS, { recursive: true })
+  const out = fs.openSync(path.join(GROUPS, 'groups.log'), 'a')
+  // On its own, so the bots stay in the game when the console closes. The option keeps Node from setting memory aside that it hardly uses.
+  const child = spawn(process.execPath, ['--max-semi-space-size=2', path.join(__dirname, 'group.js'), GROUPS, BOT_SCRIPT], { cwd: __dirname, detached: true, windowsHide: true, stdio: ['ignore', out, out] })
+  fs.closeSync(out)
+  await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject))
+  const folder = path.join(GROUPS, String(child.pid))
+  child.once('exit', (code) => {
+    for (const b of bots.values()) if (b.pid === child.pid) stopped(b, code)
+    try { fs.rmSync(folder, { recursive: true, force: true }) } catch {}
+  })
+  child.unref()
+  fs.rmSync(folder, { recursive: true, force: true }) // left by an old process with the same number
+  fs.mkdirSync(folder)
+  return { pid: child.pid, since }
+}
+
+function stopped (b, code) {
+  const how = runs(b)
+  b.pid = null
+  if (how === 'crashed' || (code && how !== 'ended')) b.failed = `It stopped by itself. See ${path.join(b.home, 'bot.log')}`
+  save()
+}
+setInterval(() => { for (const b of bots.values()) if (b.pid && ['ended', 'crashed'].includes(runs(b))) stopped(b) }, 1000)
 
 // ---- Skins ----
 function skinFile (b) {
@@ -545,7 +599,7 @@ function overview () {
     bots: [...bots.values()].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)).map(brief),
     people: [...people.values()].sort((a, b) => a.bot - b.bot || a.name.localeCompare(b.name)),
     places: { used: who.known ? who.names.length : null, max: maxPlayers },
-    free: NAMES.filter(n => { const b = bots.get(n); return !b && !who.names.includes(n) }),
+    free: NAMES.filter(n => { const b = bots.get(n); return !b && !who.names.includes(n) }).slice(0, 12),
     maxBots: MAX_BOTS,
     app: APP ? { ready: !!settings() } : undefined
   }
@@ -835,7 +889,7 @@ server.once('listening', () => {
   for (const h of ['localhost', '127.0.0.1']) hosts.add(`${h}:${PORT}`)
   load()
   if (APP) fs.writeFileSync(RUNNING, JSON.stringify({ port: PORT, pid: process.pid }))
-  for (let p = FIRST; p <= LAST; p++) poll(p)
+  for (const p of PORTS) poll(p)
   log(`Swarm console: http://localhost:${PORT}`)
   log('Press Ctrl+C to close it. The bots stay in the game.')
 })

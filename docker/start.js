@@ -18,7 +18,10 @@ const ROOT = process.env.BOT_ROOT || '/srv/bot'
 const DATA = path.join(ROOT, 'bots')
 const CONFIG = path.join(os.tmpdir(), 'bedrock-bot.json')
 const CONSOLE = Number(process.env.CONSOLE_PORT) || 8440
-const [FIRST, LAST] = (process.env.CONSOLE_BOT_PORTS || '8420-8439').split('-').map(Number)
+const PORTS = (process.env.CONSOLE_BOT_PORTS || '8420-8439,8520-8549').split(',').flatMap(range => { // as in console.js
+  const [first, last = first] = range.split('-').map(Number)
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i)
+})
 
 const log = (...a) => console.log('[docker]', ...a)
 const fail = (why) => { console.error('[docker]', why); process.exit(1) }
@@ -70,7 +73,7 @@ function passOn (address, port) {
   server.on('error', (e) => log(`Can't open port ${port} on ${address}: ${e.message}`))
   server.listen(port, address)
 }
-for (const address of outside) for (const port of [CONSOLE, ...Array.from({ length: LAST - FIRST + 1 }, (_, i) => FIRST + i)]) passOn(address, port)
+for (const address of outside) for (const port of [CONSOLE, ...PORTS]) passOn(address, port)
 
 // ---- The console ----
 const child = spawn(process.execPath, ['console.js'], { cwd: ROOT, stdio: 'inherit', env: { ...process.env, CONSOLE_CONFIG: CONFIG } })
@@ -91,9 +94,8 @@ let closing = false
 async function close (code) {
   if (closing) return
   closing = true
-  const ports = Array.from({ length: LAST - FIRST + 1 }, (_, i) => FIRST + i)
   const end = Date.now() + 20000
-  while (Date.now() < end && (await Promise.all(ports.map(listens))).some(Boolean)) {
+  while (Date.now() < end && (await Promise.all(PORTS.map(listens))).some(Boolean)) {
     for (const d of fs.readdirSync(DATA, { withFileTypes: true })) {
       if (d.isDirectory() && fs.existsSync(path.join(DATA, d.name, 'config.json'))) try { fs.writeFileSync(path.join(DATA, d.name, 'STOP'), '') } catch {}
     }
