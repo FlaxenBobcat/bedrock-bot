@@ -25,8 +25,9 @@ pub struct Key {
     public: String,
 }
 
-impl Key {
-    pub fn new() -> Key {
+impl Default for Key {
+    /// A new one.
+    fn default() -> Key {
         loop {
             let bytes: [u8; 48] = rand::rng().random();
             if let Ok(secret) = SigningKey::from_slice(&bytes) {
@@ -35,7 +36,9 @@ impl Key {
             }
         }
     }
+}
 
+impl Key {
     /// The public half, the way the game writes it.
     pub fn public(&self) -> &str {
         &self.public

@@ -1,0 +1,361 @@
+//! Crafting, smelting and making whole sets of gear.
+
+use std::rc::Rc;
+
+use super::Bot;
+use super::bag::{BAG_SIZE, Slot, open_place, spaced};
+use super::hands::{REACH, is_axe};
+use super::planner::{Test, Token, Way, filled, fits, furnaces_for, is_coal, is_log, is_planks, tool_level, token_of};
+use super::script::{Step, turn, until, wait};
+use super::travel::apart;
+use super::work::{GiveUp, Outcome};
+use crate::game::data::data;
+use crate::game::physics::EYE;
+use crate::path::router::Goal;
+use crate::proto::packets::{Item, Recipe, screen};
+use crate::proto::send::{Change, Place, container};
+use crate::proto::{Pos, pos};
+
+/// Ticks to smelt one item.
+const SMELT_TICKS: i64 = 200;
+
+pub fn stack_size(name: &str) -> u16 {
+    data().item(name).map(|i| i.stack).or_else(|| data().block(name).map(|b| b.stack)).unwrap_or(64)
+}
+
+/// A furnace at work.
+struct Load {
+    kind: &'static str,
+    count: i32,
+}
+
+struct Fuel {
+    name: &'static str,
+    /// How many items one of it smelts.
+    each: f64,
+    count: i32,
+}
+
+impl Bot {
+    // ---- Crafting ----
+
+    /// A step of a plan: `count` of something, the way the planner chose.
+    pub async fn craft_step(self: &Rc<Self>, token: Token, count: i32, way: &Way) -> Outcome {
+        self.now(format!("Making {}", spaced(token)));
+        let mut times = (count + way.count - 1) / way.count;
+        if way.recipe.is_some() {
+            return self.craft(way, times).await;
+        }
+        // Planks of any kind: use up whichever logs we have the most of.
+        let mut is_any = false;
+        while times > 0 {
+            let most = self.belongings().into_iter().filter(|b| is_log(b.0)).max_by_key(|b| b.1);
+            let planks = most.and_then(|(log, have)| Some((self.planner()?.planks_from(log)?.clone(), have)));
+            let Some((planks, have)) = planks else {
+                // What we have by now is worth a new plan.
+                return if is_any { Ok(()) } else { GiveUp::because("I have no logs for planks") };
+            };
+            is_any = true;
+            let n = times.min(have);
+            self.craft(&planks, n).await?;
+            times -= n;
+        }
+        Ok(())
+    }
+
+    /// Crafts something so many times, from ingredients that we hold.
+    async fn craft(self: &Rc<Self>, way: &Way, mut times: i32) -> Outcome {
+        let Some(recipe) = &way.recipe else { return GiveUp::because(format!("I have no recipe for {}", spaced(way.token))) };
+        if self.bag.free_slots() == 0 {
+            let needs: Vec<Token> = way.needs.iter().map(|n| n.0).collect();
+            self.drop_junk(&needs).await?;
+        }
+        if way.size <= 2 {
+            self.open_bag().await;
+        } else {
+            let table = self.bring_up("crafting_table").await?;
+            self.open(table, screen::WORKBENCH).await?;
+        }
+        while times > 0 {
+            let made = self.craft_batch(recipe, times).await;
+            if made == 0 {
+                self.close_screen();
+                return GiveUp::because(format!("crafting {} didn't work", spaced(way.token)));
+            }
+            times -= made;
+        }
+        self.close_screen();
+        turn(Step::default()).await;
+        Ok(())
+    }
+
+    /// Makes as much as goes in one stack, with the right screen open. Returns how many times it has crafted.
+    async fn craft_batch(&self, recipe: &Recipe, times: i32) -> i32 {
+        let out = &recipe.output[0];
+        let each = i32::from(out.count);
+        let made = Item { id: out.id, count: out.count, meta: out.meta, block: out.block as u32, ..Default::default() };
+        let name = self.bag.name_of(&made);
+        let most = i32::from(stack_size(name));
+        let largest = times.min((most / each).max(1));
+        let Some((batch, squares)) = (1..=largest).rev().find_map(|batch| Some((batch, self.fill_squares(recipe, batch)?))) else { return 0 };
+        let total = each * batch;
+        let to = {
+            let items = self.bag.items();
+            let same = |(slot, i): (usize, &Item)| i.id == out.id && i32::from(i.count) + total <= most && squares.taken[slot] == 0;
+            items.iter().enumerate().position(same).or_else(|| items.iter().position(Item::is_empty))
+        };
+        let Some(to) = to else { return 0 };
+        let mut changes = vec![Change::Craft { recipe: recipe.network_id, times: batch as u8, squares: squares.items }];
+        changes.extend(squares.taken.iter().enumerate().filter(|t| *t.1 > 0).map(|(slot, &n)| Change::Consume { count: n as u8, from: open_place(&self.bag, slot) }));
+        let from = Place { kind: container::CREATED, slot: 50, stack_id: self.bag.next_id() };
+        changes.push(Change::Put { count: total as u8, from, to: open_place(&self.bag, to) });
+        let what = if total > 1 { format!("crafted {name} x{total}") } else { format!("crafted {name}") };
+        if self.ask(changes, what, Some(made)).await { batch } else { 0 }
+    }
+
+    /// Where a recipe takes "any planks", the server wants to know which, for each square. Fills the squares from
+    /// whatever we have the most of.
+    fn fill_squares(&self, recipe: &Recipe, batch: i32) -> Option<Squares> {
+        let names = self.bag.slot_names();
+        let mut left: [i32; BAG_SIZE] = std::array::from_fn(|i| self.bag.items()[i].count.into());
+        let mut squares = Squares { taken: [0; BAG_SIZE], items: Vec::new() };
+        for ingredient in filled(recipe) {
+            let token = token_of(&ingredient.want)?;
+            let mut totals: Vec<(&'static str, i32)> = Vec::new();
+            for (slot, &name) in names.iter().enumerate().filter(|(slot, name)| left[*slot] > 0 && !name.is_empty() && fits(token, name)) {
+                match totals.iter_mut().find(|t| t.0 == name) {
+                    Some(t) => t.1 += left[slot],
+                    None => totals.push((name, left[slot])),
+                }
+            }
+            let mut want = ingredient.count * batch;
+            let kind = totals.into_iter().rev().max_by_key(|t| t.1).filter(|t| t.1 >= want)?.0;
+            squares.items.push((format!("minecraft:{kind}"), ingredient.count as u16));
+            for slot in (0..BAG_SIZE).filter(|&s| names[s] == kind) {
+                let n = want.min(left[slot]);
+                left[slot] -= n;
+                want -= n;
+                squares.taken[slot] += n;
+            }
+        }
+        Some(squares)
+    }
+
+    /// Finds a block that we use, or puts down our own if there isn't one in reach. It's left standing until we move on.
+    async fn bring_up(self: &Rc<Self>, name: Token) -> Outcome<Pos> {
+        if let Some(p) = self.block_in_reach(name) {
+            return Ok(p);
+        }
+        if let Some((t, away)) = self.near_table()
+            && (self.count(name) == 0 || away < 6.0)
+        {
+            if self.travel(Goal::beside(t), 2).await {
+                return Ok(t);
+            }
+            self.skip(t, 2400);
+        }
+        if self.count(name) == 0 {
+            return GiveUp::because(format!("I have no {}", spaced(name)));
+        }
+        let p = self.place(name).await?;
+        self.work.table.set(Some(p));
+        Ok(p)
+    }
+
+    // ---- Smelting ----
+
+    /// Smelts things in as many furnaces as make the quickest job of it, of those we have.
+    pub async fn smelt(self: &Rc<Self>, input: Token, count: i32) -> Outcome {
+        // One load for each kind of thing, then split the biggest among spare furnaces.
+        let mut kinds: Vec<(&'static str, i32)> = self.belongings().into_iter().filter(|b| fits(input, b.0)).collect();
+        kinds.sort_by_key(|k| -k.1);
+        let mut left = count;
+        let mut loads: Vec<Load> = Vec::new();
+        for (kind, have) in kinds {
+            let count = have.min(left);
+            if count > 0 {
+                loads.push(Load { kind, count });
+                left -= count;
+            }
+        }
+        if loads.is_empty() {
+            return GiveUp::because(format!("I have no {} to smelt", spaced(input)));
+        }
+        let have = self.count("furnace");
+        if have == 0 {
+            return GiveUp::because("I have no furnace");
+        }
+        let total: i32 = loads.iter().map(|l| l.count).sum();
+        let furnaces = have.min(furnaces_for(total).max(loads.len() as i32)) as usize;
+        loads.truncate(furnaces);
+        while loads.len() < furnaces {
+            let biggest = loads.iter_mut().max_by_key(|l| l.count).expect("there is one");
+            if biggest.count < 2 {
+                break;
+            }
+            let half = biggest.count / 2;
+            biggest.count -= half;
+            let kind = biggest.kind;
+            loads.push(Load { kind, count: half });
+        }
+        self.now(format!("Smelting {total} {} in {} furnace{}", spaced(input), loads.len(), if loads.len() > 1 { "s" } else { "" }));
+        let mut running: Vec<(Pos, Load, i64)> = Vec::new();
+        for mut load in loads {
+            let Some(fuel) = self.fuel_for(load.count) else {
+                if running.is_empty() {
+                    return GiveUp::because("I have nothing to burn");
+                }
+                break;
+            };
+            load.count = load.count.min((f64::from(fuel.count) * fuel.each) as i32);
+            let p = self.place("furnace").await?;
+            self.open(p, screen::FURNACE).await?;
+            self.put_in_furnace(load.kind, load.count, container::FURNACE_INGREDIENT, 0).await?;
+            self.put_in_furnace(fuel.name, fuel.count, container::FURNACE_FUEL, 1).await?;
+            self.close_screen();
+            turn(Step::default()).await;
+            let ready = self.tick.get() + i64::from(load.count) * SMELT_TICKS + 4;
+            running.push((p, load, ready));
+        }
+        for (p, load, ready) in running {
+            if !self.block_name(p).contains("furnace") {
+                continue;
+            }
+            until((i64::from(load.count) * SMELT_TICKS) as u32 + 100, || self.tick.get() >= ready).await;
+            if self.distance_to(p) > REACH {
+                let goal = Goal::around(p, move |f| apart(f, p).hypot(f64::from(f.y + 1 - p.y)) <= 2.5);
+                self.travel(goal, 2).await;
+            }
+            self.empty_furnace(p, load.count).await?;
+            self.dig(p).await;
+        }
+        wait(4).await;
+        self.collect(&|n| n == "furnace", 7.0).await;
+        self.refresh_bag();
+        Ok(())
+    }
+
+    /// What to burn for so many items: enough of one kind.
+    fn fuel_for(&self, count: i32) -> Option<Fuel> {
+        let have = self.belongings();
+        let kinds: [(Test, f64); 4] = [(is_coal, 8.0), (is_planks, 1.5), (is_log, 1.5), (|n| n == "stick", 0.5)];
+        for (test, each) in kinds {
+            let Some(&(name, n)) = have.iter().filter(|b| test(b.0)).max_by_key(|b| b.1) else { continue };
+            let enough = (f64::from(count) / each).ceil() as i32;
+            // A little coal is better kept than used up on part of a load.
+            if f64::from(n) * each >= 1.0 && (n >= enough || each < 8.0) {
+                return Some(Fuel { name, each, count: n.min(enough) });
+            }
+        }
+        None
+    }
+
+    async fn put_in_furnace(&self, name: &'static str, mut count: i32, kind: u8, slot: u8) -> Outcome {
+        while count > 0 {
+            let Some(from) = self.bag.has(name) else { return Ok(()) };
+            let item = self.bag.item(Slot::Bag(from));
+            let n = count.min(item.count.into());
+            let stack_id = self.bag.container().get(usize::from(slot)).and_then(|i| i.stack_id).unwrap_or(0);
+            let change = Change::Put { count: n as u8, from: open_place(&self.bag, from), to: Place { kind, slot, stack_id } };
+            if !self.ask(vec![change], format!("{n} {name} into the furnace"), Some(item)).await {
+                return GiveUp::because("the furnace would not take it");
+            }
+            count -= n;
+        }
+        Ok(())
+    }
+
+    /// Takes what a furnace has made.
+    async fn empty_furnace(&self, p: Pos, count: i32) -> Outcome {
+        let mut got = 0;
+        let made = || self.bag.container().get(2).cloned().unwrap_or_default();
+        for round in 0..6 {
+            if got >= count {
+                break;
+            }
+            self.open(p, screen::FURNACE).await?;
+            until(if round > 0 { 40 } else { 60 }, || i32::from(made().count) >= count - got).await;
+            let item = made();
+            if !item.is_empty() {
+                let Some(to) = self.room_for(&item, item.count) else {
+                    self.drop_junk(&[]).await?;
+                    continue;
+                };
+                let from = Place { kind: container::FURNACE_OUTPUT, slot: 2, stack_id: item.stack_id.unwrap_or(0) };
+                let change = Change::Put { count: item.count as u8, from, to: open_place(&self.bag, to) };
+                if self.ask(vec![change], format!("took {} {}", item.count, self.bag.name_of(&item)), None).await {
+                    got += i32::from(item.count);
+                }
+            }
+            self.close_screen();
+            turn(Step::default()).await;
+        }
+        Ok(())
+    }
+
+    /// A slot that takes so many more of an item: a pile of the same, or an empty one.
+    pub fn room_for(&self, item: &Item, count: u16) -> Option<usize> {
+        let most = stack_size(self.bag.name_of(item));
+        let is_same = |i: &Item| i.id == item.id && i.meta == item.meta && i.count + count <= most;
+        let items = self.bag.items();
+        items.iter().position(is_same).or_else(|| items.iter().position(Item::is_empty))
+    }
+
+    // ---- Gear ----
+
+    /// Tools, sword and armour of a material, skipping what we already have.
+    pub async fn gear(self: &Rc<Self>, tier: &str) -> Outcome {
+        // A sword and stone tools first: the rest is no use if a zombie gets us.
+        let mut basics: Vec<(Token, i32)> = Vec::new();
+        if self.pick_level() < 2 {
+            basics.push(("stone_pickaxe", 1));
+        }
+        if self.bag.find(|n| tool_level(n, "sword") >= 2).is_none() {
+            basics.push(("stone_sword", 1));
+        }
+        if self.bag.find(is_axe).is_none() {
+            basics.push(("stone_axe", 1));
+        }
+        if !basics.is_empty() {
+            self.obtain_all(basics).await?;
+        }
+        self.gear_of("iron", tier).await?;
+        if tier == "diamond" {
+            self.gear_of("diamond", tier).await?;
+        }
+        self.ready_weapon();
+        until(60, || !self.bag.is_waiting()).await;
+        Ok(())
+    }
+
+    async fn gear_of(self: &Rc<Self>, material: &str, tier: &str) -> Outcome {
+        // No iron pickaxe needed if the diamonds for a better one are in hand.
+        let is_passed_over = |kind: &str| material == "iron" && kind == "pickaxe" && tier == "diamond" && self.count("diamond") >= 3;
+        let kinds = ["pickaxe", "sword", "chestplate", "leggings", "helmet", "boots"];
+        let missing = kinds.into_iter().filter(|k| !self.has_at_least(material, k) && !is_passed_over(k));
+        let todo: Vec<(Token, i32)> = missing.map(|k| (super::bag::lasting(&format!("{material}_{k}")), 1)).collect();
+        if todo.is_empty() {
+            return Ok(());
+        }
+        // Everything in one go, so it's one trip for the ore.
+        self.obtain_all(todo).await?;
+        for _ in 0..4 {
+            self.wear_best();
+            until(60, || !self.bag.is_waiting()).await;
+        }
+        Ok(())
+    }
+}
+
+/// What goes into a recipe, and how many of it comes from each slot.
+struct Squares {
+    taken: [i32; BAG_SIZE],
+    items: Vec<(String, u16)>,
+}
+
+impl Goal {
+    /// Somewhere to open or use a block from, but not on it.
+    pub fn beside(p: Pos) -> Goal {
+        Goal::around(p, move |f| apart(f, p).hypot(f64::from(f.y - p.y) + EYE - 0.5) <= 3.2 && f != pos(p.x, f.y, p.z))
+    }
+}

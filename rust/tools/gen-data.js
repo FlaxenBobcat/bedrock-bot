@@ -38,7 +38,7 @@ const states = registry.blockStates.map(({ name, states }, id) => {
 })
 
 const speeds = materials.list.map(m => Object.fromEntries(Object.entries(registry.materials[m] || {}).map(([id, speed]) => [tool(id), speed]).filter(([t]) => t && t !== 'undefined')))
-const items = registry.itemsArray.map(i => [i.name, i.id, i.stackSize ?? 64, i.maxDurability ?? 0])
+const items = registry.itemsArray.map(i => [i.name, i.displayName, i.stackSize ?? 64, i.maxDurability ?? 0])
 const { AnimatedImageData, ...skin } = require('minecraft-data')(VERSION).defaultSkin
 
 const data = { version: registry.version.minecraftVersion, protocol: registry.version.version, blocks, states, shapes: shapes.list, properties: properties.list, materials: materials.list, speeds, items, skin: { AnimatedImageData, ...skin } }

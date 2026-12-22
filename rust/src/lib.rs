@@ -7,6 +7,7 @@ macro_rules! name_is {
     }};
 }
 
+pub mod bot;
 pub mod game;
 pub mod net;
 pub mod path;

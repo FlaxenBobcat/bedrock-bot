@@ -86,6 +86,53 @@ pub mod meta {
     pub const NAMETAG: u32 = 4;
     pub const POTION_COLOR: u32 = 8;
     pub const POTION_AUX_VALUE: u32 = 36;
+    pub const FLAGS_EXTENDED: u32 = 92;
+
+    /// Bits of `FLAGS`.
+    pub mod flag {
+        pub const ON_FIRE: i64 = 1;
+        pub const USING_ITEM: i64 = 1 << 4;
+        pub const SADDLED: i64 = 1 << 8;
+        pub const BABY: i64 = 1 << 11;
+        pub const TAMED: i64 = 1 << 28;
+        pub const LEASHED: i64 = 1 << 30;
+        pub const SHEARED: i64 = 1 << 31;
+    }
+
+    /// Bits of `FLAGS_EXTENDED`.
+    pub mod flag_extended {
+        pub const BLOCKING: i64 = 1 << 7;
+        pub const TRANSITION_BLOCKING: i64 = 1 << 8;
+    }
+}
+
+/// What `Event::EntityEvent` can be about.
+pub mod entity_event {
+    pub const DEATH: u8 = 3;
+    pub const TOTEM: u8 = 65;
+}
+
+/// What `Event::Animate` shows.
+pub mod animate {
+    pub const SWING: u8 = 1;
+    pub const CRITICAL_HIT: u8 = 4;
+}
+
+/// Lists of slots the server sends.
+pub mod window {
+    pub const INVENTORY: i32 = 0;
+    pub const OFFHAND: i32 = 119;
+    pub const ARMOUR: i32 = 120;
+}
+
+/// Kinds of screens.
+pub mod screen {
+    pub const INVENTORY: i32 = -1;
+    pub const CONTAINER: i32 = 0;
+    pub const WORKBENCH: i32 = 1;
+    pub const FURNACE: i32 = 2;
+    pub const BLAST_FURNACE: i32 = 27;
+    pub const SMOKER: i32 = 28;
 }
 
 #[derive(Debug)]
@@ -97,6 +144,10 @@ pub struct StartGame {
     pub level_id: String,
     pub world_name: String,
     pub tick: i64,
+    /// The time of day the sun stands still at, if it does.
+    pub day_stops_at: i32,
+    /// Whether the server times our digging, rather than leaving it to us to say when a block is broken.
+    pub server_times_digging: bool,
     pub hashed_blocks: bool,
 }
 
@@ -121,7 +172,7 @@ pub struct Attribute {
     pub value: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Want {
     Nothing,
     Item(String),
@@ -130,14 +181,14 @@ pub enum Want {
     Molang(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ingredient {
     pub want: Want,
     pub meta: i32,
     pub count: i32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Made {
     pub id: i32,
     pub count: u16,
@@ -145,8 +196,9 @@ pub struct Made {
     pub block: i32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Recipe {
+    pub id: String,
     /// Width and height, for one that has to be laid out.
     pub shape: Option<(i32, i32)>,
     pub input: Vec<Ingredient>,
@@ -405,7 +457,7 @@ fn start_game(r: &mut Reader) -> Read<StartGame> {
     r.bool()?;
     r.zigzag32()?; // editor
     r.bytes(3)?;
-    r.zigzag32()?; // time the day stops at
+    let day_stops_at = r.zigzag32()?;
     r.varint()?;
     r.bool()?;
     r.sized()?;
@@ -439,7 +491,7 @@ fn start_game(r: &mut Reader) -> Read<StartGame> {
     r.sized()?;
     r.bool()?;
     r.zigzag32()?;
-    r.bool()?;
+    let server_times_digging = r.bool()?;
     let tick = r.li64()?;
     r.zigzag32()?;
     r.list(|r| {
@@ -452,7 +504,7 @@ fn start_game(r: &mut Reader) -> Read<StartGame> {
     nbt::read(r, Form::Var)?;
     r.bytes(8 + 16 + 1)?;
     let hashed_blocks = r.bool()?;
-    Ok(StartGame { unique_id, runtime_id, position, dimension, level_id, world_name, tick, hashed_blocks })
+    Ok(StartGame { unique_id, runtime_id, position, dimension, level_id, world_name, tick, day_stops_at, server_times_digging, hashed_blocks })
 }
 
 fn metadata(r: &mut Reader) -> Read<Metadata> {
@@ -615,7 +667,7 @@ fn made(r: &mut Reader) -> Read<Made> {
 }
 
 fn recipe(r: &mut Reader, laid_out: bool) -> Read<Recipe> {
-    r.sized()?;
+    let id = r.string()?;
     let shape = if laid_out { Some((r.zigzag32()?, r.zigzag32()?)) } else { None };
     let (input, output) = (r.list(ingredient)?, r.list(made)?);
     r.bytes(16)?;
@@ -627,7 +679,7 @@ fn recipe(r: &mut Reader, laid_out: bool) -> Read<Recipe> {
         r.zigzag32()?;
         r.option(|r| r.list(ingredient))
     })?;
-    Ok(Recipe { shape, input, output, block, priority, network_id: r.varint()? })
+    Ok(Recipe { id, shape, input, output, block, priority, network_id: r.varint()? })
 }
 
 /// The recipes with squares to fill. The special ones after them (banners, smithing, potions) are of no use here.

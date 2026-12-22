@@ -1,0 +1,308 @@
+//! Getting around on a job, digging and building where that's quicker, and picking up what lies about.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use rustc_hash::FxHashMap;
+
+use super::Bot;
+use super::bag::Slot;
+use super::hands::REACH;
+use super::mover::{State, Trip};
+use super::script::{Step, turn, until, wait};
+use super::walk::{distance, feet_of, flat, middle};
+use super::work::{GiveUp, Outcome};
+use crate::game::physics::EYE;
+use crate::game::world::{MIN_Y, World};
+use crate::path::guess_to;
+use crate::path::router::{Goal, STEP};
+use crate::proto::packets::Item;
+use crate::proto::{Pos, Vec3, pos, vec3};
+
+/// How long to think about the way for a small errand.
+const BRIEFLY: Duration = Duration::from_millis(60);
+
+/// How far apart two feet blocks are on the level.
+pub fn apart(a: Pos, b: Pos) -> f64 {
+    f64::from(a.x - b.x).hypot(f64::from(a.z - b.z))
+}
+
+impl Goal {
+    /// Wherever `reached` says, which is somewhere around `p`.
+    pub fn around(p: Pos, reached: impl Fn(Pos) -> bool + 'static) -> Goal {
+        Goal { reached: Rc::new(reached), guess: guess_to(p.x, Some(p.y), p.z) }
+    }
+
+    /// Somewhere the eyes are within reach of a block.
+    pub fn in_reach_of(p: Pos, reach: f64) -> Goal {
+        Goal::around(p, move |f| distance(vec3(f.x.into(), f64::from(f.y) + EYE, f.z.into()), vec3(p.x.into(), p.y.into(), p.z.into())) <= reach)
+    }
+
+    /// Somewhere this far or less from a place, on the level, and about as high.
+    pub fn near(p: Pos, range: f64, height: i32) -> Goal {
+        Goal::around(p, move |f| apart(f, p) <= range && (f.y - p.y).abs() <= height)
+    }
+
+    /// As far away as this from a place.
+    pub fn off(p: Pos, far: f64) -> Goal {
+        Goal { reached: Rc::new(move |f| apart(f, p) >= far), guess: Rc::new(move |f| (far - apart(f, p)).max(0.0) * STEP) }
+    }
+}
+
+impl Bot {
+    /// Goes to wherever the goal accepts. Returns whether it got there.
+    pub async fn travel(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
+        self.travel_with(goal, tries, None).await
+    }
+
+    /// The same for a small errand: it isn't worth thinking about for long.
+    pub async fn pop_over(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
+        self.travel_with(goal, tries, Some(BRIEFLY)).await
+    }
+
+    async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, longest: Option<Duration>) -> bool {
+        for _ in 0..tries {
+            let mut trip = Trip::new(goal.clone());
+            trip.options.place_penalty = 20.0;
+            if let Some(longest) = longest {
+                trip.options.longest = longest;
+            }
+            self.mover.stop();
+            self.mover.go(self, trip);
+            while self.mover.is_going() {
+                turn(self.mover.step(self).unwrap_or_default()).await;
+            }
+            if self.mover.state() == State::Arrived {
+                return true;
+            }
+            // In a tree there may be no way on until we're down.
+            if !self.climb_down().await {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// A few steps away from here.
+    pub async fn step_aside(self: &Rc<Self>) {
+        let f = self.feet();
+        let off = move |p: Pos| (p.x - f.x).abs() + (p.z - f.z).abs();
+        let goal = Goal { reached: Rc::new(move |p| off(p) >= 3), guess: Rc::new(move |p| f64::from((3 - off(p)).max(0)) * STEP) };
+        self.pop_over(goal, 1).await;
+    }
+
+    /// Up in a tree the planner sees nowhere to go: it won't stand on leaves. Takes out the block under us and drops.
+    /// Returns whether we got lower.
+    async fn climb_down(self: &Rc<Self>) -> bool {
+        let f = self.feet();
+        let under = pos(f.x, f.y - 1, f.z);
+        if !self.kind(under).is_some_and(|k| k.leaves || k.name.ends_with("_log")) {
+            return false;
+        }
+        let mut y = f.y - 2;
+        while y > f.y - 12 && self.kind(pos(f.x, y, f.z)).is_some_and(|k| !k.bulk && !k.water) {
+            y -= 1;
+        }
+        let deep = f64::from(f.y - 2 - y) > 2.0 + self.health.get() / 3.0;
+        if deep || self.kind(pos(f.x, y, f.z)).is_none_or(|k| k.danger) {
+            return false;
+        }
+        // Over its middle, or we'd catch on the blocks beside it.
+        for _ in 0..15 {
+            if flat(middle(f), self.position.get()) <= 0.15 {
+                break;
+            }
+            turn(self.walk_to(f, f, None)).await;
+        }
+        if !self.dig(under).await {
+            return false;
+        }
+        until(40, || self.on_ground() && self.feet().y < f.y).await
+    }
+
+    /// Digs towards someone until we're close, aiming again as they move.
+    pub async fn catch_up(self: &Rc<Self>, whereabouts: &dyn Fn() -> Option<Vec3>) {
+        let mut misses = 0;
+        for _ in 0..40 {
+            let Some(at) = whereabouts() else { return };
+            let (p, f) = (feet_of(at), self.feet());
+            if apart(f, p) <= 4.0 && (f.y - p.y).abs() <= 2 {
+                return;
+            }
+            self.now("Digging a way through");
+            if !self.travel(Goal::near(p, 3.0, 1), 2).await {
+                // A slip on the way isn't the end of it: look again from here.
+                misses += 1;
+                if misses > 6 {
+                    return;
+                }
+                wait(20).await;
+            }
+        }
+    }
+
+    /// Walks over nearby drops whose name will do.
+    pub async fn collect(self: &Rc<Self>, wanted: &dyn Fn(&'static str) -> bool, range: f64) {
+        let t = self.tick.get();
+        for _ in 0..12 {
+            let me = self.position.get();
+            let feet = vec3(me.x, me.y - EYE, me.z);
+            let nearest = {
+                let (entities, lost) = (self.entities.borrow(), self.work.lost.borrow());
+                let around = entities.iter().filter(|(id, e)| e.item.as_ref().is_some_and(|i| wanted(self.bag.name_of(i))) && lost.get(id).is_none_or(|&until| until <= t));
+                around.map(|(&id, e)| (id, e.pos, distance(e.pos, feet))).filter(|d| d.2 <= range).min_by(|a, b| a.2.total_cmp(&b.2))
+            };
+            let Some((id, at, _)) = nearest else { return };
+            let p = pos(at.x.floor() as i32, (at.y + 0.1).floor() as i32, at.z.floor() as i32);
+            // Things lie about for half a second before they can be picked up, and only from within a block or so: step
+            // right onto them if that's not enough.
+            let is_gone = || !self.entities.borrow().contains_key(&id);
+            let miss = || {
+                self.work.lost.borrow_mut().insert(id, t + 400);
+            };
+            let is_close = move |f: Pos| (f.x - p.x).abs() + (f.z - p.z).abs() <= 1 && (f.y - p.y).abs() <= 1;
+            if !is_close(self.feet()) && !self.pop_over(Goal::around(p, is_close), 1).await {
+                // Up on the leaves, as logs often are: take those away and it falls.
+                let under = pos(p.x, p.y - 1, p.z);
+                if self.kind(under).is_some_and(|k| k.leaves) && self.distance_to(under) <= REACH && self.dig(under).await {
+                    wait(10).await;
+                } else {
+                    miss();
+                }
+                continue;
+            }
+            if until(14, is_gone).await {
+                continue;
+            }
+            self.pop_over(Goal::around(p, move |f| f.x == p.x && f.z == p.z && (f.y - p.y).abs() <= 1), 1).await;
+            if !until(14, is_gone).await {
+                miss();
+            }
+        }
+    }
+
+    /// Fetches what we dropped when we died. It vanishes after five minutes.
+    pub async fn recover(self: &Rc<Self>, p: Pos) {
+        self.now(format!("Going back for my things at {}, {}, {}", p.x, p.y, p.z));
+        if self.travel(Goal::near(p, 3.0, 4), 3).await {
+            self.collect(&|_| true, 9.0).await;
+        }
+    }
+
+    /// Digs a staircase up to open sky, one that a player can walk up behind us.
+    pub async fn surface(self: &Rc<Self>) -> Outcome {
+        let tops: std::cell::RefCell<FxHashMap<(i32, i32), Option<i32>>> = Default::default();
+        let bot = self.clone();
+        // The height of the ground in a column. None: it's under water.
+        let top = Rc::new(move |x: i32, z: i32| *tops.borrow_mut().entry((x, z)).or_insert_with(|| ground_at(&bot.world.borrow(), x, z)));
+        self.now("Digging a way up to the surface");
+        let (there, above) = (top.clone(), top);
+        let goal = Goal {
+            reached: Rc::new(move |p| there(p.x, p.z).is_some_and(|y| p.y > y)),
+            guess: Rc::new(move |p| f64::from((above(p.x, p.z).unwrap_or(90) + 1 - p.y).max(0)) * STEP * 1.5),
+        };
+        if !self.travel(goal, 3).await {
+            return GiveUp::because("I could not find a safe way up from here");
+        }
+        let f = self.feet();
+        self.say(format!("The way up is open: it comes out at {}, {}, {}.", f.x, f.y, f.z));
+        Ok(())
+    }
+
+    /// Keeps away from someone for a while, so that we don't pick up what's theirs.
+    pub async fn stand_back(self: &Rc<Self>, whereabouts: &dyn Fn() -> Option<Vec3>, ticks: i64) {
+        let end = self.tick.get() + ticks;
+        self.leave_items.set(end);
+        if let Some(p) = whereabouts() {
+            self.travel(Goal::off(feet_of(p), 6.0), 1).await;
+        }
+        while self.tick.get() < end {
+            turn(Step::default()).await;
+        }
+    }
+
+    // ---- Handing things over ----
+
+    /// Slots holding gear we don't need: any armour in the bag, and swords and pickaxes (iron or better) that aren't
+    /// our best.
+    fn spare_gear(&self) -> Vec<usize> {
+        let names = self.bag.slot_names();
+        let mut slots = Vec::new();
+        for kind in ["sword", "pickaxe"] {
+            let mut all: Vec<(u8, usize)> = names.iter().enumerate().map(|(i, n)| (super::planner::tool_level(n, kind), i)).filter(|l| l.0 > 0).collect();
+            all.sort_by_key(|&(level, slot)| (std::cmp::Reverse(level), slot));
+            slots.extend(all.iter().skip(1).filter(|l| l.0 >= 3).map(|l| l.1));
+        }
+        slots.extend((0..names.len()).filter(|&i| ["_helmet", "_chestplate", "_leggings", "_boots"].iter().any(|p| names[i].ends_with(p))));
+        slots
+    }
+
+    /// Throws things to a player. `what` is a token, or "gear" for armour and tools we don't need.
+    pub async fn give(self: &Rc<Self>, what: &str, mut count: i32, whereabouts: &dyn Fn() -> Option<Vec3>) -> Outcome {
+        let is_gear = what == "gear";
+        let token = if is_gear || self.count(what) > 0 { what } else { self.planner().and_then(|p| p.token_for(what)).unwrap_or(what) };
+        let slots = if is_gear { self.spare_gear() } else { self.slots_with(token) };
+        if slots.is_empty() {
+            self.say(if is_gear { "I have no spare gear.".into() } else { format!("I have no {}.", super::bag::spaced(token)) });
+            return Ok(());
+        }
+        if whereabouts().is_none() {
+            self.say("I can't find you.");
+            return Ok(());
+        }
+        self.catch_up(whereabouts).await; // they may be a long way off, and moving
+        let Some(at) = whereabouts().filter(|&at| distance(at, self.position.get()) <= 10.0) else {
+            self.say("I couldn't get to you.");
+            return Ok(());
+        };
+        let p = feet_of(at);
+        self.travel(Goal::around(p, move |f| (1.4..=3.0).contains(&apart(f, p)) && (f.y - p.y).abs() <= 1), 2).await;
+        // Other bots hear this and make room, or they'd catch it instead.
+        self.announce(format!("{} {}", super::STAND_BACK, self.job_label().as_deref().unwrap_or("giving something away")));
+        wait(50).await;
+        let mut given = Vec::new();
+        for slot in slots {
+            let item: Item = self.bag.item(Slot::Bag(slot));
+            let n = if is_gear { i32::from(item.count) } else { count.min(item.count.into()) };
+            if n <= 0 {
+                break;
+            }
+            let name = super::bag::spaced(self.bag.name_of(&item));
+            // Face them for a moment first: things fly the way we look.
+            for _ in 0..4 {
+                turn(Step::look(self.face(whereabouts().unwrap_or(at)))).await;
+            }
+            self.leave_items.set(self.tick.get() + 400);
+            if self.drop_from(slot, n as u16, format!("gave {name}")).await {
+                given.push(if n > 1 { format!("{n} {name}") } else { name });
+                count -= n;
+            }
+        }
+        self.close_screen();
+        if given.is_empty() {
+            self.say("I couldn't throw it to you.");
+            return Ok(());
+        }
+        self.say(format!("Here you go: {}.", given.join(", ")));
+        self.stand_back(whereabouts, 160).await;
+        Ok(())
+    }
+
+    pub fn slots_with(&self, token: &str) -> Vec<usize> {
+        let names = self.bag.slot_names();
+        (0..names.len()).filter(|&i| !names[i].is_empty() && super::planner::fits(token, names[i])).collect()
+    }
+}
+
+fn ground_at(world: &World, x: i32, z: i32) -> Option<i32> {
+    for y in (MIN_Y + 4..=200).rev() {
+        let Some(k) = world.kind(x, y, z) else { continue };
+        if k.water || k.lava {
+            return None;
+        }
+        if k.bulk && !k.leaves && !k.name.ends_with("_log") {
+            return Some(y);
+        }
+    }
+    None
+}

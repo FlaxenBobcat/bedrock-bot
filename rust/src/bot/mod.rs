@@ -1,0 +1,541 @@
+//! A bot in the game: what it knows, and what it does in each tick.
+//!
+//! Everything about one bot happens on one thread. Methods take `&self` and what changes is in cells, so that jobs, which
+//! are scripts that pause halfway, can hold on to the bot. Nothing keeps a cell borrowed across such a pause.
+
+pub mod bag;
+pub mod chests;
+pub mod course;
+pub mod craft;
+pub mod duel;
+pub mod entities;
+mod fight;
+pub mod gather;
+pub mod hands;
+pub mod life;
+pub mod mover;
+pub mod moves;
+pub mod needs;
+pub mod orders;
+mod outnumbered;
+pub mod planner;
+mod potions;
+pub mod report;
+pub mod run;
+pub mod script;
+pub mod senses;
+pub mod survive;
+pub mod tactics;
+pub mod travel;
+pub mod walk;
+pub mod work;
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use bag::{Bag, Screen};
+use course::Course;
+use entities::{Entities, Player};
+use life::{Life, Unfinished};
+use mover::Mover;
+use moves::Moves;
+use planner::Planner;
+use script::{Look, Step};
+use senses::Senses;
+use survive::Survival;
+use walk::feet_of;
+use work::Work;
+
+use crate::game::physics::{Body, EYE, Effort, Push};
+use crate::game::world::World;
+use crate::proto::packets::{Event, StartGame, text_kind};
+use crate::proto::send::{self, Input, action, button};
+use crate::proto::{Outbox, Pos, Vec3, Writer, pos, vec3};
+
+/// Said by a bot that's handing something over, so that the others make room.
+pub const STAND_BACK: &str = "Stand back, I am";
+
+/// How many ticks of our own movement to remember, to do them over when the server corrects one of them.
+const REMEMBERED: usize = 60;
+/// Ticks before each step of respawning is tried again.
+const RESPAWN_PATIENCE: i64 = 60;
+/// Ticks to let the map load before going on with what was interrupted.
+const SETTLE_IN: i64 = 60;
+
+/// Coming back to life goes like this: we say we're ready, the server says where, and we ask for it.
+#[derive(Clone, Copy, PartialEq)]
+enum Respawn {
+    SayReady,
+    Ask,
+}
+
+/// What we did in a tick, so that it can be done over.
+struct Moved {
+    tick: i64,
+    push: Option<Push>,
+    how: Effort,
+}
+
+pub struct Bot {
+    pub life: Rc<Life>,
+    /// Packets that go out at the end of the tick.
+    pub out: RefCell<Outbox>,
+    /// The id the server knows us by.
+    pub me: Cell<u64>,
+    /// We're in the game: the server has told us where we are.
+    pub is_here: Cell<bool>,
+    pub tick: Cell<i64>,
+    /// Where our eyes are.
+    pub position: Cell<Vec3>,
+    pub body: RefCell<Body>,
+    pub look: Cell<Look>,
+    pub world: RefCell<World>,
+    pub bag: Bag,
+    planner: RefCell<Option<Arc<Planner>>>,
+    pub work: Work,
+    pub course: Course,
+    pub mover: Rc<Mover>,
+    pub moves: Moves,
+    pub senses: Senses,
+    pub survival: Survival,
+    pub entities: RefCell<Entities>,
+    pub players: RefCell<Vec<Player>>,
+    /// Everyone online: unique ids and names.
+    pub roster: RefCell<Vec<(i64, String)>>,
+    pub health: Cell<f64>,
+    pub hunger: Cell<f64>,
+    /// Extra hearts from golden apples.
+    pub absorption: Cell<f64>,
+    pub is_dead: Cell<bool>,
+    respawn: Cell<Option<(Respawn, i64)>>,
+    /// Fights with crits and footwork.
+    pub is_skilled: Cell<bool>,
+    pub server_times_digging: Cell<bool>,
+    /// Don't pick things up before this tick: we've just given some away.
+    pub leave_items: Cell<i64>,
+    moved: RefCell<VecDeque<Moved>>,
+    corrections: Cell<u32>,
+    was_sprinting: Cell<bool>,
+    was_sneaking: Cell<bool>,
+    resume_at: Cell<Option<i64>>,
+}
+
+impl Bot {
+    pub fn new(life: Rc<Life>) -> Rc<Bot> {
+        Rc::new(Bot {
+            life,
+            out: RefCell::default(),
+            me: Cell::default(),
+            is_here: Cell::default(),
+            tick: Cell::default(),
+            position: Cell::default(),
+            body: RefCell::default(),
+            look: Cell::default(),
+            world: RefCell::default(),
+            bag: Bag::new(),
+            planner: RefCell::default(),
+            work: Work::default(),
+            course: Course::default(),
+            mover: Rc::default(),
+            moves: Moves::default(),
+            senses: Senses::default(),
+            survival: Survival::default(),
+            entities: RefCell::default(),
+            players: RefCell::default(),
+            roster: RefCell::default(),
+            health: Cell::new(20.0),
+            hunger: Cell::new(20.0),
+            absorption: Cell::default(),
+            is_dead: Cell::default(),
+            respawn: Cell::default(),
+            is_skilled: Cell::new(true),
+            server_times_digging: Cell::new(true),
+            leave_items: Cell::default(),
+            moved: RefCell::default(),
+            corrections: Cell::default(),
+            was_sprinting: Cell::default(),
+            was_sneaking: Cell::default(),
+            resume_at: Cell::default(),
+        })
+    }
+
+    // ---- Saying things ----
+
+    pub fn send(&self, packet: Writer) {
+        self.out.borrow_mut().push(packet);
+    }
+
+    pub fn log(&self, text: impl Into<String>) {
+        self.life.log(text);
+    }
+
+    /// Answers whoever gave the last order: in the game's chat, or on the page it came from.
+    pub fn say(&self, message: impl Into<String>) {
+        let message = message.into();
+        if self.life.quiet.get() {
+            self.log(message.clone());
+        } else {
+            self.announce(message.clone());
+        }
+        self.life.last_reply.replace(message);
+    }
+
+    /// In the game's chat, wherever the order came from.
+    pub fn announce(&self, message: impl Into<String>) {
+        let message = message.into();
+        self.log(format!("[says] {message}"));
+        self.send(send::chat(&self.life.settings.username, &message));
+    }
+
+    // ---- How we stand ----
+
+    pub fn on_ground(&self) -> bool {
+        self.body.borrow().on_ground
+    }
+
+    pub fn velocity(&self) -> Vec3 {
+        self.body.borrow().vel
+    }
+
+    /// Coming down.
+    pub fn is_falling(&self) -> bool {
+        self.velocity().y < 0.0
+    }
+
+    /// Whether our legs or chest are in water. Then we hold jump to stay up, as a player would.
+    pub fn in_water(&self) -> bool {
+        let p = self.position.get();
+        let at = |up: f64| self.is_water(pos(p.x.floor() as i32, (p.y - EYE + up).floor() as i32, p.z.floor() as i32));
+        at(0.1) || at(1.0)
+    }
+
+    /// Not too hungry to run.
+    pub fn is_fresh(&self) -> bool {
+        self.hunger.get() > 6.0
+    }
+
+    /// The block our feet are in. In the air that's the ground below us, if it's close.
+    pub fn feet(&self) -> Pos {
+        let f = feet_of(self.position.get());
+        if self.on_ground() || self.in_water() {
+            return f;
+        }
+        (0..=2).map(|down| pos(f.x, f.y - down, f.z)).find(|p| self.is_solid(pos(p.x, p.y - 1, p.z))).unwrap_or(f)
+    }
+
+    /// Partway through a jump over a gap: past the edge, not landed. Turning away now would drop us in it.
+    pub fn is_mid_jump(&self) -> bool {
+        self.mover.is_jumping(self.tick.get()) || self.moves.is_jumping(self.tick.get())
+    }
+
+    /// Thinks about a route for a moment, if there is one to think about.
+    pub fn ponder(&self) -> bool {
+        self.moves.ponder(self) || self.mover.ponder(self)
+    }
+
+    pub fn planner(&self) -> Option<Arc<Planner>> {
+        self.planner.borrow().clone()
+    }
+
+    // ---- What the server tells us ----
+
+    pub fn on(self: &Rc<Self>, event: Event) {
+        self.track(&event);
+        self.feel(&event);
+        match event {
+            Event::StartGame(start) => self.on_start(&start),
+            Event::ItemRegistry(items) => self.bag.learn_names(&items),
+            Event::Crafting(recipes) => {
+                self.planner.replace(Some(Planner::shared(&recipes, self.bag.names())));
+            }
+            Event::Time(time) => self.work.time.set(Some((time, self.tick.get()))),
+            Event::LevelChunk { x, z, dimension, count, highest, payload, .. } if dimension == self.world.borrow().dimension => {
+                let read = self.world.borrow_mut().on_chunk(x, z, count, highest, payload, &mut self.out.borrow_mut());
+                if let Err(e) = read {
+                    self.log(format!("Chunk {x}, {z}: {e}"));
+                }
+            }
+            Event::Subchunks { dimension, entries, .. } if dimension == self.world.borrow().dimension => {
+                let read = self.world.borrow_mut().on_sections(&entries);
+                if let Err(e) = read {
+                    self.log(format!("Chunk sections: {e}"));
+                }
+            }
+            Event::UpdateBlock { at, block, layer: 0 } => self.world.borrow_mut().on_block(at, block),
+            Event::UpdateBlocks(changes) => {
+                let mut world = self.world.borrow_mut();
+                changes.iter().for_each(|&(at, block)| world.on_block(at, block));
+            }
+            Event::InventoryContent { window, items } => self.bag.on_content(window, items),
+            Event::InventorySlot { window, slot, item } => self.bag.on_slot(window, slot as usize, item),
+            Event::InventoryChanged => self.refresh_bag(),
+            Event::Hotbar { slot, select: true } => self.bag.held.set((slot as usize).min(8)),
+            Event::ContainerOpen { window, kind, .. } => self.on_screen(Screen { window, kind }),
+            Event::ContainerClose { .. } => self.bag.screen.set(None),
+            Event::Responses(all) => all.iter().for_each(|r| self.on_response(r)),
+            Event::MovePlayer { id, position, .. } if id == self.me.get() => self.put_at(position),
+            Event::Corrected { vehicle: false, position, delta, on_ground, tick } => self.on_correction(position, delta, on_ground, tick as i64),
+            // Knocked back, by a hit or an explosion.
+            Event::SetEntityMotion { id, velocity } if id == self.me.get() => self.body.borrow_mut().vel = velocity,
+            Event::Respawn { position, state, id } => self.on_respawn(position, state, id),
+            Event::Health(health) => {
+                self.set_health(health.into());
+                self.on_health(health);
+            }
+            Event::DeathInfo { cause } => {
+                self.die();
+                self.log(format!("Died ({}).", if cause.is_empty() { "unknown cause" } else { &cause }));
+            }
+            Event::ChangeDimension { dimension, position, loading_screen, .. } => self.on_dimension(dimension, position, loading_screen),
+            Event::Text { kind: text_kind::CHAT | text_kind::WHISPER, source, message } => self.on_chat(&entities::plain_name(&source), &message),
+            _ => {}
+        }
+    }
+
+    fn on_start(&self, start: &StartGame) {
+        self.me.set(start.runtime_id);
+        self.tick.set(start.tick);
+        self.position.set(start.position);
+        self.world.replace(World::new(start.dimension, start.hashed_blocks));
+        self.server_times_digging.set(start.server_times_digging);
+        if start.day_stops_at > 0 {
+            self.work.time.set(Some((start.day_stops_at, start.tick)));
+        }
+        self.is_here.set(true);
+        let (name, p) = (if start.world_name.is_empty() { &start.level_id } else { &start.world_name }, start.position);
+        self.log(format!("Joined world \"{name}\" at {:.1}, {:.1}, {:.1}", p.x, p.y, p.z));
+    }
+
+    /// The server is done sending us in.
+    pub fn on_spawned(&self) {
+        // Until it hears that our loading screen is gone, the server takes us as still loading: we can't be hit, and mobs
+        // ignore us.
+        self.send(send::loading_screen(1, None));
+        self.send(send::loading_screen(2, None));
+        self.log("Spawned. The bot should now be visible in game.");
+        if self.life.unfinished.borrow().is_some() {
+            self.resume_at.set(Some(self.tick.get() + SETTLE_IN));
+        }
+    }
+
+    fn put_at(&self, position: Vec3) {
+        self.position.set(position);
+        self.moved.borrow_mut().clear();
+    }
+
+    /// The server found us somewhere else than we thought in one of the last ticks. Takes its word for that one and does
+    /// the ticks since then over, as we've already told it what we did in them.
+    fn on_correction(&self, position: Vec3, delta: Vec3, on_ground: bool, tick: i64) {
+        let world = self.world.borrow();
+        let mut body = self.body.borrow_mut();
+        *body = Body { vel: delta, on_ground };
+        let mut p = position;
+        let mut moved = self.moved.borrow_mut();
+        moved.retain(|m| m.tick > tick);
+        for m in moved.iter() {
+            p = body.step(&*world, p, m.push, m.how);
+        }
+        self.position.set(p);
+        // A few while walking are normal. A sample of them helps to spot trouble.
+        self.corrections.set(self.corrections.get() + 1);
+        if self.corrections.get() % 20 == 1 {
+            self.log(format!("Server corrected position to {:.1}, {:.1}, {:.1} ({} so far)", p.x, p.y, p.z, self.corrections.get()));
+        }
+    }
+
+    fn on_chat(self: &Rc<Self>, sender: &str, message: &str) {
+        if sender == self.life.settings.username {
+            return;
+        }
+        self.log(format!("<{sender}> {message}"));
+        if message.starts_with(STAND_BACK) {
+            self.make_way();
+        }
+        self.hear_rival(sender, message);
+        self.hear(sender, message, false);
+    }
+
+    /// The server ignores where we walk in another dimension until we say that our loading screen is done and we've
+    /// arrived.
+    fn on_dimension(&self, dimension: i32, position: Vec3, screen: Option<u32>) {
+        self.world.borrow_mut().enter(dimension);
+        self.entities.borrow_mut().clear();
+        self.players.borrow_mut().iter_mut().for_each(|p| p.gone = true);
+        // After a death the respawn messages give our place, and the server kicks a player who shows a loading screen.
+        if !self.is_dead.get() {
+            self.stop_walking("in another dimension now");
+            self.moves.stop();
+            self.put_at(vec3(position.x, position.y + EYE, position.z));
+            self.send(send::loading_screen(1, screen));
+            self.send(send::loading_screen(2, screen));
+        }
+        self.send(send::player_action(self.me.get(), action::DIMENSION_CHANGE_ACK, 0));
+    }
+
+    // ---- Dying and coming back ----
+
+    fn die(self: &Rc<Self>) {
+        if self.is_dead.replace(true) {
+            return;
+        }
+        self.lose_duel();
+        let plans = self.course.plans();
+        if plans.following.is_none() {
+            self.stop_walking("died");
+        }
+        self.mover.stop();
+        self.moves.stop();
+        self.forget_fight();
+        self.restart_job(self.position.get());
+        if self.life.settings.auto_respawn {
+            self.respawn.set(Some((Respawn::SayReady, self.tick.get() + 20)));
+        }
+    }
+
+    fn on_health(self: &Rc<Self>, health: i32) {
+        if health <= 0 {
+            return self.die();
+        }
+        if self.is_dead.replace(false) {
+            self.respawn.set(None);
+            let p = self.position.get();
+            self.log(format!("Respawned at {:.1}, {:.1}, {:.1}", p.x, p.y, p.z));
+            // Back on duty. A job that was running goes on by itself.
+            if !self.is_working() {
+                self.take_up_guard();
+            }
+        }
+    }
+
+    fn on_respawn(&self, position: Vec3, state: u8, id: u64) {
+        const READY: u8 = 1;
+        if self.is_dead.get() {
+            self.log(format!("Server respawn message: state {state} at {:.1}, {:.1}, {:.1}", position.x, position.y, position.z));
+            if state == READY && self.life.settings.auto_respawn {
+                self.put_at(position);
+                self.respawn.set(Some((Respawn::Ask, self.tick.get())));
+                return;
+            }
+        }
+        if id == self.me.get() || id == 0 {
+            self.put_at(position);
+        }
+    }
+
+    /// Input goes on while we're dead: the server only moves a player along when its input arrives.
+    fn mind_respawn(&self) {
+        const CLIENT_READY: u8 = 2;
+        let Some((step, at)) = self.respawn.get().filter(|r| r.1 <= self.tick.get()) else { return };
+        self.send(match step {
+            Respawn::SayReady => send::respawn(self.position.get(), CLIENT_READY, self.me.get()),
+            Respawn::Ask => send::player_action(self.me.get(), action::RESPAWN, -1),
+        });
+        self.respawn.set(Some((step, at + RESPAWN_PATIENCE)));
+    }
+
+    // ---- Each tick ----
+
+    pub fn run_tick(self: &Rc<Self>) {
+        self.tick.set(self.tick.get() + 1);
+        self.mind_bag();
+        self.mind_respawn();
+        self.resume();
+        let step = self.choose_step().unwrap_or_default();
+        let floating = !self.is_dead.get() && self.in_water();
+        let how = Effort { jump: step.jump, sprint: step.sprint, floating, slow: step.slow * self.pace() };
+        if !self.is_dead.get() {
+            let p = self.body.borrow_mut().step(&*self.world.borrow(), self.position.get(), step.push, how);
+            self.position.set(p);
+            let mut moved = self.moved.borrow_mut();
+            if moved.len() == REMEMBERED {
+                moved.pop_front();
+            }
+            moved.push_back(Moved { tick: self.tick.get(), push: step.push, how });
+        }
+        // Look at what we're dealing with, or the way we're going.
+        self.look.set(step.look.unwrap_or(Look { pitch: 0.0, ..self.look.get() }));
+        self.send_input(&step, floating);
+    }
+
+    /// Staying alive comes first, then whatever we were told to do. But nothing interrupts a jump over a gap, or a move
+    /// that was ordered.
+    fn choose_step(self: &Rc<Self>) -> Option<Step> {
+        if !self.is_mid_jump() && !self.moves.is_ordered() {
+            let step = self.survive_step();
+            if step.is_some() {
+                return step;
+            }
+        }
+        if self.is_dead.get() {
+            return None;
+        }
+        if let Some(step) = self.move_step().or_else(|| self.work_step()) {
+            return Some(step);
+        }
+        if self.course.following().is_some() { self.follow_step() } else { self.walk_step() }
+    }
+
+    /// Tells the server what we do this tick. Newer servers work out movement themselves, and a player that sends none of
+    /// this is never moved at all, so it goes out every tick, also while we stand still.
+    fn send_input(&self, step: &Step, floating: bool) {
+        let Look { yaw, pitch } = self.look.get();
+        // Which way we push, relative to where we look: left and forward.
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        let (x, z) = step.push.unwrap_or_default();
+        let speed = x.hypot(z);
+        let push = if speed > 1e-6 { ((x * cos + z * sin) / speed, (z * cos - x * sin) / speed) } else { (0.0, 0.0) };
+        let sprint = step.sprint && step.push.is_some();
+        let up = step.jump || floating;
+        let (was_sprinting, was_sneaking) = (self.was_sprinting.replace(sprint), self.was_sneaking.replace(step.sneak));
+        let held = [
+            (button::UP, push.1 > 0.3),
+            (button::DOWN, push.1 < -0.3),
+            (button::LEFT, push.0 > 0.3),
+            (button::RIGHT, push.0 < -0.3),
+            (button::START_USING_ITEM, step.using),
+            (button::BLOCK_ACTION, !step.actions.is_empty()),
+            (button::JUMP_DOWN, up),
+            (button::JUMPING, up),
+            (button::START_JUMPING, step.jump),
+            (button::WANT_UP, up),
+            (button::SPRINT_DOWN, sprint),
+            (button::SPRINTING, sprint),
+            (button::START_SPRINTING, sprint && !was_sprinting),
+            (button::STOP_SPRINTING, !sprint && was_sprinting),
+            (button::SNEAK_DOWN, step.sneak),
+            (button::SNEAKING, step.sneak),
+            (button::START_SNEAKING, step.sneak && !was_sneaking),
+            (button::STOP_SNEAKING, !step.sneak && was_sneaking),
+        ];
+        let buttons = held.iter().filter(|b| b.1).fold(0u128, |all, b| all | 1 << b.0);
+        let (position, delta) = (self.position.get(), self.velocity());
+        self.send(send::input(Input { pitch, yaw, position, push, buttons, tick: self.tick.get() as u64, delta, actions: &step.actions }));
+    }
+
+    // ---- Lost connections ----
+
+    /// Leaves behind what to go on with in the next connection, and lets go of everything that holds on to the bot.
+    pub fn end(&self) {
+        let (plans, job) = (self.course.plans(), self.take_job());
+        if job.is_some() || !(self.course.is_idle() && plans.ward.is_none()) {
+            self.life.unfinished.replace(Some(Unfinished { job, plans }));
+        }
+        self.mover.stop();
+        self.moves.stop();
+    }
+
+    fn resume(self: &Rc<Self>) {
+        if self.is_dead.get() || self.resume_at.get().is_none_or(|at| at > self.tick.get()) {
+            return;
+        }
+        self.resume_at.set(None);
+        let Some(Unfinished { job, plans }) = self.life.unfinished.take() else { return };
+        self.log("Going on with what I was doing before the connection was lost");
+        self.pick_up(plans, job.is_none());
+        if let Some(job) = job {
+            self.start_again(job);
+        }
+    }
+}

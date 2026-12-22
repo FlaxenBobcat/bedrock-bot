@@ -66,9 +66,9 @@ pub struct Need {
 }
 
 impl Need {
-    const NONE: Need = Need { count: 0, cells: [Pos { x: 0, y: 0, z: 0 }; 5] };
+    pub const NONE: Need = Need { count: 0, cells: [Pos { x: 0, y: 0, z: 0 }; 5] };
 
-    fn of(cells: &[Pos]) -> Need {
+    pub fn of(cells: &[Pos]) -> Need {
         let mut need = Need::NONE;
         for &c in cells {
             need.add(c);

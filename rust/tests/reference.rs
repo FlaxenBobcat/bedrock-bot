@@ -38,12 +38,12 @@ fn worlds(r: &Value) -> Vec<World> {
         let mut cells = Vec::new();
         DeflateDecoder::new(&packed[..]).read_to_end(&mut cells).unwrap();
         let mut world = World::new(0, true);
-        for i in 0..(width * width >> 8) {
+        for i in 0..(width * width) >> 8 {
             world.add_empty(i % (width >> 4), i / (width >> 4));
         }
-        for (i, state) in cells.chunks_exact(2).enumerate() {
+        for (i, state) in cells.as_chunks().0.iter().enumerate() {
             let i = i as i32;
-            world.set(pos(i % width, base + i / width / width, i / width % width), u16::from_le_bytes([state[0], state[1]]));
+            world.set(pos(i % width, base + i / width / width, i / width % width), u16::from_le_bytes(*state));
         }
         world
     };

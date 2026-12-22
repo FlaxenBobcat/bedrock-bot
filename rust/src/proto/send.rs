@@ -145,6 +145,8 @@ pub fn resend_inventory() -> Writer {
 pub enum UseOn {
     Block { at: Pos, face: u8, click: Vec3, block: u32 },
     Air,
+    /// Breaks a block, on servers that leave the timing to us.
+    Break { at: Pos, face: u8, block: u32 },
 }
 
 pub fn use_item(on: UseOn, held: usize, item: &Item, me: Vec3) -> Writer {
@@ -152,6 +154,7 @@ pub fn use_item(on: UseOn, held: usize, item: &Item, me: Vec3) -> Writer {
     let (action, at, face, click, block) = match on {
         UseOn::Block { at, face, click, block } => (0, at, face, click, block),
         UseOn::Air => (1, Pos::default(), 255, Vec3::default(), 0),
+        UseOn::Break { at, face, block } => (2, at, face, Vec3::default(), block),
     };
     w.zigzag32(action).u8(1).pos(at).u8(face).zigzag32(held as i32).u8(0);
     item.write(&mut w);

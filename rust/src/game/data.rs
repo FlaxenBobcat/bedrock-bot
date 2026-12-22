@@ -17,7 +17,7 @@ struct File {
     shapes: Vec<Vec<Box6>>,
     properties: Vec<Map<String, Value>>,
     speeds: Vec<FxHashMap<String, f64>>,
-    items: Vec<(String, i32, u16, i32)>,
+    items: Vec<(String, String, u16, i32)>,
     skin: Map<String, Value>,
 }
 
@@ -49,6 +49,8 @@ pub struct State {
 
 pub struct Item {
     pub name: String,
+    /// What the game shows, such as "Iron Ingot".
+    pub label: String,
     pub stack: u16,
     /// How many uses a new one has. 0: it doesn't wear out.
     pub uses: i32,
@@ -80,7 +82,7 @@ static DATA: LazyLock<Data> = LazyLock::new(|| {
         items_by_name: file.items.iter().enumerate().map(|(i, b)| (b.0.clone(), i as u16)).collect(),
         blocks: file.blocks,
         states: file.states.into_iter().map(|(block, _, shape, properties)| State { block, shape, properties }).collect(),
-        items: file.items.into_iter().map(|(name, _, stack, uses)| Item { name, stack, uses }).collect(),
+        items: file.items.into_iter().map(|(name, label, stack, uses)| Item { name, label, stack, uses }).collect(),
         shapes: file.shapes,
         properties: file.properties,
         speeds: file.speeds,

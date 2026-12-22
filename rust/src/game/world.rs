@@ -114,8 +114,8 @@ impl Section {
         }
         let mask = (1u32 << bits) - 1;
         let last = states.len() as u32 - 1;
-        let mut cells = words.chunks_exact(4).flat_map(|w| {
-            let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        let mut cells = words.as_chunks().0.iter().flat_map(|&w| {
+            let word = u32::from_le_bytes(w);
             (0..each).map(move |i| (word >> (i * bits) & mask).min(last))
         });
         if states.len() <= 256 {
@@ -329,6 +329,23 @@ impl World {
 
     pub fn loaded(&self) -> usize {
         self.columns.len()
+    }
+
+    /// How far off the nearest of every kind of block is, going by which sections of the map have it. `away` gives the
+    /// distance of a section from its lowest corner, or nothing for one to leave out.
+    pub fn nearest_of_each(&self, away: impl Fn(Pos) -> Option<f64>) -> Vec<(&'static Kind, f64)> {
+        let mut near = vec![f64::INFINITY; data().states.len()];
+        for (&(cx, cz), &column) in &self.places {
+            for (i, section) in self.columns[column as usize].iter().enumerate() {
+                let Some(section) = section else { continue };
+                let Some(away) = away(pos(cx * 16, MIN_Y + i as i32 * 16, cz * 16)) else { continue };
+                for &state in section.states() {
+                    let nearest = &mut near[usize::from(state)];
+                    *nearest = nearest.min(away);
+                }
+            }
+        }
+        near.iter().enumerate().filter(|(_, d)| d.is_finite()).map(|(state, &d)| (kind_of(state as u16), d)).collect()
     }
 
     /// The nearest blocks that are wanted, closest first. Each section lists what's in it, so most of the map is
