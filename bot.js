@@ -236,7 +236,6 @@ function stopWalking (reason) {
   mover?.stop()
 }
 
-// A new order takes the bot off guard duty as well as off its walk.
 function standDown (reason) {
   ward = null
   stopWalking(reason)
@@ -489,7 +488,7 @@ function itemOrder (args, usual) {
 
 const commands = {
   __proto__: null, // so that "!constructor" is no command
-  help: () => say(`Commands: ${prefix}pos, ${prefix}goto <x> <z> (or x y z), ${prefix}come, ${prefix}follow, ${prefix}mine <what> [count], ${prefix}get <item> [count], ${prefix}farm <item>, ${prefix}home, ${prefix}take <item> [count], ${prefix}harvest, ${prefix}plant <crop>, ${prefix}gear iron|diamond, ${prefix}guard <player>, ${prefix}surface, ${prefix}give gear, ${prefix}deposit, ${prefix}stop, ${prefix}status, ${prefix}map, ${prefix}say <text>`),
+  help: () => say(`Commands: ${prefix}pos, ${prefix}goto <x> <z> (or x y z), ${prefix}come, ${prefix}follow, ${prefix}mine <what> [count], ${prefix}get <item> [count], ${prefix}farm <item> [count], ${prefix}plan <item> [count], ${prefix}home, ${prefix}take <item> [count], ${prefix}harvest, ${prefix}plant <crop>, ${prefix}gear iron|diamond, ${prefix}guard [player], ${prefix}duel [bot], ${prefix}surface, ${prefix}give gear (or <item> [count]), ${prefix}deposit, ${prefix}stop, ${prefix}status, ${prefix}map, ${prefix}say <text>`),
   pos: () => say(`I'm at ${fmt(position)}`),
   map: () => {
     if (!world || !position) return say('I have no map.')
