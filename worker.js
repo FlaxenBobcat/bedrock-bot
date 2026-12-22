@@ -70,8 +70,9 @@ class Worker {
   // ---- Running jobs ----
   get active () { return !!this.job }
 
-  // quiet: a small errand, not worth announcing.
+  // quiet: a small errand. Only its failure is worth announcing.
   start (label, make, quiet = false) {
+    this.closeJob()
     this.quiet = quiet
     this.label = label
     this.again = make
@@ -81,9 +82,16 @@ class Worker {
   }
 
   stop () {
-    this.job = null
+    this.closeJob()
     this.status = ''
     this.inv.closeScreen()
+  }
+
+  closeJob () {
+    const job = this.job
+    this.job = null
+    this.farmed = null
+    job?.return()
   }
 
   // After dying everything has changed: begin the job again from the top.
@@ -92,6 +100,7 @@ class Worker {
     const carrying = this.inv.items.some(i => i.network_id)
     const lost = carrying ? { x: Math.floor(where.x), y: Math.floor(where.y - EYE_HEIGHT), z: Math.floor(where.z) } : null
     this.table = null
+    this.closeJob()
     this.job = (function * () {
       yield * this.until(() => this.bot.survival.health > 0, 200)
       yield * this.wait(20)
@@ -118,7 +127,7 @@ class Worker {
       if (!this.quiet) this.bot.say(`Done: ${this.label} (${s >= 60 ? `${Math.floor(s / 60)}m ` : ''}${s % 60}s).`)
     } catch (e) {
       if (!(e instanceof Failure)) this.bot.log(`Job error: ${e.stack}`)
-      if (!this.quiet) this.bot.say(`I had to give up on ${this.label}: ${e.message}`)
+      this.bot.say(`I had to give up on ${this.label}: ${e.message}`)
     }
     this.stop()
     return {}
@@ -828,6 +837,8 @@ class Worker {
   }
 }
 
-Object.assign(Worker.prototype, require('./jobs'))
+const jobs = require('./jobs')
+for (const name of Object.keys(jobs)) if (name in Worker.prototype) throw new Error(`${name} is in Worker twice`)
+Object.assign(Worker.prototype, jobs)
 
 module.exports = { Worker, SOURCES, ALIASES, NAMES, STAND_BACK }

@@ -119,7 +119,7 @@ function * bench (w, names, start, version, state) {
         if (Date.now() - began > LIMIT_MINUTES * 60000) { error = `over ${LIMIT_MINUTES} minutes`; break }
         yield r.value || {}
       }
-    } catch (e) { error = e.message; if (!e.constructor.name.includes('Failure')) w.bot.log(e.stack) }
+    } catch (e) { error = e.message; if (!e.constructor.name.includes('Failure')) w.bot.log(e.stack) } finally { job.return() }
     yield * w.until(() => item.check(w), 20)
     const ok = !error && !!item.check(w)
     const result = { version, item: name, ok, seconds: Math.round((Date.now() - began) / 1000), error: ok ? '' : error || 'finished without it', at: new Date().toISOString(), deaths, night: state.night }
