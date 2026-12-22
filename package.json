@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Helper bots for Minecraft Bedrock servers, run from a web page",
   "scripts": {
+    "check": "node -e \"for (const f of require('fs').globSync(['*.js', 'docker/*.js', 'test/**/*.js'])) require('child_process').execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' })\"",
     "test": "node --test \"test/*.test.js\""
   },
   "keywords": [],
