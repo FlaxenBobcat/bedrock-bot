@@ -26,7 +26,7 @@ To keep `online-mode=true`, each bot needs its own Microsoft account. On 1.26.70
 
 ## The console
 
-- **Bots:** see each bot's health, food, position and current task. Open one for its inventory, queue, log and skin.
+- **Bots:** see each bot's health, food, position and current task. Open one for its inventory (laid out as in the game, with the bot in its skin and armour), queue and log.
 - **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
 - **Map:** click a spot to send a bot there.
 

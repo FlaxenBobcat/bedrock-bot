@@ -485,6 +485,8 @@ function openBot (name) {
   opened = name
   lastLine = 0
   drawn = {}
+  Object.assign(model, { skin: null, armour: [], turn: 0.45 })
+  drawModel()
   $('open-log').replaceChildren()
   put($('open-name'), name)
   showOpened()
@@ -537,9 +539,15 @@ async function showOpened () {
       ? b.history.map(h => { const li = el('li'); li.append(el('b', RESULT[h.result] || '', h.result), ` ${new Date(h.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${h.label}`); if (h.message) li.append(el('div', h.message, 'dim')); return li })
       : [el('li', 'None yet.', 'dim')]))
   }
-  if (changed('armour', b.armour)) $('open-armour').replaceChildren(...b.armour.map((i, n) => slot(i, ARMOUR[n])))
+  if (changed('armour', b.armour)) {
+    $('open-armour').replaceChildren(...b.armour.map((i, n) => slot(i, ARMOUR[n])))
+    model.armour = b.armour.map(i => i?.id || '')
+    $('model').setAttribute('aria-label', `${name}, wearing ${both(b.armour.filter(Boolean).map(i => i.name)) || 'no armour'}`)
+    drawModel()
+  }
+  if (changed('offhand', b.offhand)) $('open-offhand').replaceChildren(slot(b.offhand, 'Offhand empty'))
   if (changed('items', [b.items, b.held_slot])) {
-    const all = b.items.map(i => slot(i))
+    const all = Array.from({ length: 36 }, (_, i) => slot(b.items[i]))
     all[b.held_slot]?.classList.add('held')
     $('open-hotbar').replaceChildren(...all.slice(0, 9))
     $('open-bag').replaceChildren(...all.slice(9))
@@ -574,44 +582,138 @@ $('open-clear').onclick = () => order('clear', { bots: [opened] }, 'Queue cleare
 
 // ---- Skins ----
 async function showSkin (name, { id, waiting }) {
-  let skin = { arms: null }
-  if (id) try { skin = await (await fetch(`/api/skin?name=${encodeURIComponent(name)}`)).json() } catch { return }
+  let skin
+  try { skin = await (await fetch(`/api/skin?name=${encodeURIComponent(name)}`)).json() } catch { drawn.skin = null; return } // try again next time
   if (opened !== name) return
-  $('skin-view').hidden = !skin.arms
-  $('skin-arms').hidden = !skin.arms
+  $('skin-arms').hidden = !skin.own
   $('skin-reset').hidden = !id
-  put($('skin-text'), skin.error || (!skin.arms ? 'The default skin.' : `Its own skin, with ${skin.arms} arms.${waiting ? ' Others will see it the next time the bot joins.' : ''}`))
-  if (!skin.arms) return
+  put($('skin-text'), skin.error || (!skin.own ? 'The default skin.' : `Its own skin, with ${skin.arms} arms.${waiting ? ' Others will see it the next time the bot joins.' : ''}`))
+  model.skin = skin.rgba ? { arms: skin.arms, rgba: Uint8Array.from(atob(skin.rgba), c => c.charCodeAt(0)) } : null
+  drawModel()
+  if (!skin.own) return
   put($('skin-arms'), skin.arms === 'slim' ? 'Use wide arms' : 'Use slim arms')
   $('skin-arms').onclick = () => order('skin', { bot: name, arms: skin.arms === 'slim' ? 'wide' : 'slim' }, 'Saved. It shows the next time the bot joins.')
-  drawSkin(skin)
 }
 
-function drawSkin ({ arms, rgba }) {
-  const sheet = new OffscreenCanvas(64, 64)
-  sheet.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(rgba), c => c.charCodeAt(0)), 64, 64), 0, 0)
-  const view = $('skin-view').getContext('2d')
-  const a = arms === 'slim' ? 3 : 4
-  view.clearRect(0, 0, 36, 32)
-  const part = (sx, sy, w, h, x, y) => view.drawImage(sheet, sx, sy, w, h, x, y, w, h)
-  // Where each part is on the sheet, then its place in the picture; the layer over it second.
-  for (const over of [false, true]) {
-    const o = (x, y) => over ? y : x
-    // From the front: the bot's right side is on our left.
-    part(o(8, 40), 8, 8, 8, 5, 0)
-    part(20, o(20, 36), 8, 12, 5, 8)
-    part(44, o(20, 36), a, 12, 5 - a, 8)
-    part(o(36, 52), 52, a, 12, 13, 8)
-    part(4, o(20, 36), 4, 12, 5, 20)
-    part(o(20, 4), 52, 4, 12, 9, 20)
-    // From behind.
-    part(o(24, 56), 8, 8, 8, 23, 0)
-    part(32, o(20, 36), 8, 12, 23, 8)
-    part(48 + a, o(20, 36), a, 12, 31, 8)
-    part(o(40, 56) + a, 52, a, 12, 23 - a, 8)
-    part(12, o(20, 36), 4, 12, 27, 20)
-    part(o(28, 12), 52, 4, 12, 23, 20)
+// ---- The bot itself, beside its armour ----
+// Drawn from boxes, as the game does. Turn it by dragging, or with the arrow keys.
+const model = { skin: null, armour: [], turn: 0.45 }
+const TILT = 0.2 // we look down on it a little
+
+// Left edge, bottom, width, height and depth, where it is on the skin, where the
+// layer over it is, and how far that sticks out. The bot's right is on our left.
+const bodyParts = (arm) => ({
+  head: [-4, 24, 8, 8, 8, [0, 0], [32, 0], 0.5],
+  body: [-4, 12, 8, 12, 4, [16, 16], [16, 32], 0.25],
+  rightArm: [-4 - arm, 12, arm, 12, 4, [40, 16], [40, 32], 0.25],
+  leftArm: [4, 12, arm, 12, 4, [32, 48], [48, 48], 0.25],
+  rightLeg: [-4, 0, 4, 12, 4, [0, 16], [0, 32], 0.25],
+  leftLeg: [0, 0, 4, 12, 4, [16, 48], [0, 48], 0.25]
+})
+
+// The game's own armour pictures aren't ours to copy, so it's plain shapes in
+// each material's colour. Each piece: the parts it covers, how far it sticks out,
+// and which of a part's pixels (x across, y down) it covers.
+const METAL = { leather: [150, 92, 56], golden: [240, 205, 70], copper: [205, 115, 80], chainmail: [150, 152, 156], iron: [208, 210, 212], turtle: [72, 160, 80], diamond: [85, 215, 205], netherite: [82, 74, 80] }
+const side = (f) => f !== 'top' && f !== 'bottom'
+const PIECES = {
+  helmet: [1, { head: (f, x, y) => f === 'top' || (side(f) && (f === 'front' ? y < 2 || (y < 5 && (x < 1 || x > 6)) : y < 5)) }],
+  chestplate: [1, {
+    body: (f, x, y) => side(f) && !(f === 'front' && y < 2 && x > 1 && x < 6),
+    rightArm: (f, x, y) => f === 'top' || (side(f) && y < 5),
+    leftArm: (f, x, y) => f === 'top' || (side(f) && y < 5)
+  }],
+  leggings: [0.5, { body: (f, x, y) => side(f) && y > 8, rightLeg: (f, x, y) => side(f) && y < 9, leftLeg: (f, x, y) => side(f) && y < 9 }],
+  boots: [0.8, { rightLeg: (f, x, y) => f === 'bottom' || (side(f) && y > 7), leftLeg: (f, x, y) => f === 'bottom' || (side(f) && y > 7) }]
+}
+
+function drawModel () {
+  const canvas = $('model')
+  const { width, height } = canvas
+  const image = new ImageData(width, height)
+  const near = new Float32Array(width * height).fill(-Infinity)
+  const zoom = height / 39
+  const sin = Math.sin(model.turn), cos = Math.cos(model.turn), up = Math.cos(TILT), over = Math.sin(TILT)
+  // A direction (x to our right, y up, z to the front) as pixels right, pixels down, and how much nearer.
+  const seen = ([x, y, z]) => {
+    const front = z * cos - x * sin
+    return [(x * cos + z * sin) * zoom, (front * over - y * up) * zoom, front * up + y * over]
   }
+
+  // One box. paint gives the colour of a pixel of a side, or nothing for a hole.
+  const box = ([left, bottom, w, h, d], out, paint) => {
+    const x0 = left - out, x1 = left + w + out, y0 = bottom - out, y1 = bottom + h + out, z1 = d / 2 + out, z0 = -z1
+    const W = x1 - x0, H = y1 - y0, D = z1 - z0
+    // Each side: the way it faces, its top left corner, the way across and down it, and its size in pixels.
+    for (const [name, way, corner, across, down, pw, ph] of [
+      ['front', [0, 0, 1], [x0, y1, z1], [W, 0, 0], [0, -H, 0], w, h],
+      ['back', [0, 0, -1], [x1, y1, z0], [-W, 0, 0], [0, -H, 0], w, h],
+      ['right', [-1, 0, 0], [x0, y1, z0], [0, 0, D], [0, -H, 0], d, h],
+      ['left', [1, 0, 0], [x1, y1, z1], [0, 0, -D], [0, -H, 0], d, h],
+      ['top', [0, 1, 0], [x0, y1, z0], [W, 0, 0], [0, 0, D], w, d],
+      ['bottom', [0, -1, 0], [x0, y0, z0], [W, 0, 0], [0, 0, D], w, d]
+    ]) {
+      const facing = seen(way)[2]
+      if (facing <= 0.001) continue
+      const light = Math.min(1, 0.62 + 0.4 * facing + (name === 'top' ? 0.2 : 0))
+      const [cx, cy, cz] = seen([corner[0], corner[1] - 16, corner[2]])
+      const ox = cx + width / 2, oy = cy + height / 2
+      const [ax, ay, az] = seen(across), [dx, dy, dz] = seen(down)
+      const area = ax * dy - ay * dx
+      const xs = [ox, ox + ax, ox + dx, ox + ax + dx], ys = [oy, oy + ay, oy + dy, oy + ay + dy]
+      for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(height, Math.max(...ys)); y++) {
+        for (let x = Math.max(0, Math.floor(Math.min(...xs))); x < Math.min(width, Math.max(...xs)); x++) {
+          const px = x + 0.5 - ox, py = y + 0.5 - oy
+          const s = (px * dy - py * dx) / area, t = (ax * py - ay * px) / area
+          if (s < 0 || t < 0 || s >= 1 || t >= 1) continue
+          const at = y * width + x, depth = cz + s * az + t * dz
+          if (depth <= near[at]) continue
+          const c = paint(name, Math.floor(s * pw), Math.floor(t * ph))
+          if (!c) continue
+          near[at] = depth
+          for (let i = 0; i < 3; i++) image.data[at * 4 + i] = c[i] * light
+          image.data[at * 4 + 3] = 255
+        }
+      }
+    }
+  }
+
+  const skin = model.skin
+  const parts = bodyParts(skin?.arms === 'slim' ? 3 : 4)
+  for (const part of Object.values(parts)) {
+    const [, , w, , d, own, layer, out] = part
+    const PLACE = { top: [d, 0], bottom: [d + w, 0], right: [0, d], front: [d, d], left: [d + w, d], back: [2 * d + w, d] }
+    const pixel = ([sx, sy], solid) => (f, x, y) => {
+      const i = ((sy + PLACE[f][1] + y) * 64 + sx + PLACE[f][0] + x) * 4
+      return solid || skin.rgba[i + 3] > 127 ? skin.rgba.subarray(i, i + 3) : null
+    }
+    box(part, 0, skin ? pixel(own, true) : () => [140, 150, 140])
+    if (skin) box(part, out, pixel(layer))
+  }
+  for (const id of model.armour) {
+    const [, metal, piece] = /^(\w+)_(helmet|chestplate|leggings|boots)$/.exec(id) || []
+    const color = METAL[metal]
+    if (!color) continue
+    const [out, covers] = PIECES[piece]
+    for (const part in covers) {
+      const on = covers[part]
+      box(parts[part], out, (f, x, y) => {
+        if (!on(f, x, y) || (metal === 'chainmail' && (x + y) % 2)) return null
+        // A darker rim, and a little variation so it isn't flat.
+        const rim = side(f) && !on(f, x, y + 1)
+        return color.map(c => c * (rim ? 0.72 : 0.9 + ((x * 7 + y * 5) % 4) * 0.035))
+      })
+    }
+  }
+  canvas.getContext('2d').putImageData(image, 0, 0)
+}
+
+function turn (by) { model.turn += by; drawModel() }
+$('model').onpointerdown = (e) => { if (e.button === 0) $('model').setPointerCapture(e.pointerId) }
+$('model').onpointermove = (e) => { if (e.movementX && $('model').hasPointerCapture(e.pointerId)) turn(e.movementX * 0.012) }
+$('model').onkeydown = (e) => {
+  const by = { ArrowLeft: -0.2, ArrowRight: 0.2 }[e.key]
+  if (by) { e.preventDefault(); turn(by) }
 }
 
 $('skin-choose').onclick = () => $('skin-file').click()

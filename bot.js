@@ -819,6 +819,7 @@ function panelState () {
     hunger: survival?.hunger ?? 0,
     held: inv?.held ?? 0,
     armour: inv ? inv.armour.map(item) : [null, null, null, null],
+    offhand: inv ? item(inv.offhand[0]) : null,
     items: inv ? inv.items.map(item) : new Array(36).fill(null),
     players: position
       ? [...players.values()].filter(p => p.pos && (!p.gone || roster.has(p.unique)))

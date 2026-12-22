@@ -175,6 +175,7 @@ function tidy (s) {
     hunger: num(s.hunger),
     held: num(s.held),
     armour: [0, 1, 2, 3].map(i => item(s.armour?.[i])),
+    offhand: item(s.offhand),
     items: list(s.items, 36).map(item),
     players: list(s.players, 200).map(p => ({ name: str(p?.name, 32), distance: num(p?.distance), at: spot(p), seen: p?.seen !== false })).filter(p => p.name),
     log: list(s.log, 200).map(l => ({ id: num(l?.id), time: str(l?.time, 20), text: str(l?.text, 500) }))
@@ -518,11 +519,13 @@ function skinInfo (b) {
   } catch { return { id: 0, waiting: false } }
 }
 
+// What the page draws the bot with; "own" is false for the default skin.
 function skinOf (name) {
   const b = bots.get(name)
   if (!b) throw oops(404, 'No such bot.')
   const skin = skins.read(skinFile(b))
-  return skin ? { arms: skin.arms, rgba: skin.rgba.toString('base64') } : { arms: null }
+  const { arms, rgba } = skin || skins.defaultSkin(require('minecraft-data')(`bedrock_${GAME}`).defaultSkin) || { arms: 'wide' }
+  return { own: !!skin, arms, rgba: rgba?.toString('base64') }
 }
 
 // A clean goodbye: bot.js looks for this file every second. Killing it instead
@@ -626,7 +629,7 @@ function details (name) {
       lines = fs.readFileSync(path.join(DATA, b.name, 'bot.log'), 'utf8').trim().split(/\r?\n/).slice(-60).map((l, i) => ({ id: i + 1, time: '', text: l.slice(0, 500) }))
     } catch {}
   }
-  return { ...brief(b), skin: skinInfo(b), absorption: s?.absorption || 0, held_slot: s?.held || 0, armour: s?.armour || [null, null, null, null], items: s?.items || [], log: lines }
+  return { ...brief(b), skin: skinInfo(b), absorption: s?.absorption || 0, held_slot: s?.held || 0, armour: s?.armour || [null, null, null, null], offhand: s?.offhand || null, items: s?.items || [], log: lines }
 }
 
 // ---- Orders from the page ----
