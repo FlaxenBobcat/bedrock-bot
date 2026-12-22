@@ -106,10 +106,8 @@ function findPlayer (name) {
 //
 // Routes come from the planner (router.js) over the block map built in world.js,
 // and mover.js follows them. Without map data, or with no route, the bot walks straight.
-const { Pathfinder, isWater, goalTest, guess } = require('./pathfinder')
-const { Mover } = require('./mover')
-const { Moves } = require('./moves')
-const { STEP } = require('./router')
+const { Mover, Moves, walker } = require('./mover')
+const { Pathfinder, STEP, isWater, goalTest, guess } = require('./router')
 const { World } = require('./world')
 const { useHttpSignalling } = require('./http-signalling')
 const { Survival } = require('./survival')
@@ -127,7 +125,7 @@ let pathfinder = null
 let target = null // { x, z, label }: where we're ultimately going
 let mover = null // plans and follows routes (mover.js)
 const ownBlocks = new Set() // what we've put down on the way, kept when we reconnect
-let moves = null // and moves for fighting (moves.js)
+let moves = null // and moves for fighting (Moves in mover.js)
 let replans = 0
 let yaw = 0
 let pitch = 0 // looking up (negative) or down
@@ -437,7 +435,7 @@ function canSprint (route, i) {
   return Math.abs(a.y - (position.y - EYE_HEIGHT)) < 0.1
 }
 
-const walkTo = require('./walk')({ position: () => position, body: () => body, buttons: () => buttonsOK, push: moveToward, yaw: () => yaw })
+const walkTo = walker({ position: () => position, body: () => body, buttons: () => buttonsOK, push: moveToward, yaw: () => yaw })
 
 // One tick of walking. Returns { move, jump } for this tick, or null if standing still.
 function stepWalking () {
@@ -1072,7 +1070,7 @@ async function connect () {
       return { ...p, ticks }
     },
     lowCeiling: () => { const f = feetOf(position); return world?.getBlock(f.x, f.y + 2, f.z)?.boundingBox === 'block' },
-    // Moves for fighting (moves.js), and the step of the one under way.
+    // Moves for fighting (Moves in mover.js), and the step of the one under way.
     moves: () => moves,
     vantage: (foes) => moves?.vantage(foes.map(f => ({ ...f.e.pos, name: f.e.name, d: f.d, left: f.left }))) ?? null,
     // Whether pushing this way keeps us on solid ground.

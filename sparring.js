@@ -16,7 +16,7 @@ const path = require('path')
 const { Survival, TACTICS } = require('./survival')
 const { kindOf } = require('./blocks')
 const { Body } = require('./physics')
-const { Pathfinder } = require('./pathfinder')
+const { Pathfinder } = require('./router')
 
 const STONE = { name: 'stone', boundingBox: 'block' }
 const AIR = { name: 'air', boundingBox: 'empty' }

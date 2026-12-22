@@ -181,7 +181,7 @@ test('only a starving bot goes looking for far-off game', () => {
 })
 
 test('when a hunt fails, what it did bring is still cooked', () => {
-  const { Failure } = require('../common')
+  const { Failure } = require('../planner')
   const w = eater({ cows: 6 })
   const cook = w.obtain
   let first = true

@@ -3,7 +3,7 @@
 //
 // A "token" is an item name, or a group (GROUPS) when any of several will do.
 
-const { NATURAL } = require('./tunnel')
+const { NATURAL } = require('./blocks')
 
 // What counts as an ingredient, for recipes that accept several things.
 const GROUPS = {
@@ -82,7 +82,7 @@ const CROPS = {
 }
 const RIPE = 7
 
-// Plants and the like that grow wild and may be taken (on top of tunnel.js's
+// Plants and the like that grow wild and may be taken (on top of blocks.js's
 // natural blocks, which are also dug through).
 const WILD = new RegExp('^(' + [
   'reeds', 'cactus', 'pumpkin', 'melon_block', 'brown_mushroom', 'red_mushroom', 'sweet_berry_bush', 'bamboo', 'kelp', 'waterlily', 'cocoa',
@@ -521,4 +521,10 @@ class Planner {
 // to dig for, make, place and pick up again, and ten to smelt an item.
 function furnacesFor (count) { return Math.min(8, Math.max(1, Math.round(Math.sqrt(count * SMELT_TICKS / 140)))) }
 
-module.exports = { Planner, GROUPS, ALIASES, MOBS, ANIMALS, KEEP_ANIMALS, CROPS, RIPE, PICKS, LUCK, WILD, furnacesFor }
+// What worker.js and jobs.js both need.
+class Failure extends Error {} // a job can't go on, for a reason worth telling
+const EYE_HEIGHT = 1.62
+const REACH = 4.5
+const PLACE_SLOT = 5
+
+module.exports = { Failure, EYE_HEIGHT, REACH, PLACE_SLOT, Planner, GROUPS, ALIASES, MOBS, ANIMALS, KEEP_ANIMALS, CROPS, RIPE, PICKS, LUCK, WILD, furnacesFor }

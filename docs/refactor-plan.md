@@ -12,7 +12,7 @@ Where the code stands, and how to get to fewer files with clear borders in small
 | `console.js` | The web console (port 8440): starts bots, gives them jobs and queues |
 | `group.js` | Up to 12 bots in one process, started by the console |
 | `docker/start.js` | Runs the console in a container |
-| `guards.js`, `arena.js`, `cmd.js` | Bodyguards, arena fights, and one order from the command line |
+| `dev.js` | Tools for development: bodyguards, arena fights, timed trips, and one order from the command line |
 | `build-app.js`, `app/BotConsole.cs` | The Windows program |
 
 **Packages (installed versions):** `bedrock-protocol` 3.62.0, `minecraft-data` 3.120.0, for game version 1.26.70. Without a `version` setting, bots use RakNet in plain JavaScript (`jsp-raknet`). With one they use NetherNet, with our own HTTP handshake.
@@ -24,7 +24,7 @@ Where the code stands, and how to get to fewer files with clear borders in small
 - Bot: `BOT_CONFIG`, `BOT_COMMANDS`, `BOT_DEBUG`, `BOT_TRACE`, `BOT_TACTICS`, `BOT_BENCH`, `DEBUG_PACKETS`, `DIG_SLACK`
 - Console: `CONSOLE_PORT`, `CONSOLE_BOT_PORTS`, `CONSOLE_GROUP`, `CONSOLE_CONFIG`, `CONSOLE_DATA`, `CONSOLE_BOT_SCRIPT`, `CONSOLE_APP`, `CONSOLE_DEBUG`
 - Docker: `MC_HOST`, `MC_PORT`, `MC_VERSION`, `PANEL_HOSTS`, `BOT_ROOT`, `BOT_DIR`, `PUID`, `PGID`, `TZ`
-- `arena.js`: `BDS`, `PROFILE`. `sparring.js` has about twenty more, for tuning fights.
+- `dev.js arena`: `BDS`, `PROFILE`. `sparring.js` has about twenty more, for tuning fights.
 
 **Orders** (`commands`, `bot.js:501`): `help`, `pos`, `map`, `status`, `say`, `move`, `goto`, `come`, `follow`, `gear`, `mine`, `get`, `plan`, `farm`, `home`, `take`, `harvest`, `plant`, `guard`, `surface`, `give`, `deposit`, `duel`, `skill`, `bench`, `stop`. They come in by game chat (`handleChat`), the bot's page (`panelCommand`), or a file named `CMD`.
 
@@ -47,24 +47,24 @@ Those marked **seen** were reproduced with a pretend client. The rest come from 
 | 9 | State lives in about 25 variables at the top of `bot.js`, which any function can change. | `bot.js:33-130` |
 | 10 | `config.json` isn't checked. A wrong type shows up later as an odd error. | `bot.js:10` |
 | 11 | No linter, type checking or CI. `lean.js` needs `protodef`, which `package.json` doesn't name. | |
-| 12 | The README asks for Node 24, the Docker image uses 22. `arena.js:13` has a folder from one PC as its default. | |
+| 12 | The README asks for Node 24, the Docker image uses 22. The arena in `dev.js` has a folder from one PC as its default. | |
 
 ## Fewer files
 
-The aim is half as many files. What was measured, in the 38 `.js` files of the root:
+The aim is half as many files. What was measured, in the 38 `.js` files the root had:
 
-- **Files: 38 can become 25,** a third fewer, with no file much over what it is now and nothing protected touched. Going on to 19 would mean files of 2,000 to 4,000 lines (`worker.js` with `jobs.js`, `inventory.js` with `survival.js`), which are harder to work in, for people and for AI tools.
-- **Lines: half isn't realistic without losing features.** There are 10,779 lines of code. A search for repeated blocks of six lines or more found 18 lines, and one for functions nobody calls found 2 (`floatable` in `pathfinder.js`, `recipeFor` in `worker.js`). Merging files moves lines, it doesn't remove them.
+- **Files: 38 became 26,** a third fewer, without rewriting any code or touching the protected files. Going on to 19 would mean files of 2,000 to 4,000 lines (`worker.js` with `jobs.js`, `inventory.js` with `survival.js`), which are harder to work in, for people and for AI tools.
+- **Lines: half isn't realistic without losing features.** There are 10,779 lines of code. A search for repeated blocks of six lines or more found 18 lines, and one for functions nobody calls found 2 (`floatable` in `router.js`, `recipeFor` in `worker.js`). Merging files moves lines, it doesn't remove them.
 
 | New file | Made of | Files saved |
 |---|---|---|
 | `combat.js` | `smash.js`, `press.js`, `crystal.js`, `cart.js` | 3 |
-| `router.js` | and `pathfinder.js`, `tunnel.js`, `common.js` | 3 |
+| `router.js` | and `pathfinder.js`, `tunnel.js` | 2 |
+| `planner.js` | and `common.js` | 1 |
 | `mover.js` | and `moves.js`, `walk.js` | 2 |
-| `swarm-jobs.js` | and `names.js`, which has nearly the same list of bot names | 1 |
 | `dev.js` | `arena.js`, `guards.js`, `trips.js`, `cmd.js`, `skin-samples.js`, as `node dev.js arena` and so on | 4 |
 
-Watch out for: `group.js` shares `lean.js`, `world.js` and `blocks.js` between bots by name, so nothing that remembers a bot may be merged into those. `bench.js` stays apart from `dev.js`, or the Windows program would carry the developer's tools along.
+Watch out for: `group.js` shares `lean.js`, `world.js` and `blocks.js` between bots by name, so nothing that remembers a bot may be merged into those. `bench.js` stays apart from `dev.js`, or the Windows program would carry the developer's tools along. `names.js` stays too: it holds who may give orders, which is no business of the console's job list.
 
 **Features that could go, if they aren't wanted.** This is the only real saving in lines, and Brad's choice:
 
@@ -94,9 +94,9 @@ Movement, digging and fighting are the skills that tools call. Requires go one w
 Each is one pull request that leaves `npm test` green. The protected list is in `AGENTS.md`.
 
 1. **Done: `group.js` handles folders.** Two bots in one process used to share whatever a file in a folder remembered. The console now also sees changed code in folders. The new layout hardly needs this, but nobody can fall into it any more.
-2. **Merge files,** one row of the table at a time, moving code without rewriting it. Starts when the branches for who may command the bots and for food are in, as those change the same files.
+2. **Done: files merged** as in the table, on top of the branches for who may command the bots and for food.
 3. **`state.js` for the connection,** with a growing, spread-out wait. Fixes gaps 1 to 3. The connection code itself stays the same.
-4. **`tools.js`,** a few orders at a time, starting with `goto`, `stop` and `status`. Fixes gaps 5 to 7 and keeps the sentences the console reads. Gap 4 is being fixed on its own branch.
+4. **`tools.js`,** a few orders at a time, starting with `goto`, `stop` and `status`. Fixes gaps 5 to 7 and keeps the sentences the console reads.
 5. **Position and players** out of `bot.js` into `state.js`.
 6. **`agent.js`,** if wanted.
 

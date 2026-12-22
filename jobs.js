@@ -6,11 +6,10 @@
 
 const fs = require('fs')
 const path = require('path')
-const { NATURAL, WALK } = require('./tunnel')
-const { isWater } = require('./pathfinder')
+const { NATURAL } = require('./blocks')
+const { isWater, STEP: WALK } = require('./router')
 const { weaponScore, FOOD, RAW } = require('./inventory')
-const { GROUPS, ANIMALS, KEEP_ANIMALS, CROPS, RIPE, PICKS, LUCK, furnacesFor } = require('./planner')
-const { Failure, EYE_HEIGHT, REACH, PLACE_SLOT } = require('./common')
+const { Failure, EYE_HEIGHT, REACH, PLACE_SLOT, GROUPS, ANIMALS, KEEP_ANIMALS, CROPS, RIPE, PICKS, LUCK, furnacesFor } = require('./planner')
 
 let config = {}
 try { config = require(process.env.BOT_CONFIG || './config.json') } catch {}

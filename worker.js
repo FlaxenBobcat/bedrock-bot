@@ -4,11 +4,9 @@
 // Jobs are generators. Each tick the bot asks for the next step, so a job reads
 // top to bottom and simply pauses while the bot fights or eats.
 
-const { Tunneller, NATURAL, WALK } = require('./tunnel')
-const { isWater } = require('./pathfinder')
-const { FILLER } = require('./blocks')
-const { Planner, GROUPS, PICKS, ALIASES: NAMES } = require('./planner')
-const { Failure, EYE_HEIGHT, REACH, PLACE_SLOT } = require('./common')
+const { Tunneller, isWater, STEP: WALK } = require('./router')
+const { NATURAL, FILLER } = require('./blocks')
+const { Failure, EYE_HEIGHT, REACH, PLACE_SLOT, Planner, GROUPS, PICKS, ALIASES: NAMES } = require('./planner')
 
 const TOOL_SLOTS = { pickaxe: 2, axe: 3, shovel: 4 }
 

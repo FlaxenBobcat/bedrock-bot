@@ -14,9 +14,9 @@ const NEUTRAL = new Set(['enderman', 'zombie_pigman', 'piglin', 'polar_bear'])
 // How it fights one or two opponents. Found by playing thousands of simulated
 // duels (sparring.js), not by guessing.
 const TACTICS = {
-  // Technique (press.js), all off.
+  // Technique (combat.js), all off.
   pearl: 0, pearlHurt: 10, pearlLife: 11, pearlFlee: 0, pearlSave: 0, offTotem: 0, gear: 0, crystal: 0, crystalMin: 20, crystalOwn: 0.7, crystalNear: 2.6, crystalFar: 4, cart: 0, cartMin: 18, cartHit: 0, cartBehind: 0, cartNear: 3, cartFar: 4.2, cartDraw: 8, press: 0, pressLife: 6, punishEat: 0, save: 0, tidy: 0, stall: 0, stallFor: 25, stallPress: 0, bail: 0, bailLife: 6, mix: 0, refill: 0,
-  // Mace (smash.js), all off.
+  // Mace (combat.js), all off.
   smash: 0, smashMin: 3, smashMax: 14, smashUp: 3, smashLife: 0, smashRest: 8, smashAt: 2.5, smashLead: 14, dodge: '', dodgeUp: 3, dropGuard: 0, landsLate: 4, engage: 9, meetMin: 5.78, meetMax: 3.47, wait: 1, inLead: 6, near: 1.82, mid: 1.45, far: 5.53, fear: 4, orbit: 0, sprintAt: 0.57,
   // Bow: start drawing from this far, and keep at it down to that distance.
   bowFrom: 6.5, bowKeep: 4, weave: 17, holdFire: 0, rest: 4,
@@ -2007,8 +2007,8 @@ class Survival {
   }
 }
 
-// The fighting parts kept in files of their own. A name used twice would quietly replace the other one, so that stops us here.
-for (const part of [require('./smash'), require('./press'), require('./crystal'), require('./cart')]) {
+// The fighting parts kept in combat.js. A name used twice would quietly replace the other one, so that stops us here.
+for (const part of require('./combat')) {
   for (const name of Object.keys(part)) if (name in Survival.prototype) throw new Error(`${name} is in Survival twice`)
   Object.assign(Survival.prototype, part)
 }
