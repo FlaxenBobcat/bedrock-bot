@@ -1,7 +1,7 @@
 // Moves for a fight, on top of the route planner: up on a pillar, away over a
 // bridge, a wall between us and them, to high ground and down again, and to a
 // spot while facing someone. Start one, then use step() every tick for as long
-// as `going` is true. See NOTES.md.
+// as `going` is true.
 
 const { STEP } = require('./router')
 const { goalTest, guess } = require('./pathfinder')

@@ -10,7 +10,7 @@
 //  stall     no blow landed for so many ticks: forget what we were waiting for and go in
 //  bail      stop eating when they're this near, unless life is down to bailLife
 //  mix       change rhythm, distance and side every few seconds
-//  refill    keep totems, apples, pearls and the weapon in the hotbar as they run out
+//  refill    keep totems, apples and pearls in the hotbar as they run out
 // Added to Survival.
 const PEARL = 'ender_pearl'
 const SPEED = 1.5

@@ -37,7 +37,7 @@ module.exports = {
     const theirs = this.blastAt(c, them, power)
     const ours = this.blastAt(c, me, power)
     const spare = this.inventory.nameOf(this.inventory.offhand?.[0]) === 'totem_of_undying'
-    // About a fifth gets through good armour.
+    // About a quarter gets through good armour.
     if (!spare && ours * 0.25 >= this.health + this.absorption - 2) return -1
     return theirs < least ? -1 : theirs - ours * s.crystalOwn
   },
@@ -90,7 +90,7 @@ module.exports = {
     for (const c of stood) {
       if (near(c.pos) > REACH || c.hitAt > tick - 4n) continue
       let w = this.blastWorth(c.pos, e.pos, me)
-      // One that is only in the way goes too, if it won't cost us more than them.
+      // One that is only in the way goes too, if it won't nearly finish us.
       if (w <= 0 && tick - c.born > 30n && this.clears(c.pos, me)) w = 0.1
       if (w > (best?.w ?? 0)) best = { c, w }
     }

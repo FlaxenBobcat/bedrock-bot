@@ -16,6 +16,6 @@ async function main () {
     hit = s.log.find(l => l.id > last && new RegExp(re).test(l.text))
   }
   const items = s.items.filter(Boolean).map(i => `${i.name}x${i.count}`).join(', ')
-  console.log(`${a.join(' ')}: ${hit?.text ?? '-'} ${((Date.now() - t) / 1000).toFixed(1)} s, at ${Object.values(s.position)}, health ${s.health}, ${s.task} | ${items}`)
+  console.log(`${a.join(' ')}: ${hit?.text ?? '-'} ${((Date.now() - t) / 1000).toFixed(1)} s, at ${Object.values(s.position ?? ['nowhere yet'])}, health ${s.health}, ${s.task} | ${items}`)
 }
 main().catch(e => { console.error(e.message); process.exit(1) })
