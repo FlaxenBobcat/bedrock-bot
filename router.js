@@ -262,6 +262,23 @@ class Router {
     }
   }
 
+  // The one plain step from a feet block into the column gx, gz, as a step of a route, or null. It digs and builds
+  // nothing, opens no door, and ends on firm ground (not on leaves, nor holding on to a ladder) or in water.
+  stepInto (x, y, z, gx, gz) {
+    let step = null
+    this.expand({ x, y, z, used: 0 }, (kind, a, b, c, cost, need) => {
+      if (step || a !== gx || c !== gz || kind === 'door' || Math.abs(b - y) > 1) return
+      const low = this.kind(a, b, c)?.low ?? 0
+      const ground = this.kind(a, b - 1, c)
+      if (!low && !this.float(a, b, c) && (!ground?.solid || ground.leaves)) return
+      // On a slab the head is higher, also on the way there and across the corner of one.
+      if (low > 0.2 && !this.open(x, y + 2, z)) return
+      if (a !== x && c !== z && [[a, y, z], [x, y, c]].some(p => this.kind(...p)?.low > 0.2)) return
+      if (need.every(p => this.open(...p) || (low && p[0] === a && p[1] === b && p[2] === c))) step = { x: a, y: b, z: c, kind, cost, need, dig: [] }
+    }, 1, 0, 0)
+    return step
+  }
+
   // Jumps from c across a gap of 1 to MAX_GAP blocks, down one, (up to 3)
   // on the level or (up to 2) up one. More falls a hair short. The longest need a run-up of two blocks.
   jumps (c, dx, dz, reach) {

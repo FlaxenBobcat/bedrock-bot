@@ -195,10 +195,21 @@ function plan () {
   lastShort = null
   if (!mover || !position || !target) return false
   const goal = { x: Math.floor(target.x), y: target.y, z: Math.floor(target.z) }
-  // Something in the way at the very spot: next to it will do.
-  const there = mover.router.kind(goal.x, goal.y ?? 0, goal.z)
-  const full = goal.y !== undefined && there && !there.open && !there.climb && !there.low && !there.water && !there.door
+  // Something in the way at the very spot: next to it will do. Without a height too, and stepIn() does the rest.
+  const there = goal.y != null && mover.router.kind(goal.x, goal.y, goal.z)
+  const full = goal.y == null || there && !there.open && !there.climb && !there.low && !there.water && !there.door
   mover.go(goalTest(goal, target.near || full ? 1 : 0), guess(goal), TRIP)
+  return true
+}
+
+// Next to a place that was given without a height: go on into it if one plain step gets us there.
+function stepIn () {
+  if (target.y != null || target.near || target.in) return false
+  const f = mover.feet()
+  const step = mover.router.stepInto(f.x, f.y, f.z, Math.floor(target.x), Math.floor(target.z))
+  if (!step) return false
+  target.in = true
+  mover.take(f, [step])
   return true
 }
 
@@ -435,7 +446,8 @@ function stepWalking () {
     if (mover.state === 'idle') plan()
     const step = mover.step()
     if (mover.state === 'going') return step
-    if (mover.state === 'arrived' && !following) {
+    if (!following && (mover.state === 'arrived' || (mover.state === 'failed' && target.in))) {
+      if (stepIn()) return null
       say(`Arrived at ${target.label}.`)
       stopWalking('arrived')
       return null
