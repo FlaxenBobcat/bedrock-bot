@@ -69,12 +69,7 @@ The aim is half as many files. What was measured, in the 38 `.js` files the root
 
 Watch out for: `group.js` shares `lean.js` and `world.js` between bots by name, so nothing that remembers a bot may be merged into those. Nothing the bots or the console need may go into `dev.js`, or the Windows program would carry the developer's tools along.
 
-**Features that could go, if they aren't wanted.** This is the only real saving in lines, and Brad's choice:
-
-- Fighting with crystals, TNT minecarts, pearls and our own mace: 34 of the 165 fighting settings are off in every kind of fight, and only the `BOT_TACTICS` variable turns them on. Roughly 600 lines. Dodging someone else's mace is on, and stays.
-- The developer's tools: `dev.js` (which the fighting tests use), about 1,100 lines.
-
-Both together are about 1,850 of 12,829 lines, or 14%.
+**The special fighting styles stay.** Crystals, TNT minecarts, the mace, pearls and the technique around them used to be off everywhere, and only `BOT_TACTICS` turned them on. They are now a layer, `when.oneDeath` in `combat-settings.json`, that `pickTactics` puts on top of the usual settings when it's one against one to the death. Each style looks for its own items in the bag and leaves the fight to sword, shield and bow without them. Friendly duels, several opponents and mobs don't get the layer.
 
 ## Where it should go
 

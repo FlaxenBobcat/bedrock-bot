@@ -1,6 +1,20 @@
 {
  "swingGap": 1,
  "when": {
+  "oneDeath": {
+   "gear": 1,
+   "dodge": "under",
+   "pearl": 10,
+   "pearlSave": 1,
+   "refill": 1,
+   "press": 40,
+   "punishEat": 6,
+   "save": 6,
+   "tidy": 1,
+   "stall": 200,
+   "stallPress": 1,
+   "bail": 3
+  },
   "one": {
    "swingGap": 2,
    "punish": 2,

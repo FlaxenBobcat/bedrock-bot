@@ -543,7 +543,7 @@ function hills (random) {
 }
 
 // ---- Items ----
-const IDS = ['', 'iron_sword', 'bow', 'arrow', 'shield', 'golden_apple', 'enchanted_golden_apple', 'totem_of_undying', 'potion', 'splash_potion', 'cooked_beef', 'iron_axe', 'ender_pearl']
+const IDS = ['', 'iron_sword', 'bow', 'arrow', 'shield', 'golden_apple', 'enchanted_golden_apple', 'totem_of_undying', 'potion', 'splash_potion', 'cooked_beef', 'iron_axe', 'ender_pearl', 'obsidian', 'end_crystal', 'rail', 'tnt_minecart', 'mace', 'wind_charge']
 const item = (name, count = 1, metadata = 0) => ({ network_id: IDS.indexOf(name), count, metadata, has_stack_id: true, stack_id: 1 + Math.floor(Math.random() * 1e6), extra: {} })
 const REGISTRY = { itemstates: IDS.map((name, runtime_id) => ({ runtime_id, name: 'minecraft:' + name })) }
 // Potion numbers -> what they do: effect id, strength, ticks (0: at once).
