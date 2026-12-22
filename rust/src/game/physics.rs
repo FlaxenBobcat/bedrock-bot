@@ -14,6 +14,8 @@ pub const EYE: f64 = 1.62;
 const HALF_WIDTH: f64 = 0.3;
 const HEIGHT: f64 = 1.8;
 const GRAVITY: f64 = 0.08;
+/// The pull downwards in water, measured on a real server.
+const SINKING: f64 = 0.005;
 const JUMP: f64 = 0.42;
 const SPRINT_JUMP_BOOST: f64 = 0.2;
 const STEP_HEIGHT: f64 = 0.5625;
@@ -51,13 +53,15 @@ pub struct Effort {
     pub sprint: bool,
     /// Holding jump in water.
     pub floating: bool,
+    /// Sneaking in water.
+    pub diving: bool,
     /// Below 1 while sneaking or using something.
     pub slow: f64,
 }
 
 impl Default for Effort {
     fn default() -> Self {
-        Effort { jump: false, sprint: false, floating: false, slow: 1.0 }
+        Effort { jump: false, sprint: false, floating: false, diving: false, slow: 1.0 }
     }
 }
 
@@ -187,6 +191,8 @@ impl Body {
         if wet {
             if how.jump || how.floating {
                 v[1] += 0.04;
+            } else if how.diving {
+                v[1] -= 0.04;
             }
         } else if how.jump && grounded {
             v[1] = JUMP;
@@ -238,7 +244,7 @@ impl Body {
         if rung && (bumped_x || bumped_z || how.jump) {
             v[1] = 0.2;
         }
-        v[1] = if wet { v[1] * 0.8 - 0.02 } else { (v[1] - GRAVITY) * 0.98 };
+        v[1] = if wet { v[1] * 0.8 - SINKING } else { (v[1] - GRAVITY) * 0.98 };
         if hop {
             v[1] = 0.3;
         }

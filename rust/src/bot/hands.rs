@@ -2,12 +2,13 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
-use super::bag::{Slot, open_place, spaced, wear};
+use super::bag::{EFFICIENCY, Slot, enchantment, open_place, spaced, wear};
 use super::planner::{Token, fits, tool_level};
 use super::script::{Step, turn, until, wait};
+use super::senses::effect;
 use super::walk::middle;
 use super::work::{GiveUp, Outcome};
 use crate::game::data::{Block, data};
@@ -48,14 +49,23 @@ fn is_digging_tool(name: &str) -> bool {
     name.ends_with("_pickaxe") || name.ends_with("_axe") || name.ends_with("_shovel")
 }
 
-/// Ticks to break a block with a tool, or with a bare hand (an empty name). None: it can't be done.
-pub fn dig_ticks(block: &Block, tool: &str) -> Option<f64> {
+/// What we dig with. The default is a bare hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Tool {
+    name: &'static str,
+    /// The level of its Efficiency enchantment.
+    efficiency: i32,
+}
+
+/// Ticks to break a block with a tool. The pace is 1 unless a potion or beacon changes it. None: it can't be done.
+fn dig_ticks(block: &Block, tool: Tool, pace: f64) -> Option<f64> {
     let hardness = block.hardness.filter(|&h| h >= 0.0)?;
-    if hardness == 0.0 {
-        return Some(1.0);
-    }
-    let harvests = block.tools.as_ref().is_none_or(|tools| tools.iter().any(|t| t == tool));
-    Some((hardness * if harvests { 30.0 } else { 100.0 } / data().speed(block, tool)).ceil())
+    let harvests = block.tools.as_ref().is_none_or(|tools| tools.iter().any(|t| t == tool.name));
+    let speed = match data().speed(block, tool.name) {
+        speed if speed > 1.0 && tool.efficiency > 0 => speed + f64::from(tool.efficiency.pow(2) + 1),
+        speed => speed,
+    };
+    Some((hardness * if harvests { 30.0 } else { 100.0 } / (speed * pace)).ceil().max(1.0))
 }
 
 /// Which side of a block a point is on: 0 bottom, 1 top, 2 -z, 3 +z, 4 -x, 5 +x.
@@ -135,10 +145,10 @@ impl Bot {
 
     /// The slot of the quickest tool for a block, and the ticks it takes. No slot: a bare hand is as good.
     pub fn best_tool(&self, block: &Block) -> Option<(Option<usize>, f64)> {
-        let mut best = (None, dig_ticks(block, "")?);
-        for (slot, name) in self.bag.slot_names().into_iter().enumerate() {
-            if is_digging_tool(name)
-                && let Some(ticks) = dig_ticks(block, name)
+        let pace = self.digging_pace();
+        let mut best = (None, dig_ticks(block, Tool::default(), pace)?);
+        for (slot, tool) in self.digging_tools() {
+            if let Some(ticks) = dig_ticks(block, tool, pace)
                 && ticks < best.1
             {
                 best = (Some(slot), ticks);
@@ -149,10 +159,23 @@ impl Bot {
 
     /// How long digging each kind of block takes, with the tools we have now.
     pub fn dig_table(&self) -> DigTicks {
-        let mut tools: Vec<&'static str> = self.bag.slot_names().into_iter().filter(|n| is_digging_tool(n)).collect();
-        tools.sort_unstable();
-        tools.dedup();
-        Rc::new(move |k| tools.iter().chain(&[""]).filter_map(|t| dig_ticks(k.block, t)).fold(f64::INFINITY, f64::min))
+        let tools: FxHashSet<Tool> = self.digging_tools().into_iter().map(|t| t.1).chain([Tool::default()]).collect();
+        let pace = self.digging_pace();
+        Rc::new(move |k| tools.iter().filter_map(|&t| dig_ticks(k.block, t, pace)).fold(f64::INFINITY, f64::min))
+    }
+
+    /// Our tools for digging, and their slots.
+    fn digging_tools(&self) -> Vec<(usize, Tool)> {
+        let as_tool = |(slot, item)| {
+            let name = self.bag.name_of(item);
+            is_digging_tool(name).then(|| (slot, Tool { name, efficiency: enchantment(item, EFFICIENCY) }))
+        };
+        self.bag.items().iter().enumerate().filter_map(as_tool).collect()
+    }
+
+    /// How much quicker or slower than usual we dig: a beacon or potion, or an elder guardian's curse.
+    fn digging_pace(&self) -> f64 {
+        (1.0 + 0.2 * f64::from(self.own_effect(effect::HASTE))) * 0.3f64.powi(self.own_effect(effect::MINING_FATIGUE))
     }
 
     /// Whether we'd dig here on a job.
@@ -171,14 +194,25 @@ impl Bot {
             if self.distance_to(p) > REACH + 1.2 {
                 return false;
             }
-            let Some((tool, _)) = self.best_tool(kind.block) else { return false };
-            if let Some(slot) = tool {
-                self.hold(slot, tool_slot(self.bag.name_in(Slot::Bag(slot)))).await;
+            let Some((tool, mut ticks)) = self.best_tool(kind.block) else { return false };
+            if let Some(slot) = tool
+                && !self.hold(slot, tool_slot(self.bag.name_in(Slot::Bag(slot)))).await
+            {
+                continue; // (it may have been used up, or taken from us)
             }
-            until(15, || self.on_ground()).await;
-            let Some(mut ticks) = dig_ticks(kind.block, if tool.is_some() { self.bag.held_name() } else { "" }) else { return false };
             let me = self.position.get();
-            if self.is_water(pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32)) {
+            let eyes = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
+            let is_under = self.is_water(eyes);
+            // Under water we hold on to the bottom, if it's close: afloat it takes five times as long.
+            let dive = is_under && (2..4).any(|d| self.is_solid(pos(eyes.x, eyes.y - d, eyes.z)));
+            for _ in 0..if dive { 30 } else { 15 } {
+                if self.on_ground() {
+                    break;
+                }
+                turn(Step { dive, ..Default::default() }).await;
+            }
+            let me = self.position.get();
+            if is_under {
                 ticks *= 5.0;
             }
             if !self.on_ground() {
@@ -187,11 +221,12 @@ impl Bot {
             ticks += f64::from(attempt * 4); // the server counts a little differently now and then
             let side = side_facing(p, me);
             let look = self.face(middle(p));
-            let act = |action| Step { actions: vec![BlockAction { action, at: p, face: side.into() }], ..Step::look(look) };
+            let still = Step { dive, ..Step::look(look) };
+            let act = |action| Step { actions: vec![BlockAction { action, at: p, face: side.into() }], ..still.clone() };
             let server_times = self.server_times_digging.get();
             turn(act(action::START_BREAK)).await;
             for _ in 1..ticks as u32 {
-                turn(if server_times { act(action::CONTINUE_BREAK) } else { Step::look(look) }).await;
+                turn(if server_times { act(action::CONTINUE_BREAK) } else { still.clone() }).await;
             }
             // Carry on as if it's gone; the server puts it back if it disagrees. When we time it ourselves that's before
             // the turn, or it could wipe out gravel that has just fallen in.
@@ -205,8 +240,8 @@ impl Bot {
                 turn(act(action::STOP_BREAK)).await;
             }
             self.work.gather.note_progress();
-            for _ in 0..if attempt > 0 { 8 } else { 1 } {
-                turn(Step::look(look)).await;
+            for _ in 0..attempt * 8 {
+                turn(still.clone()).await;
             }
         }
         is_gone()
@@ -468,5 +503,20 @@ impl Bot {
             self.drop_junk(wanted).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enchantments_and_haste_speed_up_digging() {
+        let stone = data().block("stone").unwrap();
+        let ticks = |name, efficiency, pace| dig_ticks(stone, Tool { name, efficiency }, pace);
+        assert_eq!(ticks("diamond_pickaxe", 0, 1.0), Some(6.0));
+        assert_eq!(ticks("diamond_pickaxe", 5, 1.0), Some(2.0));
+        assert_eq!(ticks("diamond_pickaxe", 0, 1.4), Some(5.0));
+        assert_eq!(ticks("diamond_shovel", 5, 1.0), Some(150.0), "no better than a hand");
     }
 }

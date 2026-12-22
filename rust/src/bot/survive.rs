@@ -2,9 +2,10 @@
 //! have, and picking up what's useful when there's nothing else to do.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::bag::{Best, Slot, spaced, weapon_score};
@@ -15,7 +16,7 @@ use super::planner::fits;
 use super::potions::Throw;
 use super::script::Step;
 use super::senses::effect;
-use super::walk::{distance, flat};
+use super::walk::{WALK_SPEED, distance, flat};
 use crate::game::physics::EYE;
 use crate::path::router::Route;
 use crate::proto::send::UseOn;
@@ -32,6 +33,12 @@ const BIG_FIGHT: usize = 5;
 const RESISTANCE_TICKS: i64 = 5400;
 /// Below this health a duel starts badly.
 pub(super) const HURT_START: f64 = 15.0;
+
+/// Ticks we can stay under water.
+const BREATH: i64 = 300;
+/// Ticks it takes to swim one block, on the safe side, and what's to be left when we come up.
+const SWIM_TICKS: i64 = 10;
+const LAST_BREATH: i64 = 40;
 
 /// Something being eaten or drunk.
 #[derive(Clone, Debug)]
@@ -80,6 +87,9 @@ pub struct Survival {
     pub(super) next_rescue: Cell<i64>,
     resistance_until: Cell<i64>,
     trip: RefCell<Option<Trip>>,
+    /// Ticks we can still stay under water, and whether we're on our way up for air.
+    breath: Cell<i64>,
+    is_gasping: Cell<bool>,
     /// Things we couldn't get to, and when to try again.
     skip: RefCell<FxHashMap<u64, i64>>,
 }
@@ -95,6 +105,8 @@ impl Default for Survival {
             next_rescue: Cell::default(),
             resistance_until: Cell::new(LONG_AGO),
             trip: RefCell::default(),
+            breath: Cell::new(BREATH),
+            is_gasping: Cell::default(),
             skip: RefCell::default(),
         }
     }
@@ -123,6 +135,9 @@ impl Bot {
         let survival = &self.survival;
         if let Some(foe) = self.rival() {
             return Some(self.fight_rival(foe));
+        }
+        if let Some(step) = self.breathe() {
+            return Some(step);
         }
         if let Some(foe) = self.danger() {
             // Badly hurt: eats a golden apple while backing away.
@@ -181,6 +196,65 @@ impl Bot {
         survival.fight.stop();
         self.absorption.set(0.0);
         self.senses.forget_effects();
+    }
+
+    // ---- Breathing ----
+
+    /// Up for air, in time to get there. None: there's no need, or no way.
+    fn breathe(&self) -> Option<Step> {
+        let survival = &self.survival;
+        let me = self.position.get();
+        let head = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
+        if !self.is_water(head) {
+            survival.breath.set((survival.breath.get() + 4).min(BREATH));
+            survival.is_gasping.set(survival.is_gasping.get() && survival.breath.get() < BREATH && self.in_water());
+            return survival.is_gasping.get().then(Step::default);
+        }
+        let left = survival.breath.get() - 1;
+        survival.breath.set(left);
+        if !survival.is_gasping.get() && (left > BREATH / 2 || left % 10 != 0) {
+            return None;
+        }
+        let Some((far, next)) = self.way_to_air(head) else {
+            survival.is_gasping.set(false);
+            return None;
+        };
+        if !survival.is_gasping.get() {
+            if left > far * SWIM_TICKS + LAST_BREATH {
+                return None;
+            }
+            self.log("Up for air");
+            survival.is_gasping.set(true);
+        }
+        let (dx, dz) = (f64::from(next.x) + 0.5 - me.x, f64::from(next.z) + 0.5 - me.z);
+        let speed = WALK_SPEED / dx.hypot(dz).max(WALK_SPEED);
+        let dive = next.y <= head.y && me.y > f64::from(head.y) + 0.7;
+        Some(Step { push: Some((dx * speed, dz * speed)), jump: next.y > head.y, dive, ..Default::default() })
+    }
+
+    /// How many blocks it is through the water to where our head is out of it, and the first of them.
+    fn way_to_air(&self, head: Pos) -> Option<(i64, Pos)> {
+        let world = self.world.borrow();
+        let is_water = |p: Pos| world.at(p).is_some_and(|k| k.water);
+        let mut seen = FxHashSet::from_iter([head]);
+        let mut queue = VecDeque::from([(head, 0, head)]);
+        while let Some((at, far, first)) = queue.pop_front() {
+            for (dx, dy, dz) in [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+                let p = pos(at.x + dx, at.y + dy, at.z + dz);
+                let legs = pos(p.x, p.y - 1, p.z);
+                if !(world.passable_at(p) || is_water(p)) || !(dy > 0 || world.passable_at(legs) || is_water(legs)) || !seen.insert(p) {
+                    continue;
+                }
+                let first = if far == 0 { p } else { first };
+                if !is_water(p) {
+                    return Some((far + 1, first));
+                }
+                if seen.len() < 3000 {
+                    queue.push_back((p, far + 1, first));
+                }
+            }
+        }
+        None
     }
 
     // ---- Eating ----

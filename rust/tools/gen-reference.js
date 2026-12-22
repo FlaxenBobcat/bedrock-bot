@@ -4,13 +4,23 @@
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
+const { createRequire } = require('module')
 const root = path.join(__dirname, '..', '..')
 const registry = require('prismarine-registry')('bedrock_1.26.70')
 const Block = require('prismarine-block')(registry)
 const { kindOf, boxesAt } = require(path.join(root, 'blocks.js'))
-const { Body } = require(path.join(root, 'physics.js'))
+const Body = bodyWith(path.join(root, 'physics.js'), 'v.y * 0.8 - 0.02', 'v.y * 0.8 - 0.005') // it sinks too fast in water: a real server goes by this
 const { Router } = require(path.join(root, 'router.js'))
 const { goalTest, guess, isWater } = require(path.join(root, 'pathfinder.js'))
+
+// The Body of the JavaScript version with one thing in its text put right.
+function bodyWith (file, wrong, right) {
+  const text = fs.readFileSync(file, 'utf8')
+  if (text.split(wrong).length !== 2) throw new Error(`${file} no longer says "${wrong}"`)
+  const module = { exports: {} }
+  new Function('module', 'exports', 'require', text.replace(wrong, right))(module, module.exports, createRequire(file))
+  return module.exports.Body
+}
 
 let seed = 1
 const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }

@@ -12,6 +12,7 @@ use rustc_hash::FxHashMap;
 use super::Bot;
 use super::script::until;
 use crate::game::data::data;
+use crate::proto::nbt::Tag;
 use crate::proto::packets::{Item, Response, window};
 use crate::proto::send::{self, Change, container};
 
@@ -453,6 +454,20 @@ pub fn wear(name: &str, item: &Item) -> (i32, i32) {
     let uses = data().item(name).map_or(0, |i| i.uses);
     let damage = if uses > 0 { item.details().and_then(|d| d.get("Damage")?.int()).unwrap_or(0) as i32 } else { 0 };
     (uses, damage)
+}
+
+/// The number the game has for the enchantment.
+pub const EFFICIENCY: i64 = 15;
+
+/// The level of an enchantment on an item. 0: it hasn't got it.
+pub fn enchantment(item: &Item, id: i64) -> i32 {
+    let details = item.details();
+    let list = match details.as_ref().and_then(|d| d.get("ench")) {
+        Some(Tag::List(list)) => list.as_slice(),
+        _ => &[],
+    };
+    let int = |e: &Tag, name| e.get(name).and_then(Tag::int);
+    list.iter().find(|e| int(e, "id") == Some(id)).and_then(|e| int(e, "lvl")).map_or(0, |l| l.clamp(0, 10) as i32)
 }
 
 /// The name of a slot in a request while a screen is open, when all of ours have the same.

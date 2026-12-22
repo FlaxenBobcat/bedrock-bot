@@ -15,7 +15,7 @@ use super::work::{GiveUp, Outcome};
 use crate::game::physics::EYE;
 use crate::game::world::{MIN_Y, World};
 use crate::path::guess_to;
-use crate::path::router::{Goal, STEP};
+use crate::path::router::{Goal, Options, STEP};
 use crate::proto::packets::Item;
 use crate::proto::{Pos, Vec3, pos, vec3};
 
@@ -52,21 +52,25 @@ impl Goal {
 impl Bot {
     /// Goes to wherever the goal accepts. Returns whether it got there.
     pub async fn travel(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
-        self.travel_with(goal, tries, None).await
+        self.travel_with(goal, tries, |_| ()).await
     }
 
     /// The same for a small errand: it isn't worth thinking about for long.
     pub async fn pop_over(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
-        self.travel_with(goal, tries, Some(BRIEFLY)).await
+        self.travel_with(goal, tries, |o| o.longest = BRIEFLY).await
     }
 
-    async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, longest: Option<Duration>) -> bool {
+    /// The same, but down into the water if need be.
+    pub async fn dive(self: &Rc<Self>, goal: Goal) -> bool {
+        self.travel_with(goal, 1, |o| o.dive = true).await
+    }
+
+    async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, choose: impl Fn(&mut Options)) -> bool {
         for _ in 0..tries {
             let mut trip = Trip::new(goal.clone());
+            trip.impatient = true;
             trip.options.place_penalty = 20.0;
-            if let Some(longest) = longest {
-                trip.options.longest = longest;
-            }
+            choose(&mut trip.options);
             self.mover.stop();
             self.mover.go(self, trip);
             while self.mover.is_going() {
@@ -81,6 +85,12 @@ impl Bot {
             }
         }
         false
+    }
+
+    /// Goes to a goal, but only to where our feet are dry. Returns whether it got there.
+    pub async fn go_dry(self: &Rc<Self>, goal: Goal) -> bool {
+        let (bot, reached) = (self.clone(), goal.reached);
+        self.travel(Goal { reached: Rc::new(move |p| reached(p) && !bot.is_water(p)), guess: goal.guess }, 1).await
     }
 
     /// A few steps away from here.

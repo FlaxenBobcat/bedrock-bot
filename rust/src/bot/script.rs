@@ -27,6 +27,8 @@ pub struct Step {
     pub sneak: bool,
     /// Starts using what's in the hand.
     pub using: bool,
+    /// Lets us sink instead of staying up in water.
+    pub dive: bool,
     /// Below 1 while something slows us down.
     pub slow: f64,
     pub actions: Vec<BlockAction>,
@@ -34,7 +36,7 @@ pub struct Step {
 
 impl Default for Step {
     fn default() -> Self {
-        Step { push: None, look: None, jump: false, sprint: false, sneak: false, using: false, slow: 1.0, actions: Vec::new() }
+        Step { push: None, look: None, jump: false, sprint: false, sneak: false, using: false, dive: false, slow: 1.0, actions: Vec::new() }
     }
 }
 

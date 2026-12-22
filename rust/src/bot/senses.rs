@@ -13,6 +13,8 @@ use crate::proto::packets::{Attribute, Event, Metadata, animate, entity_event, m
 pub mod effect {
     pub const SPEED: i32 = 1;
     pub const SLOWNESS: i32 = 2;
+    pub const HASTE: i32 = 3;
+    pub const MINING_FATIGUE: i32 = 4;
     pub const STRENGTH: i32 = 5;
     pub const REGENERATION: i32 = 10;
     pub const WEAKNESS: i32 = 18;
@@ -216,7 +218,8 @@ impl Bot {
         self.own_effect(effect) > 0
     }
 
-    fn own_effect(&self, effect: i32) -> i32 {
+    /// How strong an effect is on us. 0: we're not under it.
+    pub fn own_effect(&self, effect: i32) -> i32 {
         self.senses.effects.borrow().get(&effect).filter(|e| e.1 > self.tick.get()).map_or(0, |e| e.0)
     }
 

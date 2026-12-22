@@ -308,6 +308,7 @@ pub mod button {
     pub const LEFT: u32 = 12;
     pub const RIGHT: u32 = 13;
     pub const WANT_UP: u32 = 16;
+    pub const WANT_DOWN: u32 = 17;
     pub const SPRINTING: u32 = 20;
     pub const START_SPRINTING: u32 = 25;
     pub const STOP_SPRINTING: u32 = 26;

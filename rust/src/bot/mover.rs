@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 
 use super::Bot;
+use super::hands::REACH;
 use super::script::{Look, Next, Script, Step, turn, wait};
 use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
 use crate::game::kind::{Kind, boxes_at};
@@ -41,13 +42,16 @@ pub struct Trip {
     pub build: bool,
     /// The steps were worked out by someone else: don't look for another way if they turn out to be impossible.
     fixed: bool,
+    /// Don't wait long for a way to open up when there's none.
+    pub impatient: bool,
     /// Where to look on the way, if not ahead.
     pub look: Option<Facing>,
 }
 
 impl Trip {
     pub fn new(goal: Goal) -> Trip {
-        Trip { goal, options: Options { dig: true, section: 60.0 * STEP, ..Default::default() }, near: 0.0, build: true, fixed: false, look: None }
+        let options = Options { dig: true, section: 60.0 * STEP, ..Default::default() };
+        Trip { goal, options, near: 0.0, build: true, fixed: false, impatient: false, look: None }
     }
 }
 
@@ -180,7 +184,7 @@ impl Mover {
         self.clear();
         let goal = Goal { reached: Rc::new(move |p| p == end), guess: Rc::new(|_| 0.0) };
         let options = Options { dig: false, ..Default::default() };
-        self.trip.replace(Some(Rc::new(Trip { goal, options, near: 0.0, build: true, fixed: true, look })));
+        self.trip.replace(Some(Rc::new(Trip { goal, options, near: 0.0, build: true, fixed: true, impatient: false, look })));
         self.state.set(State::Going);
         self.misses.set(0);
         self.changes.set(0);
@@ -271,7 +275,7 @@ impl Mover {
             if (trip.goal.reached)(f) || (trip.goal.guess)(f) <= trip.near {
                 return self.finish(State::Arrived);
             }
-            self.miss();
+            self.miss(if trip.impatient { 5 } else { 1 });
             self.rest.set(10);
             return;
         };
@@ -279,7 +283,7 @@ impl Mover {
             self.avoid.borrow_mut().extend(found.steps.last().map(|s| s.at));
             // Sections that keep ending no nearer than before lead nowhere.
             if found.left > self.nearest.get() - 2.0 * STEP {
-                self.miss();
+                self.miss(1);
             } else {
                 self.nearest.set(found.left);
             }
@@ -300,8 +304,9 @@ impl Mover {
         }
     }
 
-    fn miss(&self) {
-        self.misses.set(self.misses.get() + 1);
+    /// A try that came to nothing. Some count for several.
+    fn miss(&self, n: u32) {
+        self.misses.set(self.misses.get() + n);
         if self.misses.get() > 8 {
             self.finish(State::Failed);
         }
@@ -330,7 +335,7 @@ impl Mover {
             self.changes.set(self.changes.get() + 1);
         }
         if why != Why::WorldChanged || self.changes.get().is_multiple_of(6) {
-            self.miss();
+            self.miss(1);
         }
         if self.is_going() {
             self.plan(bot, false, false);
@@ -477,6 +482,17 @@ impl Mover {
                 }
             }
             let before = f == from || since == 1;
+
+            // A roof over the water: open it while we still stand on the bottom, as afloat it takes five times as long.
+            if ground
+                && wet
+                && n.kind == Move::Swim
+                && let Some(p) = self.roof(&bot, f)
+                && bot.dig(p).await
+            {
+                (since, idle) = (1, 0);
+                continue;
+            }
 
             // Empty the way first, looking again each time: gravel keeps coming down.
             if before && !n.need.is_empty() && (ground || wet || matches!(n.kind, Move::Climb | Move::Mount)) {
@@ -687,6 +703,15 @@ impl Mover {
         }
     }
 
+    /// What's in the way of swimming straight up from here, if we can reach it.
+    fn roof(&self, bot: &Bot, f: Pos) -> Option<Pos> {
+        let (world, path) = (bot.world.borrow(), self.path.borrow());
+        let up = path.iter().skip(self.index.get()).take_while(|s| s.kind == Move::Swim && (s.at.x, s.at.z) == (f.x, f.z));
+        let p = up.flat_map(|s| s.need.iter()).find(|&p| !world.passable_at(p))?;
+        let options = self.trip().options.clone();
+        (options.dig && bot.distance_to(p) <= REACH && can_dig(&world, &bot.life.own.borrow(), &options, &bot.dig_table(), p)).then_some(p)
+    }
+
     /// Whether a step and the few after it are still possible.
     fn holds(&self, bot: &Bot) -> bool {
         let world = bot.world.borrow();
@@ -713,7 +738,7 @@ impl Mover {
         match n.kind {
             Move::Climb if n.at.y > from.y => return feet >= at - 0.05,
             Move::Climb => return f.y <= n.at.y && d < 0.45,
-            Move::Swim => return d < 0.5 && feet > at - 0.6,
+            Move::Swim => return d < 0.5 && feet > at - 0.6 && (n.at.y >= from.y || feet < at + 0.4),
             Move::Pillar | Move::Down => return ground && f.y == n.at.y,
             _ => {}
         }
@@ -810,7 +835,9 @@ impl Mover {
             _ => {}
         }
         if wet {
-            return self.push(bot, dx, dz, Step { jump: n.at.y > f.y, ..Default::default() });
+            // Along under a roof, not up against it.
+            let dive = n.kind == Move::Swim && bot.is_water(pos(n.at.x, n.at.y + 1, n.at.z)) && me.y - EYE > f64::from(n.at.y) + 0.1;
+            return self.push(bot, dx, dz, Step { jump: n.at.y > f.y, dive, ..Default::default() });
         }
         let fresh = bot.is_fresh();
         if n.at.y > f.y && n.kind == Move::Up {

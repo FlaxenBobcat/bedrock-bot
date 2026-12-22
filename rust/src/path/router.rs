@@ -2,7 +2,7 @@
 //! bridging over and climbing up are weighed against each other by how long they really take. Used for all travel: the
 //! follower of these routes is `mover`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,8 @@ use crate::proto::{Pos, pos};
 pub const STEP: f64 = 3.6;
 /// And in water.
 const SWIM: f64 = 9.0;
+/// Digging takes so many times longer under water, and as many again afloat.
+const WET: f64 = 5.0;
 /// And up a ladder.
 const CLIMB: f64 = 8.5;
 /// To open a door and shut it behind us.
@@ -130,6 +132,8 @@ pub struct Goal {
 #[derive(Clone)]
 pub struct Options {
     pub dig: bool,
+    /// Down into the water, not just across it.
+    pub dive: bool,
     /// Touch nothing near a building.
     pub careful: bool,
     pub dig_penalty: f64,
@@ -150,6 +154,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             dig: false,
+            dive: false,
             careful: false,
             dig_penalty: 2.0,
             blocks: 0,
@@ -193,6 +198,12 @@ impl World {
         })
     }
 
+    /// Whether the water in a cell reaches up to air.
+    fn is_open_above(&self, p: Pos) -> bool {
+        let top = (p.y..).find(|&y| !self.kind(p.x, y, p.z).is_some_and(|k| k.water)).unwrap_or(p.y);
+        self.passable(p.x, top, p.z)
+    }
+
     pub fn float(&self, x: i32, y: i32, z: i32) -> bool {
         self.kind(x, y, z).is_some_and(|k| k.water) && self.passable(x, y + 1, z)
     }
@@ -230,6 +241,8 @@ struct Digging<'a> {
     options: &'a Options,
     ticks: &'a dyn Fn(&'static Kind) -> f64,
     times: &'a RefCell<FxHashMap<u16, f64>>,
+    /// How many times longer it takes from where we are: under water, and afloat.
+    slower: Cell<f64>,
 }
 
 impl Digging<'_> {
@@ -254,7 +267,7 @@ impl Digging<'_> {
                 _ => return NEVER,
             }
         }
-        let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k) + 4.0) + o.dig_penalty;
+        let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k)) * self.slower.get() + 4.0 + o.dig_penalty;
         for i in 1..8 {
             if !w.kind(x, y + i, z).is_some_and(|k| k.falling) {
                 break;
@@ -296,9 +309,26 @@ impl Digging<'_> {
         let Pos { x, y, z } = c.at;
         let k0 = w.kind(x, y, z);
         let wet = k0.is_some_and(|k| k.water);
-        // Under water we float up before anything else.
-        if wet && w.kind(x, y + 1, z).is_some_and(|k| k.water) {
-            return reach(Move::Swim, pos(x, y + 1, z), SWIM, Need::NONE, More::default());
+        let under = wet && w.kind(x, y + 1, z).is_some_and(|k| k.water);
+        self.slower.set(if under { WET } else { 1.0 } * if wet && !w.solid(x, y - 1, z) { WET } else { 1.0 });
+        // Under water we float up before anything else, unless there's a roof over it.
+        if under {
+            let (up, head) = (pos(x, y + 1, z), pos(x, y + 2, z));
+            if w.at(head).is_some_and(|k| k.water) || w.passable_at(head) {
+                reach(Move::Swim, up, SWIM, Need::NONE, More::default());
+                if !o.dive && w.is_open_above(head) {
+                    return;
+                }
+            } else {
+                let t = self.clear_at(head);
+                if t < NEVER {
+                    reach(Move::Swim, up, SWIM + t, Need::of(&[head]), More::default());
+                }
+            }
+        }
+        let down = pos(x, y - 1, z);
+        if (under || wet && o.dive) && w.at(down).is_some_and(|k| k.water) {
+            reach(Move::Swim, down, SWIM, Need::NONE, More::default());
         }
         let low = k0.map_or(0.0, |k| k.low);
         let hanging = k0.is_some_and(|k| k.climb);
@@ -534,7 +564,7 @@ struct From {
 /// and ends on firm ground (not on leaves, nor holding on to a ladder) or in water.
 pub fn step_into(w: &World, own: &Own, from: Pos, x: i32, z: i32) -> Option<RouteStep> {
     let options = Options { max_drop: 1, ..Default::default() };
-    let digging = Digging { world: w, own, options: &options, ticks: &|_| NEVER, times: &RefCell::default() };
+    let digging = Digging { world: w, own, options: &options, ticks: &|_| NEVER, times: &RefCell::default(), slower: Cell::new(1.0) };
     let mut step = None;
     digging.expand(From { at: from, placed: false, used: 0, through_x: None }, 0.0, |kind, to, cost, need, more| {
         if step.is_some() || to.x != x || to.z != z || kind == Move::Door || (to.y - from.y).abs() > 1 {
@@ -719,7 +749,7 @@ impl Search {
         let through_x = (c.kind == Move::Door).then(|| c.at.x != self.nodes[c.from as usize].at.x);
         let from = From { at: c.at, placed: c.more.place.is_some(), used, through_x };
         let price = self.options.place_penalty + f64::from(used) * 0.3;
-        let digging = Digging { world, own, options: &self.options, ticks: &*self.dig_ticks, times: &self.times };
+        let digging = Digging { world, own, options: &self.options, ticks: &*self.dig_ticks, times: &self.times, slower: Cell::new(1.0) };
         let (nodes, known, heap, goal) = (&mut self.nodes, &mut self.known, &mut self.heap, &self.goal);
         digging.expand(from, price, |kind, at, cost, need, more| {
             let cost = cost + if digging.options.bad.is_empty() { 0.0 } else { digging.options.bad.get(&at).copied().unwrap_or(0.0) };
@@ -764,17 +794,12 @@ impl Search {
     pub fn stats(&self) -> String {
         format!("{} looked at, {} ms", self.total, self.spent.as_millis())
     }
-
-    /// Every way there is has been looked at.
-    pub fn exhausted(&self) -> bool {
-        self.heap.is_empty()
-    }
 }
 
 /// Whether a cell could be dug on the way, by these rules.
 pub fn can_dig(world: &World, own: &Own, options: &Options, dig_ticks: &DigTicks, p: Pos) -> bool {
     let options = Options { dig: true, bad: FxHashMap::default(), avoid: Vec::new(), ..*options };
-    Digging { world, own, options: &options, ticks: &**dig_ticks, times: &RefCell::default() }.clear_at(p) < NEVER
+    Digging { world, own, options: &options, ticks: &**dig_ticks, times: &RefCell::default(), slower: Cell::new(1.0) }.clear_at(p) < NEVER
 }
 
 /// The nodes still to look at, the most hopeful first.
@@ -822,5 +847,59 @@ impl Heap {
         }
         a[i] = last;
         top.1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::data::data;
+
+    /// Rock from y 40 to 60 with air above it, and what's put in it.
+    fn rock(boxes: &[(&str, [i32; 3], [i32; 3])]) -> World {
+        let mut world = World::new(0, true);
+        for (x, z) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            world.add_empty(x, z);
+        }
+        for (name, from, to) in [&[("stone", [0, 40, 0], [31, 60, 31])], boxes].concat() {
+            let state = data().block(name).unwrap().state;
+            for (x, y, z) in (from[0]..=to[0]).flat_map(|x| (from[1]..=to[1]).flat_map(move |y| (from[2]..=to[2]).map(move |z| (x, y, z)))) {
+                world.set(pos(x, y, z), state);
+            }
+        }
+        world
+    }
+
+    fn route(world: &World, from: Pos, options: Options, reached: fn(Pos) -> bool) -> Vec<RouteStep> {
+        let goal = Goal { reached: Rc::new(reached), guess: Rc::new(|_| 0.0) };
+        let mut search = Search::new(from, goal, options, Rc::new(|_| 12.0));
+        let Turn::Done(route) = search.run(world, &Own::default(), Duration::from_secs(60)) else { panic!("still looking") };
+        route.expect("there's a way").steps
+    }
+
+    #[test]
+    fn swims_down_and_out_from_under_a_roof() {
+        let pocket = ("water", [10, 45, 10], [10, 48, 10]);
+        let world = rock(&[pocket, ("water", [7, 45, 10], [10, 46, 10]), ("water", [7, 45, 10], [7, 60, 10])]);
+        let options = Options { dig: true, ..Default::default() };
+        let steps = route(&world, pos(10, 47, 10), options, |p| p.y == 61);
+        assert!(steps.iter().all(|s| s.dig == 0));
+        assert!(steps.iter().any(|s| s.at == pos(8, 45, 10)));
+    }
+
+    #[test]
+    fn digs_through_a_roof_when_there_is_no_other_way() {
+        let world = rock(&[("water", [10, 45, 10], [10, 48, 10])]);
+        let options = Options { dig: true, ..Default::default() };
+        let steps = route(&world, pos(10, 45, 10), options, |p| p.y == 61);
+        let roof = steps.iter().find(|s| s.at == pos(10, 48, 10)).expect("up to the roof");
+        assert!(roof.need.iter().any(|p| p == pos(10, 49, 10)));
+    }
+
+    #[test]
+    fn dives_when_told_to() {
+        let world = rock(&[("water", [5, 50, 5], [15, 60, 15])]);
+        let steps = route(&world, pos(5, 60, 5), Options { dive: true, ..Default::default() }, |p| p.y == 50);
+        assert_eq!(steps.len(), 10);
     }
 }

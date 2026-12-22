@@ -84,7 +84,7 @@ pub struct Bot {
     pub out: RefCell<Outbox>,
     /// The id the server knows us by.
     pub me: Cell<u64>,
-    /// We're in the game: the server has told us where we are.
+    /// We're in the game: the server is done sending us in.
     pub is_here: Cell<bool>,
     pub tick: Cell<i64>,
     /// Where our eyes are.
@@ -306,13 +306,13 @@ impl Bot {
         if start.day_stops_at > 0 {
             self.work.time.set(Some((start.day_stops_at, start.tick)));
         }
-        self.is_here.set(true);
         let (name, p) = (if start.world_name.is_empty() { &start.level_id } else { &start.world_name }, start.position);
         self.log(format!("Joined world \"{name}\" at {:.1}, {:.1}, {:.1}", p.x, p.y, p.z));
     }
 
     /// The server is done sending us in.
     pub fn on_spawned(&self) {
+        self.is_here.set(true);
         // Until it hears that our loading screen is gone, the server takes us as still loading: we can't be hit, and mobs
         // ignore us.
         self.send(send::loading_screen(1, None));
@@ -443,8 +443,8 @@ impl Bot {
         self.mind_respawn();
         self.resume();
         let step = self.choose_step().unwrap_or_default();
-        let floating = !self.is_dead.get() && self.in_water();
-        let how = Effort { jump: step.jump, sprint: step.sprint, floating, slow: step.slow * self.pace() };
+        let floating = !self.is_dead.get() && !step.dive && self.in_water();
+        let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, slow: step.slow * self.pace() };
         if !self.is_dead.get() {
             let p = self.body.borrow_mut().step(&*self.world.borrow(), self.position.get(), step.push, how);
             self.position.set(p);
@@ -487,8 +487,9 @@ impl Bot {
         let speed = x.hypot(z);
         let push = if speed > 1e-6 { ((x * cos + z * sin) / speed, (z * cos - x * sin) / speed) } else { (0.0, 0.0) };
         let sprint = step.sprint && step.push.is_some();
+        let sneak = step.sneak || step.dive;
         let up = step.jump || floating;
-        let (was_sprinting, was_sneaking) = (self.was_sprinting.replace(sprint), self.was_sneaking.replace(step.sneak));
+        let (was_sprinting, was_sneaking) = (self.was_sprinting.replace(sprint), self.was_sneaking.replace(sneak));
         let held = [
             (button::UP, push.1 > 0.3),
             (button::DOWN, push.1 < -0.3),
@@ -504,10 +505,11 @@ impl Bot {
             (button::SPRINTING, sprint),
             (button::START_SPRINTING, sprint && !was_sprinting),
             (button::STOP_SPRINTING, !sprint && was_sprinting),
-            (button::SNEAK_DOWN, step.sneak),
-            (button::SNEAKING, step.sneak),
-            (button::START_SNEAKING, step.sneak && !was_sneaking),
-            (button::STOP_SNEAKING, !step.sneak && was_sneaking),
+            (button::WANT_DOWN, step.dive),
+            (button::SNEAK_DOWN, sneak),
+            (button::SNEAKING, sneak),
+            (button::START_SNEAKING, sneak && !was_sneaking),
+            (button::STOP_SNEAKING, !sneak && was_sneaking),
         ];
         let buttons = held.iter().filter(|b| b.1).fold(0u128, |all, b| all | 1 << b.0);
         let (position, delta) = (self.position.get(), self.velocity());

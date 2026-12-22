@@ -24,6 +24,8 @@ use crate::path::router::{Goal, STEP};
 use crate::proto::send::{self, Touch};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
+/// What a block on the sea bed costs on top, in ticks: digging under water is slow, and there's the way back up for air.
+const DIVING: f64 = 120.0;
 /// A crop is ripe at this stage.
 const RIPE: i64 = 7;
 
@@ -150,6 +152,11 @@ fn is_ripe(k: &Kind) -> bool {
     crop(k.name).is_none() || data().property(k.state, "growth").and_then(serde_json::Value::as_i64).is_none_or(|g| g >= RIPE)
 }
 
+/// Whether water is on top of a block, or of the few above it.
+fn is_on_sea_bed(world: &World, p: Pos) -> bool {
+    (1..5).any(|up| world.kind(p.x, p.y + up, p.z).is_some_and(|k| k.water))
+}
+
 fn is_beside_water(world: &World, p: Pos) -> bool {
     [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)].iter().any(|(x, y, z)| world.kind(p.x + x, p.y + y, p.z + z).is_some_and(|k| k.water))
 }
@@ -232,7 +239,11 @@ impl Bot {
 
     /// Leaves a block alone for a while.
     pub fn skip(&self, p: Pos, ticks: i64) {
-        self.work.skip.borrow_mut().insert(p, self.tick.get() + ticks);
+        let (mut skip, t) = (self.work.skip.borrow_mut(), self.tick.get());
+        if skip.len() == skip.capacity() {
+            skip.retain(|_, until| *until >= t);
+        }
+        skip.insert(p, t + ticks);
     }
 
     /// Looks through the map for the nearest of each kind of block, from the kinds each section of it lists. Done again
@@ -488,47 +499,49 @@ impl Bot {
         self.fetch(jobs).await
     }
 
-    /// The best next thing to go for among several jobs: whatever costs the least time for each piece still needed.
+    /// The next thing to go for among several jobs. All of them need doing, so it's whichever is the shortest way off.
     fn choose(&self, jobs: &[PlanStep]) -> Option<Choice> {
-        let is_risky = self.is_night() && self.is_poorly_equipped();
-        let mut best: Option<(f64, Choice)> = None;
-        let is_better = |best: &Option<(f64, Choice)>, score| best.as_ref().is_none_or(|b| score < b.0);
-        for job in jobs {
-            let blocks = match &job.act {
-                Act::Gather { blocks, .. } => blocks,
-                Act::Hunt { mobs } => {
-                    for q in self.prey(Some(mobs), job.token.ends_with("wool")) {
-                        let score = q.away * 10.0 + 80.0 + if q.kind == "rabbit" { 400.0 } else { 0.0 }; // they outrun us
-                        if is_better(&best, score) {
-                            best = Some((score, Choice::Hunt(job.clone(), q)));
-                        }
-                    }
-                    continue;
-                }
-                _ => continue,
-            };
-            let first = blocks[0];
-            let is_crop = crop(first).is_some();
-            let reach = !blocks.iter().all(|b| is_natural(b)) || ["_log", "_stem", "leaves"].iter().any(|w| first.contains(w));
-            let found = self.find_blocks(blocks, if is_common(job.token) { 60 } else { 200 });
-            let need = (f64::from(job.count) * tries_for(first, job.token)).ceil().max(1.0) as usize;
-            for vein in veins(&found, if reach { 3 } else { 1 }).into_iter().take(25) {
-                let size = vein.len().min(need) as f64;
-                let at = vein[0].at;
-                let is_deep = at.y < 55 && !self.block_name(at).contains("log");
-                let toll = if is_risky && !is_deep { 4.0 } else { 1.0 };
-                let score = (vein[0].away * if is_deep { 24.0 } else { 12.0 } + size * 25.0) / size * toll;
-                if !is_better(&best, score) {
-                    continue;
-                }
-                if reach && !is_crop && self.is_built_around(at, 3, -3..=3) {
-                    vein.iter().for_each(|f| self.skip(f.at, 12000));
-                    continue;
-                }
-                best = Some((score, Choice::Dig { job: job.clone(), vein, reach, need }));
+        jobs.iter().filter_map(|job| self.choose_for(job)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|c| c.1)
+    }
+
+    /// Where to go for one job, and what the way there costs: wherever each piece costs the least time.
+    fn choose_for(&self, job: &PlanStep) -> Option<(f64, Choice)> {
+        let blocks = match &job.act {
+            Act::Gather { blocks, .. } => blocks,
+            Act::Hunt { mobs } => {
+                let way = |q: &Quarry| q.away * 10.0 + if q.kind == "rabbit" { 400.0 } else { 0.0 }; // they outrun us
+                let prey = self.prey(Some(mobs), job.token.ends_with("wool"));
+                let (way, quarry) = prey.into_iter().map(|q| (way(&q), q)).min_by(|a, b| a.0.total_cmp(&b.0))?;
+                return Some((way, Choice::Hunt(job.clone(), quarry)));
             }
+            _ => return None,
+        };
+        let is_risky = self.is_night() && self.is_poorly_equipped();
+        let first = blocks[0];
+        let is_crop = crop(first).is_some();
+        let reach = !blocks.iter().all(|b| is_natural(b)) || ["_log", "_stem", "leaves"].iter().any(|w| first.contains(w));
+        let found = self.find_blocks(blocks, if is_common(job.token) { 60 } else { 200 });
+        let need = (f64::from(job.count) * tries_for(first, job.token)).ceil().max(1.0) as usize;
+        let mut best: Option<(f64, f64, Vec<Found>)> = None;
+        for vein in veins(&found, if reach { 3 } else { 1 }).into_iter().take(25) {
+            let size = vein.len().min(need) as f64;
+            let at = vein[0].at;
+            let is_deep = at.y < 55 && !self.block_name(at).contains("log");
+            let toll = if is_risky && !is_deep { 4.0 } else { 1.0 };
+            // Sand on the beach before sand on the sea bed.
+            let is_wet = is_on_sea_bed(&self.world.borrow(), at);
+            let way = vein[0].away * if is_deep { 24.0 } else { 12.0 } * toll + if is_wet { DIVING } else { 0.0 };
+            let score = way / size + 25.0 * toll + if is_wet { DIVING } else { 0.0 };
+            if best.as_ref().is_some_and(|b| score >= b.0) {
+                continue;
+            }
+            if reach && !is_crop && self.is_built_around(at, 3, -3..=3) {
+                vein.iter().for_each(|f| self.skip(f.at, 12000));
+                continue;
+            }
+            best = Some((score, way, vein));
         }
-        best.map(|b| b.1)
+        best.map(|(_, way, vein)| (way, Choice::Dig { job: job.clone(), vein, reach, need }))
     }
 
     /// Blocks of these kinds that we may take, nearest first.
@@ -536,9 +549,8 @@ impl Bot {
         let world = self.world.borrow();
         let is_one = |k: &Kind| blocks.contains(&k.name);
         let is_there = |x, y, z| world.kind(x, y, z).is_some_and(is_one);
-        let mut found: Vec<Found> =
-            world.find(|k| is_one(k) && is_ripe(k), self.position.get(), limit).into_iter().map(|(at, away)| Found { at, away }).collect();
-        found.retain(|f| self.may_go(f.at));
+        let near = world.find_where(|k| is_one(k) && is_ripe(k), |p| self.may_go(p), self.position.get(), limit);
+        let mut found: Vec<Found> = near.into_iter().map(|(at, away)| Found { at, away }).collect();
         // Those that pass, if there are any.
         let prefer = |found: &mut Vec<Found>, test: &dyn Fn(Pos) -> bool| {
             if found.iter().any(|f| test(f.at)) {
@@ -546,8 +558,6 @@ impl Bot {
             }
         };
         match blocks[0] {
-            // Sand on the beach before sand on the sea bed.
-            "sand" | "red_sand" | "gravel" | "clay" | "dirt" => prefer(&mut found, &|p| !is_beside_water(&world, p)),
             // Take the top of a cane or cactus and it grows back.
             "reeds" | "bamboo" | "cactus" | "kelp" => prefer(&mut found, &|p| is_there(p.x, p.y - 1, p.z) && !is_there(p.x, p.y - 2, p.z)),
             _ => {}
@@ -589,8 +599,13 @@ impl Bot {
         let wanted: Vec<Token> = jobs.iter().map(|j| j.token).collect();
         self.make_room(&wanted).await?;
         let had = self.count(job.token);
+        let is_dry = !is_beside_water(&self.world.borrow(), first.at); // digging under water takes long
         let vein: Rc<[Pos]> = vein.iter().map(|f| f.at).collect();
-        if !self.travel(goal_at(vein.clone(), reach), 2).await {
+        // From dry land, if that will do: afloat, digging takes five times as long, or twenty-five.
+        let goal = goal_at(vein.clone(), reach);
+        let is_sunk = !is_dry && [1, 2].iter().all(|up| self.is_water(pos(first.at.x, first.at.y + up, first.at.z)));
+        let is_there = if is_sunk { self.dive(goal).await } else { is_dry && self.go_dry(goal.clone()).await || self.travel(goal, 2).await };
+        if !is_there {
             vein.iter().for_each(|&p| self.skip(p, 2400));
             return self.wasted(job.token);
         }
@@ -599,7 +614,6 @@ impl Bot {
         let also: Vec<&'static str> =
             jobs.iter().filter(|j| j.token != job.token && !is_common(j.token)).flat_map(|j| blocks_of(j).iter().copied()).collect();
         let pick = pick_for(&job);
-        let is_dry = !is_beside_water(&self.world.borrow(), first.at); // digging under water takes five times as long
         let mut broke = 0;
         let mut spot: Option<Pos> = None; // where the drops are
         let mut bare: Vec<(Pos, Token)> = Vec::new();
@@ -623,6 +637,9 @@ impl Bot {
                 break; // sort out a new one first
             }
             if !self.dig(p).await {
+                if self.distance_to(p) > REACH + 1.0 {
+                    break; // up for air, or chased away
+                }
                 self.skip(p, 1200);
                 continue;
             }
@@ -777,6 +794,7 @@ impl Bot {
         let mut last = quarry.pos;
         let mut hit = LONG_AGO;
         let mut stuck = 0;
+        let mut misses = 0;
         let mut shorn = false;
         while let Some(at) = where_is()
             && self.tick.get() - began < 900
@@ -826,17 +844,24 @@ impl Bot {
                 continue;
             }
             stuck = 0;
-            if !self.travel(Goal::near(p, 2.0, 1), 1).await && where_is().is_none() {
-                break;
+            let from = self.feet();
+            if self.travel(Goal::near(p, 2.0, 1), 1).await {
+                misses = 0;
+            } else if apart(self.feet(), from) < 4.0 {
+                misses += 1; // it may still come our way
             }
             turn(Step::default()).await;
-            if self.tick.get() - began > 400 && hit == LONG_AGO {
+            if misses > 1 || self.tick.get() - began > 400 && hit == LONG_AGO {
                 break;
             }
         }
-        if where_is().is_some() && !shorn {
-            // Got away.
-            self.work.gather.skip_mobs.borrow_mut().insert(id, self.tick.get() + 1200);
+        if let Some(at) = where_is()
+            && !shorn
+        {
+            // Got away, or there's no way to it. Then there's none to those beside it either.
+            let is_beside = |q: &Quarry| misses > 1 && flat(q.pos, at) < 12.0 && (q.pos.y - at.y).abs() < 3.0;
+            let beside: Vec<u64> = self.prey(Some(&[quarry.kind]), quarry.shear).iter().filter(|q| is_beside(q)).map(|q| q.id).collect();
+            self.work.gather.skip_mobs.borrow_mut().extend(beside.into_iter().chain([id]).map(|id| (id, self.tick.get() + 1200)));
             return self.wasted(token);
         }
         self.work.gather.note_progress();

@@ -141,6 +141,10 @@ fn shared(payload: &[u8], hashed: bool) -> Read<Arc<Section>> {
     }
     let section = Arc::new(Section::read(&mut Reader::new(payload), hashed)?.0);
     let mut all = all();
+    // Another bot may have read the same one meanwhile.
+    if let Some(section) = all.get(&key).and_then(Weak::upgrade) {
+        return Ok(section);
+    }
     if all.len() == all.capacity() {
         all.retain(|_, s| s.strong_count() > 0);
     }
@@ -152,6 +156,11 @@ fn air() -> u16 {
     static STATE: LazyLock<u16> = LazyLock::new(|| data().block("air").expect("the game has air").state);
     *STATE
 }
+
+/// With this many columns the map is big enough, and all but the nearest go. The server shows us a few hundred at a time,
+/// and sends them again when we come back.
+const MOST: usize = 3000;
+const KEPT: usize = 2000;
 
 type Column = [Option<Arc<Section>>; SECTIONS];
 
@@ -248,6 +257,9 @@ impl World {
     // ---- Changing it ----
 
     fn make_column(&mut self, x: i32, z: i32) -> usize {
+        if self.columns.len() >= MOST {
+            self.forget_far(x, z);
+        }
         match self.places.entry((x, z)) {
             Entry::Occupied(e) => {
                 let i = *e.get() as usize;
@@ -260,6 +272,19 @@ impl World {
                 self.columns.len() - 1
             }
         }
+    }
+
+    /// Keeps only the columns nearest to one.
+    fn forget_far(&mut self, x: i32, z: i32) {
+        let mut known: Vec<_> = self.places.drain().collect();
+        known.sort_by_key(|&((cx, cz), _)| i64::from(cx - x).pow(2) + i64::from(cz - z).pow(2));
+        known.truncate(KEPT);
+        let mut old = std::mem::take(&mut self.columns);
+        for (place, i) in known {
+            self.places.insert(place, self.columns.len() as u32);
+            self.columns.push(std::mem::take(&mut old[i as usize]));
+        }
+        self.near = Near::default();
     }
 
     pub fn set(&mut self, at: Pos, state: u16) {
@@ -351,6 +376,11 @@ impl World {
     /// The nearest blocks that are wanted, closest first. Each section lists what's in it, so most of the map is
     /// passed over without looking.
     pub fn find(&self, wanted: impl Fn(&'static Kind) -> bool, from: Vec3, limit: usize) -> Vec<(Pos, f64)> {
+        self.find_where(wanted, |_| true, from, limit)
+    }
+
+    /// The same, for those in places that will do.
+    pub fn find_where(&self, wanted: impl Fn(&'static Kind) -> bool, will_do: impl Fn(Pos) -> bool, from: Vec3, limit: usize) -> Vec<(Pos, f64)> {
         let mut known: FxHashMap<u16, bool> = FxHashMap::default();
         let mut wanted = |state: u16| *known.entry(state).or_insert_with(|| wanted(kind_of(state)));
         let off = |c: i32, p: f64| (f64::from(c * 16) - p).max(p - f64::from(c * 16) - 16.0).max(0.0);
@@ -359,12 +389,17 @@ impl World {
         let mut found: Vec<(Pos, f64)> = Vec::new();
         let sort = |found: &mut Vec<(Pos, f64)>| {
             found.sort_by(|a, b| a.1.total_cmp(&b.1));
-            found.truncate(limit);
+            let mut room = limit;
+            found.retain(|f| {
+                let stays = room > 0 && will_do(f.0);
+                room -= usize::from(stays);
+                stays
+            });
         };
         for (distance, cx, cz, column) in columns {
             if found.len() >= limit {
                 sort(&mut found);
-                if found.last().is_none_or(|f| f.1 < distance) {
+                if found.len() >= limit && found.last().is_none_or(|f| f.1 < distance) {
                     break;
                 }
             }
@@ -403,25 +438,50 @@ impl std::fmt::Display for Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proto::vec3;
 
-    #[test]
-    fn a_change_on_one_map_stays_off_the_others() {
+    /// A map of one section, all stone.
+    fn rock() -> World {
         // One layer of one block: version 9, one layer, y 0, no bits.
         let stone = data().block("stone").unwrap().state;
         let mut payload = crate::proto::Writer::default();
         payload.u8(9).u8(1).u8(0).u8(1).zigzag32(data().network_id(stone, true) as i32);
-        let entry = || SectionReply { at: pos(0, 0, 0), result: SECTION_FOUND, payload: Some(&payload.out) };
-        let mut maps = [World::new(0, true), World::new(0, true)];
-        for map in &mut maps {
-            map.add_empty(0, 0);
-            map.on_sections(&[entry()]).unwrap();
-        }
+        let mut map = World::new(0, true);
+        map.add_empty(0, 0);
+        map.on_sections(&[SectionReply { at: pos(0, 0, 0), result: SECTION_FOUND, payload: Some(&payload.out) }]).unwrap();
+        map
+    }
+
+    #[test]
+    fn blocks_that_will_not_do_do_not_hide_those_behind_them() {
+        let found = rock().find_where(|k| k.name == "stone", |p| p.y < 5, vec3(8.0, 17.0, 8.0), 10);
+        assert_eq!(found.len(), 10);
+        assert!(found.iter().all(|f| f.0.y == 4));
+    }
+
+    #[test]
+    fn a_change_on_one_map_stays_off_the_others() {
+        let mut maps = [rock(), rock()];
         let section = |w: &World| Arc::as_ptr(w.columns[0][4].as_ref().unwrap());
         assert_eq!(section(&maps[0]), section(&maps[1]));
         maps[0].set_air(pos(3, 4, 5));
         assert_eq!(maps[0].kind(3, 4, 5).unwrap().name, "air");
         assert_eq!(maps[1].kind(3, 4, 5).unwrap().name, "stone");
         assert_eq!(maps[0].kind(3, 5, 5).unwrap().name, "stone");
+    }
+
+    #[test]
+    fn a_long_way_on_the_far_end_is_forgotten() {
+        let mut map = rock();
+        for x in 1..MOST as i32 {
+            map.add_empty(x, 0);
+        }
+        assert_eq!(map.kind(3, 4, 5).unwrap().name, "stone");
+        map.set(pos(16 * 2990, 70, 3), data().block("dirt").unwrap().state);
+        map.add_empty(MOST as i32, 0);
+        assert_eq!(map.loaded(), KEPT + 1);
+        assert!(map.kind(3, 4, 5).is_none());
+        assert_eq!(map.kind(16 * 2990, 70, 3).unwrap().name, "dirt");
     }
 
     #[test]

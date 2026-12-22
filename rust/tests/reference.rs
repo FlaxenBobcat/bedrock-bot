@@ -111,7 +111,7 @@ fn bodies_move_the_same() {
         for (tick, s) in list(&t["steps"]).iter().enumerate() {
             let push = s[0].as_f64().zip(s[1].as_f64());
             let on = |i: usize| s[i] == 1;
-            p = body.step(&ground, p, push, Effort { jump: on(2), sprint: on(3), floating: on(4), slow: num(&s[5]) });
+            p = body.step(&ground, p, push, Effort { jump: on(2), sprint: on(3), floating: on(4), diving: false, slow: num(&s[5]) });
             let same = [(p.x, 6), (p.y, 7), (p.z, 8), (body.vel.y, 9)].iter().all(|&(v, i)| (v - num(&s[i])).abs() < 1e-5);
             assert!(same && body.on_ground == on(10), "walk {n} tick {tick}: {p:?} {body:?}, but it was {s}");
         }
