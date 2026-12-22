@@ -406,7 +406,7 @@ async function duels (server, bots) {
       server.tell('clear @a')
       server.tell('effect @a resistance 1000 255 true')
       let left = pairs
-      await until('the floors', 60, async () => {
+      await until('the floors', 120, async () => {
         for (const p of left) for (const [k, b] of p.both.entries()) server.tell(`tp ${b.name} ${p.x + round % 3 * 60} 151 ${1000 + k * 16}`)
         await server.ask('time query gametime', /game ?time/i, 30)
         await sleep(1500)

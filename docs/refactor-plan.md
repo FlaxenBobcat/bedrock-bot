@@ -71,6 +71,17 @@ Watch out for: `group.js` shares `lean.js` and `world.js` between bots by name, 
 
 **The special fighting styles stay.** Crystals, TNT minecarts, the mace, pearls and the technique around them used to be off everywhere, and only `BOT_TACTICS` turned them on. They are now a layer, `when.oneDeath` in `combat-settings.json`, that `pickTactics` puts on top of the usual settings when it's one against one to the death. Each style looks for its own items in the bag and leaves the fight to sword, shield and bow without them. Friendly duels, several opponents and mobs don't get the layer.
 
+On the test server (22 December 2026, diamond armour, three totems each), against a bot with the same things that fights the ordinary way:
+
+| Style | Won | Lost | Out of time |
+|---|---|---|---|
+| Mace | 9 | 0 | 0 |
+| Crystals | 13 | 20 | 0 |
+| TNT carts | 2 | 0 | 5 |
+| Pearls | 0 | 0 | 7 |
+
+With crystals the bot hurts itself too much, and that needs tuning. A duel stops after two minutes, and two fights that never reported an end aren't in the table.
+
 ## Where it should go
 
 Single files instead of the folders planned at first, for the same separation with fewer files:
