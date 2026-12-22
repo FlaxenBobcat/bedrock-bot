@@ -58,6 +58,8 @@ pub async fn told_to_end() {
 }
 
 pub mod alone;
+#[cfg(windows)]
+pub mod app;
 pub mod bot;
 pub mod console;
 pub mod fleet;

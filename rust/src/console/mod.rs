@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::net::Ipv4Addr;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex as SyncMutex;
@@ -92,18 +93,29 @@ pub struct Paths {
     pub sign_in: PathBuf,
 }
 
-/// How the console is set up from outside, by environment variables.
-struct Setup {
-    paths: Paths,
-    port: u16,
+impl Paths {
+    /// Finds out right away if nothing can be saved, rather than when the first bot joins.
+    fn check(&self) -> Result<(), String> {
+        let probe = self.bots.join("test.tmp");
+        fs::create_dir_all(&self.bots).and_then(|()| fs::write(&probe, "")).and_then(|()| fs::remove_file(&probe)).map_err(|e| {
+            format!("Can't write to {}: {e}. The folder has to belong to whoever runs this program, also in a container.", self.bots.display())
+        })
+    }
+}
+
+/// How the console is set up from outside.
+pub struct Setup {
+    pub paths: Paths,
+    /// For its page: the first of these that's free.
+    pub ports: RangeInclusive<u16>,
     /// In a container: which server to join.
-    fixed: Option<Map<String, Value>>,
+    pub fixed: Option<Map<String, Value>>,
     /// In a container: the names its page is opened under.
-    hosts: Vec<String>,
+    pub hosts: Vec<String>,
 }
 
 impl Setup {
-    fn from_environment() -> Result<Setup, String> {
+    pub fn from_environment() -> Result<Setup, String> {
         let text = |name: &str| std::env::var(name).ok().filter(|t| !t.trim().is_empty());
         let port =
             |name: &str, usual: u16| text(name).map_or(Ok(usual), |t| t.trim().parse().map_err(|_| format!("{name} has to be a port number.")));
@@ -118,25 +130,38 @@ impl Setup {
             bots: path("CONSOLE_DATA", "bots"),
             sign_in: path("CONSOLE_SIGN_IN", "auth-cache"),
         };
-        Ok(Setup { paths, port: port("CONSOLE_PORT", USUAL_PORT)?, fixed, hosts })
+        let port = port("CONSOLE_PORT", USUAL_PORT)?;
+        Ok(Setup { paths, ports: port..=port, fixed, hosts })
+    }
+
+    async fn listen(&self) -> Result<(TcpListener, u16), String> {
+        // From inside a container, only the outside is of use.
+        let from = if self.fixed.is_some() { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
+        let mut last = String::from("There's no port for the console's page.");
+        for port in self.ports.clone() {
+            match TcpListener::bind((from, port)).await {
+                Ok(listener) => return Ok((listener, port)),
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    last = format!("Port {port} is taken. Is the console already open? See http://localhost:{port}");
+                }
+                Err(e) => last = format!("The console can't open port {port}: {e}"),
+            }
+        }
+        Err(last)
     }
 }
 
-/// Runs the console until it's told to end.
-pub fn open() -> Result<(), String> {
-    let Setup { paths, port, fixed, hosts } = Setup::from_environment()?;
+/// Runs the console until it's told to end. `begun` gets it and the port of its page as soon as that can be opened.
+pub fn run(setup: Setup, begun: impl FnOnce(&Rc<Console>, u16)) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     LocalSet::new().block_on(&runtime, async {
-        // From inside a container, only the outside is of use.
-        let from = if fixed.is_some() { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
-        let listener = TcpListener::bind((from, port)).await.map_err(|e| match e.kind() {
-            std::io::ErrorKind::AddrInUse => format!("Port {port} is taken. Is the console already open? See http://localhost:{port}"),
-            _ => format!("The console can't open port {port}: {e}"),
-        })?;
-        let console = Console::new(paths, fixed);
+        let (listener, port) = setup.listen().await?;
+        setup.paths.check()?;
+        let console = Console::new(setup.paths, setup.fixed);
         console.log(format!("Console: http://localhost:{port}"));
-        tokio::task::spawn_local(server::serve(console.clone(), listener, hosts));
+        tokio::task::spawn_local(server::serve(console.clone(), listener, setup.hosts));
         console.bring_back();
+        begun(&console, port);
         tokio::select! {
             () = crate::told_to_end() => {
                 console.log("Closing.");
@@ -230,7 +255,7 @@ impl Console {
         console
     }
 
-    fn log(&self, text: impl AsRef<str>) {
+    pub fn log(&self, text: impl AsRef<str>) {
         println!("[{}] {}", chrono::Local::now().format("%H:%M:%S"), text.as_ref());
     }
 
@@ -344,16 +369,16 @@ impl Console {
 
     /// The settings for all bots, as they stand in the file.
     fn settings(&self) -> Result<Map<String, Value>, Refusal> {
-        if let Some(fixed) = &self.fixed {
-            return Ok(fixed.clone());
-        }
-        let text = match fs::read_to_string(&self.paths.config) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return refuse(409, "Open Settings first and say which server to join."),
-            Err(e) => return refuse(409, format!("{} can't be read: {e}", self.paths.config.display())),
+        let unreadable = |e: String| refuse(409, format!("{} can't be read: {e}", self.paths.config.display()));
+        let text = match (fs::read_to_string(&self.paths.config), &self.fixed) {
+            (Ok(text), _) => text,
+            (Err(e), Some(fixed)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(fixed.clone()),
+            (Err(e), None) if e.kind() == std::io::ErrorKind::NotFound => return refuse(409, "Open Settings first and say which server to join."),
+            (Err(e), _) => return unreadable(e.to_string()),
         };
-        serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .or_else(|e| refuse(409, format!("{} can't be read: {e}", self.paths.config.display())))
+        let mut settings: Map<String, Value> = serde_json::from_str(text.trim_start_matches('\u{feff}')).or_else(|e| unreadable(e.to_string()))?;
+        settings.extend(self.fixed.clone().unwrap_or_default());
+        Ok(settings)
     }
 
     /// Starts those that were in the game when the console ended.

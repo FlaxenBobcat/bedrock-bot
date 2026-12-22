@@ -1,0 +1,20 @@
+# The bots and their console, for a home server such as Unraid. See docs/docker.md.
+# Your own values go in a file named .env next to this one (see .env.example).
+services:
+  bedrock-bot:
+    build: .
+    image: bedrock-bot
+    container_name: bedrock-bot
+    restart: unless-stopped
+    stop_grace_period: 30s # time for the bots to say goodbye
+    user: "${PUID:-99}:${PGID:-100}" # nobody:users, as Unraid's own containers use
+    network_mode: bridge
+    environment:
+      MC_HOST: ${MC_HOST:?Put the Minecraft server's address in .env}
+      MC_PORT: ${MC_PORT:-19132}
+      PANEL_HOSTS: ${PANEL_HOSTS:-}
+      TZ: ${TZ:-Etc/UTC}
+    ports:
+      - "8440:8440" # the console, and every bot's own page
+    volumes:
+      - ${BOT_DIR:-/mnt/user/appdata/bedrock-bot}:/data

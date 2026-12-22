@@ -75,9 +75,7 @@ impl Https {
         static TLS: OnceLock<rustls::ClientConfig> = OnceLock::new();
         let tls = TLS.get_or_init(|| {
             let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-            #[expect(deprecated, reason = "its successor needs more tools to build, for ciphers that Microsoft doesn't ask for")]
-            let provider = rustls::crypto::ring::default_provider();
-            rustls::ClientConfig::builder_with_provider(provider.into())
+            rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
                 .with_safe_default_protocol_versions()
                 .expect("the provider knows today's versions")
                 .with_root_certificates(roots)

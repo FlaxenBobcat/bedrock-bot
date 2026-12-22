@@ -1,0 +1,35 @@
+# Running the bots in Docker
+
+The container runs the console and the bots. Your Minecraft server stays where it is. These steps are for Unraid; elsewhere only the folders differ.
+
+## Set up
+
+You need `docker compose`. On Unraid, that's the Compose Manager plugin.
+
+1. Put this folder somewhere on the server, such as `/mnt/user/appdata/bedrock-bot-source`.
+2. In it, copy `.env.example` to `.env` and fill in:
+   - `MC_HOST` and `MC_PORT`: your Minecraft server's address on your network, not `localhost`.
+   - `PANEL_HOSTS`: the name or address you type in the browser to reach this server. Separate several with commas.
+   - `BOT_DIR`: where logs, queues and skins are kept. If you ran the JavaScript version, use its folder, and the bots keep theirs.
+3. Give that folder to the user the container runs as, and start it:
+
+```
+mkdir -p /mnt/user/appdata/bedrock-bot
+chown -R 99:100 /mnt/user/appdata/bedrock-bot
+docker compose up -d --build
+```
+
+Then open `http://<unraid>:8440`.
+
+## Good to know
+
+- **There's no password.** Anyone on your network can give the bots orders. Don't forward this port to the internet.
+- The server needs `online-mode=false`.
+- When the container stops, the bots leave the server. When it starts again, they come back and go on with what they were doing.
+- For more settings, put a `config.json` in `BOT_DIR`. The [README](../README.md#settings) lists them. The server's address always comes from `.env`.
+
+## Updating
+
+Replace the files with the new version, then run `docker compose up -d --build`.
+
+To stop everything, run `docker compose down`.

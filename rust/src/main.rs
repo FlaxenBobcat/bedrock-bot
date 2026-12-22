@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
         None | Some("console") => {
             start_up();
-            console::open()
+            console::Setup::from_environment().and_then(|setup| console::run(setup, |_, _| ()))
         }
         Some("bot") => Settings::from_environment().and_then(|settings| {
             start_up();
