@@ -1,0 +1,37 @@
+[package]
+name = "bedrock-bot"
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+description = "Bots that join a Minecraft Bedrock server and do jobs"
+
+[lib]
+name = "bedrock_bot"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bedrock-bot"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1.1"
+md-5 = "0.10"
+p384 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+rand = "0.9"
+regex = "1"
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "io-util", "macros", "signal"] }
+
+[lints.clippy]
+await_holding_refcell_ref = "deny"
+
+[profile.release]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
