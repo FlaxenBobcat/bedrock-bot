@@ -707,6 +707,7 @@ class Survival {
       this.volleys = 0
       for (const o of this.others.values()) o.shots = 0
       this.leaping = this.air = this.maceFoe = this.casting = this.blows = this.why = null
+      this.cartAim = this.cartSince = this.cartOff = null
       this.burstUntil = -1n
       this.tapped = undefined
       this.hiding = 0

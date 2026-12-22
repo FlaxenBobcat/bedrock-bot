@@ -168,6 +168,17 @@ test('with TNT carts, rails and a bow with Flame it lays a rail by their feet', 
   assert.deepEqual(uses(special(bag, { prepare: enchant(19) }), 'rail'), [], 'nor one with only Power')
 })
 
+test('when the server refuses its rails it goes back to the sword', () => {
+  const { me } = special(['iron_sword', ['rail', 8], ['tnt_minecart', 1], 'bow', ['arrow', 16]], {
+    ticks: 200,
+    prepare: (arena, me) => { me.inv.items[3].extra = { nbt: { nbt: { value: { ench: { type: 'list', value: { type: 'compound', value: [{ id: { type: 'short', value: 21 }, lvl: { type: 'short', value: 1 } }] } } } } } } }
+  })
+  const { used } = me.survival.stats
+  assert.ok(used['cart pause'], 'it never gave up')
+  assert.ok(used.rail < 60, `it clicked ${used.rail} times`)
+  assert.equal(me.survival.cartFight(...Object.values(me.survival.foes()[0]).slice(0, 2), 201n), null)
+})
+
 test('with a mace and wind charges it takes off', () => {
   const bag = ['iron_sword', ['wind_charge', 8], '', '', '', '', '', '', 'mace']
   assert.ok(special(bag, { apart: 6 }).me.survival.stats.used?.launch, 'it stayed on the ground')

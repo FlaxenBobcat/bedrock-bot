@@ -18,13 +18,17 @@ const { values: opt } = parseArgs({
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
+    rounds: { type: 'string', default: '1' }, // how often to fight in each style
+    pairs: { type: 'string', default: '2' }, // how many of the fights go on at the same time
+    tactics: { type: 'string', default: '{}' }, // changes to the settings for a duel to the death (when.oneDeath), for the first of each pair
+    against: { type: 'string', default: '{}' }, // and for the other
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
 
 const MARK = 'made-by-live-test.txt' // only a folder with this file in it is ever cleaned
-const RUN_LIMIT = (opt.duels ? 420000 : 240000) + (Number(opt.food) || 0) * 1000
+const RUN_LIMIT = (opt.duels ? 120000 + 200000 * Math.ceil(opt.duels.split(',').length * opt.rounds / opt.pairs) : 240000) + (Number(opt.food) || 0) * 1000
 const EXE = process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
@@ -110,7 +114,7 @@ async function copyServer (base) {
     'force-gamemode': false,
     gamemode: 'survival',
     difficulty: 'easy',
-    'max-players': 10,
+    'max-players': 40,
     'view-distance': 10,
     'player-idle-timeout': 0
   }
@@ -183,7 +187,7 @@ async function stopServer (s) {
   await until('the server stopping', 30, () => s.exit !== undefined)
 }
 
-function startBot (name, folder, port, panelPort, settings) {
+function startBot (name, folder, port, panelPort, settings, env = {}) {
   const home = path.join(folder, name)
   fs.mkdirSync(home)
   const config = { host: '127.0.0.1', port, version: '1.26.70', username: name, offline: true, autoRespawn: true, autoFood: false, commandPrefix: '!', panelPort, signInFolder: path.join(home, 'sign-in'), ...settings }
@@ -191,7 +195,7 @@ function startBot (name, folder, port, panelPort, settings) {
   configure()
   const b = start(process.execPath, [path.join(path.resolve(opt.bot), 'bot.js')], {
     cwd: home,
-    env: { ...process.env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home }
+    env: { ...process.env, ...env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home }
   }, path.join(home, 'bot.log'))
   const url = `http://127.0.0.1:${panelPort}`
   b.name = name
@@ -383,33 +387,40 @@ const STYLES = {
   pearls: { kit: { ender_pearl: 16, bow: 1, arrow: 32 }, used: ['pearl'] }
 }
 
-// Two bots with the same things on a stone floor in the air. Each pair has a place of its own.
+// Two bots with the same things in a walled place in the air. Each pair has a place of its own.
+const fights = [] // { style, end, seconds, used }, end as the first of the pair sees it
 async function dueling (server, pair, style, x) {
-  const { kit, used, flame } = STYLES[style]
+  const { kit, flame } = STYLES[style]
   await check(`fights with ${style}`, async () => {
     const at = pair.map((b, i) => ({ x, z: 1000 + i * 16 }))
-    for (const [i, b] of pair.entries()) {
-      server.tell(`clear ${b.name}`)
-      server.tell(`effect ${b.name} resistance 30 255 true`)
-      server.tell(`tp ${b.name} ${at[i].x} 151 ${at[i].z}`)
-    }
-    // The first try may be too early: the place has to be loaded.
-    await until('the floor', 20, async () => {
+    // A stone floor in a box of bedrock, or they blow a hole in it, or knock each other off.
+    // The first try may be too early: whoever died has to be back, and the place loaded.
+    await until('the floor', 40, async () => {
+      for (const [i, b] of pair.entries()) {
+        server.tell(`clear ${b.name}`)
+        server.tell(`effect ${b.name} resistance 30 255 true`)
+        server.tell(`tp ${b.name} ${at[i].x} 151 ${at[i].z}`)
+      }
+      await sleep(1000)
       const from = server.log.length
-      server.tell(`fill ${x - 20} 145 988 ${x + 20} 145 1028 bedrock`) // or they blow a hole in it and fall out
-      server.tell(`fill ${x - 20} 146 988 ${x + 20} 149 1028 stone`)
-      server.tell(`fill ${x - 20} 150 988 ${x + 20} 158 1028 air`)
+      server.tell(`fill ${x - 20} 145 988 ${x + 20} 158 1028 bedrock`)
+      server.tell(`fill ${x - 19} 146 989 ${x + 19} 149 1027 stone`)
+      server.tell(`fill ${x - 19} 150 989 ${x + 19} 158 1027 air`)
       await sleep(700)
-      return !/outside of the world|not loaded|Cannot place/i.test(server.log.slice(from)) && /blocks filled/.test(server.log.slice(from))
+      return (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length === 3
     })
     for (const [i, b] of pair.entries()) {
       server.tell(`tp ${b.name} ${at[i].x} 150 ${at[i].z}`)
       for (const [slot, piece] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) server.tell(`replaceitem entity ${b.name} slot.armor.${slot} 0 diamond_${piece}`)
-      // (it only enchants what's in the hand, so the bow comes first, alone in the bag)
+      // (it only enchants what's in the hand, so the bow comes first)
       if (flame) {
-        await server.ask(`give ${b.name} bow 1`, /Gave|given/i)
-        await until('a bow in its bag', 10, () => b.has(/^bow$/))
-        await until('the bow enchanted', 20, () => server.ask(`enchant ${b.name} flame 1`, /Enchanting succeeded/i, 1).catch(() => null)) // once it's in the hand
+        let slot = -1
+        await until('the bow enchanted', 20, () => {
+          if (slot >= 0) server.tell(`replaceitem entity ${b.name} slot.hotbar ${slot} air`)
+          slot = (slot + 1) % 9 // whichever it holds
+          server.tell(`replaceitem entity ${b.name} slot.hotbar ${slot} bow`)
+          return server.ask(`enchant ${b.name} flame 1`, /Enchanting succeeded for (\S+)/i, 0.6).then(m => m[1] === b.name, () => null)
+        })
       }
       for (const [item, n] of Object.entries({ diamond_sword: 1, shield: 1, golden_apple: 8, totem_of_undying: 3, ...kit })) {
         if (/totem|shield|sword|cart|mace/.test(item)) for (let k = 0; k < n; k++) server.tell(`give ${b.name} ${item} 1`)
@@ -421,17 +432,41 @@ async function dueling (server, pair, style, x) {
     await sleep(3000) // to put on the shield, and to sort the hotbar
     for (const b of pair) server.tell(`effect ${b.name} clear`)
     const from = pair.map(b => b.log.length)
+    const start = Date.now()
     await Promise.all(pair.map((b, i) => b.order('duel', pair[1 - i].name)))
     const result = b => /RESULT (\{.*\})/.exec(b.log.slice(from[pair.indexOf(b)]))
-    await until('the end of the duel', 130, () => pair.every(b => result(b)))
+    await until('the end of the duel', 160, () => pair.every(b => result(b)))
     const [mine, theirs] = pair.map(b => JSON.parse(result(b)[1]))
     const total = {}
     for (const r of [mine, theirs]) for (const [k, n] of Object.entries(r.used || {})) total[k] = (total[k] || 0) + n
-    const note = `${mine.end} / ${theirs.end}, ${JSON.stringify(total)}`
-    const missing = used.filter(u => !total[u])
-    if (missing.length) throw new Error(`never did: ${missing.join(', ')}. ${note}`)
-    return note
+    const end = mine.end === theirs.end ? mine.end === 'lost' ? 'both died' : mine.end : mine.end === 'won' || theirs.end === 'lost' ? 'won' : 'lost'
+    fights.push({ style, end, seconds: (Date.now() - start) / 1000, used: total })
+    return `${end}, ${JSON.stringify(total)}`
   })
+}
+
+// All the fights, several at a time, each pair with a place of its own.
+async function duels (server, bots) {
+  const todo = Array.from({ length: Number(opt.rounds) }, () => opt.duels.split(',')).flat()
+  const cores = () => os.cpus().reduce(([idle, all], { times }) => [idle + times.idle, all + Object.values(times).reduce((a, b) => a + b)], [0, 0])
+  const [idle, all] = cores()
+  await Promise.all(Array.from({ length: bots.length / 2 }, async (_, n) => {
+    // (three places in turn: what lies about from one round isn't there in the next)
+    for (let i = 0; todo.length; i++) await dueling(server, bots.slice(n * 2, n * 2 + 2), todo.shift(), 1000 + n * 200 + i % 3 * 60)
+  }))
+  const [idle2, all2] = cores()
+  for (const style of new Set(fights.map(f => f.style))) {
+    const mine = fights.filter(f => f.style === style)
+    const n = end => mine.filter(f => f.end === end).length
+    say(`${style}: ${n('won')} won, ${n('lost')} lost, ${n('both died')} both died, ${n('time is up')} out of time, of ${mine.length}; ${(mine.reduce((a, f) => a + f.seconds, 0) / mine.length).toFixed(0)} s each`)
+    if (opt.against === '{}') {
+      await check(`used its ${style}`, async () => {
+        const missing = STYLES[style].used.filter(u => !mine.some(f => f.used[u]))
+        if (missing.length) throw new Error(`never did: ${missing.join(', ')}`)
+      })
+    }
+  }
+  say(`The PC was ${(100 - 100 * (idle2 - idle) / (all2 - all)).toFixed(0)}% busy`)
 }
 
 async function main () {
@@ -452,9 +487,13 @@ async function main () {
 
   library()
   const door = gate(base + 6, base)
-  const bots = (opt.food ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
+  const settings = opt.duels && JSON.parse(fs.readFileSync(path.join(opt.bot, 'combat-settings.json'), 'utf8')).when
+  const sided = more => ({ BOT_TACTICS: JSON.stringify({ when: { ...settings, oneDeath: { ...settings.oneDeath, ...JSON.parse(more) } } }) })
+  const bots = opt.duels
+    ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(`TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 4 + i, { reconnectSeconds: 10 }, sided(i % 2 ? opt.against : opt.tactics)))
+    : (opt.food ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
-    await until('all bots spawning', 45, () => {
+    await until('all bots spawning', opt.duels ? 120 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
       if (lost) throw new Error(`${lost.name} ended (${lost.exit}): ${lost.log.slice(-800)}`)
       return bots.every(b => b.spawns() > 0)
@@ -464,10 +503,8 @@ async function main () {
   })
 
   if (joined && opt.food) await stocking(server, bots[0])
-  else if (joined && opt.duels) {
-    const list = opt.duels.split(',')
-    await Promise.all([0, 1].map(n => [bots.slice(n * 2, n * 2 + 2), list.filter((s, i) => i % 2 === n), 1000 + n * 200]).map(async ([pair, styles, x]) => { for (const [i, s] of styles.entries()) await dueling(server, pair, s, x + i * 60) }))
-  } else if (joined) {
+  else if (joined && opt.duels) await duels(server, bots)
+  else if (joined) {
     const [walk, mine, food, die] = bots
     if (!opt.restart) await Promise.all([
       walking(server, walk),

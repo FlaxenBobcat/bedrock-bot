@@ -42,6 +42,9 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
 - `--duels crystals,carts,mace,pearls` only fights: pairs of bots to the death, in the styles you name. It passes if the server let them use those things, whoever wins.
+  - `--rounds 10 --pairs 6` fights ten times in each style, six fights at a time, and counts who won.
+  - `--tactics '{"cartBehind":1}'` changes the fighting settings of the first of each pair, `--against '{"gear":0}'` those of the other. So you can see whether a change helps.
+  - Each bot is a program of its own. If it says the PC was over about 85% busy, use fewer pairs, or lag decides the fights.
 - `--restart` only tries the restart of the server, in under a minute.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.

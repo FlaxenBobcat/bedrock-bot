@@ -634,6 +634,8 @@ const CART_POWER = 8
 const CART = /tnt_minecart/
 const FLAME = 21
 const CART_TRIES = 3 // arrows for one cart before we leave it alone
+const CART_IDLE = 100n // ticks without one going off before we take the sword instead
+const CART_PAUSE = 160n // and for how long
 
 const cart = {
   flameBow () { return this.inventory.items.findIndex(i => this.inventory.nameOf(i) === 'bow' && i.extra?.nbt?.nbt?.value?.ench?.value?.value?.some(x => x.id?.value === FLAME)) },
@@ -655,7 +657,7 @@ const cart = {
       return this.cartStep(e, d)
     }
     // Did the one we shot at go off?
-    if (this.cartAim && ![...this.entities.values()].includes(this.cartAim)) { this.cartAim = null; this.count('cart blown') }
+    if (this.cartAim && ![...this.entities.values()].includes(this.cartAim)) { this.cartAim = null; this.cartSince = tick; this.count('cart blown') }
     // The best cart that stands: into it with an arrow.
     let best = null
     for (const c of this.entities.values()) {
@@ -666,7 +668,9 @@ const cart = {
     }
     if (best && this.flameBow() >= 0 && this.bagged('arrow') >= 0) return this.fireAt(best.c, e, d, tick)
     this.cartDraw = null
-    if (!this.cartKit() || d > REACH + 3) return null
+    if (!this.cartKit() || d > REACH + 3 || tick < (this.cartOff ?? 0n)) return null
+    this.cartSince ??= tick
+    if (tick - this.cartSince > CART_IDLE) { this.cartSince = null; this.cartOff = tick + CART_PAUSE; this.count('cart pause'); return null }
     if (tick < (this.cartNext ?? 0n)) return this.cartStep(e, d)
     const spot = this.cartSpot(e.pos, me, eye, e)
     if (!spot) return this.cartStep(e, d)
@@ -674,7 +678,8 @@ const cart = {
     if (slot < 0 || (slot > 8 && inventory.request)) return null
     if (!this.hold(slot)) return this.cartStep(e, d)
     this.clickOn(spot.on, 1, spot.ready ? 'cart' : 'rail')
-    if (spot.ready) (this.cartBad ??= new Map()).set(spot.on.x + ',' + spot.on.y + ',' + spot.on.z, tick + 12n)
+    // Not there again at once: a cart has to go off first, and a rail may have been refused.
+    ;(this.cartBad ??= new Map()).set((spot.ready ? '' : 'rail ') + spot.on.x + ',' + spot.on.y + ',' + spot.on.z, tick + (spot.ready ? 12n : 20n))
     this.cartNext = tick + (spot.ready ? 3n : 2n)
     return { ...this.cartStep(e, d), look: bot.face({ x: spot.on.x + 0.5, y: spot.on.y + 1, z: spot.on.z + 0.5 }) }
   },
@@ -758,6 +763,7 @@ const cart = {
           const ready = /rail$/.test(here?.name || '')
           if (!ready && !(rails && here?.name === 'air' && world.getBlock(x, y - 1, z)?.boundingBox === 'block')) continue
           if (ready && (this.cartBad?.get(x + ',' + y + ',' + z) ?? -1n) > this.bot.tick()) continue
+          if (!ready && (this.cartBad?.get('rail ' + x + ',' + (y - 1) + ',' + z) ?? -1n) > this.bot.tick()) continue
           if (Math.hypot(x + 0.5 - eye.x, y - eye.y, z + 0.5 - eye.z) > REACH) continue
           if (this.screened({ x: x + 0.5, z: z + 0.5 }, e)) continue
           const w = this.blastWorth({ x: x + 0.5, y: y + 0.3, z: z + 0.5 }, them, me, CART_POWER, this.tactics.cartMin) - (ready ? 0 : 20)
