@@ -1,0 +1,530 @@
+//! What the bot does with its hands: digging, holding, placing and opening things.
+
+use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::Bot;
+use super::bag::{EFFICIENCY, Slot, enchantment, open_place, spaced, wear};
+use super::planner::{Token, fits, tool_level};
+use super::script::{Step, turn, until, wait};
+use super::senses::effect;
+use super::walk::middle;
+use super::work::{GiveUp, Outcome};
+use crate::game::data::{Block, data};
+use crate::game::kind::{Kind, is_filler};
+use crate::path::router::{DigTicks, Options, can_dig};
+use crate::proto::send::{self, BlockAction, Change, UseOn, action};
+use crate::proto::{Pos, Vec3, pos, vec3};
+
+/// How far we can reach, from the eyes to the middle of a block.
+pub const REACH: f64 = 4.5;
+/// The slot of the hotbar for blocks to place.
+pub const PLACE_SLOT: usize = 5;
+
+/// The other tools have their own.
+fn tool_slot(name: &str) -> usize {
+    if name.ends_with("_pickaxe") {
+        2
+    } else if name.ends_with("_axe") {
+        3
+    } else {
+        4
+    }
+}
+
+/// Blocks that a click opens or uses.
+fn opens(name: &str) -> bool {
+    name_is!(
+        name,
+        r"crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|stonecutter|loom|shulker"
+    )
+}
+
+pub fn is_axe(name: &str) -> bool {
+    name.ends_with("_axe")
+}
+
+fn is_digging_tool(name: &str) -> bool {
+    name.ends_with("_pickaxe") || name.ends_with("_axe") || name.ends_with("_shovel")
+}
+
+/// What we dig with. The default is a bare hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Tool {
+    name: &'static str,
+    /// The level of its Efficiency enchantment.
+    efficiency: i32,
+}
+
+/// Ticks to break a block with a tool. The pace is 1 unless a potion or beacon changes it. None: it can't be done.
+fn dig_ticks(block: &Block, tool: Tool, pace: f64) -> Option<f64> {
+    let hardness = block.hardness.filter(|&h| h >= 0.0)?;
+    let harvests = block.tools.as_ref().is_none_or(|tools| tools.iter().any(|t| t == tool.name));
+    let speed = match data().speed(block, tool.name) {
+        speed if speed > 1.0 && tool.efficiency > 0 => speed + f64::from(tool.efficiency.pow(2) + 1),
+        speed => speed,
+    };
+    Some((hardness * if harvests { 30.0 } else { 100.0 } / (speed * pace)).ceil().max(1.0))
+}
+
+/// Which side of a block a point is on: 0 bottom, 1 top, 2 -z, 3 +z, 4 -x, 5 +x.
+pub fn side_facing(block: Pos, from: Vec3) -> u8 {
+    let c = middle(block);
+    let (x, y, z) = (from.x - c.x, from.y - c.y, from.z - c.z);
+    if x.abs() >= y.abs() && x.abs() >= z.abs() {
+        if x > 0.0 { 5 } else { 4 }
+    } else if y.abs() >= z.abs() {
+        u8::from(y > 0.0)
+    } else if z > 0.0 {
+        3
+    } else {
+        2
+    }
+}
+
+/// The cell that a side of a block looks out on.
+pub fn beyond(p: Pos, side: u8) -> Pos {
+    match side {
+        0 => pos(p.x, p.y - 1, p.z),
+        1 => pos(p.x, p.y + 1, p.z),
+        2 => pos(p.x, p.y, p.z - 1),
+        3 => pos(p.x, p.y, p.z + 1),
+        4 => pos(p.x - 1, p.y, p.z),
+        _ => pos(p.x + 1, p.y, p.z),
+    }
+}
+
+impl Bot {
+    pub fn kind(&self, p: Pos) -> Option<&'static Kind> {
+        self.world.borrow().at(p)
+    }
+
+    /// Empty where the map isn't known.
+    pub fn block_name(&self, p: Pos) -> &'static str {
+        self.kind(p).map_or("", |k| k.name)
+    }
+
+    pub fn is_solid(&self, p: Pos) -> bool {
+        self.kind(p).is_some_and(|k| k.bulk)
+    }
+
+    pub fn is_water(&self, p: Pos) -> bool {
+        self.kind(p).is_some_and(|k| k.water)
+    }
+
+    pub fn distance_to(&self, p: Pos) -> f64 {
+        super::walk::distance(self.position.get(), middle(p))
+    }
+
+    /// How many we have of an item, or of anything in a group.
+    pub fn count(&self, token: &str) -> i32 {
+        self.bag.count(|n| fits(token, n)) as i32
+    }
+
+    pub fn slot_of(&self, token: &str) -> Option<usize> {
+        self.bag.find(|n| fits(token, n))
+    }
+
+    // ---- Digging ----
+
+    /// The level of our best pickaxe. 0: we have none.
+    pub fn pick_level(&self) -> u8 {
+        self.bag.slot_names().into_iter().map(|n| tool_level(n, "pickaxe")).max().unwrap_or(0)
+    }
+
+    /// Uses left in our tools of a kind, of at least this level.
+    pub fn uses_left(&self, kind: &str, level: u8) -> i32 {
+        let left = |item: &crate::proto::packets::Item| {
+            let name = self.bag.name_of(item);
+            let (uses, damage) = if tool_level(name, kind) >= level.max(1) { wear(name, item) } else { (0, 0) };
+            uses - damage
+        };
+        self.bag.items().iter().map(left).sum()
+    }
+
+    /// The slot of the quickest tool for a block, and the ticks it takes. No slot: a bare hand is as good.
+    pub fn best_tool(&self, block: &Block) -> Option<(Option<usize>, f64)> {
+        let pace = self.digging_pace();
+        let mut best = (None, dig_ticks(block, Tool::default(), pace)?);
+        for (slot, tool) in self.digging_tools() {
+            if let Some(ticks) = dig_ticks(block, tool, pace)
+                && ticks < best.1
+            {
+                best = (Some(slot), ticks);
+            }
+        }
+        Some(best)
+    }
+
+    /// How long digging each kind of block takes, with the tools we have now.
+    pub fn dig_table(&self) -> DigTicks {
+        let tools: FxHashSet<Tool> = self.digging_tools().into_iter().map(|t| t.1).chain([Tool::default()]).collect();
+        let pace = self.digging_pace();
+        Rc::new(move |k| tools.iter().filter_map(|&t| dig_ticks(k.block, t, pace)).fold(f64::INFINITY, f64::min))
+    }
+
+    /// Our tools for digging, and their slots.
+    fn digging_tools(&self) -> Vec<(usize, Tool)> {
+        let as_tool = |(slot, item)| {
+            let name = self.bag.name_of(item);
+            is_digging_tool(name).then(|| (slot, Tool { name, efficiency: enchantment(item, EFFICIENCY) }))
+        };
+        self.bag.items().iter().enumerate().filter_map(as_tool).collect()
+    }
+
+    /// How much quicker or slower than usual we dig: a beacon or potion, or an elder guardian's curse.
+    fn digging_pace(&self) -> f64 {
+        (1.0 + 0.2 * f64::from(self.own_effect(effect::HASTE))) * 0.3f64.powi(self.own_effect(effect::MINING_FATIGUE))
+    }
+
+    /// Whether we'd dig here on a job.
+    pub fn may_dig(&self, p: Pos) -> bool {
+        can_dig(&self.world.borrow(), &self.life.own.borrow(), &Options::default(), &self.dig_table(), p)
+    }
+
+    /// Breaks one block. Returns whether it's gone.
+    pub async fn dig(&self, p: Pos) -> bool {
+        let Some(kind) = self.kind(p).filter(|k| k.name != "air") else { return true };
+        let is_gone = || self.kind(p).is_none_or(|k| k.name != kind.name);
+        for attempt in 0..4 {
+            if is_gone() {
+                return true;
+            }
+            if self.distance_to(p) > REACH + 1.2 {
+                return false;
+            }
+            let Some((tool, mut ticks)) = self.best_tool(kind.block) else { return false };
+            if let Some(slot) = tool
+                && !self.hold(slot, tool_slot(self.bag.name_in(Slot::Bag(slot)))).await
+            {
+                continue; // (it may have been used up, or taken from us)
+            }
+            let me = self.position.get();
+            let eyes = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
+            let is_under = self.is_water(eyes);
+            // Under water we hold on to the bottom, if it's close: afloat it takes five times as long.
+            let dive = is_under && (2..4).any(|d| self.is_solid(pos(eyes.x, eyes.y - d, eyes.z)));
+            // On a ladder or a vine we stay where we are.
+            let hangs = !self.on_ground() && self.kind(self.feet()).is_some_and(|k| k.climb);
+            for _ in 0..if hangs {
+                0
+            } else if dive {
+                30
+            } else {
+                15
+            } {
+                if self.on_ground() {
+                    break;
+                }
+                turn(Step { dive, ..Default::default() }).await;
+            }
+            let me = self.position.get();
+            if is_under {
+                ticks *= 5.0;
+            }
+            if !self.on_ground() {
+                ticks *= 5.0;
+            }
+            ticks += f64::from(attempt * 4); // the server counts a little differently now and then
+            let side = side_facing(p, me);
+            let look = self.face(middle(p));
+            let still = Step { dive, sneak: hangs, ..Step::look(look) };
+            let act = |action| Step { actions: vec![BlockAction { action, at: p, face: side.into() }], ..still.clone() };
+            let server_times = self.server_times_digging.get();
+            turn(act(action::START_BREAK)).await;
+            for _ in 1..ticks as u32 {
+                turn(if server_times { act(action::CONTINUE_BREAK) } else { still.clone() }).await;
+            }
+            // Carry on as if it's gone; the server puts it back if it disagrees. When we time it ourselves that's before
+            // the turn, or it could wipe out gravel that has just fallen in.
+            if server_times {
+                turn(act(action::PREDICT_BREAK)).await;
+                self.world.borrow_mut().set_air(p);
+            } else {
+                let block = self.world.borrow().network_id(p);
+                self.use_held(UseOn::Break { at: p, face: side, block });
+                self.world.borrow_mut().set_air(p);
+                turn(act(action::STOP_BREAK)).await;
+            }
+            self.work.gather.note_progress();
+            for _ in 0..attempt * 8 {
+                turn(still.clone()).await;
+            }
+        }
+        is_gone()
+    }
+
+    // ---- Holding ----
+
+    /// Puts an item in the hand, moving it into a slot of the hotbar first if need be. Our record can be out of date,
+    /// so it checks, and asks the server again if it was.
+    pub async fn hold(&self, slot: usize, hotbar: usize) -> bool {
+        let name = self.bag.name_in(Slot::Bag(slot));
+        let mut at = Some(slot);
+        for _ in 0..4 {
+            if let Some(slot) = at {
+                if slot < 9 {
+                    if self.bag.held.get() != slot {
+                        self.hold_slot(slot);
+                        turn(Step::default()).await;
+                    }
+                    return true;
+                }
+                // With the inventory open, as a player would: moves are often refused otherwise.
+                self.open_bag().await;
+                let (item, there) = (self.bag.item(Slot::Bag(slot)), self.bag.item(Slot::Bag(hotbar)));
+                let (from, to) = (open_place(&self.bag, slot), open_place(&self.bag, hotbar));
+                let change = if there.is_empty() { Change::Put { count: item.count as u8, from, to } } else { Change::Swap { from, to } };
+                if self.ask(vec![change], format!("{name} to the hotbar"), Some(item.clone())).await {
+                    // The answer gives counts and ids. We know which item went where.
+                    let id = |s| self.bag.item(Slot::Bag(s)).stack_id;
+                    let (new, old) = (id(hotbar), id(slot));
+                    self.bag.put_in_slot(hotbar, crate::proto::packets::Item { stack_id: new, ..item });
+                    self.bag.put_in_slot(slot, if there.is_empty() { there } else { crate::proto::packets::Item { stack_id: old, ..there } });
+                }
+                self.close_screen();
+            }
+            if self.bag.name_in(Slot::Bag(hotbar)) == name {
+                at = Some(hotbar);
+                continue;
+            }
+            self.refresh_bag();
+            wait(22).await;
+            at = self.bag.has(name);
+        }
+        false
+    }
+
+    /// How many blocks we have to build with.
+    pub fn filler_count(&self) -> u32 {
+        self.bag.count(is_filler)
+    }
+
+    pub async fn hold_filler(&self) -> bool {
+        if is_filler(self.bag.held_name()) {
+            return true;
+        }
+        match self.bag.find(is_filler) {
+            Some(slot) => self.hold(slot, PLACE_SLOT).await,
+            None => false,
+        }
+    }
+
+    // ---- Clicking ----
+
+    pub fn use_held(&self, on: UseOn) {
+        self.send(send::use_item(on, self.bag.held.get(), &self.bag.held_item(), self.position.get()));
+    }
+
+    fn click_at(&self, at: Pos, face: u8, click: Vec3) {
+        let block = self.world.borrow().network_id(at);
+        self.use_held(UseOn::Block { at, face, click, block });
+    }
+
+    /// Clicks on a side of a block with what's in the hand.
+    pub fn click(&self, at: Pos, face: u8) {
+        self.click_at(at, face, vec3(0.5, if face == 1 { 1.0 } else { 0.5 }, 0.5));
+    }
+
+    /// Clicks on a side of a block to put another one there.
+    pub fn click_beside(&self, at: Pos, side: u8) {
+        let along = |low, high| {
+            if side == low {
+                0.0
+            } else if side == high {
+                1.0
+            } else {
+                0.5
+            }
+        };
+        self.click_at(at, side, vec3(along(4, 5), if side == 1 { 1.0 } else { 0.5 }, along(2, 3)));
+    }
+
+    /// Clicks on a door, from the side we're on.
+    pub fn click_open(&self, door: Pos) {
+        let (me, c) = (self.position.get(), middle(door));
+        let (dx, dz) = (me.x - c.x, me.z - c.z);
+        let side = if dx.abs() > dz.abs() {
+            if dx > 0.0 { 5 } else { 4 }
+        } else if dz > 0.0 {
+            3
+        } else {
+            2
+        };
+        self.click_at(door, side, vec3(0.5, 0.5, 0.5));
+    }
+
+    /// Looks at a block and opens it.
+    pub async fn open(&self, p: Pos, screen: i32) -> Outcome {
+        for _ in 0..3 {
+            self.close_screen();
+            turn(Step::look(self.face(middle(p)))).await;
+            self.click(p, side_facing(p, self.position.get()));
+            if until(20, || self.bag.screen.get().is_some_and(|s| s.kind == screen)).await {
+                return Ok(());
+            }
+        }
+        GiveUp::because(format!("the {} wouldn't open", spaced(self.block_name(p))))
+    }
+
+    // ---- Placing ----
+
+    /// Puts a block down next to us. Returns where. In a tunnel there's no room, so it then cuts a niche in the wall.
+    pub async fn place(self: &Rc<Self>, name: Token) -> Outcome<Pos> {
+        const SIDES: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+        if self.slot_of(name).is_none() {
+            return GiveUp::because(format!("I have no {} to place", spaced(name)));
+        }
+        for round in 0..3 {
+            for cut in [false, true] {
+                for (dx, dz) in &SIDES[..if cut { 4 } else { 8 }] {
+                    for dy in [0, 1, -1] {
+                        let f = self.feet();
+                        let p = pos(f.x + dx, f.y + dy, f.z + dz);
+                        if let Some(at) = self.place_at(p, name, cut, round == 2).await? {
+                            return Ok(at);
+                        }
+                    }
+                }
+            }
+            self.close_screen();
+            self.refresh_bag();
+            wait(20).await;
+            // Somewhere else may do: a few steps off, digging if need be.
+            if round < 2 {
+                self.step_aside().await;
+            }
+        }
+        GiveUp::because(format!("I couldn't find a spot for the {}", spaced(name)))
+    }
+
+    /// `cut`: dig away what's there first, rather than using an empty spot. `wet`: one under water will do.
+    async fn place_at(&self, p: Pos, name: Token, cut: bool, wet: bool) -> Outcome<Option<Pos>> {
+        let below = pos(p.x, p.y - 1, p.z);
+        let Some(here) = self.kind(p).filter(|k| (wet || !k.water) && !k.danger) else { return Ok(None) };
+        // Clicking on some blocks would open them, not build on them.
+        if !self.is_solid(below) || opens(self.block_name(below)) || here.bulk != cut {
+            return Ok(None);
+        }
+        if cut {
+            if opens(here.name) || !self.may_dig(p) || !self.dig(p).await {
+                return Ok(None);
+            }
+            wait(2).await;
+        }
+        let held = match self.slot_of(name) {
+            Some(slot) => self.hold(slot, PLACE_SLOT).await,
+            None => false,
+        };
+        if !held {
+            return GiveUp::because(format!("I couldn't get the {} into my hand", spaced(name)));
+        }
+        turn(Step::look(self.face(vec3(f64::from(p.x) + 0.5, p.y.into(), f64::from(p.z) + 0.5)))).await;
+        self.click(below, 1);
+        if until(12, || self.block_name(p) == name).await {
+            self.refresh_bag(); // the stack we placed from has changed
+            return Ok(Some(p));
+        }
+        Ok(None)
+    }
+
+    /// Puts a block at a place by clicking on a solid neighbour.
+    pub async fn place_against(&self, p: Pos, name: Token) -> bool {
+        let Some(slot) = self.slot_of(name) else { return false };
+        if !self.hold(slot, PLACE_SLOT).await {
+            return false;
+        }
+        for side in [4, 5, 2, 3, 1, 0] {
+            // The neighbour that has us on this side of it.
+            let n = beyond(p, side ^ 1);
+            if !self.is_solid(n) {
+                continue;
+            }
+            let (a, b) = (middle(n), middle(p));
+            turn(Step::look(self.face(vec3(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y), f64::midpoint(a.z, b.z))))).await;
+            self.click(n, side);
+            if until(10, || self.is_solid(p)).await {
+                self.refresh_bag();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A block of a kind within reach.
+    pub fn block_in_reach(&self, name: &str) -> Option<Pos> {
+        let near = self.world.borrow().find(|k| k.name == name, self.position.get(), 4);
+        near.into_iter().map(|f| f.0).find(|&p| self.distance_to(p) <= REACH)
+    }
+
+    // ---- Throwing away ----
+
+    /// Drops some of what's in a slot.
+    pub async fn drop_from(&self, slot: usize, count: u16, what: String) -> bool {
+        self.open_bag().await;
+        let from = open_place(&self.bag, slot);
+        self.ask(vec![Change::Drop { count: count as u8, from }], what, None).await
+    }
+
+    /// Makes room by throwing away the biggest pile of something common. Never what we're after, nor anything that took
+    /// work to get.
+    pub async fn drop_junk(&self, wanted: &[Token]) -> Outcome {
+        let is_wanted = |n: &str| wanted.iter().any(|w| fits(w, n));
+        let names = self.bag.slot_names();
+        let biggest = |is_junk: fn(&str) -> bool| {
+            let mut counts: FxHashMap<usize, u16> = FxHashMap::default();
+            let items = self.bag.items();
+            for (slot, name) in names.iter().enumerate() {
+                if !name.is_empty() && is_junk(name) && !is_wanted(name) {
+                    counts.insert(slot, items[slot].count);
+                }
+            }
+            counts.into_iter().max_by_key(|&(slot, count)| (count, std::cmp::Reverse(slot))).map(|c| c.0)
+        };
+        let junk = |n: &str| {
+            name_is!(
+                n,
+                r"^(dirt|gravel|diorite|andesite|granite|tuff|sandstone|red_sandstone|calcite|netherrack|leaf_litter|\w+_sapling|\w+_terracotta|hardened_clay|rotten_flesh|flint|poisonous_potato|snowball|clay_ball|\w+_leaves|azalea)$"
+            )
+        };
+        let lesser = |n: &str| name_is!(n, r"^(sand|red_sand|cobbled_deepslate|wheat_seeds|beetroot_seeds|spider_eye|dandelion|poppy)$");
+        // Stone is useful, but one stack is plenty.
+        let second_stone = || {
+            if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).nth(1) }
+        };
+        let Some(slot) = biggest(junk).or_else(|| biggest(lesser)).or_else(second_stone) else {
+            return if self.bag.free_slots() > 0 { Ok(()) } else { Err(GiveUp::Full) };
+        };
+        let count = self.bag.items()[slot].count;
+        self.drop_from(slot, count, format!("dropped {}", names[slot])).await;
+        self.close_screen();
+        Ok(())
+    }
+
+    /// Keeps a couple of slots free, throwing away rubbish we have no use for.
+    pub async fn make_room(&self, wanted: &[Token]) -> Outcome {
+        for _ in 0..4 {
+            if self.bag.free_slots() >= 2 {
+                break;
+            }
+            self.drop_junk(wanted).await?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enchantments_and_haste_speed_up_digging() {
+        let stone = data().block("stone").unwrap();
+        let ticks = |name, efficiency, pace| dig_ticks(stone, Tool { name, efficiency }, pace);
+        assert_eq!(ticks("diamond_pickaxe", 0, 1.0), Some(6.0));
+        assert_eq!(ticks("diamond_pickaxe", 5, 1.0), Some(2.0));
+        assert_eq!(ticks("diamond_pickaxe", 0, 1.4), Some(5.0));
+        assert_eq!(ticks("diamond_shovel", 5, 1.0), Some(150.0), "no better than a hand");
+    }
+}

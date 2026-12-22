@@ -1,0 +1,281 @@
+//! Works out where the bot will be after each tick, the way the game does: momentum, gravity, jumping and bumping into
+//! blocks. The server does its own sums and corrects us when we differ by more than half a block, so the closer this
+//! is, the better the bot knows where its feet really are.
+
+use std::sync::LazyLock;
+
+use super::data::data;
+use super::kind::{Kind, boxes_at, kind_of};
+use super::world::World;
+use crate::proto::{Vec3, pos, vec3};
+
+/// How high the eyes are. The game gives positions at that height.
+pub const EYE: f64 = 1.62;
+const HALF_WIDTH: f64 = 0.3;
+const HEIGHT: f64 = 1.8;
+const GRAVITY: f64 = 0.08;
+/// The pull downwards in water, measured on a real server.
+const SINKING: f64 = 0.005;
+const JUMP: f64 = 0.42;
+const SPRINT_JUMP_BOOST: f64 = 0.2;
+const STEP_HEIGHT: f64 = 0.5625;
+const WALK: f64 = 0.1;
+const SPRINT: f64 = 0.13;
+const EPS: f64 = 1e-4;
+
+/// What a body bumps into.
+pub trait Ground {
+    fn kind(&self, x: i32, y: i32, z: i32) -> Option<&'static Kind>;
+}
+
+impl Ground for World {
+    fn kind(&self, x: i32, y: i32, z: i32) -> Option<&'static Kind> {
+        World::kind(self, x, y, z)
+    }
+}
+
+/// Nothing anywhere: for asking where a jump would go.
+pub struct OpenAir;
+
+impl Ground for OpenAir {
+    fn kind(&self, _: i32, _: i32, _: i32) -> Option<&'static Kind> {
+        static AIR: LazyLock<&'static Kind> = LazyLock::new(|| kind_of(data().block("air").expect("the game has air").state));
+        Some(*AIR)
+    }
+}
+
+/// The way we push, on the level: x and z, of any length.
+pub type Push = (f64, f64);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Effort {
+    pub jump: bool,
+    pub sprint: bool,
+    /// Holding jump in water.
+    pub floating: bool,
+    /// Sneaking in water.
+    pub diving: bool,
+    /// Sneaking on a ladder or a vine.
+    pub holding: bool,
+    /// Below 1 while sneaking or using something.
+    pub slow: f64,
+}
+
+impl Default for Effort {
+    fn default() -> Self {
+        Effort { jump: false, sprint: false, floating: false, diving: false, holding: false, slow: 1.0 }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Area {
+    from: [f64; 3],
+    to: [f64; 3],
+}
+
+fn area(p: [f64; 3]) -> Area {
+    Area { from: [p[0] - HALF_WIDTH, p[1], p[2] - HALF_WIDTH], to: [p[0] + HALF_WIDTH, p[1] + HEIGHT, p[2] + HALF_WIDTH] }
+}
+
+fn floor(v: f64) -> i32 {
+    v.floor() as i32
+}
+
+#[derive(Clone, Debug)]
+pub struct Body {
+    pub vel: Vec3,
+    pub on_ground: bool,
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Body { vel: Vec3::default(), on_ground: true }
+    }
+}
+
+impl Body {
+    /// Solid boxes touching an area.
+    fn boxes(ground: &impl Ground, a: &Area, found: &mut Vec<Area>) {
+        found.clear();
+        for x in floor(a.from[0])..=floor(a.to[0]) {
+            for z in floor(a.from[2])..=floor(a.to[2]) {
+                // Fences reach up from the block below.
+                for y in floor(a.from[1]) - 1..=floor(a.to[1]) {
+                    let Some(k) = ground.kind(x, y, z) else { continue };
+                    if k.door.is_none() && !(k.bulk || k.name == "ladder") {
+                        continue;
+                    }
+                    let corner = [f64::from(x), f64::from(y), f64::from(z)];
+                    boxes_at(
+                        |p| ground.kind(p.x, p.y, p.z),
+                        k,
+                        pos(x, y, z),
+                        |b| {
+                            found.push(Area { from: std::array::from_fn(|i| corner[i] + b[i]), to: std::array::from_fn(|i| corner[i] + b[i + 3]) });
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Moves the feet by `d`, stopping at blocks. Returns where they end up.
+    fn slide(ground: &impl Ground, p: [f64; 3], d: [f64; 3], boxes: &mut Vec<Area>) -> [f64; 3] {
+        let mut a = area(p);
+        for i in 0..3 {
+            a.from[i] += d[i].min(0.0);
+            a.to[i] += d[i].max(0.0);
+        }
+        Body::boxes(ground, &a, boxes);
+        let mut at = p;
+        for axis in [1, 0, 2] {
+            let mut by = d[axis];
+            let me = area(at);
+            for b in &*boxes {
+                if (0..3).any(|o| o != axis && (me.to[o] <= b.from[o] + EPS || me.from[o] >= b.to[o] - EPS)) {
+                    continue;
+                }
+                if by > 0.0 && b.from[axis] >= me.to[axis] - EPS {
+                    by = by.min((b.from[axis] - me.to[axis]).max(0.0));
+                }
+                if by < 0.0 && b.to[axis] <= me.from[axis] + EPS {
+                    by = by.max((b.to[axis] - me.from[axis]).min(0.0));
+                }
+            }
+            at[axis] += by;
+        }
+        at
+    }
+
+    /// Where we'd come down if we pushed this way for the rest of the jump, counting only as far as feet height `y`.
+    pub fn landing(&self, ground: &impl Ground, from: Vec3, push: Option<Push>, sprint: bool, y: f64) -> Vec3 {
+        let mut ghost = Body { vel: self.vel, on_ground: false };
+        let mut p = from;
+        for _ in 0..30 {
+            p = ghost.step(ground, p, push, Effort { sprint, ..Default::default() });
+            if ghost.on_ground || ghost.vel.y < 0.0 && p.y - EYE <= y {
+                break;
+            }
+        }
+        p
+    }
+
+    /// One tick. `from` and what's returned are at the height of the eyes.
+    pub fn step(&mut self, ground: &impl Ground, from: Vec3, push: Option<Push>, how: Effort) -> Vec3 {
+        let p = [from.x, from.y - EYE, from.z];
+        let Some(below) = ground.kind(floor(p[0]), floor(p[1] - 0.1), floor(p[2])) else {
+            // We don't have the map here: stay put and let the server say.
+            self.vel = Vec3::default();
+            return from;
+        };
+        let (px, pz) = push.unwrap_or_default();
+        let len = px.hypot(pz);
+        let (ux, uz) = if len > 1e-6 { (px / len, pz / len) } else { (0.0, 0.0) };
+        let wet = ground.kind(floor(p[0]), floor(p[1] + 0.4), floor(p[2])).is_some_and(|k| k.water);
+        let grounded = self.on_ground;
+
+        let slip = match grounded {
+            true if below.name == "ice" || below.name.ends_with("_ice") => 0.98,
+            true => 0.6,
+            false => 1.0,
+        };
+        let drag = if wet { 0.8 } else { slip * 0.91 };
+        let speed = if how.sprint { SPRINT } else { WALK } * how.slow;
+        let force = if wet {
+            0.02
+        } else if grounded {
+            speed * 0.98 * (0.546f64 / (slip * 0.91)).powi(3)
+        } else {
+            (if how.sprint { 0.026 } else { 0.02 }) * 0.98 * how.slow
+        };
+
+        let mut v = [self.vel.x, self.vel.y, self.vel.z];
+        if wet {
+            if how.jump || how.floating {
+                v[1] += 0.04;
+            } else if how.diving {
+                v[1] -= 0.04;
+            }
+        } else if how.jump && grounded {
+            v[1] = JUMP;
+            if how.sprint {
+                v[0] += ux * SPRINT_JUMP_BOOST;
+                v[2] += uz * SPRINT_JUMP_BOOST;
+            }
+        }
+        v[0] += ux * force;
+        v[2] += uz * force;
+
+        // On a ladder or a vine we slide down slowly, unless we hold on.
+        let rung = ground.kind(floor(p[0]), floor(p[1]), floor(p[2])).is_some_and(|k| k.climb);
+        if rung {
+            v[0] = v[0].clamp(-0.15, 0.15);
+            v[2] = v[2].clamp(-0.15, 0.15);
+            v[1] = v[1].max(if how.holding { 0.0 } else { -0.15 });
+        }
+        let mut boxes = Vec::new();
+        let mut at = Body::slide(ground, p, v, &mut boxes);
+        // Walk up slabs and stairs without jumping.
+        let short = |at: [f64; 3], v: [f64; 3], i: usize| (at[i] - p[i] - v[i]).abs() > EPS;
+        if (short(at, v, 0) || short(at, v, 2)) && grounded && v[1] <= 0.0 {
+            let up = Body::slide(ground, p, [0.0, STEP_HEIGHT, 0.0], &mut boxes);
+            let over = Body::slide(ground, up, [v[0], 0.0, v[2]], &mut boxes);
+            let down = Body::slide(ground, over, [0.0, p[1] - over[1], 0.0], &mut boxes);
+            let far = |q: [f64; 3]| (q[0] - p[0]).hypot(q[2] - p[2]);
+            if far(down) > far(at) + EPS {
+                at = down;
+            }
+        }
+        let (bumped_x, bumped_z, stopped) = (short(at, v, 0), short(at, v, 2), short(at, v, 1));
+        // Pushing against the bank lifts a swimmer out of the water.
+        let hop = (bumped_x || bumped_z) && wet && {
+            let lifted = area([p[0] + v[0], at[1] + 0.6, p[2] + v[2]]);
+            Body::boxes(ground, &lifted, &mut boxes);
+            !boxes.iter().any(|b| (0..3).all(|i| b.from[i] < lifted.to[i] && b.to[i] > lifted.from[i]))
+        };
+        if bumped_x {
+            v[0] = 0.0;
+        }
+        if bumped_z {
+            v[2] = 0.0;
+        }
+        self.on_ground = stopped && v[1] <= 0.0;
+        if stopped {
+            v[1] = 0.0;
+        }
+        if rung && (bumped_x || bumped_z || how.jump) {
+            v[1] = 0.2;
+        }
+        v[1] = if wet { v[1] * 0.8 - SINKING } else { (v[1] - GRAVITY) * 0.98 };
+        if hop {
+            v[1] = 0.3;
+        }
+        self.vel = vec3(v[0] * drag, v[1], v[2] * drag);
+        vec3(at[0], at[1] + EYE, at[2])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ladder without end.
+    struct Shaft;
+
+    impl Ground for Shaft {
+        fn kind(&self, x: i32, _: i32, z: i32) -> Option<&'static Kind> {
+            Some(kind_of(data().block(if (x, z) == (0, 0) { "ladder" } else { "air" })?.state))
+        }
+    }
+
+    #[test]
+    fn a_ladder_holds_whoever_sneaks() {
+        let top = vec3(0.5, 50.0 + EYE, 0.5);
+        let after_two_seconds = |holding| {
+            let mut body = Body::default();
+            (0..40).fold(top, |p, _| body.step(&Shaft, p, None, Effort { holding, ..Default::default() })).y
+        };
+        assert_eq!(after_two_seconds(true), top.y);
+        assert!(after_two_seconds(false) < top.y - 5.0);
+    }
+}

@@ -1,0 +1,173 @@
+//! What the console's page can ask for, by address.
+
+use std::rc::Rc;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+
+use super::check::check;
+use super::jobs::Wish;
+use super::member::Member;
+use super::{Console, Refusal, Server, refuse};
+use crate::web::{self, Ask, Reply};
+use crate::{panel, skin};
+
+/// The longest thing a page sends is the picture for a skin, written as text.
+const LONGEST: usize = skin::LARGEST_FILE / 3 * 4 + 1000;
+
+/// A page that's open. It counts for as long as it is.
+struct Window(Rc<Console>);
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.0.windows.set(self.0.windows.get() - 1);
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Order {
+    bots: Vec<String>,
+    job: Wish,
+    when: String,
+    id: u64,
+    on: bool,
+    name: String,
+    anyway: bool,
+    max: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Setup {
+    host: String,
+    port: Option<f64>,
+    offline: Option<bool>,
+    max: Option<f64>,
+}
+
+impl Setup {
+    fn server(&self) -> Result<Server, Refusal> {
+        let host = self.host.trim();
+        if host.len() > 253 || !name_is!(host, r"(?i)^([a-z0-9]([a-z0-9.-]*[a-z0-9])?|[0-9a-f:.]*:[0-9a-f:.]+)$") {
+            return refuse(400, "Type the server address, such as 192.168.1.20 or play.example.com.");
+        }
+        let port = self.port.filter(|p| p.fract() == 0.0 && (1.0..=65535.0).contains(p));
+        let Some(port) = port else { return refuse(400, "The port has to be a number from 1 to 65535. Minecraft normally uses 19132.") };
+        Ok(Server { host: host.into(), port: port as u16, offline: self.offline != Some(false) })
+    }
+}
+
+fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Refusal> {
+    serde_json::from_slice(body).or_else(|_| refuse(400, "Not understood"))
+}
+
+impl Console {
+    fn chosen(&self, names: &[String]) -> Result<Vec<Rc<Member>>, Refusal> {
+        let mut bots: Vec<Rc<Member>> = Vec::new();
+        for name in names {
+            let member = self.member(name).or_else(|_| refuse(404, "One of those bots is gone."))?;
+            if !bots.iter().any(|b| b.name == member.name) {
+                bots.push(member);
+            }
+        }
+        if bots.is_empty() { refuse(400, "Choose a bot first.") } else { Ok(bots) }
+    }
+
+    async fn obey(self: &Rc<Self>, what: &str, body: &[u8]) -> Result<Value, Refusal> {
+        match what {
+            "skin" => return self.set_skin(read(body)?),
+            "test" => {
+                let Server { host, port, offline } = read::<Setup>(body)?.server()?;
+                return Ok(json!(check(&host, port, offline).await));
+            }
+            "settings" => {
+                let setup: Setup = read(body)?;
+                return self.change_settings(setup.server()?, setup.max);
+            }
+            _ => {}
+        }
+        let order: Order = read(body)?;
+        let bots = || self.chosen(&order.bots);
+        match what {
+            "job" => match order.when.as_str() {
+                when @ ("now" | "queue") => self.give_jobs(bots()?, order.job.clone(), when == "now").await,
+                _ => refuse(400, "Now or in the queue?"),
+            },
+            "stop" => self.stop_jobs(&bots()?).await,
+            "skip" => self.skip_jobs(&bots()?).await,
+            "clear" => self.clear_queues(&bots()?).await,
+            "unqueue" => self.unqueue(&bots()?, order.id).await,
+            "skill" => self.set_skill(&bots()?, order.on).await,
+            "start" => self.start(order.name.trim(), order.anyway).map(|()| json!({ "done": 1 })),
+            "leave" => self.leave(&bots()?).await,
+            "remove" => self.remove(&bots()?).await,
+            "places" => self.set_places(order.max),
+            "quit" if self.fixed.is_some() => refuse(409, "This program is started and stopped from outside."),
+            "quit" => {
+                self.log("Closing.");
+                self.close().await;
+                Ok(json!({ "done": 1 }))
+            }
+            _ => refuse(404, "Not found"),
+        }
+    }
+
+    async fn answer(self: Rc<Self>, ask: Ask) -> Reply {
+        let result = match &ask {
+            Ask::Get(path, query) => {
+                let name = query.strip_prefix("name=").unwrap_or_default();
+                match path.as_str() {
+                    "/" => return Reply::text("text/html", include_str!("../../pages/console.html")),
+                    "/console.css" => return Reply::text("text/css", include_str!("../../pages/console.css")),
+                    "/console.js" => return Reply::text("text/javascript", include_str!("../../pages/console.js")),
+                    "/api/window" => {
+                        self.windows.set(self.windows.get() + 1);
+                        return Reply::open(Window(self));
+                    }
+                    "/api/items" => return Reply::json(&self.items.iter().collect::<Vec<_>>()),
+                    "/api/state" => Ok(self.overview()),
+                    "/api/settings" => Ok(self.shown_settings()),
+                    "/api/bot" => self.details(name),
+                    "/api/skin" => self.skin_of(name),
+                    path => return self.answer_other(path, &ask).await,
+                }
+            }
+            Ask::Post(path, body) => match path.strip_prefix("/api/") {
+                Some(what) => self.obey(what, body).await,
+                None => return self.answer_other(path, &ask).await,
+            },
+        };
+        match result {
+            Ok(answer) => Reply::json(&answer),
+            Err(Refusal { status, why, is_full }) => Reply::json(&json!({ "error": why, "full": is_full })).with_status(status),
+        }
+    }
+
+    /// Each bot's own page is at /bot/<name>/.
+    async fn answer_other(&self, path: &str, ask: &Ask) -> Reply {
+        if let Ask::Get(..) = ask
+            && let Some(reply) = self.pictures.answer(path.trim_start_matches('/')).await
+        {
+            return reply;
+        }
+        let Some((name, rest)) = path.strip_prefix("/bot/").and_then(|p| p.split_once('/')) else { return Reply::not_found() };
+        let handle = self.member(name).ok().and_then(|m| m.state.borrow().handle());
+        match handle {
+            Some(handle) => panel::answer(&handle, &self.pictures, rest, ask).await,
+            None => Reply::error(503, panel::GONE),
+        }
+    }
+
+    /// How many bots are running and pages are open.
+    pub fn in_use(&self) -> (usize, usize) {
+        (self.running().len(), self.windows.get())
+    }
+}
+
+/// Serves the page for good. `hosts`: names other than this PC's own that it may be reached under.
+pub async fn serve(console: Rc<Console>, listener: TcpListener, hosts: Vec<String>) {
+    web::serve(listener, hosts, LONGEST, move |ask| console.clone().answer(ask)).await;
+}

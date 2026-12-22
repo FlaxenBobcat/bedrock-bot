@@ -1,0 +1,753 @@
+//! What the bot is carrying, and moving it around.
+//!
+//! Slots 0 to 8 are the hotbar, 9 to 35 the rest of the bag. Armour slots: helmet, chestplate, leggings, boots.
+
+use std::cell::{Cell, Ref, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex};
+
+use rustc_hash::FxHashMap;
+
+use super::Bot;
+use super::script::until;
+use crate::game::data::data;
+use crate::proto::nbt::Tag;
+use crate::proto::packets::{Item, Response, window};
+use crate::proto::send::{self, Change, container};
+
+pub const BAG_SIZE: usize = 36;
+const WEAPON_SLOT: usize = 0;
+const FOOD_SLOT: usize = 1;
+const BOW_SLOT: usize = 6;
+/// How long to wait for the server's answer, in ticks.
+const PATIENCE: i64 = 60;
+/// And before trying a refused move again.
+const SULK: i64 = 600;
+
+// ---- Names ----
+
+/// The names of items by their number on this server.
+pub type Names = FxHashMap<i32, &'static str>;
+
+/// Keeps one copy of a name for good. There are only as many as the game has items.
+pub fn lasting(name: &str) -> &'static str {
+    static OTHERS: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
+    if let Some(item) = data().item(name) {
+        return &item.name;
+    }
+    let mut others = OTHERS.lock().expect("nothing goes wrong while this is held");
+    if let Some(known) = others.get(name) {
+        return known;
+    }
+    let name: &'static str = Box::leak(name.into());
+    others.insert(name);
+    name
+}
+
+/// The list of items the server sends to everyone who joins. Bots on the same server share it.
+fn shared_names(list: &[(String, i32)]) -> Arc<Names> {
+    static LAST: Mutex<Option<Arc<Names>>> = Mutex::new(None);
+    let names: Names = list.iter().map(|(name, id)| (*id, lasting(name.strip_prefix("minecraft:").unwrap_or(name)))).collect();
+    let mut last = LAST.lock().expect("nothing goes wrong while this is held");
+    match &*last {
+        Some(same) if **same == names => same.clone(),
+        _ => last.insert(Arc::new(names)).clone(),
+    }
+}
+
+// ---- What things are worth ----
+
+/// Protection points by material: helmet, chestplate, leggings, boots. Ties are broken by toughness, added as a fraction.
+fn armour_points(material: &str) -> Option<[f64; 4]> {
+    Some(match material {
+        "leather" => [1.0, 3.0, 2.0, 1.0],
+        "golden" => [2.0, 5.0, 3.0, 1.0],
+        "copper" => [2.0, 4.0, 3.0, 1.0],
+        "chainmail" => [2.0, 5.0, 4.0, 1.0],
+        "iron" => [2.0, 6.0, 5.0, 2.0],
+        "turtle" => [2.0, 0.0, 0.0, 0.0],
+        "diamond" => [3.2, 8.2, 6.2, 3.2],
+        "netherite" => [3.3, 8.3, 6.3, 3.3],
+        _ => return None,
+    })
+}
+
+const PIECES: [&str; 4] = ["helmet", "chestplate", "leggings", "boots"];
+
+/// The slot a piece of armour goes in and what it's worth there.
+pub fn armour_of(name: &str) -> Option<(usize, f64)> {
+    let (material, piece) = name.rsplit_once('_')?;
+    let slot = PIECES.iter().position(|&p| p == piece)?;
+    Some((slot, armour_points(material)?[slot]))
+}
+
+pub fn weapon_score(name: &str) -> f64 {
+    let material = |m: &str| match m {
+        "wooden" | "golden" => 1.0,
+        "stone" | "copper" => 2.0,
+        "iron" => 3.0,
+        "diamond" => 4.0,
+        "netherite" => 5.0,
+        _ => f64::NEG_INFINITY,
+    };
+    let score = match name.rsplit_once('_') {
+        _ if name == "trident" => 8.0,
+        _ if name == "mace" => 7.0,
+        Some((m, "sword")) => 4.0 + material(m),
+        Some((m, "axe")) => 3.0 + material(m),
+        _ => 0.0,
+    };
+    score.max(0.0)
+}
+
+/// Hunger points restored by what's safe to eat.
+fn food_points(name: &str) -> f64 {
+    match name {
+        "rabbit_stew" => 10.0,
+        "golden_carrot" => 9.0,
+        "cooked_beef" | "cooked_porkchop" | "pumpkin_pie" => 8.0,
+        "cooked_mutton" | "cooked_chicken" | "cooked_salmon" | "mushroom_stew" | "beetroot_soup" => 6.0,
+        "baked_potato" | "cooked_rabbit" | "cooked_cod" | "bread" => 5.0,
+        "apple" => 4.0,
+        "carrot" | "beef" | "porkchop" | "rabbit" => 3.0,
+        "mutton" | "cod" | "salmon" | "melon_slice" | "cookie" | "sweet_berries" | "glow_berries" => 2.0,
+        "beetroot" | "potato" | "dried_kelp" | "tropical_fish" => 1.0,
+        _ => 0.0,
+    }
+}
+
+fn is_raw(name: &str) -> bool {
+    matches!(name, "beef" | "porkchop" | "rabbit" | "mutton" | "cod" | "salmon" | "potato")
+}
+
+/// Things that can make you ill, for when there's nothing else. What's poisonous isn't in here.
+fn risky_food(name: &str) -> f64 {
+    match name {
+        "rotten_flesh" => 4.0,
+        "chicken" => 2.0,
+        _ => 0.0,
+    }
+}
+
+fn healing_food(name: &str) -> f64 {
+    match name {
+        "enchanted_golden_apple" => 9.0,
+        "golden_apple" => 8.0,
+        _ => 0.0,
+    }
+}
+
+/// Whether something lying on the ground is worth walking over to.
+pub fn is_useful(name: &str) -> bool {
+    matches!(name, "bow" | "arrow") || armour_of(name).is_some() || weapon_score(name) > 0.0 || food_points(name) > 0.0 || healing_food(name) > 0.0
+}
+
+/// "stone_pickaxe" as "stone pickaxe".
+pub fn spaced(name: &str) -> String {
+    name.replace('_', " ")
+}
+
+// ---- The bag ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Bag(usize),
+    Armour(usize),
+    Offhand,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Best {
+    pub slot: usize,
+    pub score: f64,
+    pub name: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub window: i32,
+    pub kind: i32,
+}
+
+/// A request that waits for the server's answer. There is only ever one.
+struct Request {
+    id: i32,
+    what: String,
+    until: i64,
+    then: Then,
+}
+
+type MoveKey = (Slot, Slot, Option<i32>, Option<i32>);
+
+enum Then {
+    Moved {
+        from: Slot,
+        to: Slot,
+        source: Item,
+        there: Item,
+        key: MoveKey,
+    },
+    /// `made`: what a slot holds that was empty before.
+    Told {
+        made: Option<Item>,
+        answer: Rc<Cell<Option<bool>>>,
+    },
+}
+
+#[derive(Default)]
+pub struct Bag {
+    names: RefCell<Arc<Names>>,
+    items: RefCell<Vec<Item>>,
+    armour: RefCell<Vec<Item>>,
+    /// A shield, if we have one.
+    offhand: RefCell<Item>,
+    pub held: Cell<usize>,
+    /// The server has told us what's in it.
+    pub ready: Cell<bool>,
+    pub screen: Cell<Option<Screen>>,
+    /// What's in the furnace or chest that's open.
+    container: RefCell<Vec<Item>>,
+    /// Sent as soon as the screen is open.
+    after_open: RefCell<Option<(i32, Change)>>,
+    request: RefCell<Option<Request>>,
+    last_id: Cell<i32>,
+    failed: RefCell<FxHashMap<MoveKey, i64>>,
+    refreshed: Cell<i64>,
+    refresh_wanted: Cell<bool>,
+}
+
+impl Bag {
+    pub fn new() -> Bag {
+        Bag {
+            items: RefCell::new(vec![Item::default(); BAG_SIZE]),
+            armour: RefCell::new(vec![Item::default(); 4]),
+            last_id: Cell::new(1),
+            ..Default::default()
+        }
+    }
+
+    pub fn learn_names(&self, list: &[(String, i32)]) {
+        *self.names.borrow_mut() = shared_names(list);
+    }
+
+    pub fn names(&self) -> Arc<Names> {
+        self.names.borrow().clone()
+    }
+
+    pub fn items(&self) -> Ref<'_, Vec<Item>> {
+        self.items.borrow()
+    }
+
+    pub fn container(&self) -> Ref<'_, Vec<Item>> {
+        self.container.borrow()
+    }
+
+    /// Empty for no item at all.
+    pub fn name_of(&self, item: &Item) -> &'static str {
+        if item.is_empty() {
+            return "";
+        }
+        self.names.borrow().get(&item.id).copied().unwrap_or_else(|| lasting(&format!("item_{}", item.id)))
+    }
+
+    pub fn item(&self, slot: Slot) -> Item {
+        match slot {
+            Slot::Bag(i) => self.items.borrow()[i].clone(),
+            Slot::Armour(i) => self.armour.borrow()[i].clone(),
+            Slot::Offhand => self.offhand.borrow().clone(),
+        }
+    }
+
+    fn set(&self, slot: Slot, item: Item) {
+        match slot {
+            Slot::Bag(i) => self.items.borrow_mut()[i] = item,
+            Slot::Armour(i) => self.armour.borrow_mut()[i] = item,
+            Slot::Offhand => *self.offhand.borrow_mut() = item,
+        }
+    }
+
+    pub fn put_in_slot(&self, slot: usize, item: Item) {
+        self.set(Slot::Bag(slot), item);
+    }
+
+    pub fn name_in(&self, slot: Slot) -> &'static str {
+        match slot {
+            Slot::Bag(i) => self.name_of(&self.items.borrow()[i]),
+            Slot::Armour(i) => self.name_of(&self.armour.borrow()[i]),
+            Slot::Offhand => self.name_of(&self.offhand.borrow()),
+        }
+    }
+
+    pub fn held_item(&self) -> Item {
+        self.item(Slot::Bag(self.held.get()))
+    }
+
+    pub fn held_name(&self) -> &'static str {
+        self.name_in(Slot::Bag(self.held.get()))
+    }
+
+    /// The names of what's in each slot, empty for nothing.
+    pub fn slot_names(&self) -> Vec<&'static str> {
+        self.items.borrow().iter().map(|i| self.name_of(i)).collect()
+    }
+
+    pub fn armour_names(&self) -> [&'static str; 4] {
+        std::array::from_fn(|i| self.name_in(Slot::Armour(i)))
+    }
+
+    /// The first slot with an item whose name will do.
+    pub fn find(&self, test: impl Fn(&'static str) -> bool) -> Option<usize> {
+        self.items.borrow().iter().position(|i| !i.is_empty() && test(self.name_of(i)))
+    }
+
+    pub fn has(&self, name: &str) -> Option<usize> {
+        self.find(|n| n == name)
+    }
+
+    /// How many there are of everything whose name will do.
+    pub fn count(&self, test: impl Fn(&'static str) -> bool) -> u32 {
+        self.items.borrow().iter().filter(|i| !i.is_empty() && test(self.name_of(i))).map(|i| u32::from(i.count)).sum()
+    }
+
+    pub fn free_slot(&self) -> Option<usize> {
+        self.items.borrow().iter().position(Item::is_empty)
+    }
+
+    pub fn free_slots(&self) -> usize {
+        self.items.borrow().iter().filter(|i| i.is_empty()).count()
+    }
+
+    /// The slot that scores highest, of those above nothing.
+    pub fn best(&self, score: impl Fn(&'static str) -> f64) -> Option<Best> {
+        let mut found: Option<Best> = None;
+        for (slot, item) in self.items.borrow().iter().enumerate() {
+            let name = self.name_of(item);
+            let score = if name.is_empty() { 0.0 } else { score(name) };
+            if score > 0.0 && found.is_none_or(|f| score > f.score) {
+                found = Some(Best { slot, score, name });
+            }
+        }
+        found
+    }
+
+    /// Whether something on the ground would be an improvement. The rest is left for others.
+    pub fn wants(&self, name: &str) -> bool {
+        if let Some((slot, score)) = armour_of(name) {
+            let worn = armour_of(self.name_in(Slot::Armour(slot))).map_or(0.0, |a| a.1);
+            let carried = self.best(|n| armour_of(n).filter(|a| a.0 == slot).map_or(0.0, |a| a.1)).map_or(0.0, |b| b.score);
+            return score > worn.max(carried);
+        }
+        let score = weapon_score(name);
+        if score > 0.0 {
+            return score > self.best(weapon_score).map_or(0.0, |b| b.score);
+        }
+        is_useful(name)
+    }
+
+    pub fn has_shield(&self) -> bool {
+        self.name_in(Slot::Offhand) == "shield"
+    }
+
+    /// The hunger that all we could eat would make up for.
+    pub fn meals(&self) -> f64 {
+        self.items.borrow().iter().map(|i| food_points(self.name_of(i)) * f64::from(i.count)).sum()
+    }
+
+    pub fn meal(&self) -> Option<Best> {
+        self.best(food_points)
+    }
+
+    pub fn healing_food(&self) -> Option<Best> {
+        self.best(healing_food)
+    }
+
+    /// The best thing to eat now. `keep`: what we've been told to bring, so not that.
+    pub fn food(&self, hunger: f64, health: f64, keep: impl Fn(&str) -> bool) -> Option<Best> {
+        let healing = || self.healing_food();
+        if health <= 8.0
+            && let Some(food) = healing()
+        {
+            return Some(food);
+        }
+        let hungry = hunger <= 6.0;
+        // Raw meat is worth far more cooked, and may be what we're out collecting.
+        self.best(|n| if is_raw(n) || keep(n) { 0.0 } else { food_points(n) })
+            .or_else(|| hungry.then(|| self.best(food_points)).flatten())
+            .or_else(healing)
+            .or_else(|| hungry.then(|| self.best(risky_food)).flatten())
+    }
+
+    // ---- What the server tells us ----
+
+    pub fn on_content(&self, window: i32, items: Vec<Item>) {
+        if self.screen.get().is_some_and(|s| s.window == window) {
+            *self.container.borrow_mut() = items;
+            return;
+        }
+        let fit = |mut items: Vec<Item>, size: usize| {
+            items.resize(size, Item::default());
+            items
+        };
+        match window {
+            window::INVENTORY => {
+                *self.items.borrow_mut() = fit(items, BAG_SIZE);
+                self.ready.set(true);
+            }
+            window::ARMOUR => *self.armour.borrow_mut() = fit(items, 4),
+            window::OFFHAND => *self.offhand.borrow_mut() = items.into_iter().next().unwrap_or_default(),
+            _ => {}
+        }
+    }
+
+    pub fn on_slot(&self, window: i32, slot: usize, item: Item) {
+        if self.screen.get().is_some_and(|s| s.window == window) {
+            let mut container = self.container.borrow_mut();
+            if slot >= container.len() && slot < 256 {
+                container.resize(slot + 1, Item::default());
+            }
+            if let Some(place) = container.get_mut(slot) {
+                *place = item;
+            }
+            return;
+        }
+        match window {
+            window::INVENTORY if slot < BAG_SIZE => self.set(Slot::Bag(slot), item),
+            window::ARMOUR if slot < 4 => self.set(Slot::Armour(slot), item),
+            window::OFFHAND if slot == 0 => self.set(Slot::Offhand, item),
+            _ => {}
+        }
+    }
+
+    // ---- Requests ----
+
+    pub fn is_waiting(&self) -> bool {
+        self.request.borrow().is_some()
+    }
+
+    fn new_id(&self) -> i32 {
+        // Request ids are negative and odd.
+        self.last_id.set(self.last_id.get() - 2);
+        self.last_id.get()
+    }
+
+    /// The id the next request will have. What a recipe makes goes by that until the server gives it one of its own.
+    pub fn next_id(&self) -> i32 {
+        self.last_id.get() - 2
+    }
+
+    pub fn describe(&self, full: bool) -> String {
+        let list = |names: Vec<String>| if names.is_empty() { "nothing".to_owned() } else { names.join(", ") };
+        let worn = self.armour_names().into_iter().filter(|n| !n.is_empty()).map(str::to_owned).collect();
+        let held = self.held_name();
+        let mut text = format!("Wearing: {}. Holding: {}.", list(worn), if held.is_empty() { "nothing" } else { held });
+        if full {
+            let count = |i: &Item| if i.count > 1 { format!("{} x{}", self.name_of(i), i.count) } else { self.name_of(i).to_owned() };
+            text += &format!(" Carrying: {}.", list(self.items.borrow().iter().filter(|i| !i.is_empty()).map(count).collect()));
+        }
+        text
+    }
+}
+
+/// How worn an item is: the uses a new one has and how many of those are gone.
+pub fn wear(name: &str, item: &Item) -> (i32, i32) {
+    let uses = data().item(name).map_or(0, |i| i.uses);
+    let damage = if uses > 0 { item.details().and_then(|d| d.get("Damage")?.int()).unwrap_or(0) as i32 } else { 0 };
+    (uses, damage)
+}
+
+/// The number the game has for the enchantment.
+pub const EFFICIENCY: i64 = 15;
+
+/// The level of an enchantment on an item. 0: it hasn't got it.
+pub fn enchantment(item: &Item, id: i64) -> i32 {
+    let details = item.details();
+    let list = match details.as_ref().and_then(|d| d.get("ench")) {
+        Some(Tag::List(list)) => list.as_slice(),
+        _ => &[],
+    };
+    let int = |e: &Tag, name| e.get(name).and_then(Tag::int);
+    list.iter().find(|e| int(e, "id") == Some(id)).and_then(|e| int(e, "lvl")).map_or(0, |l| l.clamp(0, 10) as i32)
+}
+
+/// The name of a slot in a request while a screen is open, when all of ours have the same.
+pub fn open_place(bag: &Bag, slot: usize) -> send::Place {
+    send::Place { kind: container::HOTBAR_AND_INVENTORY, slot: slot as u8, stack_id: bag.items.borrow()[slot].stack_id.unwrap_or(0) }
+}
+
+fn place(bag: &Bag, slot: Slot) -> send::Place {
+    let stack_id = bag.item(slot).stack_id.unwrap_or(0);
+    let (kind, slot) = match slot {
+        Slot::Bag(i) => (if i < 9 { container::HOTBAR } else { container::INVENTORY }, i),
+        Slot::Armour(i) => (container::ARMOUR, i),
+        // Requests call the one slot of the off hand slot 1.
+        Slot::Offhand => (container::OFFHAND, 1),
+    };
+    send::Place { kind, slot: slot as u8, stack_id }
+}
+
+impl Bot {
+    /// Has the server send our whole bag again, at most once a second.
+    pub fn refresh_bag(&self) {
+        self.bag.refresh_wanted.set(true);
+        self.mind_bag();
+    }
+
+    /// Sees to what has waited long enough. Called every tick.
+    pub fn mind_bag(&self) {
+        let (bag, tick) = (&self.bag, self.tick.get());
+        if bag.refresh_wanted.get() && tick - bag.refreshed.get() >= 20 {
+            bag.refresh_wanted.set(false);
+            bag.refreshed.set(tick);
+            self.send(send::resend_inventory());
+        }
+        if bag.request.borrow().as_ref().is_some_and(|r| tick > r.until) {
+            let request = bag.request.take().expect("it was there just now");
+            self.log(format!("Inventory: no answer about {}", request.what));
+            match request.then {
+                Then::Moved { key, .. } => {
+                    bag.failed.borrow_mut().insert(key, tick);
+                    bag.after_open.take();
+                    self.close_screen();
+                }
+                Then::Told { answer, .. } => {
+                    self.refresh_bag();
+                    answer.set(Some(false));
+                }
+            }
+        }
+    }
+
+    /// Moves a stack to another slot, swapping if something is there already. Returns whether it has asked for that.
+    pub fn move_item(&self, from: Slot, to: Slot, what: String) -> bool {
+        let bag = &self.bag;
+        let (source, there) = (bag.item(from), bag.item(to));
+        // A refused move is worth trying again once either item has changed.
+        let key = (from, to, source.stack_id, there.stack_id);
+        let tick = self.tick.get();
+        if bag.is_waiting() || source.is_empty() || bag.failed.borrow().get(&key).is_some_and(|&at| tick - at < SULK) {
+            return false;
+        }
+        let (mut a, mut b) = (place(bag, from), place(bag, to));
+        if matches!((from, to), (Slot::Bag(_), Slot::Bag(_))) {
+            a.kind = container::HOTBAR_AND_INVENTORY;
+            b.kind = container::HOTBAR_AND_INVENTORY;
+        }
+        let change = if there.is_empty() { Change::Put { count: source.count as u8, from: a, to: b } } else { Change::Swap { from: a, to: b } };
+        let id = bag.new_id();
+        *bag.request.borrow_mut() = Some(Request { id, what, until: tick + PATIENCE, then: Then::Moved { from, to, source, there, key } });
+        // Moves are only reliable with the inventory screen open, as for a player.
+        if bag.screen.get().is_some() {
+            self.send(send::item_request(id, &[change]));
+        } else {
+            *bag.after_open.borrow_mut() = Some((id, change));
+            self.send(send::open_inventory(self.me.get()));
+        }
+        true
+    }
+
+    /// Sends any request about items and waits for the answer. `made`: the item this creates, so that we know what's in
+    /// its new slot.
+    pub async fn ask(&self, changes: Vec<Change>, what: String, made: Option<Item>) -> bool {
+        let bag = &self.bag;
+        until(80, || !bag.is_waiting()).await;
+        let from_furnace = |c: &Change| matches!(c, Change::Put { from, .. } if from.kind == container::FURNACE_OUTPUT);
+        let made = if changes.iter().any(from_furnace) { bag.container.borrow().get(2).cloned() } else { made };
+        let answer = Rc::new(Cell::new(None));
+        let id = bag.new_id();
+        let then = Then::Told { made, answer: answer.clone() };
+        *bag.request.borrow_mut() = Some(Request { id, what, until: self.tick.get() + PATIENCE, then });
+        self.send(send::item_request(id, &changes));
+        until(80, || answer.get().is_some()).await;
+        answer.get().unwrap_or(false)
+    }
+
+    /// Opens our own inventory screen, for a move that wants it open.
+    pub async fn open_bag(&self) {
+        if self.bag.screen.get().is_none() {
+            self.send(send::open_inventory(self.me.get()));
+            until(30, || self.bag.screen.get().is_some()).await;
+        }
+    }
+
+    pub fn close_screen(&self) {
+        if let Some(screen) = self.bag.screen.take() {
+            self.send(send::close_container(screen.window, screen.kind));
+        }
+    }
+
+    pub fn on_screen(&self, screen: Screen) {
+        self.bag.container.borrow_mut().clear();
+        self.bag.screen.set(Some(screen));
+        if let Some((id, change)) = self.bag.after_open.take() {
+            self.send(send::item_request(id, &[change]));
+        }
+    }
+
+    /// The server's answer to a request.
+    pub fn on_response(&self, r: &Response) {
+        let bag = &self.bag;
+        if bag.request.borrow().as_ref().is_none_or(|q| q.id != r.request_id) {
+            return;
+        }
+        let Request { what, then, .. } = bag.request.take().expect("it was there just now");
+        let ok = r.status == 0;
+        match then {
+            Then::Moved { from, to, source, there, key } => {
+                self.close_screen();
+                if !ok {
+                    self.log(format!("Inventory: the server refused {what} ({})", r.status));
+                    bag.failed.borrow_mut().insert(key, self.tick.get());
+                    self.refresh_bag();
+                    return;
+                }
+                // Use the items as they were when we asked: the server may have sent updates for some of these slots.
+                bag.set(from, there);
+                bag.set(to, source);
+                bag.note_changes(r, None);
+                self.log(format!("Inventory: {what}"));
+                if [from, to].contains(&Slot::Bag(bag.held.get())) {
+                    self.hold_slot(bag.held.get());
+                }
+            }
+            Then::Told { made, answer } => {
+                if ok {
+                    bag.note_changes(r, made.as_ref());
+                    self.log(format!("Inventory: {what}"));
+                } else {
+                    self.log(format!("Inventory: the server refused: {what} ({})", r.status));
+                    self.refresh_bag();
+                }
+                answer.set(Some(ok));
+            }
+        }
+    }
+
+    pub fn hold_slot(&self, slot: usize) {
+        self.bag.held.set(slot);
+        self.send(send::equip(self.me.get(), &self.bag.item(Slot::Bag(slot)), slot));
+    }
+
+    // ---- Choices ----
+
+    /// Puts on anything better than what's worn. Returns whether it has started a move, as do the next few.
+    pub fn wear_best(&self) -> bool {
+        (0..4).any(|i| {
+            let name = self.bag.name_in(Slot::Armour(i));
+            let worn = armour_of(name);
+            // An elytra or a pumpkin stays on.
+            if !name.is_empty() && worn.is_none() {
+                return false;
+            }
+            let better = self.bag.best(|n| armour_of(n).filter(|a| a.0 == i).map_or(0.0, |a| a.1));
+            better.is_some_and(|b| {
+                b.score > worn.map_or(0.0, |w| w.1) && self.move_item(Slot::Bag(b.slot), Slot::Armour(i), format!("put on {}", b.name))
+            })
+        })
+    }
+
+    /// Puts a shield in the off hand.
+    pub fn ready_shield(&self) -> bool {
+        self.bag.name_in(Slot::Offhand).is_empty()
+            && self.bag.has("shield").is_some_and(|slot| self.move_item(Slot::Bag(slot), Slot::Offhand, "shield in the off hand".into()))
+    }
+
+    /// Keeps the best weapon in the first slot of the hotbar.
+    pub fn ready_weapon(&self) -> bool {
+        let there = weapon_score(self.bag.name_in(Slot::Bag(WEAPON_SLOT)));
+        self.bag.best(weapon_score).is_some_and(|w| {
+            w.slot != WEAPON_SLOT && w.score > there && self.move_item(Slot::Bag(w.slot), Slot::Bag(WEAPON_SLOT), format!("{} ready to use", w.name))
+        })
+    }
+
+    pub fn hold_weapon(&self) {
+        if self.bag.held.get() != WEAPON_SLOT {
+            self.hold_slot(WEAPON_SLOT);
+        }
+    }
+
+    /// Gets what's in a slot into the hand, by way of a slot of the hotbar if need be. Returns whether it's held.
+    pub fn bring_to_hand(&self, slot: usize, hotbar: usize, what: impl FnOnce() -> String) -> bool {
+        if slot >= 9 {
+            self.move_item(Slot::Bag(slot), Slot::Bag(hotbar), what());
+            return false;
+        }
+        if self.bag.held.get() != slot {
+            self.hold_slot(slot);
+        }
+        true
+    }
+
+    pub fn hold_bow(&self) -> bool {
+        self.bag.has("bow").is_some_and(|slot| self.bring_to_hand(slot, BOW_SLOT, || "bow ready to use".into()))
+    }
+
+    pub fn hold_food(&self, food: Best) -> bool {
+        self.bring_to_hand(food.slot, FOOD_SLOT, || format!("{} ready to eat", food.name))
+    }
+}
+
+impl Bag {
+    /// Takes over the counts and stack ids of the slots that an answer lists. Later requests must quote those ids.
+    fn note_changes(&self, r: &Response, made: Option<&Item>) {
+        for c in &r.containers {
+            for s in &c.slots {
+                let i = usize::from(s.slot);
+                let mut container = self.container.borrow_mut();
+                let (mut items, mut armour, mut offhand);
+                let place: Option<&mut Item> = match c.kind {
+                    container::ARMOUR => {
+                        armour = self.armour.borrow_mut();
+                        armour.get_mut(i)
+                    }
+                    container::HOTBAR | container::INVENTORY | container::HOTBAR_AND_INVENTORY => {
+                        items = self.items.borrow_mut();
+                        items.get_mut(i)
+                    }
+                    container::OFFHAND => {
+                        offhand = self.offhand.borrow_mut();
+                        Some(&mut offhand)
+                    }
+                    container::CONTAINER
+                    | container::BARREL
+                    | container::FURNACE_FUEL
+                    | container::FURNACE_INGREDIENT
+                    | container::FURNACE_OUTPUT => {
+                        if i >= container.len() {
+                            container.resize(i + 1, Item::default());
+                        }
+                        container.get_mut(i)
+                    }
+                    _ => None,
+                };
+                let Some(place) = place else { continue };
+                if s.count == 0 {
+                    *place = Item::default();
+                    continue;
+                }
+                if place.is_empty() {
+                    let Some(made) = made else { continue };
+                    *place = Item { id: made.id, meta: made.meta, block: made.block, ..Default::default() };
+                }
+                place.count = s.count.into();
+                place.stack_id = s.stack_id.or(place.stack_id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worth_is_told_from_the_name() {
+        assert_eq!(armour_of("iron_chestplate"), Some((1, 6.0)));
+        assert_eq!(armour_of("iron_sword"), None);
+        assert_eq!(weapon_score("diamond_sword"), 8.0);
+        assert_eq!(weapon_score("golden_axe"), 4.0);
+        assert_eq!(weapon_score("strange_axe"), 0.0);
+        assert_eq!(weapon_score("stone_pickaxe"), 0.0);
+        assert!(is_useful("bread") && !is_useful("dirt"));
+    }
+}

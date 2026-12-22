@@ -1,0 +1,219 @@
+//! Running jobs. A job is a script; each tick the bot asks it for the next step, so it simply pauses while the bot
+//! fights or eats.
+
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::rc::Rc;
+use std::time::Instant;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::Bot;
+use super::life::End;
+use super::planner::Token;
+use super::script::{Next, Script, Step, until, wait};
+use super::walk::feet_of;
+use crate::mistake;
+use crate::proto::packets::Item;
+use crate::proto::{Pos, Vec3};
+
+/// A job can't go on, for a reason worth telling.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GiveUp {
+    /// There's no room left in the bag.
+    Full,
+    /// We've said why already.
+    Told,
+    Because(String),
+    /// These can't be had from the ground, or from animals. There may be other ways to get them.
+    OutOf {
+        why: String,
+        gather: Vec<Token>,
+        hunt: Vec<Token>,
+    },
+}
+
+impl GiveUp {
+    pub fn because<T>(why: impl Into<String>) -> Result<T, GiveUp> {
+        Err(GiveUp::Because(why.into()))
+    }
+}
+
+impl std::fmt::Display for GiveUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            GiveUp::Full => "my inventory is full",
+            GiveUp::Told => "I said why",
+            GiveUp::Because(why) | GiveUp::OutOf { why, .. } => why,
+        })
+    }
+}
+
+pub type Outcome<T = ()> = Result<T, GiveUp>;
+
+type Make = Rc<dyn Fn(Rc<Bot>) -> Script<Outcome>>;
+
+/// What it takes to begin a job from the top, also for another connection of the same bot.
+#[derive(Clone)]
+pub struct Again {
+    label: Rc<str>,
+    /// A small errand: only its failure is worth announcing.
+    quiet: bool,
+    make: Make,
+    /// The order it carries out, by number.
+    order: Option<u64>,
+}
+
+struct Job {
+    again: Again,
+    run: Option<Script<Outcome>>,
+    began: Instant,
+}
+
+/// What jobs remember.
+#[derive(Default)]
+pub struct Work {
+    job: RefCell<Option<Job>>,
+    status: RefCell<String>,
+    /// Blocks that couldn't be reached, and the tick to try again.
+    pub skip: RefCell<FxHashMap<Pos, i64>>,
+    /// The same for things lying about.
+    pub lost: RefCell<FxHashMap<u64, i64>>,
+    /// The crafting table we've put down ourselves.
+    pub table: Cell<Option<Pos>>,
+    /// Baby animals, by their unique ids.
+    pub young: RefCell<FxHashSet<i64>>,
+    /// Sheep without their wool, and animals that belong to someone, by their runtime ids.
+    pub shorn: RefCell<FxHashSet<u64>>,
+    pub owned: RefCell<FxHashSet<u64>>,
+    /// The time of day, and the tick we heard it.
+    pub time: Cell<Option<(i32, i64)>>,
+    pub gather: super::gather::Memory,
+}
+
+impl Bot {
+    pub fn is_working(&self) -> bool {
+        self.work.job.borrow().is_some()
+    }
+
+    pub fn job_label(&self) -> Option<Rc<str>> {
+        self.work.job.borrow().as_ref().map(|j| j.again.label.clone())
+    }
+
+    /// What the job is doing right now.
+    pub fn job_status(&self) -> String {
+        self.work.status.borrow().clone()
+    }
+
+    pub fn start_job<F>(self: &Rc<Self>, label: impl Into<String>, quiet: bool, make: impl Fn(Rc<Bot>) -> F + 'static)
+    where
+        F: Future<Output = Outcome> + 'static,
+    {
+        let make: Make = Rc::new(move |bot| Script::new(make(bot)));
+        // Getting ready to guard someone isn't all of that order.
+        let order = self.ordering.get().filter(|_| self.course.ward().is_none());
+        self.start_again(Again { label: label.into().into(), quiet, make, order });
+    }
+
+    pub fn start_again(self: &Rc<Self>, again: Again) {
+        self.end_job();
+        self.work.skip.borrow_mut().clear();
+        let run = Some((again.make)(self.clone()));
+        *self.work.job.borrow_mut() = Some(Job { again, run, began: Instant::now() });
+    }
+
+    /// Ends the job, and gives what it takes to go on with it in the next connection. Small errands aren't worth that.
+    pub fn take_job(&self) -> Option<Again> {
+        let again = self.work.job.borrow().as_ref().map(|j| j.again.clone()).filter(|a| !a.quiet);
+        self.end_job();
+        again
+    }
+
+    fn end_job(&self) {
+        // The script tidies up after itself when it goes, so it has to be out of its cell by then.
+        let job = self.work.job.take();
+        drop(job);
+        self.work.gather.farming.set(false);
+        self.work.gather.dressing.set(false);
+        self.work.gather.pick.set(0);
+    }
+
+    pub fn stop_job(&self) {
+        self.end_job();
+        self.work.status.borrow_mut().clear();
+        self.close_screen();
+    }
+
+    /// After dying everything has changed: begins the job again from the top.
+    pub fn restart_job(self: &Rc<Self>, died_at: Vec3) {
+        self.work.table.set(None);
+        let Some(job) = self.work.job.take() else { return };
+        let make = job.again.make.clone();
+        let lost = self.bag.items().iter().any(|i| !i.is_empty()).then(|| feet_of(died_at));
+        let bot = self.clone();
+        drop(job.run);
+        let run = Script::new(async move {
+            until(200, || bot.health.get() > 0.0).await;
+            wait(20).await;
+            // With "keep inventory" on there's nothing to go back for.
+            if let Some(place) = lost
+                && bot.bag.items().iter().all(Item::is_empty)
+            {
+                bot.recover(place).await;
+            }
+            make(bot).await
+        });
+        *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });
+    }
+
+    /// The job's step for this tick. None: there's no job.
+    pub fn work_step(self: &Rc<Self>) -> Option<Step> {
+        if !self.is_working() {
+            self.look_after_needs();
+        }
+        let mut run = self.work.job.borrow_mut().as_mut()?.run.take()?;
+        let result = mistake::catch(|| run.step());
+        let (Again { label, quiet, order, .. }, began) = self.work.job.borrow().as_ref().map(|j| (j.again.clone(), j.began))?;
+        let end = match result {
+            Ok(Next::Step(step)) => {
+                if let Some(job) = &mut *self.work.job.borrow_mut() {
+                    job.run = Some(run);
+                }
+                return Some(step);
+            }
+            Ok(Next::Done(Ok(()))) if quiet => {
+                End::Done(Some(self.life.last_reply.borrow().clone()).filter(|r| !r.is_empty()).unwrap_or_else(|| format!("Finished {label}.")))
+            }
+            Ok(Next::Done(Ok(()))) => {
+                let s = began.elapsed().as_secs();
+                let time = if s >= 60 { format!("{}m {}s", s / 60, s % 60) } else { format!("{s}s") };
+                self.say(format!("Done: {label} ({time})."));
+                End::Done(self.life.last_reply.borrow().clone())
+            }
+            Ok(Next::Done(Err(GiveUp::Told))) => End::Failed(self.life.last_reply.borrow().clone()),
+            Ok(Next::Done(Err(why))) => {
+                self.say(format!("I had to give up on {label}: {why}"));
+                End::Failed(why.to_string())
+            }
+            Err(why) => {
+                self.log(format!("In {label}: {why}"));
+                self.say(format!("I had to give up on {label}: a mistake in my program"));
+                End::Failed("a mistake in the bot's program".into())
+            }
+        };
+        if let Some(order) = order {
+            self.life.conclude(order, end);
+        }
+        self.stop_job();
+        Some(Step::default())
+    }
+
+    /// Says what the job is doing now, in the log and on the panel.
+    pub fn now(&self, status: impl Into<String>) {
+        let status = status.into();
+        if *self.work.status.borrow() != status {
+            self.log(format!("Job: {status}"));
+            *self.work.status.borrow_mut() = status;
+        }
+    }
+}

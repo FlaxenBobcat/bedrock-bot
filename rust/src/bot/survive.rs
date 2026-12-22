@@ -1,0 +1,452 @@
+//! Staying alive, which comes before everything we're told to do: fighting what's dangerous, eating, wearing the best we
+//! have, and picking up what's useful when there's nothing else to do.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::Bot;
+use super::bag::{Best, Slot, spaced, weapon_score};
+use super::duel::Duel;
+use super::entities::LONG_AGO;
+use super::fight::Fight;
+use super::planner::fits;
+use super::potions::Throw;
+use super::script::Step;
+use super::senses::effect;
+use super::walk::{WALK_SPEED, distance, flat};
+use crate::game::physics::EYE;
+use crate::path::router::Route;
+use crate::proto::send::UseOn;
+use crate::proto::{Pos, Vec3, pos, vec3};
+
+/// Eating takes 32 ticks. This leaves a margin.
+const EAT_TICKS: i64 = 40;
+const PICKUP_RANGE: f64 = 8.0;
+/// Something we couldn't get to in so many ticks isn't tried again for so many.
+const PICKUP_PATIENCE: i64 = 160;
+const PICKUP_PAUSE: i64 = 600;
+/// So many mobs nearby make an early enchanted apple worth it. Its resistance lasts for so many ticks.
+const BIG_FIGHT: usize = 5;
+const RESISTANCE_TICKS: i64 = 5400;
+/// Below this health a duel starts badly.
+pub(super) const HURT_START: f64 = 15.0;
+
+/// Ticks we can stay under water.
+const BREATH: i64 = 300;
+/// Ticks it takes to swim one block, on the safe side, and what's to be left when we come up.
+const SWIM_TICKS: i64 = 10;
+const LAST_BREATH: i64 = 40;
+
+/// Something being eaten or drunk.
+#[derive(Clone, Debug)]
+pub(super) struct Meal {
+    pub name: String,
+    pub is_drink: bool,
+    pub began: i64,
+    /// How hungry we were, and how many of it there were in which slot.
+    hunger: f64,
+    count: u16,
+    slot: usize,
+    /// For the health it gives, not because we're hungry.
+    urgent: bool,
+}
+
+impl Meal {
+    pub fn until(&self) -> i64 {
+        self.began + EAT_TICKS
+    }
+}
+
+/// What a short trip of our own is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Errand {
+    Mob(u64),
+    Item(u64),
+}
+
+struct Trip {
+    errand: Errand,
+    began: i64,
+    planned: i64,
+    start: Pos,
+    route: Option<Route>,
+    next: usize,
+}
+
+pub struct Survival {
+    pub(super) fight: Fight,
+    pub(super) duel: RefCell<Option<Rc<Duel>>>,
+    pub(super) eating: RefCell<Option<Meal>>,
+    /// A splash potion about to go.
+    pub(super) throwing: Cell<Option<Throw>>,
+    /// Ticks to wait for before eating again, and before eating again to be healed.
+    next_meal: Cell<i64>,
+    pub(super) next_rescue: Cell<i64>,
+    resistance_until: Cell<i64>,
+    trip: RefCell<Option<Trip>>,
+    /// Ticks we can still stay under water, and whether we're on our way up for air.
+    breath: Cell<i64>,
+    is_gasping: Cell<bool>,
+    /// Things we couldn't get to, and when to try again.
+    skip: RefCell<FxHashMap<u64, i64>>,
+}
+
+impl Default for Survival {
+    fn default() -> Self {
+        Survival {
+            fight: Fight::default(),
+            duel: RefCell::default(),
+            eating: RefCell::default(),
+            throwing: Cell::default(),
+            next_meal: Cell::default(),
+            next_rescue: Cell::default(),
+            resistance_until: Cell::new(LONG_AGO),
+            trip: RefCell::default(),
+            breath: Cell::new(BREATH),
+            is_gasping: Cell::default(),
+            skip: RefCell::default(),
+        }
+    }
+}
+
+impl Survival {
+    pub(super) fn duel(&self) -> Option<Rc<Duel>> {
+        self.duel.borrow().clone()
+    }
+
+    pub(super) fn is_eating(&self) -> bool {
+        self.eating.borrow().is_some()
+    }
+
+    pub(super) fn drop_errand(&self) {
+        self.trip.take();
+    }
+}
+
+impl Bot {
+    /// What staying alive asks for in this tick, if anything.
+    pub fn survive_step(self: &Rc<Self>) -> Option<Step> {
+        if !self.life.settings.survival || self.is_dead.get() || !self.bag.ready.get() {
+            return None;
+        }
+        let survival = &self.survival;
+        if let Some(foe) = self.rival() {
+            return Some(self.fight_rival(foe));
+        }
+        if let Some(step) = self.breathe() {
+            return Some(step);
+        }
+        if let Some(foe) = self.danger() {
+            // Badly hurt: eats a golden apple while backing away.
+            if self.needs_rescue()
+                && let Some(chew) = self.eat(None, true)
+            {
+                return Some(Step { using: chew.using, ..self.back_away() });
+            }
+            return Some(self.fight_mob(foe));
+        }
+        if let Some(step) = self.seek_rival() {
+            return Some(step);
+        }
+        if survival.fight.is_on() {
+            self.log(format!("Fight over (health {})", self.health.get().ceil()));
+            survival.fight.stop();
+            survival.drop_errand();
+            // We may have moved, so the old route won't do.
+            self.set_out();
+        }
+        let duel = survival.duel();
+        let is_waiting = duel.as_ref().is_some_and(|d| d.is_counting_down(self.tick.get()));
+        let top_up = if is_waiting { self.top_up() } else { None };
+        if (duel.is_none() && (survival.is_eating() || self.should_eat()) || is_waiting && (survival.is_eating() || top_up.is_some()))
+            && let Some(step) = self.eat(top_up, false)
+        {
+            return Some(step);
+        }
+        // Sorts out the gear twice a second. A job looks after its own hands.
+        if self.tick.get() % 10 == 0 && !self.is_working() && !(self.wear_best() || self.ready_weapon() || self.ready_shield() || self.ready_kit()) {
+            self.hold_weapon();
+        }
+        self.pick_up_step()
+    }
+
+    /// What's more urgent than our orders right now, in words.
+    pub fn urgent_task(&self) -> Option<String> {
+        let survival = &self.survival;
+        if let Some(meal) = &*survival.eating.borrow() {
+            return Some(format!("Eating {}", spaced(&meal.name)));
+        }
+        if let Some(kind) = survival.fight.with() {
+            return Some(format!("Fighting a {}", spaced(kind)));
+        }
+        let trip = survival.trip.borrow();
+        trip.as_ref().is_some_and(|t| matches!(t.errand, Errand::Item(_))).then(|| "Picking up an item".into())
+    }
+
+    /// Forgets the fight we were in, after dying for one.
+    pub fn forget_fight(&self) {
+        let survival = &self.survival;
+        survival.resistance_until.set(LONG_AGO);
+        survival.eating.take();
+        survival.throwing.set(None);
+        survival.drop_errand();
+        survival.fight.stop();
+        self.absorption.set(0.0);
+        self.senses.forget_effects();
+    }
+
+    // ---- Breathing ----
+
+    /// Up for air, in time to get there. None: there's no need, or no way.
+    fn breathe(&self) -> Option<Step> {
+        let survival = &self.survival;
+        let me = self.position.get();
+        let head = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
+        if !self.is_water(head) {
+            survival.breath.set((survival.breath.get() + 4).min(BREATH));
+            survival.is_gasping.set(survival.is_gasping.get() && survival.breath.get() < BREATH && self.in_water());
+            return survival.is_gasping.get().then(Step::default);
+        }
+        let left = survival.breath.get() - 1;
+        survival.breath.set(left);
+        if !survival.is_gasping.get() && (left > BREATH / 2 || left % 10 != 0) {
+            return None;
+        }
+        let Some((far, next)) = self.way_to_air(head) else {
+            survival.is_gasping.set(false);
+            return None;
+        };
+        if !survival.is_gasping.get() {
+            if left > far * SWIM_TICKS + LAST_BREATH {
+                return None;
+            }
+            self.log("Up for air");
+            survival.is_gasping.set(true);
+        }
+        let (dx, dz) = (f64::from(next.x) + 0.5 - me.x, f64::from(next.z) + 0.5 - me.z);
+        let speed = WALK_SPEED / dx.hypot(dz).max(WALK_SPEED);
+        let dive = next.y <= head.y && me.y > f64::from(head.y) + 0.7;
+        Some(Step { push: Some((dx * speed, dz * speed)), jump: next.y > head.y, dive, ..Default::default() })
+    }
+
+    /// How many blocks it is through the water to where our head is out of it, and the first of them.
+    fn way_to_air(&self, head: Pos) -> Option<(i64, Pos)> {
+        let world = self.world.borrow();
+        let is_water = |p: Pos| world.at(p).is_some_and(|k| k.water);
+        let mut seen = FxHashSet::from_iter([head]);
+        let mut queue = VecDeque::from([(head, 0, head)]);
+        while let Some((at, far, first)) = queue.pop_front() {
+            for (dx, dy, dz) in [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+                let p = pos(at.x + dx, at.y + dy, at.z + dz);
+                let legs = pos(p.x, p.y - 1, p.z);
+                if !(world.passable_at(p) || is_water(p)) || !(dy > 0 || world.passable_at(legs) || is_water(legs)) || !seen.insert(p) {
+                    continue;
+                }
+                let first = if far == 0 { p } else { first };
+                if !is_water(p) {
+                    return Some((far + 1, first));
+                }
+                if seen.len() < 3000 {
+                    queue.push_back((p, far + 1, first));
+                }
+            }
+        }
+        None
+    }
+
+    // ---- Eating ----
+
+    fn should_eat(&self) -> bool {
+        let (health, hunger) = (self.health.get(), self.hunger.get());
+        // Health only comes back by itself with hunger at 18 or more.
+        self.tick.get() >= self.survival.next_meal.get() && hunger < 20.0 && (hunger <= 14.0 || health < 19.0 && hunger < 18.0 || health <= 8.0)
+    }
+
+    /// Golden apples work on a full stomach, and what they do lasts for a while.
+    fn needs_rescue(&self) -> bool {
+        if self.survival.eating.borrow().as_ref().is_some_and(|m| m.urgent) {
+            return true;
+        }
+        let tick = self.tick.get();
+        if tick < self.survival.next_rescue.get() {
+            return false;
+        }
+        let Some(food) = self.bag.healing_food() else { return false };
+        // The more mobs around, the sooner: a crowd can do a lot of damage while we chew.
+        let crowd = self.crowd(6.0).len();
+        self.health.get() + self.absorption.get() <= 10.0 + crowd.min(4) as f64
+            || food.name == "enchanted_golden_apple" && crowd >= BIG_FIGHT && tick >= self.survival.resistance_until.get()
+    }
+
+    /// Counting down to a duel: what to eat so that we don't start it hurt.
+    fn top_up(&self) -> Option<Best> {
+        if self.tick.get() < self.survival.next_meal.get() || self.health.get() >= 20.0 {
+            return None;
+        }
+        let needs_apple = self.health.get() < HURT_START && !self.has_effect(effect::REGENERATION);
+        let apple = needs_apple.then(|| self.bag.best(|n| f64::from(u8::from(n == "golden_apple")))).flatten();
+        apple.or_else(|| if self.hunger.get() < 20.0 { self.bag.food(self.hunger.get(), 20.0, |_| false) } else { None })
+    }
+
+    /// A tick of eating. `urgent`: for the health it gives. None: there's nothing to eat.
+    pub(super) fn eat(&self, what: Option<Best>, urgent: bool) -> Option<Step> {
+        let (survival, tick) = (&self.survival, self.tick.get());
+        let (health, hunger) = (self.health.get(), self.hunger.get());
+        let Some(meal) = survival.eating.borrow().clone() else {
+            let is_ordered = |n: &str| self.work.gather.ordered.borrow().iter().any(|t| fits(t, n));
+            let food = what.or_else(|| if urgent { self.bag.healing_food() } else { self.bag.food(hunger, health, is_ordered) });
+            let Some(food) = food else {
+                survival.next_meal.set(tick + 100);
+                return None;
+            };
+            if self.hold_food(food) {
+                let count = self.bag.held_item().count;
+                self.log(format!("Eating {} (health {}, hunger {})", food.name, health.ceil(), hunger.ceil()));
+                survival.eating.replace(Some(Meal { name: food.name.into(), is_drink: false, began: tick, hunger, count, slot: food.slot, urgent }));
+                self.use_held(UseOn::Air);
+                return Some(Step { using: true, ..Default::default() });
+            }
+            return Some(Step::default());
+        };
+        let item = self.bag.item(Slot::Bag(meal.slot));
+        let is_done = hunger > meal.hunger || item.count < meal.count || meal.is_drink && self.bag.name_of(&item) != "potion";
+        if !is_done && tick < meal.until() {
+            return Some(Step::default()); // stands still and chews
+        }
+        if is_done {
+            self.log(format!("Ate {} (hunger now {})", meal.name, hunger.ceil()));
+            self.used(meal.name.clone());
+        } else {
+            self.log(format!("Eating {} didn't work", meal.name));
+        }
+        survival.next_meal.set(tick + if is_done { 5 } else { 100 });
+        let duel = survival.duel();
+        if duel.is_some() {
+            survival.next_rescue.set(tick + 5);
+        } else if meal.urgent {
+            survival.next_rescue.set(tick + if is_done { 60 } else { 20 });
+        }
+        if is_done && meal.name == "enchanted_golden_apple" {
+            survival.resistance_until.set(tick + RESISTANCE_TICKS);
+        }
+        survival.eating.take();
+        self.hold_ready(duel.as_deref());
+        Some(Step::default())
+    }
+
+    /// Starts drinking what's in a slot of the hotbar, which is held already.
+    pub(super) fn begin_drink(&self, slot: usize) {
+        let item = self.bag.item(Slot::Bag(slot));
+        let name = format!("potion {}", item.meta);
+        let began = self.tick.get();
+        self.survival.eating.replace(Some(Meal { name, is_drink: true, began, hunger: 99.0, count: item.count, slot, urgent: true }));
+        self.use_held(UseOn::Air);
+    }
+
+    // ---- Short trips of our own ----
+
+    /// A step on the way to a mob or an item that may move. None: there's no way, or we're there.
+    pub(super) fn travel_to(&self, errand: Errand, to: Vec3) -> Option<Step> {
+        let tick = self.tick.get();
+        let mut slot = self.survival.trip.borrow_mut();
+        if slot.as_ref().is_none_or(|t| t.errand != errand) {
+            *slot = Some(Trip { errand, began: tick, planned: LONG_AGO, start: self.feet(), route: None, next: 0 });
+        }
+        let trip = slot.as_mut()?;
+        // Plans again as it moves, but not in the middle of a jump.
+        let steps = trip.route.as_ref().map_or(&[][..], |r| &r.steps);
+        let is_jumping = steps.get(trip.next).is_some_and(|s| s.more.gap.is_some()) && tick - trip.planned < 40;
+        if !is_jumping && tick - trip.planned >= if steps.is_empty() { 20 } else { 10 } {
+            trip.planned = tick;
+            trip.start = self.feet();
+            trip.route = self.short_route(trip.start, to.x.floor() as i32, Some((to.y + 0.1).floor() as i32), to.z.floor() as i32, 0);
+            trip.next = 0;
+        }
+        let (steps, me) = (&trip.route.as_ref()?.steps, self.position.get());
+        while steps.get(trip.next).is_some_and(|s| (f64::from(s.at.x) + 0.5 - me.x).hypot(f64::from(s.at.z) + 0.5 - me.z) < 0.3) {
+            trip.next += 1;
+        }
+        let step = steps.get(trip.next)?;
+        let from = trip.next.checked_sub(1).map_or(trip.start, |i| steps[i].at);
+        Some(self.walk_to(step.at, from, step.more.gap))
+    }
+
+    /// Walks over to useful things nearby, when there's nothing else to do.
+    fn pick_up_step(&self) -> Option<Step> {
+        let (survival, tick) = (&self.survival, self.tick.get());
+        let is_busy = self.course.target().is_some() || self.is_working() || self.is_mid_jump();
+        let me = self.position.get();
+        let feet = vec3(me.x, me.y - EYE, me.z);
+        let nearest = || {
+            let (entities, skip) = (self.entities.borrow(), survival.skip.borrow());
+            let wanted = entities.iter().filter_map(|(&id, e)| Some((id, self.bag.name_of(e.item.as_ref()?), e.pos, distance(e.pos, feet))));
+            wanted
+                .filter(|&(id, name, _, far)| far <= PICKUP_RANGE && skip.get(&id).is_none_or(|&until| until <= tick) && self.bag.wants(name))
+                .min_by(|a, b| a.3.total_cmp(&b.3))
+        };
+        let Some((id, name, at, _)) = (if is_busy || tick < self.leave_items.get() { None } else { nearest() }) else {
+            survival.drop_errand();
+            return None;
+        };
+        let errand = Errand::Item(id);
+        if survival.trip.borrow().as_ref().is_none_or(|t| t.errand != errand) {
+            self.log(format!("Picking up {name}"));
+        }
+        let step = self.travel_to(errand, at);
+        let began = survival.trip.borrow().as_ref().map_or(tick, |t| t.began);
+        if tick - began > PICKUP_PATIENCE {
+            survival.skip.borrow_mut().insert(id, tick + PICKUP_PAUSE);
+            survival.drop_errand();
+        }
+        step
+    }
+
+    /// One step towards the safest open ground nearby: away from mobs, not into a dead end, and towards other players if
+    /// there are any.
+    pub(super) fn back_away(&self) -> Step {
+        const LOOK_AHEAD: i32 = 4;
+        let f = self.feet();
+        let (mobs, friends) = (self.crowd(10.0), self.company(5.0));
+        let danger = |x: i32, z: i32| {
+            let at = vec3(f64::from(x) + 0.5, 0.0, f64::from(z) + 0.5);
+            let close: f64 = mobs.iter().map(|m| if m.kind == "creeper" { 3.0 } else { 1.0 } / (flat(m.at, at).powi(2) + 1.0)).sum();
+            close + friends.iter().map(|p| flat(p.pos, at)).fold(16.0, f64::min) * 0.015
+        };
+        let mut best: Option<(Pos, f64)> = None;
+        for (dx, dz) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter(|&d| d != (0, 0)) {
+            let is_corner = dx != 0 && dz != 0;
+            let (mut at, mut first, mut total) = (f, None, 0.0);
+            for i in 1..=LOOK_AHEAD {
+                let (x, z) = (at.x + dx, at.z + dz);
+                // Corners need ground beside them too, or we could slip off an edge.
+                let is_clear = !is_corner || {
+                    let world = self.world.borrow();
+                    world.stand(x, at.y, at.z) && world.stand(at.x, at.y, z)
+                };
+                let y = if is_clear { self.side_step(at, x, z) } else { None };
+                let Some(y) = y.filter(|&y| y >= at.y - 1 && !(is_corner && y != at.y)) else {
+                    // The way ends here, and we'd be stuck.
+                    total += f64::from(LOOK_AHEAD + 1 - i) * (danger(at.x, at.z) + 0.15);
+                    break;
+                };
+                at = pos(x, y, z);
+                first.get_or_insert(at);
+                total += danger(x, z);
+            }
+            if let Some(first) = first
+                && best.is_none_or(|b| total < b.1)
+            {
+                best = Some((first, total));
+            }
+        }
+        best.map_or_else(Step::default, |(to, _)| self.walk_to(to, f, None))
+    }
+
+    /// Whether we have nothing to fight with.
+    pub(super) fn is_unarmed(&self) -> bool {
+        self.bag.best(weapon_score).is_none()
+    }
+}

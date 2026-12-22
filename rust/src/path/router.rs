@@ -1,0 +1,905 @@
+//! Plans the quickest way to get somewhere. Every move is costed in game ticks, so walking round, digging through,
+//! bridging over and climbing up are weighed against each other by how long they really take. Used for all travel: the
+//! follower of these routes is `mover`.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::game::kind::{Axis, Half, Kind};
+use crate::game::world::World;
+use crate::proto::{Pos, pos};
+
+/// Ticks to cross one block at a run.
+pub const STEP: f64 = 3.6;
+/// And in water.
+const SWIM: f64 = 9.0;
+/// Digging takes so many times longer under water, and as many again with nothing to stand on.
+const SLOWED: f64 = 5.0;
+/// And up a ladder.
+const CLIMB: f64 = 8.5;
+/// To open a door and shut it behind us.
+const DOOR: f64 = 12.0;
+/// The widest gap to jump.
+const MAX_GAP: i32 = 4;
+const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+const CORNERS: [(i32, i32); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+const DIAGONAL: f64 = 1.414;
+const NEVER: f64 = f64::INFINITY;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Start,
+    Walk,
+    Up,
+    Drop,
+    Swim,
+    Climb,
+    Mount,
+    Down,
+    Gap,
+    Door,
+    Bridge,
+    Pillar,
+}
+
+/// A block to put down: against the `side` of block `on`, so that it's at `at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub on: Pos,
+    pub at: Pos,
+    pub side: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gap {
+    pub sprint: bool,
+    /// So wide that it needs a run-up.
+    pub far: bool,
+}
+
+/// Cells that have to be empty for a move.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Need {
+    count: u8,
+    cells: [Pos; 5],
+}
+
+impl Need {
+    pub const NONE: Need = Need { count: 0, cells: [Pos { x: 0, y: 0, z: 0 }; 5] };
+
+    pub fn of(cells: &[Pos]) -> Need {
+        let mut need = Need::NONE;
+        for &c in cells {
+            need.add(c);
+        }
+        need
+    }
+
+    fn add(&mut self, cell: Pos) {
+        self.cells[usize::from(self.count)] = cell;
+        self.count += 1;
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Pos> + '_ {
+        self.cells[..usize::from(self.count)].iter().copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+/// What a move is besides getting from one block to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct More {
+    pub place: Option<Place>,
+    pub gap: Option<Gap>,
+    /// For a door, whether it has to be open.
+    pub want_open: Option<bool>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RouteStep {
+    /// The block our feet are in afterwards.
+    pub at: Pos,
+    pub kind: Move,
+    pub cost: f64,
+    pub need: Need,
+    /// How many of those cells have something in them to dig.
+    pub dig: usize,
+    pub more: More,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Route {
+    pub steps: Vec<RouteStep>,
+    /// It only goes part of the way.
+    pub partial: bool,
+    /// Ticks left from its end, at a guess.
+    pub left: f64,
+}
+
+/// Where to go: a test for being there, and a guess of the ticks left.
+#[derive(Clone)]
+pub struct Goal {
+    pub reached: Rc<dyn Fn(Pos) -> bool>,
+    pub guess: Rc<dyn Fn(Pos) -> f64>,
+}
+
+#[derive(Clone)]
+pub struct Options {
+    pub dig: bool,
+    /// Down into the water, not just across it.
+    pub dive: bool,
+    /// Touch nothing near a building.
+    pub careful: bool,
+    pub dig_penalty: f64,
+    /// How many blocks we can put down.
+    pub blocks: u16,
+    pub place_penalty: f64,
+    pub max_drop: i32,
+    pub longest: Duration,
+    /// Stop after this many ticks' worth of progress.
+    pub section: f64,
+    /// Blocks that are dearer to go to than they look.
+    pub bad: FxHashMap<Pos, f64>,
+    /// The ends of earlier routes that led nowhere.
+    pub avoid: Vec<Pos>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            dig: false,
+            dive: false,
+            careful: false,
+            dig_penalty: 2.0,
+            blocks: 0,
+            place_penalty: 8.0,
+            max_drop: 3,
+            longest: Duration::from_millis(1500),
+            section: NEVER,
+            bad: FxHashMap::default(),
+            avoid: Vec::new(),
+        }
+    }
+}
+
+/// How long the bot needs to dig a block with its best tool, in ticks.
+pub type DigTicks = Rc<dyn Fn(&'static Kind) -> f64>;
+
+/// Blocks we've put down ourselves, which we may always take away.
+pub type Own = FxHashSet<Pos>;
+
+// ---- What a body can do ----
+
+impl World {
+    /// Room for a body to pass.
+    pub fn passable(&self, x: i32, y: i32, z: i32) -> bool {
+        self.kind(x, y, z).is_some_and(|k| k.open || k.climb)
+    }
+
+    pub fn passable_at(&self, p: Pos) -> bool {
+        self.passable(p.x, p.y, p.z)
+    }
+
+    /// Whether the ground under a feet block holds us up.
+    pub fn floor(&self, x: i32, y: i32, z: i32) -> bool {
+        self.kind(x, y, z).is_some_and(|k| k.low > 0.0 || k.climb || self.kind(x, y - 1, z).is_some_and(|b| b.solid))
+    }
+
+    /// Whether the bot can be in a feet block without doing anything to it first.
+    pub fn stand(&self, x: i32, y: i32, z: i32) -> bool {
+        self.kind(x, y, z).is_some_and(|k| {
+            (k.open || k.climb || k.low > 0.0) && self.passable(x, y + 1, z) && (k.low <= 0.2 || self.passable(x, y + 2, z)) && self.floor(x, y, z)
+        })
+    }
+
+    /// Whether the water in a cell reaches up to air.
+    fn is_open_above(&self, p: Pos) -> bool {
+        let top = (p.y..).find(|&y| !self.kind(p.x, y, p.z).is_some_and(|k| k.water)).unwrap_or(p.y);
+        self.passable(p.x, top, p.z)
+    }
+
+    pub fn float(&self, x: i32, y: i32, z: i32) -> bool {
+        self.kind(x, y, z).is_some_and(|k| k.water) && self.passable(x, y + 1, z)
+    }
+
+    fn low(&self, x: i32, y: i32, z: i32) -> f64 {
+        self.kind(x, y, z).map_or(0.0, |k| k.low)
+    }
+
+    fn solid(&self, x: i32, y: i32, z: i32) -> bool {
+        self.kind(x, y, z).is_some_and(|k| k.solid)
+    }
+
+    /// How to go through a door or gate this way: whether it has to be open. A door fitted sideways is in the way
+    /// when it's open. None: we can't.
+    fn doorway(&self, x: i32, y: i32, z: i32, along_x: bool) -> Option<bool> {
+        let k = self.kind(x, y, z)?;
+        if k.door.is_none() || k.upper || !self.solid(x, y - 1, z) {
+            return None;
+        }
+        let open = (k.axis == Axis::X) == along_x;
+        if !k.opens && open != k.is_open {
+            return None;
+        }
+        if k.door == Some(Half::Door) {
+            return self.kind(x, y + 1, z).is_some_and(|k| k.door == Some(Half::Door)).then_some(open);
+        }
+        (open && self.passable(x, y + 1, z)).then_some(open)
+    }
+}
+
+/// What digging would cost, for one search.
+struct Digging<'a> {
+    world: &'a World,
+    own: &'a Own,
+    options: &'a Options,
+    ticks: &'a dyn Fn(&'static Kind) -> f64,
+    times: &'a RefCell<FxHashMap<u16, f64>>,
+    /// How many times longer it takes from where we are: under water, afloat, and on a ladder.
+    slower: Cell<f64>,
+}
+
+impl Digging<'_> {
+    /// Ticks to empty a cell: 0 if it's open, `NEVER` if it must be left alone.
+    fn clear(&self, x: i32, y: i32, z: i32) -> f64 {
+        let w = self.world;
+        let Some(k) = w.kind(x, y, z) else { return NEVER };
+        if k.open || k.climb {
+            return 0.0;
+        }
+        let o = self.options;
+        if !o.dig || !k.natural || k.water || k.danger || k.web {
+            return NEVER;
+        }
+        if o.careful && k.maybe_built && !self.own.contains(&pos(x, y, z)) {
+            return NEVER;
+        }
+        // Never open the side of a lake or a lava pool, nor touch a building.
+        for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+            match w.kind(x + dx, y + dy, z + dz) {
+                Some(n) if !(dy >= 0 && n.water || n.lava || o.careful && n.built) => {}
+                _ => return NEVER,
+            }
+        }
+        let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k)) * self.slower.get() + 4.0 + o.dig_penalty;
+        for i in 1..8 {
+            if !w.kind(x, y + i, z).is_some_and(|k| k.falling) {
+                break;
+            }
+            t += 25.0;
+        }
+        t
+    }
+
+    fn clear_at(&self, p: Pos) -> f64 {
+        self.clear(p.x, p.y, p.z)
+    }
+
+    fn sum(&self, cells: &[Pos]) -> f64 {
+        let mut t = 0.0;
+        for &c in cells {
+            t += self.clear_at(c);
+            if t == NEVER {
+                break;
+            }
+        }
+        t
+    }
+
+    /// The same for the cell our feet will be in, which may have a carpet or slab in it.
+    fn feet(&self, x: i32, y: i32, z: i32) -> f64 {
+        if self.world.low(x, y, z) > 0.0 { 0.0 } else { self.clear(x, y, z) }
+    }
+
+    /// On a slab the head reaches into one more cell.
+    fn head(&self, x: i32, y: i32, z: i32) -> f64 {
+        if self.world.low(x, y, z) > 0.2 { self.clear(x, y + 2, z) } else { 0.0 }
+    }
+
+    /// Hands over every move from one feet block.
+    fn expand(&self, c: From, price: f64, mut reach: impl FnMut(Move, Pos, f64, Need, More)) {
+        let w = self.world;
+        let o = self.options;
+        let Pos { x, y, z } = c.at;
+        let k0 = w.kind(x, y, z);
+        let wet = k0.is_some_and(|k| k.water);
+        let under = wet && w.kind(x, y + 1, z).is_some_and(|k| k.water);
+        let hanging = k0.is_some_and(|k| k.climb);
+        self.slower.set(if under { SLOWED } else { 1.0 } * if (wet || hanging) && !w.solid(x, y - 1, z) { SLOWED } else { 1.0 });
+        // Under water we float up before anything else, unless there's a roof over it.
+        if under {
+            let (up, head) = (pos(x, y + 1, z), pos(x, y + 2, z));
+            if w.at(head).is_some_and(|k| k.water) || w.passable_at(head) {
+                reach(Move::Swim, up, SWIM, Need::NONE, More::default());
+                if !o.dive && w.is_open_above(head) {
+                    return;
+                }
+            } else {
+                let t = self.clear_at(head);
+                if t < NEVER {
+                    reach(Move::Swim, up, SWIM + t, Need::of(&[head]), More::default());
+                }
+            }
+        }
+        let down = pos(x, y - 1, z);
+        if (under || wet && o.dive) && w.at(down).is_some_and(|k| k.water) {
+            reach(Move::Swim, down, SWIM, Need::NONE, More::default());
+        }
+        let low = k0.map_or(0.0, |k| k.low);
+        let full = c.placed || w.solid(x, y - 1, z);
+        let can_place = c.used < o.blocks;
+        let run = if wet { SWIM } else { STEP };
+        let door = k0.filter(|k| k.door.is_some());
+        // In a doorway the only ways are on and back.
+        let lane_x = door.map(|k| c.through_x.unwrap_or((k.axis == Axis::X) == k.is_open));
+
+        for (dx, dz) in SIDES {
+            let (nx, nz) = (x + dx, z + dz);
+            let Some(kn) = w.kind(nx, y, nz) else { continue };
+            let along_x = dx != 0;
+            if lane_x.is_some_and(|lane| lane != along_x) {
+                continue;
+            }
+            if !wet && !hanging {
+                let level = w.doorway(nx, y, nz, along_x).map(|want| (y, want));
+                let step = level.or_else(|| {
+                    let above = kn.solid && door.is_none() && w.passable(x, y + 2, z);
+                    above.then(|| w.doorway(nx, y + 1, nz, along_x).map(|want| (y + 1, want))).flatten()
+                });
+                if let Some((ny, want)) = step {
+                    let ready = w.kind(nx, ny, nz).is_some_and(|k| k.is_open) == want;
+                    let cost = run + f64::from(ny - y) * 3.0 + if ready { 0.0 } else { DOOR };
+                    reach(Move::Door, pos(nx, ny, nz), cost, Need::NONE, More { want_open: Some(want), ..Default::default() });
+                    continue;
+                }
+            }
+            let above = pos(nx, y + 1, nz);
+            if kn.water {
+                let under = w.at(above).is_some_and(|k| k.water);
+                if under || w.passable_at(above) {
+                    let need = if under { Need::NONE } else { Need::of(&[above]) };
+                    reach(Move::Swim, pos(nx, y, nz), SWIM, need, More::default());
+                    continue;
+                }
+            }
+            let mut t = self.feet(nx, y, nz) + self.clear_at(above) + self.head(nx, y, nz);
+            let mut gap = false;
+            if t < NEVER {
+                let need = Need::of(&[above, pos(nx, y, nz)]);
+                let below = w.kind(nx, y - 1, nz);
+                if kn.low > 0.0 || kn.climb || below.is_some_and(|k| k.solid) {
+                    reach(Move::Walk, pos(nx, y, nz), run + t, need, More::default());
+                } else {
+                    gap = t == 0.0;
+                    for d in 1..=100 {
+                        let Some(b) = w.kind(nx, y - d, nz) else { break };
+                        let deep = f64::from(d).sqrt();
+                        if b.water {
+                            reach(Move::Drop, pos(nx, y - d, nz), run + t + 2.0 + 5.0 * deep, need, More::default());
+                            break;
+                        }
+                        let holds = if b.climb { d <= 3 } else { d <= o.max_drop && (b.low > 0.0 || b.open && w.solid(nx, y - d - 1, nz)) };
+                        if holds {
+                            reach(Move::Drop, pos(nx, y - d, nz), run + t + 2.0 + 4.0 * deep, need, More::default());
+                            break;
+                        }
+                        if !b.open {
+                            break;
+                        }
+                    }
+                    // Put down a floor and carry on.
+                    if can_place && full && low == 0.0 && !wet && below.is_some_and(|b| b.replaceable && !b.lava) {
+                        let side = match (dx, dz) {
+                            (1, _) => 5,
+                            (-1, _) => 4,
+                            (_, 1) => 3,
+                            _ => 2,
+                        };
+                        let place = Some(Place { on: pos(x, y - 1, z), at: pos(nx, y - 1, nz), side });
+                        reach(Move::Bridge, pos(nx, y, nz), STEP + 2.0 + t + price, need, More { place, ..Default::default() });
+                    }
+                }
+            }
+            // Step up, as on a staircase.
+            let low_above = w.low(nx, y + 1, nz);
+            let rise = 1.0 + low_above - low;
+            if kn.solid && rise <= 1.2 {
+                // Onto a slab we end up half a block higher, and the head reaches into one more cell at both ends.
+                let head = low_above - 0.2;
+                let mut need = Need::of(&[pos(x, y + 2, z), pos(nx, y + 2, nz), pos(nx, y + 1, nz)]);
+                let mut over = 0.0;
+                for p in [pos(x, y + 3, z), pos(nx, y + 3, nz)] {
+                    if w.at(p).map_or(0.0, |k| k.under) < head {
+                        need.add(p);
+                        over += self.clear_at(p);
+                    }
+                }
+                t = self.feet(nx, y + 1, nz) + self.clear(nx, y + 2, nz) + self.clear(x, y + 2, z) + over;
+                if t < NEVER {
+                    let (kind, cost) = if hanging { (Move::Mount, CLIMB + 4.0) } else { (Move::Up, run + 3.0) };
+                    reach(kind, pos(nx, y + 1, nz), cost + t, need, More::default());
+                }
+            }
+            // Step down, cutting a stair.
+            if o.dig && w.kind(nx, y - 1, nz).is_some_and(|k| !k.open) && w.solid(nx, y - 2, nz) {
+                let cells = [pos(nx, y + 1, nz), pos(nx, y, nz), pos(nx, y - 1, nz)];
+                t = self.sum(&cells);
+                if t < NEVER {
+                    reach(Move::Drop, pos(nx, y - 1, nz), run + 5.0 + t, Need::of(&cells), More::default());
+                }
+            }
+            if gap && full && !wet && low == 0.0 {
+                self.jumps(c.at, dx, dz, &mut reach);
+            }
+        }
+
+        if door.is_some() {
+            return;
+        }
+        let through = |a: i32, b: i32| {
+            w.kind(a, y, b).is_some_and(|k| {
+                (k.open || k.climb || k.low > 0.0 || k.water) && w.passable(a, y + 1, b) && (k.low <= 0.2 || w.passable(a, y + 2, b))
+            })
+        };
+        for (dx, dz) in CORNERS {
+            let (nx, nz) = (x + dx, z + dz);
+            let Some(kn) = w.kind(nx, y, nz) else { continue };
+            if !through(nx, nz) || !through(nx, z) || !through(x, nz) {
+                continue;
+            }
+            if kn.water {
+                reach(Move::Swim, pos(nx, y, nz), SWIM * DIAGONAL, Need::NONE, More::default());
+            } else if w.floor(nx, y, nz) {
+                reach(Move::Walk, pos(nx, y, nz), run * DIAGONAL, Need::NONE, More::default());
+            } else if full && !wet && low == 0.0 {
+                self.corner_jump(c.at, dx, dz, &mut reach);
+            }
+        }
+
+        // Straight down, onto something safe.
+        let below = pos(x, y - 1, z);
+        if let Some(kb) = w.at(below) {
+            if kb.climb || hanging && kb.open && w.floor(x, y - 1, z) {
+                reach(Move::Climb, below, CLIMB, Need::NONE, More::default());
+            } else if !kb.open && !c.placed && w.solid(x, y - 2, z) {
+                let t = self.clear_at(below);
+                if t < NEVER {
+                    reach(Move::Down, below, 6.0 + t, Need::of(&[below]), More::default());
+                }
+            }
+        }
+        // Straight up: a ladder, or a block under our feet.
+        let (up, head) = (pos(x, y + 1, z), pos(x, y + 2, z));
+        if hanging && w.at(up).is_some_and(|k| k.climb) {
+            let t = self.clear_at(head);
+            if t < NEVER {
+                reach(Move::Climb, up, CLIMB + t, Need::of(&[head]), More::default());
+            }
+        } else if can_place && full && !wet && low == 0.0 && !hanging && k0.is_some_and(|k| k.replaceable) {
+            let t = self.clear_at(head);
+            if t < NEVER {
+                let place = Some(Place { on: below, at: c.at, side: 1 });
+                reach(Move::Pillar, up, 11.0 + t + price, Need::of(&[head]), More { place, ..Default::default() });
+            }
+        }
+    }
+
+    /// Jumps across a gap of 1 to `MAX_GAP` blocks, down one, (up to 3) on the level or (up to 2) up one. More falls
+    /// a hair short. The longest need a run-up of two blocks.
+    fn jumps(&self, from: Pos, dx: i32, dz: i32, reach: &mut impl FnMut(Move, Pos, f64, Need, More)) {
+        let w = self.world;
+        let Pos { x, y, z } = from;
+        if !w.passable(x, y + 2, z) {
+            return;
+        }
+        let runway = w.stand(x - dx, y, z - dz) && w.stand(x - 2 * dx, y, z - 2 * dz);
+        let mut high = w.passable(x, y + 3, z);
+        for gap in 1..=MAX_GAP {
+            let (gx, gz) = (x + dx * gap, z + dz * gap);
+            if w.floor(gx, y, gz) || (0..3).any(|h| !w.passable(gx, y + h, gz)) {
+                return;
+            }
+            high = high && w.passable(gx, y + 3, gz);
+            let (lx, lz) = (gx + dx, gz + dz);
+            let heights: &[i32] = match gap {
+                1 | 2 => &[0, -1, 1],
+                3 => &[0, -1],
+                _ => &[-1],
+            };
+            for ly in heights.iter().map(|h| y + h) {
+                let sprint = gap > 1 || ly > y;
+                let far = gap == 4 || gap > 1 && ly > y;
+                if far && !(runway && high) {
+                    continue;
+                }
+                if !w.stand(lx, ly, lz) || w.low(lx, ly, lz) > 0.0 || ly <= y && !w.passable(lx, y + 2, lz) {
+                    continue;
+                }
+                let cost = f64::from(gap + 1) * STEP + 5.0 + f64::from(gap) * 2.0 + if far { 10.0 } else { 0.0 };
+                reach(Move::Gap, pos(lx, ly, lz), cost, Need::NONE, More { gap: Some(Gap { sprint, far }), ..Default::default() });
+                break;
+            }
+        }
+    }
+
+    /// A sprinting jump across one block diagonally. The corner block and those beside it must be open air, since the
+    /// body passes close to them.
+    fn corner_jump(&self, from: Pos, dx: i32, dz: i32, reach: &mut impl FnMut(Move, Pos, f64, Need, More)) {
+        let w = self.world;
+        let Pos { x, y, z } = from;
+        let beside = [(x + dx, z + dz), (x + dx, z), (x, z + dz), (x + dx, z + 2 * dz), (x + 2 * dx, z + dz)];
+        if !w.passable(x, y + 2, z) || beside.iter().any(|&(a, b)| (0..3).any(|h| !w.passable(a, y + h, b))) {
+            return;
+        }
+        let (lx, lz) = (x + 2 * dx, z + 2 * dz);
+        if !w.passable(lx, y + 2, lz) {
+            return;
+        }
+        if let Some(ly) = [y, y - 1].into_iter().find(|&ly| w.stand(lx, ly, lz)) {
+            let gap = Some(Gap { sprint: true, far: false });
+            reach(Move::Gap, pos(lx, ly, lz), 2.83 * STEP + 8.0, Need::NONE, More { gap, ..Default::default() });
+        }
+    }
+}
+
+/// A place that moves start from.
+#[derive(Clone, Copy)]
+struct From {
+    at: Pos,
+    /// We got here by putting a block down.
+    placed: bool,
+    /// How many blocks have been put down to get here.
+    used: u16,
+    /// If we got here through a door: whether that was along x.
+    through_x: Option<bool>,
+}
+
+/// The one plain step from a feet block into the column `x`, `z`, or None. It digs and builds nothing, opens no door,
+/// and ends on firm ground (not on leaves, nor holding on to a ladder) or in water.
+pub fn step_into(w: &World, own: &Own, from: Pos, x: i32, z: i32) -> Option<RouteStep> {
+    let options = Options { max_drop: 1, ..Default::default() };
+    let digging = Digging { world: w, own, options: &options, ticks: &|_| NEVER, times: &RefCell::default(), slower: Cell::new(1.0) };
+    let mut step = None;
+    digging.expand(From { at: from, placed: false, used: 0, through_x: None }, 0.0, |kind, to, cost, need, more| {
+        if step.is_some() || to.x != x || to.z != z || kind == Move::Door || (to.y - from.y).abs() > 1 {
+            return;
+        }
+        let low = w.low(to.x, to.y, to.z);
+        let firm = w.kind(to.x, to.y - 1, to.z).is_some_and(|k| k.solid && !k.leaves);
+        if low == 0.0 && !w.float(to.x, to.y, to.z) && !firm {
+            return;
+        }
+        // On a slab the head is higher, also on the way there and across the corner of one.
+        if low > 0.2 && !w.passable(from.x, from.y + 2, from.z) {
+            return;
+        }
+        if to.x != from.x && to.z != from.z && (w.low(to.x, from.y, from.z) > 0.2 || w.low(from.x, from.y, to.z) > 0.2) {
+            return;
+        }
+        if need.iter().all(|p| w.passable_at(p) || low > 0.0 && p == to) {
+            step = Some(RouteStep { at: to, kind, cost, need, dig: 0, more });
+        }
+    });
+    step
+}
+
+// ---- The search ----
+
+struct Node {
+    at: Pos,
+    g: f64,
+    cost: f64,
+    from: u32,
+    kind: Move,
+    done: bool,
+    used: u16,
+    need: Need,
+    more: More,
+}
+
+/// How far to lean towards the target, and after how many blocks to lean harder. A running pace is a hopeful guess
+/// when the way is solid rock.
+const ROUNDS: [(f64, u32); 3] = [(1.05, 5000), (4.0, 6000), (12.0, u32::MAX)];
+/// The first one for a long way.
+const LONG_WAY: f64 = 1.4;
+
+/// A search for a route (A*). It runs in slices, so that no tick has to wait for it.
+pub struct Search {
+    goal: Goal,
+    pub options: Options,
+    dig_ticks: DigTicks,
+    times: RefCell<FxHashMap<u16, f64>>,
+    start: Pos,
+    distance: f64,
+    round: usize,
+    nodes: Vec<Node>,
+    known: FxHashMap<Pos, u32>,
+    heap: Heap,
+    /// The most helpful place found so far, as the end of a route that goes part of the way.
+    best: Option<Best>,
+    best_score: f64,
+    seen: u32,
+    total: u32,
+    spent: Duration,
+}
+
+struct Best {
+    route: Route,
+    node: u32,
+    round: usize,
+}
+
+pub enum Turn {
+    /// It needs another slice.
+    More,
+    Done(Option<Route>),
+}
+
+impl Search {
+    pub fn new(start: Pos, goal: Goal, options: Options, dig_ticks: DigTicks) -> Search {
+        let distance = (goal.guess)(start);
+        let mut search = Search {
+            goal,
+            options,
+            dig_ticks,
+            times: RefCell::default(),
+            start,
+            distance,
+            round: 0,
+            nodes: Vec::new(),
+            known: FxHashMap::default(),
+            heap: Heap::default(),
+            best: None,
+            best_score: distance - 3.0 * STEP,
+            seen: 0,
+            total: 0,
+            spent: Duration::ZERO,
+        };
+        search.begin();
+        search
+    }
+
+    fn begin(&mut self) {
+        self.nodes.clear();
+        self.known.clear();
+        self.heap = Heap::default();
+        self.seen = 0;
+        let start =
+            Node { at: self.start, g: 0.0, cost: 0.0, from: 0, kind: Move::Start, done: false, used: 0, need: Need::NONE, more: More::default() };
+        self.nodes.push(start);
+        self.known.insert(self.start, 0);
+        self.heap.push(0.0, 0);
+    }
+
+    /// Goes on for about `slice`.
+    pub fn run(&mut self, world: &World, own: &Own, slice: Duration) -> Turn {
+        let began = Instant::now();
+        while self.round < ROUNDS.len() {
+            // Look carefully first. If that takes too long, lean harder towards the target.
+            let (mut weight, limit) = ROUNDS[self.round];
+            if self.round == 0 && self.distance > 40.0 * STEP {
+                weight = LONG_WAY;
+            }
+            let mut late = false;
+            while !self.heap.is_empty() {
+                if self.seen & 15 == 0 && began.elapsed() > slice {
+                    if self.spent + began.elapsed() > self.options.longest {
+                        late = true;
+                        break;
+                    }
+                    self.spent += began.elapsed();
+                    return Turn::More;
+                }
+                let i = self.heap.pop();
+                let c = &mut self.nodes[i as usize];
+                if c.done || self.known.get(&c.at) != Some(&i) {
+                    continue;
+                }
+                c.done = true;
+                self.seen += 1;
+                let (at, g, kind, placed) = (c.at, c.g, c.kind, c.more.place.is_some());
+                if (self.goal.reached)(at) {
+                    self.total += self.seen;
+                    self.spent += began.elapsed();
+                    return Turn::Done(Some(self.trace(world, i)));
+                }
+                let left = (self.goal.guess)(at);
+                if !matches!(kind, Move::Climb | Move::Start) {
+                    let score = left + g * 0.15;
+                    let far = |a: &Pos| (a.x - at.x).abs() + (a.y - at.y).abs() + (a.z - at.z).abs() >= 4;
+                    let better = score < self.best_score && self.options.avoid.iter().all(far);
+                    if better {
+                        self.best_score = score;
+                        self.best = Some(Best { route: Route { left, ..Default::default() }, node: i, round: self.round });
+                        if self.distance - left >= self.options.section && !placed {
+                            break;
+                        }
+                    }
+                }
+                if self.seen > limit {
+                    late = true;
+                    break;
+                }
+                self.expand(world, own, i, weight);
+            }
+            self.total += self.seen;
+            self.keep_best(world);
+            if !late || self.spent + began.elapsed() > self.options.longest {
+                break;
+            }
+            self.round += 1;
+            if self.round < ROUNDS.len() {
+                self.begin();
+            }
+        }
+        self.spent += began.elapsed();
+        // Out of time or options: go as far as helps and look again from there.
+        Turn::Done(self.best.take().map(|b| b.route))
+    }
+
+    fn expand(&mut self, world: &World, own: &Own, i: u32, weight: f64) {
+        let c = &self.nodes[i as usize];
+        let (g, used) = (c.g, c.used);
+        let through_x = (c.kind == Move::Door).then(|| c.at.x != self.nodes[c.from as usize].at.x);
+        let from = From { at: c.at, placed: c.more.place.is_some(), used, through_x };
+        let price = self.options.place_penalty + f64::from(used) * 0.3;
+        let digging = Digging { world, own, options: &self.options, ticks: &*self.dig_ticks, times: &self.times, slower: Cell::new(1.0) };
+        let (nodes, known, heap, goal) = (&mut self.nodes, &mut self.known, &mut self.heap, &self.goal);
+        digging.expand(from, price, |kind, at, cost, need, more| {
+            let cost = cost + if digging.options.bad.is_empty() { 0.0 } else { digging.options.bad.get(&at).copied().unwrap_or(0.0) };
+            let g = g + cost;
+            let next = nodes.len() as u32;
+            let place = known.entry(at).or_insert(next);
+            if *place != next && nodes[*place as usize].g <= g {
+                return;
+            }
+            *place = next;
+            let f = g + weight * (goal.guess)(at);
+            nodes.push(Node { at, g, cost, from: i, kind, done: false, used: used + u16::from(more.place.is_some()), need, more });
+            heap.push(f, next);
+        });
+    }
+
+    /// The nodes go when the next round begins, so write down the best route so far.
+    fn keep_best(&mut self, world: &World) {
+        if let Some(Best { node, round, .. }) = self.best
+            && round == self.round
+        {
+            let steps = self.trace(world, node).steps;
+            let best = self.best.as_mut().expect("it was there just now");
+            best.route.steps = steps;
+            best.route.partial = true;
+        }
+    }
+
+    fn trace(&self, world: &World, end: u32) -> Route {
+        let mut steps = Vec::new();
+        let mut i = end;
+        while i != 0 {
+            let n = &self.nodes[i as usize];
+            let dig = n.need.iter().filter(|&p| !world.passable_at(p) && world.low(p.x, p.y, p.z) == 0.0).count();
+            steps.push(RouteStep { at: n.at, kind: n.kind, cost: n.cost, need: n.need, dig, more: n.more });
+            i = n.from;
+        }
+        steps.reverse();
+        Route { steps, partial: false, left: 0.0 }
+    }
+
+    pub fn stats(&self) -> String {
+        format!("{} looked at, {} ms", self.total, self.spent.as_millis())
+    }
+}
+
+/// Whether a cell could be dug on the way, by these rules.
+pub fn can_dig(world: &World, own: &Own, options: &Options, dig_ticks: &DigTicks, p: Pos) -> bool {
+    let options = Options { dig: true, bad: FxHashMap::default(), avoid: Vec::new(), ..*options };
+    Digging { world, own, options: &options, ticks: &**dig_ticks, times: &RefCell::default(), slower: Cell::new(1.0) }.clear_at(p) < NEVER
+}
+
+/// The nodes still to look at, the most hopeful first.
+#[derive(Default)]
+struct Heap(Vec<(f64, u32)>);
+
+impl Heap {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn push(&mut self, f: f64, node: u32) {
+        let a = &mut self.0;
+        let mut i = a.len();
+        a.push((f, node));
+        while i > 0 {
+            let p = (i - 1) >> 1;
+            if a[p].0 <= f {
+                break;
+            }
+            a[i] = a[p];
+            i = p;
+        }
+        a[i] = (f, node);
+    }
+
+    fn pop(&mut self) -> u32 {
+        let a = &mut self.0;
+        let last = a.pop().expect("only called when there's something in it");
+        let Some(&top) = a.first() else { return last.1 };
+        let mut i = 0;
+        loop {
+            let mut m = 2 * i + 1;
+            if m >= a.len() {
+                break;
+            }
+            if m + 1 < a.len() && a[m + 1].0 < a[m].0 {
+                m += 1;
+            }
+            if a[m].0 >= last.0 {
+                break;
+            }
+            a[i] = a[m];
+            i = m;
+        }
+        a[i] = last;
+        top.1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::data::data;
+
+    /// Rock from y 40 to 60 with air above it, and what's put in it.
+    fn rock(boxes: &[(&str, [i32; 3], [i32; 3])]) -> World {
+        let mut world = World::new(0, true);
+        for (x, z) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            world.add_empty(x, z);
+        }
+        for (name, from, to) in [&[("stone", [0, 40, 0], [31, 60, 31])], boxes].concat() {
+            let state = data().block(name).unwrap().state;
+            for (x, y, z) in (from[0]..=to[0]).flat_map(|x| (from[1]..=to[1]).flat_map(move |y| (from[2]..=to[2]).map(move |z| (x, y, z)))) {
+                world.set(pos(x, y, z), state);
+            }
+        }
+        world
+    }
+
+    fn route(world: &World, from: Pos, options: Options, reached: fn(Pos) -> bool) -> Vec<RouteStep> {
+        let goal = Goal { reached: Rc::new(reached), guess: Rc::new(|_| 0.0) };
+        let mut search = Search::new(from, goal, options, Rc::new(|_| 12.0));
+        let Turn::Done(route) = search.run(world, &Own::default(), Duration::from_secs(60)) else { panic!("still looking") };
+        route.expect("there's a way").steps
+    }
+
+    #[test]
+    fn swims_down_and_out_from_under_a_roof() {
+        let pocket = ("water", [10, 45, 10], [10, 48, 10]);
+        let world = rock(&[pocket, ("water", [7, 45, 10], [10, 46, 10]), ("water", [7, 45, 10], [7, 60, 10])]);
+        let options = Options { dig: true, ..Default::default() };
+        let steps = route(&world, pos(10, 47, 10), options, |p| p.y == 61);
+        assert!(steps.iter().all(|s| s.dig == 0));
+        assert!(steps.iter().any(|s| s.at == pos(8, 45, 10)));
+    }
+
+    #[test]
+    fn digs_through_a_roof_when_there_is_no_other_way() {
+        let world = rock(&[("water", [10, 45, 10], [10, 48, 10])]);
+        let options = Options { dig: true, ..Default::default() };
+        let steps = route(&world, pos(10, 45, 10), options, |p| p.y == 61);
+        let roof = steps.iter().find(|s| s.at == pos(10, 48, 10)).expect("up to the roof");
+        assert!(roof.need.iter().any(|p| p == pos(10, 49, 10)));
+    }
+
+    #[test]
+    fn dives_when_told_to() {
+        let world = rock(&[("water", [5, 50, 5], [15, 60, 15])]);
+        let steps = route(&world, pos(5, 60, 5), Options { dive: true, ..Default::default() }, |p| p.y == 50);
+        assert_eq!(steps.len(), 10);
+    }
+}

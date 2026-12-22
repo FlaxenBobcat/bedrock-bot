@@ -1,0 +1,1007 @@
+//! Works out how to obtain items: which blocks to mine, what to craft and smelt, which animals to hunt, and in what
+//! order. It only thinks. The jobs act on it.
+//!
+//! A "token" is the name of an item, or a group (`GROUPS`) when any of several will do.
+
+use std::hash::BuildHasher;
+use std::sync::{Arc, LazyLock, Mutex};
+
+use regex::Regex;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+
+use super::bag::{Names, lasting, spaced};
+use crate::game::data::data;
+use crate::game::kind::is_natural;
+use crate::proto::packets::{Ingredient, Recipe, Want};
+
+pub type Token = &'static str;
+
+/// Whether an item is one of a group, by its name.
+pub type Test = fn(&str) -> bool;
+
+/// What counts as an ingredient, for recipes that accept several things.
+const GROUPS: [(Token, Test); 9] = [
+    ("log", is_log),
+    ("planks", is_planks),
+    // "stone" is the smelted block.
+    ("rock", |n| matches!(n, "cobblestone" | "cobbled_deepslate" | "blackstone")),
+    ("fuel", is_coal),
+    ("wool", |n| n.ends_with("_wool")),
+    ("wooden_slab", is_wooden_slab),
+    ("egg", |n| matches!(n, "egg" | "blue_egg" | "brown_egg")),
+    ("raw_meat", |n| matches!(n, "beef" | "porkchop" | "mutton" | "chicken" | "rabbit")),
+    ("cooked_meat", |n| n.strip_prefix("cooked_").is_some_and(|n| matches!(n, "beef" | "porkchop" | "mutton" | "chicken" | "rabbit"))),
+];
+
+pub fn is_log(name: &str) -> bool {
+    (name.ends_with("_log") || name.ends_with("_stem")) && !name.starts_with("stripped")
+}
+
+pub fn is_planks(name: &str) -> bool {
+    name.ends_with("_planks")
+}
+
+pub fn is_coal(name: &str) -> bool {
+    matches!(name, "coal" | "charcoal")
+}
+
+fn is_wooden_slab(name: &str) -> bool {
+    name_is!(name, "^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|bamboo|pale_oak|crimson|warped|poplar)_slab$")
+}
+
+fn group(token: &str) -> Option<fn(&str) -> bool> {
+    GROUPS.iter().find(|g| g.0 == token).map(|g| g.1)
+}
+
+/// Whether an item will do for a token.
+pub fn fits(token: &str, name: &str) -> bool {
+    match group(token) {
+        Some(test) => test(name),
+        None => name == token,
+    }
+}
+
+/// The groups that the server's own groups of ingredients stand for.
+fn group_of_tag(tag: &str) -> Option<Token> {
+    Some(match tag.strip_prefix("minecraft:").unwrap_or(tag) {
+        "planks" => "planks",
+        "stone_crafting_materials" | "stone_tool_materials" => "rock",
+        "coals" => "fuel",
+        "logs" | "logs_that_burn" => "log",
+        "wool" => "wool",
+        "wooden_slabs" => "wooden_slab",
+        "egg" => "egg",
+        _ => return None,
+    })
+}
+
+/// Words people use for things.
+fn everyday_word(word: &str) -> Option<Token> {
+    Some(match word {
+        "tree" | "wood" | "logs" => "log",
+        "oak" => "oak_log",
+        "birch" => "birch_log",
+        "spruce" => "spruce_log",
+        "jungle" => "jungle_log",
+        "acacia" => "acacia_log",
+        "dark_oak" => "dark_oak_log",
+        "cherry" => "cherry_log",
+        "food" | "meat" => "cooked_meat",
+        "cow" | "cooked_steak" | "steak" => "cooked_beef",
+        "pig" | "cooked_pork" | "pork" => "cooked_porkchop",
+        "sheep" => "wool",
+        "chicken_meat" => "cooked_chicken",
+        "pickaxe" => "stone_pickaxe",
+        "axe" => "stone_axe",
+        "shovel" => "stone_shovel",
+        "sword" => "stone_sword",
+        "hoe" => "stone_hoe",
+        "emeralds" => "emerald",
+        "cobble" => "cobblestone",
+        "iron" | "steel" => "iron_ingot",
+        "gold" => "gold_ingot",
+        "copper" => "copper_ingot",
+        "diamonds" => "diamond",
+        "lapis" => "lapis_lazuli",
+        "table" | "workbench" => "crafting_table",
+        "seeds" => "wheat_seeds",
+        "potatoes" => "potato",
+        "carrots" => "carrot",
+        "bed" => "bed",
+        "boat" => "oak_boat",
+        "door" | "oak_door" => "wooden_door",
+        "furnaces" => "furnace",
+        "torches" => "torch",
+        "sticks" => "stick",
+        "melon" => "melon_slice",
+        "sugarcane" => "sugar_cane",
+        "sapling" => "oak_sapling",
+        "obsidians" => "obsidian",
+        "flower" => "dandelion",
+        "terracotta" => "hardened_clay",
+        "fence" => "oak_fence",
+        "sign" => "oak_sign",
+        _ => return None,
+    })
+}
+
+/// How good a pickaxe (or another tool) of a material is. 0: there's no such thing.
+pub fn level_of(material: &str) -> u8 {
+    match material {
+        "wooden" | "golden" => 1,
+        "stone" | "copper" => 2,
+        "iron" => 3,
+        "diamond" => 4,
+        "netherite" => 5,
+        _ => 0,
+    }
+}
+
+/// The level of a tool of this kind. 0: it's something else.
+pub fn tool_level(name: &str, kind: &str) -> u8 {
+    name.strip_suffix(kind).and_then(|n| n.strip_suffix('_')).map_or(0, level_of)
+}
+
+pub fn pickaxe_for(level: u8) -> Token {
+    ["", "wooden_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe"][usize::from(level.min(4))]
+}
+
+/// Average drops for each kill, with a weapon that has no enchantments.
+const MOBS: [(&str, &[(Token, f64)]); 20] = [
+    ("cow", &[("beef", 2.0), ("leather", 1.0)]),
+    ("mooshroom", &[("beef", 2.0), ("leather", 1.0)]),
+    ("pig", &[("porkchop", 2.0)]),
+    ("sheep", &[("mutton", 1.5), ("wool", 1.0), ("white_wool", 1.0)]),
+    ("chicken", &[("chicken", 1.0), ("feather", 1.0)]),
+    ("rabbit", &[("rabbit", 0.5), ("rabbit_hide", 0.5)]),
+    ("cod", &[("cod", 1.0)]),
+    ("salmon", &[("salmon", 1.0)]),
+    ("squid", &[("ink_sac", 2.0)]),
+    ("glow_squid", &[("glow_ink_sac", 2.0)]),
+    ("spider", &[("string", 1.0), ("spider_eye", 0.3)]),
+    ("cave_spider", &[("string", 1.0), ("spider_eye", 0.3)]),
+    ("zombie", &[("rotten_flesh", 1.0)]),
+    ("husk", &[("rotten_flesh", 1.0)]),
+    ("zombie_villager_v2", &[("rotten_flesh", 1.0)]),
+    ("skeleton", &[("bone", 1.0), ("arrow", 1.0)]),
+    ("stray", &[("bone", 1.0), ("arrow", 1.0)]),
+    ("creeper", &[("gunpowder", 1.0)]),
+    ("enderman", &[("ender_pearl", 0.5)]),
+    ("slime", &[("slime_ball", 1.0)]),
+];
+
+pub fn is_animal(mob: &str) -> bool {
+    matches!(mob, "cow" | "mooshroom" | "pig" | "sheep" | "chicken" | "rabbit" | "cod" | "salmon" | "squid" | "glow_squid")
+}
+
+pub struct Crop {
+    pub block: &'static str,
+    pub seed: Token,
+    pub yields: Token,
+}
+
+pub const CROPS: [Crop; 4] = [
+    Crop { block: "wheat", seed: "wheat_seeds", yields: "wheat" },
+    Crop { block: "carrots", seed: "carrot", yields: "carrot" },
+    Crop { block: "potatoes", seed: "potato", yields: "potato" },
+    Crop { block: "beetroot", seed: "beetroot_seeds", yields: "beetroot" },
+];
+
+pub fn crop(block: &str) -> Option<&'static Crop> {
+    CROPS.iter().find(|c| c.block == block)
+}
+
+/// Plants and the like that grow wild and may be taken, on top of the natural blocks that are also dug through.
+fn is_wild(name: &str) -> bool {
+    name_is!(
+        name,
+        r"^(reeds|cactus|pumpkin|melon_block|brown_mushroom|red_mushroom|sweet_berry_bush|bamboo|kelp|waterlily|cocoa|dandelion|poppy|blue_orchid|allium|azure_bluet|\w+_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower|pitcher_plant|sunflower|lilac|rose_bush|peony|wildflowers|pink_petals|leaf_litter|short_grass|tall_grass|fern|large_fern|deadbush|obsidian|glowstone|azalea|flowering_azalea|big_dripleaf|spore_blossom|amethyst_cluster|magma|cactus_flower)$"
+    )
+}
+
+/// For blocks whose drops are a matter of luck: how many it takes on average for each thing.
+pub fn luck(block: &str) -> Option<&'static [(Token, f64)]> {
+    Some(match block {
+        "gravel" => &[("flint", 10.0)],
+        "short_grass" | "tall_grass" | "fern" | "large_fern" => &[("wheat_seeds", 8.0)],
+        "oak_leaves" => &[("oak_sapling", 20.0), ("apple", 200.0)],
+        "dark_oak_leaves" => &[("dark_oak_sapling", 20.0), ("apple", 200.0)],
+        "spruce_leaves" => &[("spruce_sapling", 20.0)],
+        "birch_leaves" => &[("birch_sapling", 20.0)],
+        "acacia_leaves" => &[("acacia_sapling", 20.0)],
+        "cherry_leaves" => &[("cherry_sapling", 20.0)],
+        "jungle_leaves" => &[("jungle_sapling", 40.0)],
+        _ => return None,
+    })
+}
+
+/// How many blocks it takes for one of an item.
+pub fn tries_for(block: &str, token: &str) -> f64 {
+    luck(block).and_then(|l| l.iter().find(|l| l.0 == token)).map_or(1.0, |l| l.1)
+}
+
+/// More than one from each.
+fn plenty(block: &str) -> f64 {
+    match block {
+        "redstone_ore" | "deepslate_redstone_ore" | "lit_redstone_ore" | "lit_deepslate_redstone_ore" => 4.5,
+        "lapis_ore" | "deepslate_lapis_ore" => 6.5,
+        "copper_ore" | "deepslate_copper_ore" => 3.5,
+        "clay" | "amethyst_cluster" | "snow" => 4.0,
+        "melon_block" => 5.0,
+        "sweet_berry_bush" => 2.0,
+        "cocoa" => 2.5,
+        _ => 1.0,
+    }
+}
+
+/// Drops the block data leaves out, or gets wrong.
+fn real_drops(block: &str) -> Option<&'static [Token]> {
+    Some(match block {
+        "snow_layer" | "vine" | "wheat" | "carrots" | "potatoes" | "beetroot" => &[],
+        "waterlily" => &["waterlily"],
+        "cave_vines_head_with_berries" | "cave_vines_body_with_berries" => &["glow_berries"],
+        _ => return None,
+    })
+}
+
+/// Why some things can't be had. The first match wins.
+fn hopeless(token: &str) -> Option<&'static str> {
+    static REASONS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+        [
+            (r"^(blaze_|nether|quartz|glowstone|magma_cream|ghast_tear|soul_|crimson_|warped_|shroomlight|ancient_debris|wither_|crying_obsidian|polished_blackstone|blackstone|basalt|gilded|respawn_anchor|lodestone|potion|brewing_stand|piglin|weeping|twisting|netherite)", "it only comes from the Nether, and I stay in the Overworld"),
+            (r"^(elytra|shulker|chorus|popped|purpur|end_|dragon)", "it only comes from the End"),
+            (r"^(ice|packed_ice|blue_ice|grass_block|mycelium|podzol|\w+_ore|bee_nest|sculk\w*|\w*coral\w*|glass_pane_silk|turtle_egg)$", "it needs a silk touch tool"),
+            (r"^(vine|\w+_leaves|seagrass|glow_lichen|hanging_roots|shears_only)$", "it has to be cut with shears, which I do not use"),
+            (r"^(water|lava|milk|powder_snow)_bucket$", "I cannot fill buckets yet"),
+            (r"^cake$", "it takes milk, and I cannot fill buckets yet"),
+            (r"^(trident|totem|heart_of_the_sea|nautilus|music_disc|name_tag|saddle|enchanted|horn|goat|heavy_core|mace|breeze|trial|ominous|disc_|\w*armor_trim|\w*pottery_sherd|sponge|chainmail|\w+_horse_armor|tipped|sniffer|echo_shard|experience_bottle|recovery)", "it is only found as treasure or dropped by rare mobs"),
+            (r"^(egg|milk|honey|honeycomb|\w*froglight|scute|turtle_scute|armadillo_scute|dragon_breath)", "it has to be collected from a living animal, which I cannot do yet"),
+            (r"(command|barrier|bedrock|structure|spawn_egg|jigsaw|light_block|deny|allow|end_portal|mob_spawner|reinforced)", "nobody can get it in survival"),
+            (r"^(cod|salmon|pufferfish|tropical_fish|prismarine|sponge)", "it comes from the water, and I cannot dive or fish yet"),
+        ]
+        .into_iter()
+        .map(|(pattern, why)| (Regex::new(pattern).expect("a valid pattern"), why))
+        .collect()
+    });
+    REASONS.iter().find(|r| r.0.is_match(token)).map(|r| r.1)
+}
+
+/// A token in words.
+fn worded(token: &str) -> String {
+    match token {
+        "rock" => "cobblestone".into(),
+        "log" => "logs".into(),
+        "fuel" => "coal".into(),
+        "raw_meat" => "raw meat".into(),
+        "cooked_meat" => "cooked meat".into(),
+        _ => spaced(token),
+    }
+}
+
+/// Not worth wandering off in search of: found by luck, in odd places, or not in this world at all.
+fn is_rare(block: &str) -> bool {
+    name_is!(
+        block,
+        r"^(glowstone|netherrack|soul_|blackstone|basalt|end_stone|nether_|quartz_ore|ancient|crimson|warped|magma|mangrove|raw_\w+_block|obsidian|amethyst|budding|torchflower|pitcher|bee_nest|web|spore|cave_vines)"
+    )
+}
+
+const SMELT_TICKS: f64 = 200.0;
+/// Of distance, with some digging and detours.
+const TICKS_PER_BLOCK: f64 = 8.0;
+/// Exploring for something takes about this long.
+const UNSEEN: f64 = 6000.0;
+
+/// How many furnaces make the quickest job of it: each takes about seven seconds to dig for, make, place and pick up
+/// again, and ten to smelt an item.
+pub fn furnaces_for(count: i32) -> i32 {
+    ((f64::from(count) * SMELT_TICKS / 140.0).sqrt().round() as i32).clamp(1, 8)
+}
+
+// ---- What leads to what ----
+
+#[derive(Clone, Debug)]
+struct Source {
+    block: &'static str,
+    each: f64,
+    pick: u8,
+    hardness: f64,
+    is_crop: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Prey {
+    mob: &'static str,
+    each: f64,
+}
+
+/// A way of making something.
+#[derive(Clone, Debug)]
+pub struct Way {
+    pub token: Token,
+    pub smelt: bool,
+    /// None for planks of any kind.
+    pub recipe: Option<Arc<Recipe>>,
+    pub needs: Vec<(Token, i32)>,
+    pub count: i32,
+    /// 3 needs a crafting table.
+    pub size: i32,
+}
+
+/// Where everything comes from in the wild. The same for every server.
+struct Wild {
+    sources: FxHashMap<Token, Vec<Source>>,
+    prey: FxHashMap<Token, Vec<Prey>>,
+}
+
+static WILD: LazyLock<Wild> = LazyLock::new(find_wild);
+
+/// Lists by token that remember the order things were added in.
+struct Lists<T>(Vec<(Token, Vec<T>)>);
+
+impl<T: Clone> Lists<T> {
+    fn list(&mut self, token: Token) -> &mut Vec<T> {
+        let i = self.0.iter().position(|l| l.0 == token).unwrap_or_else(|| {
+            self.0.push((token, Vec::new()));
+            self.0.len() - 1
+        });
+        &mut self.0[i].1
+    }
+}
+
+fn find_wild() -> Wild {
+    let mut sources = Lists(Vec::new());
+    for b in &data().blocks {
+        let name = b.name.as_str();
+        let Some(hardness) = b.hardness.filter(|&h| h >= 0.0) else { continue };
+        if name.starts_with("stripped_") || !(is_natural(name) || is_wild(name) || real_drops(name).is_some()) {
+            continue;
+        }
+        let pick = match &b.tools {
+            None => 0,
+            Some(tools) => match tools.iter().map(|t| tool_level(t, "pickaxe")).filter(|&l| l > 0).min() {
+                Some(level) => level,
+                None => continue, // needs shears, a sword or a shovel
+            },
+        };
+        let mut drops: Vec<Token> = Vec::new();
+        match real_drops(name) {
+            Some(real) => drops.extend(real),
+            None => b.drops.iter().map(|d| lasting(d)).for_each(|d| {
+                if !drops.contains(&d) {
+                    drops.push(d);
+                }
+            }),
+        }
+        for item in drops {
+            let each = match luck(name) {
+                Some(luck) => luck.iter().find(|l| l.0 == item).map_or(if item == name { 0.9 } else { 0.0 }, |l| 1.0 / l.1),
+                None => plenty(name),
+            };
+            if each > 0.0 {
+                sources.list(item).push(Source { block: name, each, pick, hardness, is_crop: false });
+            }
+        }
+    }
+    for c in &CROPS {
+        let mut add = |item, each| sources.list(item).push(Source { block: c.block, each, pick: 0, hardness: 0.0, is_crop: true });
+        add(c.yields, if c.yields == c.seed { 2.5 } else { 1.0 });
+        if c.seed != c.yields {
+            add(c.seed, 1.5);
+        }
+    }
+    let mut prey = Lists(Vec::new());
+    for (mob, drops) in MOBS {
+        for &(item, each) in drops {
+            prey.list(item).push(Prey { mob, each });
+        }
+    }
+    // Groups draw on every member.
+    for (token, test) in GROUPS {
+        let mut blocks: Vec<Source> = Vec::new();
+        for s in sources.0.iter().filter(|l| test(l.0)).flat_map(|l| &l.1) {
+            match blocks.iter_mut().find(|b| b.block == s.block) {
+                Some(same) => *same = s.clone(),
+                None => blocks.push(s.clone()),
+            }
+        }
+        if !blocks.is_empty() {
+            *sources.list(token) = blocks;
+        }
+        let mut mobs: Vec<Prey> = Vec::new();
+        for m in prey.0.iter().filter(|l| test(l.0)).flat_map(|l| &l.1) {
+            match mobs.iter_mut().find(|p| p.mob == m.mob) {
+                Some(same) if same.each < m.each => *same = m.clone(),
+                Some(_) => {}
+                None => mobs.push(m.clone()),
+            }
+        }
+        if !mobs.is_empty() {
+            *prey.list(token) = mobs;
+        }
+    }
+    Wild { sources: sources.0.into_iter().collect(), prey: prey.0.into_iter().collect() }
+}
+
+/// A block that gives this in the wild.
+pub fn first_source(token: &str) -> Option<&'static str> {
+    WILD.sources.get(token)?.first().map(|s| s.block)
+}
+
+/// What an ingredient of a recipe asks for, if it's something we handle.
+pub fn token_of(want: &Want) -> Option<Token> {
+    match want {
+        Want::Tag(tag) => group_of_tag(tag),
+        Want::Item(name) => {
+            let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            let plain = name.rsplit_once(':').filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit())).map_or(name, |(name, _)| name);
+            Some(lasting(plain))
+        }
+        Want::Nothing | Want::Molang(_) => None,
+    }
+}
+
+/// The squares of a recipe that something goes in.
+pub fn filled(recipe: &Recipe) -> impl Iterator<Item = &Ingredient> {
+    recipe.input.iter().filter(|i| i.want != Want::Nothing && i.count > 0)
+}
+
+// ---- Planning ----
+
+/// How far the nearest of each kind of block and mob is, of those in view.
+#[derive(Clone, Debug, Default)]
+pub struct Sight {
+    pub blocks: FxHashMap<&'static str, f64>,
+    pub mobs: FxHashMap<&'static str, f64>,
+}
+
+/// What we have to work with.
+#[derive(Clone, Debug, Default)]
+pub struct Means {
+    /// What's in the bag.
+    pub have: Vec<(&'static str, i32)>,
+    pub sight: Sight,
+    /// The level of our best pickaxe.
+    pub pick: u8,
+    /// A crafting table is close by.
+    pub table: bool,
+    pub blocked: Blocked,
+}
+
+/// What we've tried to get and couldn't.
+#[derive(Clone, Debug, Default)]
+pub struct Blocked {
+    pub gather: FxHashSet<Token>,
+    pub hunt: FxHashSet<Token>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Act {
+    Gather { pick: u8, blocks: Vec<&'static str> },
+    Hunt { mobs: Vec<&'static str> },
+    Craft(Arc<Way>),
+    Smelt(Arc<Way>),
+}
+
+#[derive(Clone, Debug)]
+pub struct PlanStep {
+    pub token: Token,
+    pub count: i32,
+    pub act: Act,
+}
+
+pub struct Planner {
+    pub names: Arc<Names>,
+    /// Ways of making each token, and the order they were learned in.
+    crafts: FxHashMap<Token, Vec<Arc<Way>>>,
+    order: Vec<Token>,
+    /// All of them, for working out costs.
+    usable: Vec<Arc<Way>>,
+}
+
+type Costs = FxHashMap<Token, f64>;
+
+impl Planner {
+    /// Takes in the server's recipes. Bots on the same server share the result.
+    pub fn shared(recipes: &[Recipe], names: Arc<Names>) -> Arc<Planner> {
+        static LAST: Mutex<Option<(u64, Arc<Planner>)>> = Mutex::new(None);
+        let print = FxBuildHasher.hash_one(recipes);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((same, planner)) = &*last
+            && *same == print
+            && Arc::ptr_eq(&planner.names, &names)
+        {
+            return planner.clone();
+        }
+        let planner = Arc::new(Planner::learn(recipes, names));
+        *last = Some((print, planner.clone()));
+        planner
+    }
+
+    pub fn learn(recipes: &[Recipe], names: Arc<Names>) -> Planner {
+        let mut planner = Planner { names, crafts: FxHashMap::default(), order: Vec::new(), usable: Vec::new() };
+        for r in recipes {
+            planner.learn_one(r);
+        }
+        // Any kind will do: the bot picks whichever it has most of.
+        planner.add(Way { token: "planks", smelt: false, recipe: None, needs: vec![("log", 1)], count: 4, size: 2 });
+        planner.add(Way { token: "cooked_meat", smelt: true, recipe: None, needs: vec![("raw_meat", 1)], count: 1, size: 0 });
+        // A group with nothing of its own is made by making any one of its members.
+        for (token, test) in GROUPS {
+            if planner.crafts.contains_key(token) {
+                continue;
+            }
+            let all: Vec<Arc<Way>> = planner.order.iter().filter(|t| test(t)).flat_map(|t| planner.crafts[t].clone()).collect();
+            if all.is_empty() {
+                continue;
+            }
+            planner.crafts.insert(token, all);
+            planner.order.push(token);
+        }
+        planner
+    }
+
+    fn add(&mut self, way: Way) {
+        let way = Arc::new(way);
+        let list = self.crafts.entry(way.token).or_default();
+        if list.is_empty() {
+            self.order.push(way.token);
+        }
+        list.push(way.clone());
+        self.usable.push(way);
+    }
+
+    fn learn_one(&mut self, r: &Recipe) {
+        let Some(&token) = r.output.first().and_then(|o| self.names.get(&o.id)) else { return };
+        let mut needs: Vec<(Token, i32)> = Vec::new();
+        for i in filled(r) {
+            let Some(want) = token_of(&i.want) else { return };
+            match needs.iter_mut().find(|n| n.0 == want) {
+                Some(n) => n.1 += i.count,
+                None => needs.push((want, i.count)),
+            }
+        }
+        if needs.is_empty() || needs.iter().any(|n| n.0 == token) {
+            return;
+        }
+        if r.block == "furnace" {
+            // Don't melt down gear, or smelt ore blocks nobody can pick up.
+            let input = needs[0].0;
+            if name_is!(input, "_(sword|pickaxe|axe|shovel|hoe|helmet|chestplate|leggings|boots|spear|armor|ore)$") {
+                return;
+            }
+            self.add(Way { token, smelt: true, recipe: None, needs: vec![(input, 1)], count: 1, size: 0 });
+        } else if r.block == "crafting_table" && r.output.len() == 1 {
+            let size = match r.shape {
+                Some((width, height)) => width.max(height),
+                None if r.input.len() > 4 => 3,
+                None => 2,
+            };
+            self.add(Way { token, smelt: false, recipe: Some(Arc::new(r.clone())), needs, count: r.output[0].count.into(), size });
+        }
+    }
+
+    /// The ways to make exactly this, with a recipe the server knows.
+    pub fn recipes_for(&self, token: &str) -> impl Iterator<Item = &Arc<Way>> {
+        self.crafts.get(token).into_iter().flatten().filter(|w| w.recipe.is_some())
+    }
+
+    /// A recipe for planks from this kind of log.
+    pub fn planks_from(&self, log: &str) -> Option<&Arc<Way>> {
+        self.order.iter().filter(|t| is_planks(t)).flat_map(|t| &self.crafts[t]).find(|w| w.recipe.is_some() && w.needs.iter().any(|n| n.0 == log))
+    }
+
+    fn knows(&self, token: &str) -> bool {
+        WILD.sources.contains_key(token) || WILD.prey.contains_key(token) || self.crafts.contains_key(token)
+    }
+
+    /// The token for what someone typed.
+    pub fn token_for(&self, text: &str) -> Option<Token> {
+        let name = text.trim().to_lowercase();
+        let name = name.strip_prefix("minecraft:").unwrap_or(&name);
+        let name = name.split([' ', '\t', '-']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_");
+        let d = data();
+        let mut tries = vec![name.clone()];
+        for (ending, instead) in [("s", ""), ("es", ""), ("ves", "f")] {
+            tries.push(name.strip_suffix(ending).map_or(name.clone(), |stem| format!("{stem}{instead}")));
+        }
+        for n in &tries {
+            // An ore means what it gives.
+            if let Some(ore) = n.strip_suffix("_ore").map(|o| o.strip_prefix("deepslate_").unwrap_or(o)) {
+                for t in [format!("raw_{ore}"), if ore == "lapis" { "lapis_lazuli".into() } else { ore.to_owned() }] {
+                    if d.item(&t).is_some() {
+                        return Some(lasting(&t));
+                    }
+                }
+            }
+            if let Some(t) = everyday_word(n).filter(|t| t != n) {
+                return Some(t);
+            }
+            if group(n).is_some() || self.knows(n) || d.item(n).is_some() || d.block(n).is_some() {
+                return Some(lasting(n));
+            }
+        }
+        None
+    }
+
+    /// Roughly how many ticks one of each token takes, from scratch.
+    fn costs(&self, means: &Means) -> Costs {
+        let mut cost = Costs::default();
+        let lower = |cost: &mut Costs, token: Token, c: f64| {
+            let best = cost.entry(token).or_insert(f64::INFINITY);
+            let better = c < *best;
+            if better {
+                *best = c;
+            }
+            better
+        };
+        for (token, list) in &WILD.sources {
+            if means.blocked.gather.contains(token) {
+                continue;
+            }
+            for s in list {
+                let seen = means.sight.blocks.get(s.block);
+                if seen.is_none() && (s.is_crop || is_rare(s.block)) {
+                    continue;
+                }
+                let trip = seen.map_or(UNSEEN, |d| d * TICKS_PER_BLOCK);
+                let dig = 8.0 + s.hardness * if s.pick > 0 { 10.0 } else { 25.0 };
+                let tool = [0.0, 10.0, 25.0, 150.0, 900.0][usize::from(s.pick.min(4))];
+                // A trip brings back several, so each bears a share of it.
+                lower(&mut cost, token, trip / 6.0 + dig / s.each + tool);
+            }
+        }
+        for (token, list) in &WILD.prey {
+            if means.blocked.hunt.contains(token) {
+                continue;
+            }
+            for m in list {
+                let wild = is_animal(m.mob);
+                let trip = means.sight.mobs.get(m.mob).map_or(UNSEEN * if wild { 1.0 } else { 2.0 }, |d| d * 6.0);
+                // Monsters hit back: only when there's no other way.
+                lower(&mut cost, token, trip / 4.0 + 120.0 / m.each + if wild { 0.0 } else { 600.0 });
+            }
+        }
+        cost.retain(|_, c| c.is_finite());
+        let groups: Vec<(Token, &Arc<Way>)> =
+            GROUPS.iter().flat_map(|&(g, _)| self.crafts.get(g).into_iter().flatten().filter(move |w| w.token != g).map(move |w| (g, w))).collect();
+        let all: Vec<(Token, &Arc<Way>)> = self.usable.iter().map(|w| (w.token, w)).chain(groups).collect();
+        for _ in 0..12 {
+            let mut changed = false;
+            for (token, way) in &all {
+                let mut c = if way.smelt { 80.0 } else { 4.0 };
+                for (want, n) in &way.needs {
+                    c += cost.get(want).map_or(f64::INFINITY, |each| each * f64::from(*n));
+                }
+                if c < f64::INFINITY {
+                    changed |= lower(&mut cost, token, c / f64::from(way.count));
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        cost
+    }
+
+    /// What to do, in order, to hold so many of each target in the end. Or why that can't be done.
+    pub fn plan(&self, targets: &[(Token, i32)], means: &Means) -> Result<Vec<PlanStep>, String> {
+        let mut planning = Planning {
+            planner: self,
+            means,
+            cost: self.costs(means),
+            draft: Draft { bag: means.have.clone(), steps: Vec::new(), level: means.pick, has_table: means.table },
+            busy: Vec::new(),
+            missing: None,
+            effort: 0,
+        };
+        for &(token, n) in targets {
+            planning.missing = None;
+            planning.effort = 0;
+            if !planning.need(token, n) {
+                return Err(self.why(token, means));
+            }
+        }
+        planning.add_fuel()?;
+        Ok(planning.draft.steps)
+    }
+
+    /// Says why something can't be had, naming the part that's the trouble.
+    fn why(&self, token: Token, means: &Means) -> String {
+        let blocked = |t: Token| means.blocked.gather.contains(t) || means.blocked.hunt.contains(t);
+        // Follow the recipe down to whatever nothing leads to.
+        let cost = self.costs(means);
+        let mut at = token;
+        let mut seen: Vec<Token> = Vec::new();
+        while !seen.contains(&at) {
+            seen.push(at);
+            if blocked(at) || hopeless(at).is_some() || WILD.sources.contains_key(at) {
+                break;
+            }
+            let ways = self.crafts.get(at).into_iter().flatten().filter(|w| !w.needs.iter().all(|n| seen.contains(&n.0)));
+            let mut lacking: Vec<Vec<Token>> =
+                ways.map(|w| w.needs.iter().map(|n| n.0).filter(|w| !cost.contains_key(w) && !seen.contains(w)).collect()).collect();
+            // Prefer to name what we could have got in principle.
+            lacking.sort_by_key(|l| (l.iter().any(|t| hopeless(t).is_some()), l.len()));
+            match lacking.iter().find_map(|l| l.first()) {
+                Some(worst) => at = worst,
+                None => break,
+            }
+        }
+        let reason = if blocked(at) {
+            format!("I looked and could not get any {}", worded(at))
+        } else if let Some(reason) = hopeless(at) {
+            reason.into()
+        } else if crop(at).is_some() || WILD.sources.get(at).is_some_and(|s| s.iter().all(|s| s.is_crop)) {
+            "it has to be grown, and I see no ripe crops around here".into()
+        } else if WILD.sources.contains_key(at) {
+            "there is none in sight and it is too rare to go looking for".into()
+        } else {
+            "I know no way to get it".into()
+        };
+        if at == token { reason } else { format!("it takes {}, and {reason}", worded(at)) }
+    }
+}
+
+/// A plan in words, for the log and chat.
+pub fn describe(steps: &[PlanStep]) -> String {
+    let mut parts: [(&str, Vec<String>); 4] = [("gather", vec![]), ("hunt for", vec![]), ("smelt", vec![]), ("craft", vec![])];
+    for s in steps {
+        let part = match s.act {
+            Act::Gather { .. } => 0,
+            Act::Hunt { .. } => 1,
+            Act::Smelt(_) => 2,
+            Act::Craft(_) => 3,
+        };
+        parts[part].1.push(format!("{} {}", s.count, worded(s.token)));
+    }
+    let parts: Vec<String> = parts.into_iter().filter(|p| !p.1.is_empty()).map(|(verb, list)| format!("{verb} {}", list.join(", "))).collect();
+    if parts.is_empty() { "nothing to do".into() } else { parts.join("; ") }
+}
+
+/// What can be taken back if a way turns out not to work.
+#[derive(Clone)]
+struct Draft {
+    bag: Vec<(&'static str, i32)>,
+    steps: Vec<PlanStep>,
+    level: u8,
+    has_table: bool,
+}
+
+struct Planning<'a> {
+    planner: &'a Planner,
+    means: &'a Means,
+    cost: Costs,
+    draft: Draft,
+    /// What we're already in the middle of working out how to get.
+    busy: Vec<Token>,
+    missing: Option<Token>,
+    /// Trying every way of making everything could take for ever.
+    effort: u32,
+}
+
+/// One way to get some of a token.
+struct Choice {
+    cost: f64,
+    act: Act,
+    /// How often to make it.
+    times: i32,
+}
+
+/// In the bag a group can go by its own name too.
+fn will_do(token: &str, name: &str) -> bool {
+    name == token || group(token).is_some_and(|test| test(name))
+}
+
+impl Planning<'_> {
+    fn take(&mut self, token: Token, n: i32) -> i32 {
+        let mut got = 0;
+        for (name, count) in &mut self.draft.bag {
+            if got >= n {
+                break;
+            }
+            if *count > 0 && will_do(token, name) {
+                let t = (*count).min(n - got);
+                *count -= t;
+                got += t;
+            }
+        }
+        got
+    }
+
+    fn held(&self, token: Token) -> i32 {
+        self.draft.bag.iter().filter(|b| will_do(token, b.0)).map(|b| b.1).sum()
+    }
+
+    fn put(&mut self, token: Token, n: i32) {
+        match self.draft.bag.iter_mut().find(|b| b.0 == token) {
+            Some(b) => b.1 += n,
+            None => self.draft.bag.push((token, n)),
+        }
+    }
+
+    fn step(&mut self, token: Token, n: i32, act: Act) {
+        let same = |s: &&mut PlanStep| {
+            s.token == token
+                && match (&s.act, &act) {
+                    (Act::Gather { .. }, Act::Gather { .. }) | (Act::Hunt { .. }, Act::Hunt { .. }) => true,
+                    (Act::Craft(a), Act::Craft(b)) => a.recipe.as_ref().map(|r| &r.id) == b.recipe.as_ref().map(|r| &r.id),
+                    (Act::Smelt(a), Act::Smelt(b)) => a.needs == b.needs,
+                    _ => false,
+                }
+        };
+        match self.draft.steps.iter_mut().find(same) {
+            Some(s) => s.count += n,
+            None => self.draft.steps.push(PlanStep { token, count: n, act }),
+        }
+    }
+
+    /// Has n of a token set aside: from the bag first, then by producing them.
+    fn need(&mut self, token: Token, n: i32) -> bool {
+        let short = n - self.take(token, n);
+        short <= 0 || self.produce(token, short)
+    }
+
+    fn choices(&self, token: Token, n: i32) -> Vec<Choice> {
+        let (sight, blocked, level) = (&self.means.sight, &self.means.blocked, self.draft.level);
+        let mut choices = Vec::new();
+        if let Some(sources) = WILD.sources.get(token).filter(|_| !blocked.gather.contains(token)) {
+            let seen: Vec<&Source> = sources.iter().filter(|s| sight.blocks.contains_key(s.block)).collect();
+            let some = if seen.is_empty() { sources.iter().filter(|s| !s.is_crop && !is_rare(s.block)).collect() } else { seen };
+            if !some.is_empty() {
+                let tool = |s: &Source| if s.pick > level { [0.0, 5.0, 10.0, 60.0, 400.0][usize::from(s.pick.min(4))] } else { 0.0 };
+                let near = some
+                    .iter()
+                    .map(|s| sight.blocks.get(s.block).copied().unwrap_or(UNSEEN / TICKS_PER_BLOCK) + tool(s))
+                    .fold(f64::INFINITY, f64::min);
+                let best = some.iter().copied().reduce(|a, b| if b.each > a.each { b } else { a }).expect("there's at least one");
+                let dig = 8.0 + best.hardness * if best.pick > 0 { 10.0 } else { 25.0 };
+                let act = Act::Gather { pick: some.iter().map(|s| s.pick).min().unwrap_or(0), blocks: some.iter().map(|s| s.block).collect() };
+                choices.push(Choice { cost: near * TICKS_PER_BLOCK + f64::from(n) * dig / best.each, act, times: 0 });
+            }
+        }
+        if let Some(prey) = WILD.prey.get(token).filter(|_| !blocked.hunt.contains(token)) {
+            let unseen = |mob| UNSEEN * if is_animal(mob) { 1.0 } else { 2.0 } / TICKS_PER_BLOCK;
+            let near = prey.iter().map(|p| sight.mobs.get(p.mob).copied().unwrap_or_else(|| unseen(p.mob))).fold(f64::INFINITY, f64::min);
+            let each = prey.iter().map(|p| p.each).fold(0.0, f64::max);
+            let danger = if prey.iter().all(|p| !is_animal(p.mob)) { 600.0 * f64::from(n) } else { 0.0 };
+            let act = Act::Hunt { mobs: prey.iter().map(|p| p.mob).collect() };
+            choices.push(Choice { cost: near * 6.0 + 120.0 * f64::from(n) / each + danger, act, times: 0 });
+        }
+        for way in self.planner.crafts.get(token).into_iter().flatten() {
+            // Dyeing the wool we have doesn't make it more wool.
+            if group(token).is_some() && way.needs.iter().any(|w| will_do(token, w.0)) {
+                continue;
+            }
+            let times = n.div_euclid(way.count) + i32::from(n % way.count != 0);
+            let mut c = if way.smelt { 300.0 + f64::from(times) * 40.0 } else { 4.0 };
+            for &(want, count) in &way.needs {
+                let want_all = count * times;
+                let short = (want_all - self.held(want)).max(0);
+                c += match self.cost.get(want) {
+                    _ if short == 0 => f64::from(want_all) * 0.2,
+                    Some(each) if !self.busy.contains(&want) => f64::from(short) * each,
+                    _ => f64::INFINITY,
+                };
+            }
+            // The plain recipe rather than one for a special wood.
+            if way.recipe.as_ref().is_some_and(|r| r.id.contains("_from_")) {
+                c += 1.0;
+            }
+            if c < f64::INFINITY {
+                let act = if way.smelt { Act::Smelt(way.clone()) } else { Act::Craft(way.clone()) };
+                choices.push(Choice { cost: c, act, times });
+            }
+        }
+        choices.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+        choices
+    }
+
+    /// Makes n of a token available in the bag, whatever it takes.
+    fn produce(&mut self, token: Token, n: i32) -> bool {
+        if self.busy.contains(&token) || self.busy.len() > 14 {
+            return false;
+        }
+        self.effort += 1;
+        if self.effort > 6000 {
+            return false;
+        }
+        let choices = self.choices(token, n);
+        self.busy.push(token);
+        // If the cheapest turns out not to work, undo it and try the next.
+        let width = match self.busy.len() {
+            _ if self.effort > 1500 => 1,
+            0..4 => 4,
+            _ => 2,
+        };
+        for (i, choice) in choices.iter().enumerate() {
+            if i >= width && !matches!(choice.act, Act::Gather { .. } | Act::Hunt { .. }) {
+                continue;
+            }
+            let saved = self.draft.clone();
+            if self.follow(token, n, choice) {
+                self.busy.pop();
+                return true;
+            }
+            self.draft = saved;
+        }
+        self.busy.pop();
+        self.missing.get_or_insert(token);
+        false
+    }
+
+    fn follow(&mut self, token: Token, n: i32, choice: &Choice) -> bool {
+        match &choice.act {
+            Act::Gather { pick, .. } => {
+                if *pick > self.draft.level && !self.tool(*pick) {
+                    return false;
+                }
+                self.step(token, n, choice.act.clone());
+            }
+            Act::Hunt { .. } => self.step(token, n, choice.act.clone()),
+            Act::Craft(way) | Act::Smelt(way) => {
+                if !way.smelt && way.size > 2 && !self.draft.has_table {
+                    if !self.need("crafting_table", 1) {
+                        return false;
+                    }
+                    self.draft.has_table = true;
+                }
+                if !way.needs.iter().all(|&(want, count)| self.need(want, count * choice.times)) {
+                    return false;
+                }
+                self.step(way.token, n, choice.act.clone());
+                if !way.smelt {
+                    self.put(way.token, choice.times * way.count - n);
+                    self.draft.level = self.draft.level.max(tool_level(way.token, "pickaxe"));
+                }
+            }
+        }
+        true
+    }
+
+    fn tool(&mut self, want: u8) -> bool {
+        // Stone and copper ones are made with the pickaxe below. Wood needs nothing.
+        for level in self.draft.level + 1..=want {
+            if !self.need(pickaxe_for(level), 1) {
+                return false;
+            }
+            self.draft.level = self.draft.level.max(level);
+        }
+        true
+    }
+
+    /// Something to burn. Planks will do for a few, coal is better for many.
+    fn add_fuel(&mut self) -> Result<(), String> {
+        let is_smelt = |s: &PlanStep| matches!(s.act, Act::Smelt(_));
+        let total: i32 = self.draft.steps.iter().filter(|s| is_smelt(s)).map(|s| s.count).sum();
+        let Some(at) = self.draft.steps.iter().position(is_smelt).filter(|_| total > 0) else { return Ok(()) };
+        let kinds = self.draft.steps.iter().filter(|s| is_smelt(s)).count() as i32;
+        let before = self.draft.steps.len();
+        self.missing = None;
+        // Each furnace needs its own share, rounded up.
+        let wanted = furnaces_for(total);
+        let share = |i: i32| (f64::from(total - i) / f64::from(wanted)).ceil();
+        let burn = |each: f64| (0..wanted).map(|i| (share(i) / each).ceil() as i32).sum::<i32>() + kinds - 1;
+        let (coal, wood) = (burn(8.0), burn(1.5));
+        let spare = self.held("fuel");
+        let mut fuel = ("fuel", coal);
+        if spare < coal {
+            let each = |token| self.cost.get(token).copied().unwrap_or(f64::INFINITY);
+            let lacking = wood - self.held("planks");
+            let wood_cost = if lacking > 0 { f64::from(lacking) * each("planks") } else { 0.0 };
+            let coal_cost = f64::from(coal - spare) * each("fuel") * 2.0 + if self.draft.level < 1 { 200.0 } else { 0.0 };
+            if wood_cost <= coal_cost {
+                fuel = ("planks", wood);
+            }
+        }
+        if !self.need(fuel.0, fuel.1) || self.held("furnace") < wanted && !self.need("furnace", wanted) {
+            let part = self.missing.unwrap_or("planks");
+            let what = self.missing.map_or("fuel".into(), worded);
+            return Err(format!("smelting takes {what}, and {}", self.planner.why(part, self.means)));
+        }
+        // These come before the first smelting.
+        let added = self.draft.steps.len() - before;
+        self.draft.steps[at..].rotate_right(added);
+        Ok(())
+    }
+}
