@@ -30,7 +30,7 @@ To keep `online-mode=true`, each bot needs its own Microsoft account. On 1.26.70
 - **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
 - **Map:** click a spot to send a bot there.
 
-The first time you open a bot, the console downloads the pictures of armour (about 25 kB) from [Mojang's samples on GitHub](https://github.com/Mojang/bedrock-samples), and later checks once a day for newer ones. They are subject to the [Minecraft licence](https://www.minecraft.net/en-us/eula), which you agree to by downloading them. Without internet, armour is drawn as plain shapes.
+The pictures of items and armour come from [Mojang's samples on GitHub](https://github.com/Mojang/bedrock-samples). The console downloads each one the first time it's needed, keeps it, and gets it again when Mojang brings out a new version. They are subject to the [Minecraft licence](https://www.minecraft.net/en-us/eula), which you agree to by downloading them. Without internet, items are shown by name and armour as plain shapes.
 
 You can run up to 48 bots at once. When you close the console, you can leave the bots playing.
 

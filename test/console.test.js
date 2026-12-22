@@ -68,55 +68,116 @@ test('the default skin fills every side of the body', () => {
   for (const [x, y, w] of [[16, 16, 8], [40, 16, 4], [32, 48, 4], [0, 16, 4], [16, 48, 4]]) { solid(x + 4, y, w * 2, 4); solid(x, y + 4, 8 + w * 2, 12) }
 })
 
-function png (color) {
+function png (color, width = 64, height = 32) {
   const chunk = (type, data) => {
     const b = Buffer.alloc(12 + data.length)
     b.writeUInt32BE(data.length); b.write(type, 4); data.copy(b, 8)
     b.writeUInt32BE(zlib.crc32(b.subarray(4, 8 + data.length)), 8 + data.length)
     return b
   }
-  const head = Buffer.from([0, 0, 0, 64, 0, 0, 0, 32, 8, 6, 0, 0, 0])
-  const line = Buffer.from([0, ...new Array(64).fill(color).flat()])
-  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.concat(new Array(32).fill(line)))), chunk('IEND', Buffer.alloc(0))])
+  const head = Buffer.from([0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0])
+  const line = Buffer.from([0, ...new Array(width).fill(color).flat()])
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.concat(new Array(height).fill(line)))), chunk('IEND', Buffer.alloc(0))])
 }
 
-test('armour is downloaded once, kept, and only replaced by pictures that are right', async (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'armour-'))
+// Mojang's samples, as far as a test needs them.
+function site (files) {
+  const asked = []
+  const get = async (name) => { asked.push(name); if (!files) throw new Error('no internet'); return files[name] ? Buffer.from(files[name]) : null }
+  return { asked, get }
+}
+const version = (v) => JSON.stringify({ latest: { version: v } })
+const armor = 'resource_pack/textures/models/armor/'
+const pictures = (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pictures-'))
   t.after(() => fs.rmSync(home, { recursive: true, force: true }))
-  const file = path.join(home, 'armour.json')
-  const tga = Buffer.alloc(18 + 64 * 32 * 4)
-  tga[2] = 2; tga[12] = 64; tga[14] = 32; tga[16] = 32; tga[17] = 8
-  tga.set([255, 255, 255, 255, 1, 2, 3, 1], 18 + 31 * 64 * 4) // the top row comes last: dyed, as it is, then nothing
-  let asked = 0
-  const site = (color, broken) => async (name) => { asked++; if (name === broken) return Buffer.from('<html>'); return name.endsWith('.tga') ? tga : png(color) }
-  const offline = async () => { asked++; throw new Error('no internet') }
+  return home
+}
+
+test('pictures are downloaded once, and again after a new version of the game', async (t) => {
+  const home = pictures(t)
   const said = []
-  const log = (text) => said.push(text)
+  const start = (get) => skins.armourArt(skins.samples(home, (text) => said.push(text), get))
 
-  const without = skins.armourArt(file, log, offline)
+  const offline = site(null)
+  const without = start(offline.get)
   assert.deepEqual(await without(), {})
   assert.deepEqual(await without(), {})
-  assert.equal(asked, 15, 'it does not try again at once')
-  assert.match(said[0], /no internet/)
+  assert.deepEqual(offline.asked, ['version.json'], 'it does not try again at once')
+  assert.equal(said.length, 1)
 
-  asked = 0
-  const first = await skins.armourArt(file, log, site([1, 1, 1, 255], 'gold_1.png'))()
-  assert.deepEqual(Object.keys(first).sort(), ['chainmail', 'copper', 'diamond', 'golden', 'iron', 'leather', 'netherite', 'turtle'])
-  assert.equal(first.golden[0], null)
-  assert.equal(first.turtle[1], null)
-  assert.deepEqual([...first.leather[0].subarray(0, 12)], [160, 101, 64, 255, 3, 2, 1, 255, 0, 0, 0, 0])
+  const one = site({ 'version.json': version('1.0'), [armor + 'iron_1.png']: png([1, 1, 1, 255]), [armor + 'gold_1.png']: '<html>' })
+  const first = start(one.get)
+  const found = await first()
+  assert.deepEqual(Object.keys(found), ['iron'])
+  assert.equal(found.iron[0][0], 1)
+  assert.equal(found.iron[1], null)
+  const count = one.asked.length
+  await first()
+  assert.equal(one.asked.length, count)
 
-  // One was missing, so the next start asks again, without making anybody wait.
-  const second = skins.armourArt(file, log, site([2, 2, 2, 255]))
-  assert.equal((await second()).iron[0][0], 1)
-  for (const end = Date.now() + 5000; Date.now() < end && (await second()).iron[0][0] !== 2;) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.equal((await second()).golden[0][0], 2)
+  // The next start only asks for the version, and for what it couldn't get.
+  const same = site({ 'version.json': version('1.0') })
+  assert.equal((await start(same.get)()).iron[0][0], 1)
+  assert.ok(!same.asked.includes(armor + 'iron_1.png'))
+  assert.equal((await start(offline.get)()).iron[0][0], 1)
 
-  // All there and new: nothing to ask for. A day later there is, and offline keeps what we have.
-  asked = 0
-  assert.equal((await skins.armourArt(file, log, offline)()).iron[0][0], 2)
-  assert.equal(asked, 0)
-  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), at: Date.now() - 25 * 3600 * 1000 }))
-  assert.equal((await skins.armourArt(file, log, offline)()).iron[0][0], 2)
-  assert.equal(asked, 15)
+  // A new version: the old picture until the new one is there.
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const two = start(site({ 'version.json': version('1.1'), [armor + 'iron_1.png']: png([2, 2, 2, 255]) }).get)
+  assert.equal((await two()).iron[0][0], 1)
+  for (const end = Date.now() + 5000; Date.now() < end && (await two()).iron[0][0] !== 2;) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await start(offline.get)()).iron[0][0], 2)
+})
+
+test('a list from elsewhere can not make it write outside its folder', async (t) => {
+  const home = pictures(t)
+  const { get, asked } = site({ 'version.json': version('1.0') })
+  const read = skins.samples(path.join(home, 'in'), () => {}, get)
+  for (const name of ['../out.png', 'a/../../out.png', '/out.png', 'C:/out.png', 'a\\..\\out.png', 'out.exe', '.png']) assert.equal(await read(name, x => x), null, name)
+  assert.deepEqual(asked, [])
+})
+
+test('leather is brown where it takes dye, in plain and packed pictures', async (t) => {
+  const head = (type, w, h) => { const b = Buffer.alloc(18); b[2] = type; b[12] = w; b[14] = h; b[16] = 32; b[17] = 8; return b }
+  const plain = Buffer.concat([head(2, 64, 32), Buffer.alloc(64 * 32 * 4)])
+  plain.set([255, 255, 255, 255, 1, 2, 3, 1], 18 + 31 * 64 * 4) // the top row comes last: dyed, as it is, then nothing
+  const packed = Buffer.concat([head(10, 2, 2), Buffer.from([129, 9, 8, 7, 255, 1, 1, 2, 3, 255, 4, 5, 6, 255])]) // two the same, then two
+  const lists = {
+    'version.json': version('1.0'),
+    'resource_pack/blocks.json': JSON.stringify({ fern: { textures: 'fern' } }),
+    'resource_pack/textures/item_texture.json': '{"texture_data":{}}',
+    'resource_pack/textures/terrain_texture.json': JSON.stringify({ texture_data: { fern: { textures: ['textures/blocks/fern'] } } })
+  }
+  const read = skins.samples(pictures(t), () => {}, site({ ...lists, [armor + 'leather_1.tga']: plain, 'resource_pack/textures/blocks/fern.tga': packed }).get)
+  const { leather } = await skins.armourArt(read)()
+  assert.deepEqual([...leather[0].subarray(0, 12)], [160, 101, 64, 255, 3, 2, 1, 255, 0, 0, 0, 0])
+  const { flat } = await skins.itemArt(read, () => [])('fern')
+  assert.equal(flat.size, 2)
+  assert.deepEqual([...Buffer.from(flat.rgba, 'base64')], [3, 2, 1, 255, 6, 5, 4, 255, 7, 8, 9, 255, 7, 8, 9, 255])
+})
+
+test('items are flat and blocks have sides, by the names in the lists', async (t) => {
+  const tex = 'resource_pack/textures/'
+  const files = {
+    'version.json': version('1.0'),
+    'resource_pack/blocks.json': JSON.stringify({ stone: { textures: 'stone' }, oak_log: { textures: { up: 'top', down: 'top', side: 'side' } }, torch: { textures: 'torch' }, chest: { textures: 'nowhere' }, oak_fence: { textures: 'stone' } }),
+    [tex + 'item_texture.json']: '// Read this first.\n' + JSON.stringify({ texture_data: { beef_cooked: { textures: 'textures/items/beef_cooked' }, bucket: { textures: ['textures/items/bucket_empty', 'textures/items/no'] } } }),
+    [tex + 'terrain_texture.json']: JSON.stringify({ texture_data: { stone: { textures: 'textures/blocks/stone' }, top: { textures: [{ path: 'textures/blocks/top' }] }, side: { textures: ['textures/blocks/side'] }, torch: { textures: 'textures/blocks/torch' } } })
+  }
+  const colors = { 'items/beef_cooked': 1, 'items/bucket_empty': 2, 'items/gold_sword': 3, 'blocks/stone': 4, 'blocks/top': 5, 'blocks/side': 6, 'blocks/torch': 7, 'items/dye_powder_silver': 8 }
+  for (const name in colors) files[`${tex}${name}.png`] = png([colors[name], 0, 0, 255], 16, 32)
+  const shapes = { torch: [], stone: [[0, 0, 0, 1, 1, 1]] }
+  const art = skins.itemArt(skins.samples(pictures(t), () => {}, site(files).get), id => shapes[id])
+  const color = (p) => { assert.equal(p.size, 16); const b = Buffer.from(p.rgba, 'base64'); assert.equal(b.length, 16 * 16 * 4); return b[0] }
+  assert.equal(color((await art('cooked_beef')).flat), 1)
+  assert.equal(color((await art('bucket')).flat), 2)
+  assert.equal(color((await art('golden_sword')).flat), 3)
+  assert.equal(color((await art('light_gray_dye')).flat), 8)
+  assert.equal(color((await art('torch')).flat), 7)
+  const log = await art('oak_log')
+  assert.deepEqual([log.sides.top, log.sides.front, log.sides.left].map(color), [5, 6, 6])
+  assert.deepEqual(log.shape, [[0, 0, 0, 1, 1, 1]])
+  assert.equal((await art('oak_fence')).shape.length, 4)
+  for (const id of ['chest', 'shield', 'nothing_like_it', 'toString', '__proto__']) assert.equal(await art(id), null, id)
 })
