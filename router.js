@@ -216,8 +216,11 @@ class Router {
       // Step up, as on a staircase.
       const rise = 1 + (this.kind(nx, y + 1, nz)?.low ?? 0) - low
       if (kn.solid && rise <= 1.2) {
-        t = feet(nx, y + 1, nz) + this.clear(nx, y + 2, nz) + this.clear(x, y + 2, z)
-        if (t < Infinity) reach(hanging ? 'mount' : 'up', nx, y + 1, nz, (hanging ? CLIMB + 4 : run + 3) + t, [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz]])
+        // Onto a slab we end up half a block higher, and the head reaches into one more cell at both ends.
+        const head = (this.kind(nx, y + 1, nz)?.low ?? 0) - 0.2
+        const over = [[x, y + 3, z], [nx, y + 3, nz]].filter(p => (this.kind(...p)?.under ?? 0) < head)
+        t = feet(nx, y + 1, nz) + this.clear(nx, y + 2, nz) + this.clear(x, y + 2, z) + sum(over)
+        if (t < Infinity) reach(hanging ? 'mount' : 'up', nx, y + 1, nz, (hanging ? CLIMB + 4 : run + 3) + t, [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz], ...over])
       }
       // Step down, cutting a stair.
       const kd = this.kind(nx, y - 1, nz)
