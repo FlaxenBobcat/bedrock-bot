@@ -29,6 +29,21 @@ struct Load {
     count: i32,
 }
 
+/// Shares out what there is of each kind among so many furnaces, so that the last one is done as early as can be.
+fn share_out(kinds: &[Load], furnaces: usize) -> Vec<Load> {
+    let mut parts = vec![1; kinds.len()];
+    for _ in kinds.len()..furnaces {
+        let slowest = (0..kinds.len()).max_by_key(|&i| (kinds[i].count + parts[i] - 1) / parts[i]);
+        if let Some(i) = slowest.filter(|&i| kinds[i].count > parts[i]) {
+            parts[i] += 1;
+        }
+    }
+    let split = |(load, n): (&Load, i32)| (0..n).map(move |i| Load { kind: load.kind, count: (load.count - i + n - 1) / n }).collect::<Vec<_>>();
+    let mut loads: Vec<Load> = kinds.iter().zip(parts).flat_map(split).collect();
+    loads.sort_by_key(|l| -l.count);
+    loads
+}
+
 struct Fuel {
     name: &'static str,
     /// How many items one of it smelts.
@@ -173,7 +188,6 @@ impl Bot {
 
     /// Smelts things in as many furnaces as make the quickest job of it, of those we have.
     pub async fn smelt(self: &Rc<Self>, input: Token, count: i32) -> Outcome {
-        // One load for each kind of thing, then split the biggest among spare furnaces.
         let mut kinds: Vec<(&'static str, i32)> = self.belongings().into_iter().filter(|b| fits(input, b.0)).collect();
         kinds.sort_by_key(|k| -k.1);
         let mut left = count;
@@ -195,16 +209,7 @@ impl Bot {
         let total: i32 = loads.iter().map(|l| l.count).sum();
         let furnaces = have.min(furnaces_for(total).max(loads.len() as i32)) as usize;
         loads.truncate(furnaces);
-        while loads.len() < furnaces {
-            let biggest = loads.iter_mut().max_by_key(|l| l.count).expect("there is one");
-            if biggest.count < 2 {
-                break;
-            }
-            let half = biggest.count / 2;
-            biggest.count -= half;
-            let kind = biggest.kind;
-            loads.push(Load { kind, count: half });
-        }
+        let loads = share_out(&loads, furnaces);
         self.now(format!("Smelting {total} {} in {} furnace{}", spaced(input), loads.len(), if loads.len() > 1 { "s" } else { "" }));
         let mut running: Vec<(Pos, Load, i64)> = Vec::new();
         for mut load in loads {
@@ -345,12 +350,20 @@ impl Bot {
             return Ok(());
         }
         // Everything in one go, so it's one trip for the ore.
+        self.work.gather.dressing.set(true);
         self.obtain_all(todo).await?;
+        self.dress().await;
+        Ok(())
+    }
+
+    /// Puts on the best armour we have.
+    pub async fn dress(&self) {
         for _ in 0..4 {
-            self.wear_best();
+            if !self.wear_best() {
+                break;
+            }
             until(60, || !self.bag.is_waiting()).await;
         }
-        Ok(())
     }
 }
 
@@ -364,5 +377,21 @@ impl Goal {
     /// Somewhere to open or use a block from, but not on it.
     pub fn beside(p: Pos) -> Goal {
         Goal::around(p, move |f| apart(f, p).hypot(f64::from(f.y - p.y) + EYE - 0.5) <= 3.2 && f != pos(p.x, f.y, p.z))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn furnaces_share_the_work_evenly() {
+        let shares = |kinds: &[(&'static str, i32)], furnaces| {
+            let kinds: Vec<Load> = kinds.iter().map(|&(kind, count)| Load { kind, count }).collect();
+            share_out(&kinds, furnaces).iter().map(|l| (l.kind, l.count)).collect::<Vec<_>>()
+        };
+        assert_eq!(shares(&[("raw_iron", 29)], 6).iter().map(|l| l.1).collect::<Vec<_>>(), [5, 5, 5, 5, 5, 4]);
+        assert_eq!(shares(&[("beef", 6), ("chicken", 2)], 3), [("beef", 3), ("beef", 3), ("chicken", 2)]);
+        assert_eq!(shares(&[("raw_iron", 2)], 4), [("raw_iron", 1), ("raw_iron", 1)]);
     }
 }

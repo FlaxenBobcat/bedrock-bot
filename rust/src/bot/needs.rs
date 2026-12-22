@@ -51,10 +51,15 @@ impl Bot {
             return Ok(true);
         }
         let memory = &self.work.gather;
+        if memory.dressing.get() {
+            self.dress().await;
+        }
         if memory.is_sparing() {
             return Ok(false);
         }
-        if self.before_dark().await? || self.shelter(false).await? || self.feed().await {
+        // What's left to do at the table or the furnace is as safe as a hole.
+        let goes_out = plan.iter().any(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. }));
+        if self.before_dark().await? || goes_out && self.shelter(false).await? || self.feed().await {
             return Ok(true);
         }
         let ours = self.pick_level();

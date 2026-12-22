@@ -839,6 +839,10 @@ impl Mover {
             let dive = n.kind == Move::Swim && bot.is_water(pos(n.at.x, n.at.y + 1, n.at.z)) && me.y - EYE > f64::from(n.at.y) + 0.1;
             return self.push(bot, dx, dz, Step { jump: n.at.y > f.y, dive, ..Default::default() });
         }
+        if !ground && bot.kind(f).is_some_and(|k| k.climb) {
+            // Sideways along vines we slide down meanwhile, so we climb whenever we get too low.
+            return self.push(bot, dx, dz, Step { jump: me.y - EYE < f64::from(n.at.y) + 0.1, ..Default::default() });
+        }
         let fresh = bot.is_fresh();
         if n.at.y > f.y && n.kind == Move::Up {
             // Jump early enough to be over the edge when we get to it.

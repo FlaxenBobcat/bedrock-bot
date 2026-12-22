@@ -134,6 +134,7 @@ impl Bot {
         let job = self.work.job.take();
         drop(job);
         self.work.gather.farming.set(false);
+        self.work.gather.dressing.set(false);
     }
 
     pub fn stop_job(&self) {

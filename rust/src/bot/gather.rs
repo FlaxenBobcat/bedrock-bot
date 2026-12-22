@@ -54,6 +54,8 @@ pub struct Memory {
     sparing: Cell<bool>,
     /// Working for a chest, which is where a full bag is emptied.
     pub farming: Cell<bool>,
+    /// The armour we make is our own, to be put on at once.
+    pub dressing: Cell<bool>,
     pub next: super::needs::Next,
 }
 
