@@ -17,6 +17,11 @@ const fs = require('fs'), path = require('path')
 const config = require(process.env.BOT_CONFIG)
 const memory = require('./memory')
 memory.list.push(config.username)
+const deeper = require('./state/memory')
+deeper.list.push(config.username)
+const shared = require('a-package')
+shared.list.push(config.username)
+console.log('in a folder', deeper.list.join(), 'in a package', shared.list.length)
 console.log('hello', memory.list.join(), config.word, process.env.EXTRA)
 setInterval(() => console.log('tick'), 50)
 setInterval(() => {
@@ -36,6 +41,11 @@ async function group (t) {
   const script = path.join(root, 'bot.js')
   fs.writeFileSync(script, BOT)
   fs.writeFileSync(path.join(root, 'memory.js'), 'module.exports = { list: [] }')
+  for (const dir of ['state', 'node_modules/a-package']) fs.mkdirSync(path.join(root, dir), { recursive: true })
+  // It gets at the other file from where it is itself.
+  fs.writeFileSync(path.join(root, 'state', 'memory.js'), "module.exports = require('./list')")
+  fs.writeFileSync(path.join(root, 'state', 'list.js'), 'module.exports = { list: [] }')
+  fs.writeFileSync(path.join(root, 'node_modules', 'a-package', 'index.js'), 'module.exports = { list: [] }')
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'group.js'), root, script], { stdio: 'ignore' })
   t.after(async () => {
     if (child.exitCode === null) { child.kill(); await new Promise(resolve => child.once('exit', resolve)) }
@@ -67,6 +77,8 @@ test('bots in a group have their own settings and memory, and the group ends wit
   await until(() => /tick/.test(g.log('One')) && /tick/.test(g.log('Two')))
   assert.match(g.log('One'), /^hello One red for One$/m)
   assert.match(g.log('Two'), /^hello Two blue for Two$/m)
+  const packages = ['One', 'Two'].map(n => new RegExp(`^in a folder ${n} in a package (\\d)$`, 'm').exec(g.log(n))?.[1])
+  assert.deepEqual(packages.sort(), ['1', '2'], 'code in a folder is their own, a package is shared')
 
   g.tell('One', 'leave')
   await until(() => g.runs('One') === 'ended')

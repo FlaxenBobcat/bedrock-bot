@@ -439,10 +439,19 @@ async function launch (b, base) {
   save()
 }
 
+// When the bots' code last changed, also in folders. Not the packages, nor what the bots keep.
+function codeChanged (dir) {
+  let at = 0
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name)
+    if (e.isDirectory()) { if (!/^(\.|(node_modules|bots|guards|arena|dist|test)$)/.test(e.name) && f !== DATA) at = Math.max(at, codeChanged(f)) } else if (e.name.endsWith('.js')) at = Math.max(at, fs.statSync(f).mtimeMs)
+  }
+  return at
+}
+
 // Processes with room for another bot that run the code as it is now.
 function openGroups () {
-  const code = path.dirname(BOT_SCRIPT)
-  const changed = Math.max(...fs.readdirSync(code).filter(f => f.endsWith('.js')).map(f => fs.statSync(path.join(code, f)).mtimeMs))
+  const changed = codeChanged(path.dirname(BOT_SCRIPT))
   const groups = new Map()
   for (const b of bots.values()) {
     if (!(b.groupSince > changed) || !processRuns(b)) continue

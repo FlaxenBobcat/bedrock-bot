@@ -16,7 +16,9 @@ const FOLDER = path.join(path.resolve(process.argv[2]), String(process.pid))
 const SCRIPT = path.resolve(process.argv[3])
 const CODE = path.dirname(SCRIPT)
 // Everything else in the bot's folder is loaded for each bot, because it may remember things about that bot.
-const SHARED = new Set(['lean.js', 'world.js', 'blocks.js'])
+const SHARED = new Set(['lean.js', 'world.js', 'blocks.js'].map(f => path.join(CODE, f)))
+// Our own code, also in a folder, but not the packages.
+const ours = (file) => { const f = path.relative(CODE, file); return f.endsWith('.js') && !path.isAbsolute(f) && !/^\.\.[\\/]|(^|[\\/])node_modules[\\/]/.test(f) }
 const GIVEN = ['exports', 'require', 'module', '__filename', '__dirname', 'process', 'console', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
 
 const bots = new Set()
@@ -36,7 +38,7 @@ function load (bot, file) {
   const require = (name) => {
     const f = outside.resolve(name)
     if (f === bot.config) return JSON.parse(fs.readFileSync(f, 'utf8')) // it may have changed since the bot last ran here
-    return path.dirname(f) === CODE && f.endsWith('.js') && !SHARED.has(path.basename(f)) ? load(bot, f) : outside(name)
+    return ours(f) && !SHARED.has(f) ? load(bot, f) : outside(name)
   }
   const { setTimeout, clearTimeout, setInterval, clearInterval } = bot.clock
   compile(file).call(module.exports, module.exports, require, module, file, path.dirname(file), bot.process, bot.console, setTimeout, clearTimeout, setInterval, clearInterval)
