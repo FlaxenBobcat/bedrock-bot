@@ -153,6 +153,66 @@ function read (file) {
   return checked({ arms: d?.arms, rgba: Buffer.from(String(d?.rgba ?? ''), 'base64') })
 }
 
+// The skin that a bot without one of its own joins with, for showing it. It's made
+// in the game's character creator: a list of boxes, each with its own place on a
+// bigger picture. This copies them to where an ordinary skin has them.
+// Null if the game's data has something else some day.
+const BOXES = { // where each is on a skin, then its width, height and depth
+  head: [0, 0, 8, 8, 8], hat: [32, 0, 8, 8, 8], body: [16, 16, 8, 12, 4], jacket: [16, 32, 8, 12, 4],
+  rightarm: [40, 16, 4, 12, 4], rightsleeve: [40, 32, 4, 12, 4], leftarm: [32, 48, 4, 12, 4], leftsleeve: [48, 48, 4, 12, 4],
+  rightleg: [0, 16, 4, 12, 4], rightpants: [0, 32, 4, 12, 4], leftleg: [16, 48, 4, 12, 4], leftpants: [0, 48, 4, 12, 4]
+}
+let standard
+function defaultSkin (data) {
+  if (standard === undefined) try { standard = flatten(data) } catch { standard = null }
+  return standard
+}
+
+function flatten (data) {
+  const out = Buffer.alloc(BYTES)
+  const found = new Set()
+  const face = data.AnimatedImageData[0]
+  const pictures = [ // the body's, and the face's (its first frame)
+    { p: Buffer.from(data.SkinData, 'base64'), w: data.SkinImageWidth, h: data.SkinImageHeight },
+    { p: Buffer.from(face.Image, 'base64'), w: face.ImageWidth, h: face.ImageHeight }
+  ]
+  const shapes = JSON.parse(Buffer.from(data.SkinGeometryData, 'base64').toString())['minecraft:geometry']
+  for (const shape of shapes) {
+    const { p, w: wide, h: high } = pictures[/animated_face/.test(shape.description.identifier) ? 1 : 0]
+    for (const { name, poly_mesh: mesh } of shape.bones) {
+      if (!mesh || !BOXES[name]) continue
+      const [left, top, w, h, d] = BOXES[name]
+      const low = [0, 1, 2].map(i => Math.min(...mesh.positions.map(v => v[i])))
+      const size = [0, 1, 2].map(i => Math.max(...mesh.positions.map(v => v[i])) - low[i])
+      // Each side: the way it faces, its place and size, and where a point s across and t down is in the box. The front is at z = 0.
+      for (const [way, x, y, sw, sh, at] of [
+        ['0,1,0', d, 0, w, d, (s, t) => [s, 1, 1 - t]], ['0,-1,0', d + w, 0, w, d, (s, t) => [s, 0, 1 - t]],
+        ['-1,0,0', 0, d, d, h, (s, t) => [0, 1 - t, 1 - s]], ['0,0,-1', d, d, w, h, (s, t) => [s, 1 - t, 0]],
+        ['1,0,0', d + w, d, d, h, (s, t) => [1, 1 - t, s]], ['0,0,1', 2 * d + w, d, w, h, (s, t) => [1 - s, 1 - t, 1]]
+      ]) {
+        const corners = mesh.polys.find(c => String(mesh.normals[c[0][1]]) === way)
+        const [a, b, , c] = corners.map(k => mesh.positions[k[0]])
+        const [ua, ub, , uc] = corners.map(k => mesh.uvs[k[2]])
+        for (let j = 0; j < sh; j++) {
+          for (let i = 0; i < sw; i++) {
+            const spot = at((i + 0.5) / sw, (j + 0.5) / sh).map((v, n) => low[n] + v * size[n])
+            // How far from corner a towards b and c.
+            const along = (to) => { let dot = 0; let all = 0; for (let n = 0; n < 3; n++) { dot += (spot[n] - a[n]) * (to[n] - a[n]); all += (to[n] - a[n]) ** 2 } return dot / all }
+            const f = along(b); const g = along(c)
+            const u = ua[0] + f * (ub[0] - ua[0]) + g * (uc[0] - ua[0])
+            const v = ua[1] + f * (ub[1] - ua[1]) + g * (uc[1] - ua[1])
+            const from = (Math.floor((1 - v) * high) * wide + Math.floor(u * wide)) * 4
+            p.copy(out, ((top + y + j) * SIZE + left + x + i) * 4, from, from + 4)
+          }
+        }
+      }
+      found.add(name)
+    }
+  }
+  for (const name of ['head', 'body', 'rightarm', 'leftarm', 'rightleg', 'leftleg']) if (!found.has(name)) return null
+  return checked({ arms: data.ArmSize === 'slim' ? 'slim' : 'wide', rgba: out })
+}
+
 // The skin's part of the login, in place of the default one.
 function forLogin (skin) {
   const { arms } = checked(skin)
@@ -216,4 +276,4 @@ function skinRefused (message, reason, log) {
   log('The server does not accept this skin. Trying again with the default one.')
 }
 
-module.exports = { fromPng, read, save, forLogin, loginSkin, skinRefused, BadSkin, MAX_FILE, ARMS }
+module.exports = { fromPng, defaultSkin, read, save, forLogin, loginSkin, skinRefused, BadSkin, MAX_FILE, ARMS }
