@@ -391,4 +391,4 @@ class Inventory {
   }
 }
 
-module.exports = { Inventory, isUseful, armourOf, weaponScore }
+module.exports = { Inventory, isUseful, armourOf, weaponScore, FOOD, RAW }
