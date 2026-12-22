@@ -4,7 +4,7 @@ Helper bots for Minecraft **Bedrock** servers. Each bot joins as its own player,
 
 Works with Bedrock 1.26.70 and 1.26.71.
 
-This is the Rust version: one program without any other files. The JavaScript version is in the folder above. The two read each other's settings, queues and homes, so you can switch.
+This is the Rust version: one program without any other files. The JavaScript version is in the folder above. The two read each other's settings, queues and homes, so you can switch. Only the list of players who may give orders in game chat (`listenTo`) doesn't count here yet.
 
 ## Get started on Windows
 
@@ -37,7 +37,9 @@ You can run up to 48 bots at once. When the console closes, the bots leave the s
 
 ## Chat commands
 
-You can also give orders in game chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
+You can also give orders in game chat. **These bots take orders from everyone on the server**, unlike those of the JavaScript version, so only bring them where you trust everyone who can join.
+
+Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
 
 | Command | What it does |
 |---|---|

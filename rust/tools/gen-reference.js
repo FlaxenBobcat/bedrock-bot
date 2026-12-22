@@ -8,10 +8,9 @@ const { createRequire } = require('module')
 const root = path.join(__dirname, '..', '..')
 const registry = require('prismarine-registry')('bedrock_1.26.70')
 const Block = require('prismarine-block')(registry)
-const { kindOf, boxesAt } = require(path.join(root, 'blocks.js'))
-const Body = bodyWith(path.join(root, 'physics.js'), 'v.y * 0.8 - 0.02', 'v.y * 0.8 - 0.005') // it sinks too fast in water: a real server goes by this
-const { Router } = require(path.join(root, 'router.js'))
-const { goalTest, guess, isWater } = require(path.join(root, 'pathfinder.js'))
+const { kindOf, boxesAt } = require(path.join(root, 'world.js'))
+const Body = bodyWith(path.join(root, 'mover.js'), 'v.y * 0.8 - 0.02', 'v.y * 0.8 - 0.005') // it sinks too fast in water: a real server goes by this
+const { Router, goalTest, guess, isWater } = require(path.join(root, 'router.js'))
 
 // The Body of the JavaScript version with one thing in its text put right.
 function bodyWith (file, wrong, right) {
