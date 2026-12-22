@@ -147,9 +147,11 @@ function readReply (reply) {
 // Returns null while it goes on, or { result: done | failed | stopped | again, message }.
 // Lines of chat start with "<name>", so nobody can fake these by typing them.
 function outcome (step, run, state, lines, now = Date.now()) {
-  const text = lines.map(l => l.text.replace(/^\[says\] /, ''))
+  // What a player makes the bot say is no news of its job.
+  const repeated = (i) => i > 0 && /^Command from .*?: (?:[!#]\S+ +|\S)say\b/i.test(lines[i - 1].text)
+  const text = lines.filter((l, i) => !repeated(i)).map(l => l.text.replace(/^\[says\] /, ''))
   const last = (re) => { for (let i = text.length - 1; i >= 0; i--) { const m = re.exec(text[i]); if (m) return m } return null }
-  const others = text.filter(t => /^(Panel: |Command from )/.test(t) && !/^Panel: skill|: \S(help|pos|status|map|say|skill)\b/.test(t)).slice(1)
+  const others = text.filter(t => /^(Panel: |Command from )/.test(t) && !/^Panel: skill|: (?:[!#]\S+ +|\S)(help|pos|status|map|say|skill)\b/i.test(t)).slice(1)
   const overruled = { result: 'stopped', message: 'It was given another order from the game or its own page.' }
   const quietFor = (polls, then) => { run.idle = (run.idle || 0) + 1; return run.idle >= polls ? then : null }
 
