@@ -1,6 +1,7 @@
 //! Looks whether a server can be joined, without joining it, and puts the reasons for being turned away into plain words.
 
 use std::net::Ipv4Addr;
+use std::pin::pin;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -112,7 +113,12 @@ fn read_pong(answer: &[u8]) -> Option<Pong> {
 }
 
 pub async fn check(host: &str, port: u16, offline: bool) -> Verdict {
-    let (web, old) = tokio::join!(timeout(PATIENCE, ask_web(host, port)), timeout(PATIENCE, ping(host, port)));
+    let (mut web, mut old) = (pin!(timeout(PATIENCE, ask_web(host, port))), pin!(timeout(PATIENCE, ping(host, port))));
+    // Both at once. When it answers the way we need, there's no reason to wait for an answer of the old kind.
+    let (web, old) = tokio::select! {
+        web = &mut web => if let Ok(Ok(Web::Game)) = web { (web, None) } else { (web, Some(old.await)) },
+        old = &mut old => (web.await, Some(old)),
+    };
     if let Ok(Ok(Web::Game)) = web {
         if !offline && !is_this_pc(host) {
             return Verdict::no(NEEDS_THIS_PC);
@@ -122,7 +128,7 @@ pub async fn check(host: &str, port: u16, offline: bool) -> Verdict {
             None,
         );
     }
-    if let Ok(Ok(pong)) = old {
+    if let Some(Ok(Ok(pong))) = old {
         // It would answer over the web if it spoke the way we do.
         return match (pong.used, pong.max) {
             _ if !pong.version.split('.').take(3).eq(GAME_VERSION.split('.')) => Verdict::no(other_version(&pong.version)),
