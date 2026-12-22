@@ -874,10 +874,6 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/state') return reply(200, overview())
       if (url.pathname === '/api/items') return reply(200, itemList)
       if (url.pathname === '/api/skin') return reply(200, skinOf(url.searchParams.get('name')))
-      if (url.pathname === '/api/armour') {
-        const art = Object.entries(await skins.armourArt())
-        return reply(200, Object.fromEntries(art.map(([what, pictures]) => [what, pictures.map(p => p && p.toString('base64'))])))
-      }
       if (url.pathname === '/api/bot') return reply(200, details(url.searchParams.get('name')))
     }
     const order = /^\/api\/(\w+)$/.exec(url.pathname)?.[1]

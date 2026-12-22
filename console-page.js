@@ -487,7 +487,6 @@ function openBot (name) {
   drawn = {}
   Object.assign(model, { skin: null, armour: [], turn: 0.45 })
   drawModel()
-  loadArt()
   $('open-log').replaceChildren()
   put($('open-name'), name)
   showOpened()
@@ -589,7 +588,7 @@ async function showSkin (name, { id, waiting }) {
   $('skin-arms').hidden = !skin.own
   $('skin-reset').hidden = !id
   put($('skin-text'), skin.error || (!skin.own ? 'The default skin.' : `Its own skin, with ${skin.arms} arms.${waiting ? ' Others will see it the next time the bot joins.' : ''}`))
-  model.skin = skin.rgba ? { arms: skin.arms, rgba: bytes(skin.rgba) } : null
+  model.skin = skin.rgba ? { arms: skin.arms, rgba: Uint8Array.from(atob(skin.rgba), c => c.charCodeAt(0)) } : null
   drawModel()
   if (!skin.own) return
   put($('skin-arms'), skin.arms === 'slim' ? 'Use wide arms' : 'Use slim arms')
@@ -599,7 +598,6 @@ async function showSkin (name, { id, waiting }) {
 // ---- The bot itself, beside its armour ----
 // Drawn from boxes, as the game does. Turn it by dragging, or with the arrow keys.
 const model = { skin: null, armour: [], turn: 0.45 }
-const bytes = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0))
 const TILT = 0.2 // we look down on it a little
 
 // Left edge, bottom, width, height and depth, where it is on the skin, where the
@@ -613,27 +611,8 @@ const bodyParts = (arm) => ({
   leftLeg: [0, 0, 4, 12, 4, [16, 48], [0, 48], 0.25]
 })
 
-// The armour's pictures come from the Minecraft on this PC. For each piece: the
-// parts it covers, where each is on the picture, and how far it sticks out.
-let art = null
-async function loadArt () {
-  if (art) return
-  art = {}
-  try {
-    const found = await (await fetch('/api/armour')).json()
-    for (const what in found) art[what] = found[what].map(p => p && bytes(p))
-    drawModel()
-  } catch { art = null } // try again with the next bot
-}
-const SHEET = { // a hair apart where two would be in the same place
-  helmet: [['head', 0, 0, 1], ['head', 32, 0, 1.5]],
-  chestplate: [['body', 16, 16, 1.02], ['rightArm', 40, 16, 1], ['leftArm', 40, 16, 1]],
-  leggings: [['body', 16, 16, 0.52], ['rightLeg', 0, 16, 0.5], ['leftLeg', 0, 16, 0.48]],
-  boots: [['rightLeg', 0, 16, 1], ['leftLeg', 0, 16, 0.98]]
-}
-const FLIP = { left: 'right', right: 'left' }
-
-// Without the game on this PC it's plain shapes in each material's colour. Each piece: the parts it covers, how far it sticks out,
+// The game's own armour pictures aren't ours to copy, so it's plain shapes in
+// each material's colour. Each piece: the parts it covers, how far it sticks out,
 // and which of a part's pixels (x across, y down) it covers.
 const METAL = { leather: [150, 92, 56], golden: [240, 205, 70], copper: [205, 115, 80], chainmail: [150, 152, 156], iron: [208, 210, 212], turtle: [72, 160, 80], diamond: [85, 215, 205], netherite: [82, 74, 80] }
 const side = (f) => f !== 'top' && f !== 'bottom'
@@ -699,32 +678,22 @@ function drawModel () {
     }
   }
 
-  // The colours for a part from a picture where it starts at sx, sy.
-  const pixel = (rgba, [, , w, , d], sx, sy, { solid, mirrored } = {}) => {
-    const PLACE = { top: [d, 0], bottom: [d + w, 0], right: [0, d], front: [d, d], left: [d + w, d], back: [2 * d + w, d] }
-    return (f, x, y) => {
-      if (mirrored) { x = (f in FLIP ? d : w) - 1 - x; f = FLIP[f] || f }
-      const i = ((sy + PLACE[f][1] + y) * 64 + sx + PLACE[f][0] + x) * 4
-      return solid || rgba[i + 3] > 127 ? rgba.subarray(i, i + 3) : null
-    }
-  }
   const skin = model.skin
   const parts = bodyParts(skin?.arms === 'slim' ? 3 : 4)
   for (const part of Object.values(parts)) {
-    const [, , , , , own, layer, out] = part
-    box(part, 0, skin ? pixel(skin.rgba, part, ...own, { solid: true }) : () => [140, 150, 140])
-    if (skin) box(part, out, pixel(skin.rgba, part, ...layer))
+    const [, , w, , d, own, layer, out] = part
+    const PLACE = { top: [d, 0], bottom: [d + w, 0], right: [0, d], front: [d, d], left: [d + w, d], back: [2 * d + w, d] }
+    const pixel = ([sx, sy], solid) => (f, x, y) => {
+      const i = ((sy + PLACE[f][1] + y) * 64 + sx + PLACE[f][0] + x) * 4
+      return solid || skin.rgba[i + 3] > 127 ? skin.rgba.subarray(i, i + 3) : null
+    }
+    box(part, 0, skin ? pixel(own, true) : () => [140, 150, 140])
+    if (skin) box(part, out, pixel(layer))
   }
-  const wide = bodyParts(4) // armour is the same over slim arms
   for (const id of model.armour) {
     const [, metal, piece] = /^(\w+)_(helmet|chestplate|leggings|boots)$/.exec(id) || []
     const color = METAL[metal]
     if (!color) continue
-    const picture = art?.[metal]?.[piece === 'leggings' ? 1 : 0]
-    if (picture) {
-      for (const [part, sx, sy, out] of SHEET[piece]) box(wide[part], out, pixel(picture, wide[part], sx, sy, { mirrored: part.startsWith('left') }))
-      continue
-    }
     const [out, covers] = PIECES[piece]
     for (const part in covers) {
       const on = covers[part]

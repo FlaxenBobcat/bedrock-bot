@@ -3,7 +3,6 @@
 
 const crypto = require('crypto')
 const fs = require('fs')
-const path = require('path')
 const zlib = require('zlib')
 
 const MAX_FILE = 256 * 1024 // a real one is under 20 kB
@@ -214,70 +213,6 @@ function flatten (data) {
   return checked({ arms: data.ArmSize === 'slim' ? 'slim' : 'wide', rgba: out })
 }
 
-// ---- Armour ----
-// What armour looks like, from the Minecraft that's installed on this PC. The
-// pictures are the game's, so they are read from there and never come with this
-// program. A server doesn't have them: it leaves them to each player's own game.
-const PACKS = path.join('XboxGames', 'Minecraft for Windows', 'Content', 'data', 'resource_packs')
-const ART = { leather: 'leather', chain: 'chainmail', iron: 'iron', gold: 'golden', diamond: 'diamond', netherite: 'netherite', copper: 'copper', turtle: 'turtle' }
-
-// The files in one of the game's archives: how many there are, then for each its
-// name, place and size in 256 bytes, then the files themselves.
-function * unpack (b) {
-  if (b.length < 16 || b.readUInt32LE(0) !== 0xb125277d || b.readUInt32LE(4) !== 0x267052a0 || b.readUInt32LE(12) !== 1) return
-  const start = 16 + b.readUInt32LE(8) * 256
-  if (start > b.length) return
-  for (let at = 16; at < start; at += 256) {
-    const from = start + b.readUInt32LE(at + 248)
-    yield [b.toString('utf8', at + 1, at + 1 + Math.min(b[at], 247)), b.subarray(from, from + b.readUInt32LE(at + 252))]
-  }
-}
-
-// Leather is a TGA. Its grey parts take the dye, and without one they're brown.
-function readTga (file) {
-  const from = 18 + file[0]
-  if (file[2] !== 2 || file.readUInt16LE(12) !== SIZE || file.readUInt16LE(14) !== SIZE / 2 || file[16] !== 32 || file.length < from + BYTES / 2) bad(BROKEN)
-  const out = Buffer.alloc(BYTES / 2)
-  for (let i = 0; i < out.length; i += 4) {
-    const row = Math.floor(i / (SIZE * 4))
-    const at = from + (file[17] & 32 ? i : i + (SIZE / 2 - 1 - 2 * row) * SIZE * 4) // usually from the bottom up
-    const [b, g, r, a] = file.subarray(at, at + 4)
-    if (a) out.set(a === 255 ? [r * 160 / 255, g * 101 / 255, b * 64 / 255, 255] : [r, g, b, 255], i)
-  }
-  return out
-}
-
-// Material -> its two pictures of 64 by 32, the second for leggings. Newer packs replace older ones.
-async function readArmour (folder) {
-  const out = {}
-  const packs = (await fs.promises.readdir(folder)).filter(f => /^vanilla(_\d+(\.\d+)+)?$/.test(f)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-  for (const pack of packs) {
-    let archive
-    try { archive = await fs.promises.readFile(path.join(folder, pack, '__brarchive', 'textures', 'models', 'armor.brarchive')) } catch { continue }
-    for (const [name, file] of unpack(archive)) {
-      const [, what, n, type] = /^([a-z]+)_([12])\.(png|tga)$/.exec(name) || []
-      if (!Object.hasOwn(ART, what)) continue
-      try {
-        const picture = type === 'tga' ? readTga(file) : readPng(file)
-        if (type === 'png' && picture.height !== SIZE / 2) continue
-        ;(out[ART[what]] ??= [null, null])[n - 1] = picture.rgba || picture
-      } catch {} // not as we know it: do without
-    }
-  }
-  return out
-}
-
-// Looks on every drive, where the Xbox app puts games. Nothing in it if the game isn't there.
-let art = null
-async function armourArt () {
-  if (art) return art
-  for (const drive of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
-    const found = await readArmour(path.join(`${drive}:\\`, PACKS)).catch(() => ({}))
-    if (Object.keys(found).length) return (art = found)
-  }
-  return {}
-}
-
 // The skin's part of the login, in place of the default one.
 function forLogin (skin) {
   const { arms } = checked(skin)
@@ -341,4 +276,4 @@ function skinRefused (message, reason, log) {
   log('The server does not accept this skin. Trying again with the default one.')
 }
 
-module.exports = { fromPng, defaultSkin, readArmour, armourArt, read, save, forLogin, loginSkin, skinRefused, BadSkin, MAX_FILE, ARMS }
+module.exports = { fromPng, defaultSkin, read, save, forLogin, loginSkin, skinRefused, BadSkin, MAX_FILE, ARMS }

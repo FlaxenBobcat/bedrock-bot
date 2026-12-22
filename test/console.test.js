@@ -5,7 +5,6 @@ const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
-const zlib = require('node:zlib')
 const { GAME } = require('../server-check')
 const skins = require('../skin')
 const { outcome } = require('../swarm-jobs')
@@ -66,57 +65,4 @@ test('the default skin fills every side of the body', () => {
   const solid = (x, y, w, h) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) assert.equal(rgba[(j * 64 + i) * 4 + 3], 255, `${i}, ${j}`) }
   solid(8, 0, 16, 8); solid(0, 8, 32, 8) // head
   for (const [x, y, w] of [[16, 16, 8], [40, 16, 4], [32, 48, 4], [0, 16, 4], [16, 48, 4]]) { solid(x + 4, y, w * 2, 4); solid(x, y + 4, 8 + w * 2, 12) }
-})
-
-// One of the game's archives, as made by its own tools.
-function archive (files) {
-  const head = Buffer.alloc(16 + files.length * 256)
-  Buffer.from('7d2725b1a0527026', 'hex').copy(head)
-  head.writeUInt32LE(files.length, 8)
-  head.writeUInt32LE(1, 12)
-  let place = 0
-  files.forEach(([name, file], i) => {
-    const at = 16 + i * 256
-    head[at] = name.length
-    head.write(name, at + 1)
-    head.writeUInt32LE(place, at + 248)
-    head.writeUInt32LE(file.length, at + 252)
-    place += file.length
-  })
-  return Buffer.concat([head, ...files.map(f => f[1])])
-}
-function png (color) {
-  const chunk = (type, data) => {
-    const b = Buffer.alloc(12 + data.length)
-    b.writeUInt32BE(data.length); b.write(type, 4); data.copy(b, 8)
-    b.writeUInt32BE(zlib.crc32(b.subarray(4, 8 + data.length)), 8 + data.length)
-    return b
-  }
-  const head = Buffer.from([0, 0, 0, 64, 0, 0, 0, 32, 8, 6, 0, 0, 0])
-  const line = Buffer.from([0, ...new Array(64).fill(color).flat()])
-  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.concat(new Array(32).fill(line)))), chunk('IEND', Buffer.alloc(0))])
-}
-
-test('armour is read from the installed game, the newest pack last, and damage is passed over', async (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'armour-'))
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
-  const pack = (name, data) => {
-    const d = path.join(home, name, '__brarchive', 'textures', 'models')
-    fs.mkdirSync(d, { recursive: true })
-    fs.writeFileSync(path.join(d, 'armor.brarchive'), data)
-  }
-  const tga = Buffer.alloc(18 + 64 * 32 * 4)
-  tga[2] = 2; tga[12] = 64; tga[14] = 32; tga[16] = 32; tga[17] = 8
-  tga.set([255, 255, 255, 255, 1, 2, 3, 1], 18 + 31 * 64 * 4) // the top row comes last: dyed, as it is, then nothing
-  pack('vanilla', archive([['iron_1.png', png([1, 1, 1, 255])], ['leather_1.tga', tga], ['elytra.png', png([9, 9, 9, 255])], ['gold_1.png', Buffer.from('no picture')]]))
-  pack('vanilla_1.21.110', archive([['iron_1.png', png([3, 3, 3, 255])]]))
-  pack('vanilla_1.21.90', archive([['iron_1.png', png([2, 2, 2, 255])], ['iron_2.png', png([4, 4, 4, 0])]]))
-  pack('vanilla_1.26.0', Buffer.from('not an archive at all'))
-  pack('experimental_y', archive([['iron_1.png', png([7, 7, 7, 255])]]))
-  const found = await skins.readArmour(home)
-  assert.deepEqual(Object.keys(found).sort(), ['iron', 'leather'])
-  assert.deepEqual([...found.iron[0].subarray(0, 4)], [3, 3, 3, 255])
-  assert.equal(found.iron[1][3], 0)
-  assert.deepEqual([...found.leather[0].subarray(0, 12)], [160, 101, 64, 255, 3, 2, 1, 255, 0, 0, 0, 0])
-  await assert.rejects(skins.readArmour(path.join(home, 'nowhere')))
 })
