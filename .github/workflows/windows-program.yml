@@ -1,0 +1,69 @@
+# Builds the Windows program (BotConsole.zip, with BotConsole.exe in it).
+#
+# A pull request gets a test build, on the "Checks" tab. A change to main gets
+# a new release, which the download link in README.md points to.
+name: Windows program
+
+on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer change to a pull request replaces the build that's running. Builds of
+# main take turns, so that the last release is always the newest code.
+concurrency:
+  group: windows-program-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: node build-app.js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BotConsole
+          path: dist/BotConsole.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: BotConsole
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: 0.1.${{ github.run_number }}
+        run: |
+          {
+            echo 'Download `BotConsole.zip` below, unpack all of it, and open `BotConsole.exe`. Windows will probably warn you, because the program is not signed: `README.txt` in the zip explains this.'
+            echo
+            echo "Made automatically from $GITHUB_SHA. SHA-256 of the zip: \`$(sha256sum BotConsole.zip | cut -d' ' -f1)\`"
+          } > notes.md
+          gh release create "v$VERSION" BotConsole.zip --target "$GITHUB_SHA" --title "Bot Console $VERSION" --notes-file notes.md --generate-notes --latest
