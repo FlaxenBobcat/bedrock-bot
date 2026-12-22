@@ -140,6 +140,10 @@ dialog > .bar { position: sticky; top: 0; z-index: 1; background: var(--panel); 
 #skin .buttons { margin-top: 8px; gap: 6px; }
 #skin button { padding: 4px 9px; font-size: 13px; }
 .slot { position: relative; background: var(--slot); border: 1px solid transparent; border-radius: 4px; aspect-ratio: 1; min-width: 0; min-height: 0; padding: 4px 4px 18px; font-size: 11px; line-height: 1.2; overflow: hidden; overflow-wrap: break-word; }
+.slot canvas { display: block; width: 72%; margin: 2px auto 0; }
+.slot canvas[width="16"] { image-rendering: pixelated; }
+.slot.pictured .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.slot.pictured .count { text-shadow: 0 0 3px var(--slot), 0 0 3px var(--slot), 0 0 2px var(--slot); }
 .slot.held { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .slot .count { position: absolute; right: 5px; bottom: 3px; font-weight: 700; font-size: 13px; }
 .slot .track { position: absolute; left: 5px; right: 5px; bottom: 5px; height: 4px; background: var(--line); }

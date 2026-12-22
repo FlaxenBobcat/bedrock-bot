@@ -467,8 +467,10 @@ let drawn = {}
 const ARMOUR = ['No helmet', 'No chestplate', 'No leggings', 'No boots']
 
 function slot (item, empty = '') {
-  const s = el('div', item ? item.name : empty, `slot${item ? '' : ' dim'}`)
+  const s = el('div', null, `slot${item ? '' : ' dim'}`)
+  s.append(el('span', item ? item.name : empty, 'name'))
   if (!item) return s
+  s.dataset.item = item.id
   s.title = item.name
   if (item.count > 1) s.append(el('span', item.count, 'count'))
   if (item.max) {
@@ -481,6 +483,29 @@ function slot (item, empty = '') {
   return s
 }
 
+// Pictures of items, by their id: null while there's none, and then the slot has its name.
+const pictures = new Map()
+async function showPictures () {
+  const slots = [...document.querySelectorAll('#inventory [data-item]')]
+  const show = () => {
+    for (const s of slots) {
+      const picture = pictures.get(s.dataset.item)
+      if (!picture || s.classList.contains('pictured')) continue
+      s.classList.add('pictured') // the name is still there for screen readers
+      s.prepend(drawItem(picture))
+    }
+  }
+  show()
+  const ids = [...new Set(slots.map(s => s.dataset.item))].filter(id => id && !pictures.has(id))
+  if (!ids.length) return
+  for (const id of ids) pictures.set(id, null)
+  try {
+    const found = await (await fetch(`/api/pictures?ids=${ids.map(encodeURIComponent)}`)).json()
+    for (const id in found) pictures.set(id, found[id])
+    show()
+  } catch {} // it tries again when a bot is opened
+}
+
 function openBot (name) {
   opened = name
   lastLine = 0
@@ -488,6 +513,7 @@ function openBot (name) {
   Object.assign(model, { skin: null, armour: [], turn: 0.45 })
   drawModel()
   loadArt()
+  for (const [id, picture] of pictures) if (!picture) pictures.delete(id)
   $('open-log').replaceChildren()
   put($('open-name'), name)
   showOpened()
@@ -553,6 +579,7 @@ async function showOpened () {
     $('open-hotbar').replaceChildren(...all.slice(0, 9))
     $('open-bag').replaceChildren(...all.slice(9))
   }
+  showPictures()
   if (changed('page', [b.port, b.old])) {
     $('open-page').replaceChildren()
     if (b.port) {
@@ -649,22 +676,22 @@ const PIECES = {
   boots: [0.8, { rightLeg: (f, x, y) => f === 'bottom' || (side(f) && y > 7), leftLeg: (f, x, y) => f === 'bottom' || (side(f) && y > 7) }]
 }
 
-function drawModel () {
-  const canvas = $('model')
+// For drawing boxes on a canvas, seen from a side: "middle" is the height that comes
+// halfway, "shade" makes the sides that aren't the front darker.
+function boxes (canvas, turn, tilt, zoom, middle, shade = 1) {
   const { width, height } = canvas
   const image = new ImageData(width, height)
   const near = new Float32Array(width * height).fill(-Infinity)
-  const zoom = height / 39
-  const sin = Math.sin(model.turn), cos = Math.cos(model.turn), up = Math.cos(TILT), over = Math.sin(TILT)
+  const sin = Math.sin(turn), cos = Math.cos(turn), up = Math.cos(tilt), over = Math.sin(tilt)
   // A direction (x to our right, y up, z to the front) as pixels right, pixels down, and how much nearer.
   const seen = ([x, y, z]) => {
     const front = z * cos - x * sin
     return [(x * cos + z * sin) * zoom, (front * over - y * up) * zoom, front * up + y * over]
   }
 
-  // One box. paint gives the colour of a pixel of a side, or nothing for a hole.
-  const box = ([left, bottom, w, h, d], out, paint) => {
-    const x0 = left - out, x1 = left + w + out, y0 = bottom - out, y1 = bottom + h + out, z1 = d / 2 + out, z0 = -z1
+  // One box, with its middle at z. paint gives the colour of a pixel of a side, or nothing for a hole.
+  const box = ([left, bottom, w, h, d], out, paint, z = 0) => {
+    const x0 = left - out, x1 = left + w + out, y0 = bottom - out, y1 = bottom + h + out, z1 = z + d / 2 + out, z0 = z - d / 2 - out
     const W = x1 - x0, H = y1 - y0, D = z1 - z0
     // Each side: the way it faces, its top left corner, the way across and down it, and its size in pixels.
     for (const [name, way, corner, across, down, pw, ph] of [
@@ -677,8 +704,8 @@ function drawModel () {
     ]) {
       const facing = seen(way)[2]
       if (facing <= 0.001) continue
-      const light = Math.min(1, 0.62 + 0.4 * facing + (name === 'top' ? 0.2 : 0))
-      const [cx, cy, cz] = seen([corner[0], corner[1] - 16, corner[2]])
+      const light = Math.min(1, 0.62 + 0.4 * facing + (name === 'top' ? 0.2 : 0)) * (name in FLIP ? shade : 1)
+      const [cx, cy, cz] = seen([corner[0], corner[1] - middle, corner[2]])
       const ox = cx + width / 2, oy = cy + height / 2
       const [ax, ay, az] = seen(across), [dx, dy, dz] = seen(down)
       const area = ax * dy - ay * dx
@@ -690,15 +717,51 @@ function drawModel () {
           if (s < 0 || t < 0 || s >= 1 || t >= 1) continue
           const at = y * width + x, depth = cz + s * az + t * dz
           if (depth <= near[at]) continue
-          const c = paint(name, Math.floor(s * pw), Math.floor(t * ph))
+          const c = paint(name, s * pw, t * ph)
           if (!c) continue
           near[at] = depth
           for (let i = 0; i < 3; i++) image.data[at * 4 + i] = c[i] * light
-          image.data[at * 4 + 3] = 255
+          image.data[at * 4 + 3] = c[3] ?? 255
         }
       }
     }
   }
+  return { box, show: () => canvas.getContext('2d').putImageData(image, 0, 0) }
+}
+
+// A picture for a slot: flat, or a block seen from a corner.
+function drawItem ({ flat, shape, sides }) {
+  const canvas = el('canvas')
+  const read = ({ size, rgba }) => ({ size, rgba: typeof rgba === 'string' ? bytes(rgba) : rgba })
+  if (flat) {
+    const { size, rgba } = read(flat)
+    canvas.width = canvas.height = size
+    canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), size, size), 0, 0)
+    return canvas
+  }
+  canvas.width = canvas.height = 96
+  const { box, show } = boxes(canvas, -Math.PI / 4, Math.PI / 6, 96 / 26, 8, 0.75)
+  const faces = Object.fromEntries(Object.entries(sides).map(([k, v]) => [k, read(v)]))
+  // Boxes are from 0 to 1, and a side shows the part of its picture where the box is.
+  for (const [x0, y0, z0, x1, y1, z1] of shape) {
+    const top = Math.min(y1, 1)
+    box([x0 * 16 - 8, y0 * 16, (x1 - x0) * 16, (top - y0) * 16, (z1 - z0) * 16], 0, (f, x, y) => {
+      const { size, rgba } = faces[f] || faces.front
+      const across = f === 'left' ? (1 - z1) * 16 + x : x0 * 16 + x
+      const down = f === 'top' ? z0 * 16 + y : (1 - top) * 16 + y
+      const at = (n) => Math.min(size - 1, Math.floor(n * size / 16))
+      const i = (at(down) * size + at(across)) * 4
+      return rgba[i + 3] > 20 ? rgba.subarray(i, i + 4) : null
+    }, (z0 + z1) * 8 - 8)
+  }
+  show()
+  return canvas
+}
+
+function drawModel () {
+  const canvas = $('model')
+  const { box: draw, show } = boxes(canvas, model.turn, TILT, canvas.height / 39, 16)
+  const box = (part, out, paint) => draw(part, out, (f, x, y) => paint(f, Math.floor(x), Math.floor(y)))
 
   // The colours for a part from a picture where it starts at sx, sy.
   const pixel = (rgba, [, , w, , d], sx, sy, { solid, mirrored } = {}) => {
@@ -737,7 +800,7 @@ function drawModel () {
       })
     }
   }
-  canvas.getContext('2d').putImageData(image, 0, 0)
+  show()
 }
 
 function turn (by) { model.turn += by; drawModel() }

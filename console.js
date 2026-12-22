@@ -502,7 +502,13 @@ function skinFile (b) {
   return path.join(DATA, b.name, 'skin.json')
 }
 
-const armourArt = skins.armourArt(path.join(DATA, 'armour.json'), log)
+const samples = skins.samples(path.join(DATA, '.pictures'), log)
+const armourArt = skins.armourArt(samples)
+const game = require('minecraft-data')(`bedrock_${GAME}`)
+const itemArt = skins.itemArt(samples, (id) => { // the boxes that a block is made of
+  const { blocks, shapes } = game.blockCollisionShapes
+  return Object.hasOwn(blocks, id) ? shapes[[blocks[id]].flat()[0]] : undefined
+})
 
 // The id changes with every new skin. "waiting": the bot joined before this one was chosen.
 function skinInfo (b) {
@@ -517,7 +523,7 @@ function skinOf (name) {
   const b = bots.get(name)
   if (!b) throw oops(404, 'No such bot.')
   const skin = skins.read(skinFile(b))
-  const { arms, rgba } = skin || skins.defaultSkin(require('minecraft-data')(`bedrock_${GAME}`).defaultSkin) || { arms: 'wide' }
+  const { arms, rgba } = skin || skins.defaultSkin(game.defaultSkin) || { arms: 'wide' }
   return { own: !!skin, arms, rgba: rgba?.toString('base64') }
 }
 
@@ -876,6 +882,11 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/state') return reply(200, overview())
       if (url.pathname === '/api/items') return reply(200, itemList)
       if (url.pathname === '/api/skin') return reply(200, skinOf(url.searchParams.get('name')))
+      if (url.pathname === '/api/pictures') {
+        const ids = (url.searchParams.get('ids') || '').split(',').slice(0, 60).filter(id => Object.hasOwn(game.itemsByName, id))
+        const found = await Promise.all(ids.map(async id => [id, await itemArt(id)]))
+        return reply(200, Object.fromEntries(found))
+      }
       if (url.pathname === '/api/armour') {
         const art = Object.entries(await armourArt())
         return reply(200, Object.fromEntries(art.map(([what, pictures]) => [what, pictures.map(p => p && p.toString('base64'))])))
