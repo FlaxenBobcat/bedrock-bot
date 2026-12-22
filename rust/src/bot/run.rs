@@ -7,15 +7,15 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
 use super::Bot;
-use super::life::{Life, Progress};
+use super::life::{Life, Progress, SignIn};
 use super::orders::NOT_HERE;
 use super::report::Report;
 use crate::game::data::data;
 use crate::mistake;
-use crate::net::Failure;
-use crate::net::identity::{Key, Papers};
+use crate::net::identity::{Key, Papers, Passport, unix_time};
 use crate::net::link::{Link, Next, packets};
 use crate::net::login::{Login, Step};
+use crate::net::{Failure, is_this_pc, microsoft};
 use crate::proto::packets::{self, Event};
 use crate::proto::send;
 use crate::skin::Skin;
@@ -66,6 +66,9 @@ pub async fn run(life: Rc<Life>, mut orders: mpsc::Receiver<Order>) {
                 {
                     life.refused_skin.replace(Some(skin));
                     life.log("The server does not accept this skin. Trying again with the default one.");
+                }
+                if name_is!(&why, "(?i)authenticat") {
+                    life.passport.take();
                 }
                 life.log(format!("Disconnected: {why}"));
             }
@@ -120,6 +123,34 @@ fn read_command(life: &Life) -> Option<String> {
     }
 }
 
+/// Who we are to this server. For a Microsoft account that can mean waiting until someone has signed in.
+async fn passport(life: &Life) -> Result<Rc<Passport>, Failure> {
+    let settings = &life.settings;
+    let key = Key::default();
+    if settings.offline {
+        let papers = Papers::offline(&settings.username, &key);
+        return Ok(Rc::new(Passport { key, papers }));
+    }
+    if !is_this_pc(&settings.host) {
+        return Err("the connection to a server on another computer isn't protected, so a Microsoft account can't be used there".into());
+    }
+    if let Some(passport) = life.passport.borrow().as_ref().filter(|p| p.papers.good_until > unix_time()) {
+        return Ok(passport.clone());
+    }
+    let folder = settings.sign_in_folder.clone().unwrap_or_else(|| settings.folder.join("auth-cache"));
+    let show = |code: Option<(&str, &str)>| {
+        life.sign_in.replace(code.map(|(url, code)| SignIn { url: url.into(), code: code.into() }));
+        if let Some((url, code)) = code {
+            life.log(format!("Microsoft sign-in: open {url} and enter the code {code}"));
+        }
+    };
+    let papers = microsoft::sign_in(&settings.username, &folder, &key, show).await?;
+    life.log(format!("Signed in with Microsoft as {}.", papers.name));
+    let passport = Rc::new(Passport { key, papers });
+    life.take_passport(passport.clone());
+    Ok(passport)
+}
+
 /// Our own skin for the login, if we have one.
 fn dress(life: &Life) -> serde_json::Map<String, serde_json::Value> {
     let skin = life.settings.skin_file.as_deref().map_or(Ok(None), Skin::read).unwrap_or_else(|why| {
@@ -145,15 +176,25 @@ async fn live(life: &Rc<Life>, orders: &mut mpsc::Receiver<Order>) -> Ended {
         settings.username,
         if settings.offline { "offline" } else { "Microsoft account" }
     ));
-    let key = Key::default();
-    let papers = Papers::offline(&settings.username, &key);
-    let link = match meanwhile(life, orders, Link::connect(&settings.host, settings.port, &key, &papers.token)).await {
-        Some(Ok(link)) => link,
+    let way_in = async {
+        let passport = passport(life).await?;
+        let link = Link::connect(&settings.host, settings.port, &passport.key, &passport.papers.token).await?;
+        Ok((passport, link))
+    };
+    let asked = meanwhile(life, orders, way_in).await;
+    life.sign_in.take();
+    let (passport, link) = match asked {
+        Some(Ok(both)) => both,
         Some(Err(why)) => return Ended::Lost(why),
         None => return Ended::Left,
     };
-    let login =
-        Login { key: &key, papers: &papers, account: &settings.username, server: format!("{}:{}", settings.host, settings.port), skin: dress(life) };
+    let login = Login {
+        key: &passport.key,
+        papers: &passport.papers,
+        account: &settings.username,
+        server: format!("{}:{}", settings.host, settings.port),
+        skin: dress(life),
+    };
     let bot = Bot::new(life.clone());
     let mut session = Session { bot: bot.clone(), link, login, spawned: false, began: Instant::now() };
     let ended = session.run(orders).await.unwrap_or_else(Ended::Lost);

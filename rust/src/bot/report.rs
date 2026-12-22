@@ -74,6 +74,9 @@ pub struct Report {
     /// It has said that it can't find a way.
     pub stuck: bool,
     pub sign_in: Option<SignIn>,
+    /// What it's called in the game.
+    #[serde(skip)]
+    pub player: String,
     #[serde(skip)]
     pub progress: Progress,
 }
@@ -83,6 +86,7 @@ impl Report {
     pub fn away(life: &Life) -> Report {
         Report {
             name: life.settings.username.clone(),
+            player: life.player().to_string(),
             task: "Not in the game".into(),
             commands: super::orders::FROM_PANEL.to_vec(),
             folder: life.settings.folder.clone(),

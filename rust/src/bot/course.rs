@@ -394,11 +394,11 @@ impl Bot {
 
     /// The bots around someone, ourselves included, sorted by name: every one of them gets the same list.
     pub fn team_around(&self, at: Vec3, range: f64) -> Vec<(String, Vec3)> {
-        let me = &self.life.settings.username;
+        let me = self.life.player();
         let friends = self.players.borrow();
-        let friends = friends.iter().filter(|p| !p.gone && p.name != *me && flat(p.pos, at) < range && self.life.friends.include(&p.name));
+        let friends = friends.iter().filter(|p| !p.gone && *p.name != *me && flat(p.pos, at) < range && self.life.friends.include(&p.name));
         let mut team: Vec<(String, Vec3)> = friends.map(|p| (p.name.clone(), p.pos)).collect();
-        team.push((me.clone(), self.position.get()));
+        team.push((me.to_string(), self.position.get()));
         team.sort_by(|a, b| a.0.cmp(&b.0));
         team
     }
@@ -427,7 +427,7 @@ impl Bot {
             let angle = i as f64 / team.len() as f64 * std::f64::consts::TAU + std::f64::consts::FRAC_PI_4;
             let ideal = Vec3 { x: p.pos.x + angle.cos() * RING, y: p.pos.y, z: p.pos.z + angle.sin() * RING };
             let best = *free.iter().min_by(|a, b| flat(middle(**a), ideal).total_cmp(&flat(middle(**b), ideal)))?;
-            if *name == self.life.settings.username {
+            if **name == *self.life.player() {
                 return Some(Target::place(f64::from(best.x) + 0.5, Some(best.y), f64::from(best.z) + 0.5, p.name.clone()));
             }
             free.retain(|c| flat(middle(*c), middle(best)) >= 1.9);

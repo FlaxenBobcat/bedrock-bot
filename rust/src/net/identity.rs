@@ -86,6 +86,13 @@ pub fn steady_id(text: &str) -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
+pub fn unix_time() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs())
+}
+
+/// The key a server that wants a Microsoft account expects our first paper to be about. It belongs to the game's old service.
+const GAME_KEY: &str = "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECRXueJeTDqNRRgJi/vlRufByu/2G0i2Ebt6YMar5QX/R0DIIyrJMcUpruK4QveTfJSTp3Shlq4Gk34cD/4GUWwkv0DVuzeuB+tXija7HBxii03NHDbPAD0AKnLr2wdAp";
+
 /// What the server gets to know a player by.
 pub struct Papers {
     /// The name in the game.
@@ -95,18 +102,32 @@ pub struct Papers {
     /// Signed by the game's sign-in service, or by ourselves.
     pub token: String,
     pub offline: bool,
+    /// Until when the server takes them, in seconds since 1970.
+    pub good_until: u64,
+}
+
+/// Papers, and the key they were made out for.
+pub struct Passport {
+    pub key: Key,
+    pub papers: Papers,
 }
 
 impl Papers {
     /// For a server that takes our word for who we are.
     pub fn offline(name: &str, key: &Key) -> Papers {
         let id = steady_id(name);
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs());
+        let now = unix_time();
         let token = key.token(&json!({
             "cpk": key.public(), "xid": "0", "xname": name, "identity": id, "leguuid": id, "mid": "",
             "iat": now, "nbf": now, "exp": now + 3600, "iss": "self", "aud": "api://auth-minecraft-services/multiplayer",
         }));
-        Papers { name: name.into(), chain: vec![String::new()], token, offline: true }
+        Papers { name: name.into(), chain: vec![String::new()], token, offline: true, good_until: now + 3600 }
+    }
+
+    /// For a server that wants to know from Microsoft who we are.
+    pub fn online(name: String, signed: Vec<String>, token: String, good_until: u64, key: &Key) -> Papers {
+        let own = key.token(&json!({ "identityPublicKey": GAME_KEY, "certificateAuthority": true, "iat": unix_time() }));
+        Papers { name, chain: std::iter::once(own).chain(signed).collect(), token, offline: false, good_until }
     }
 
     /// The two texts of the login packet. `skin` replaces fields of the default one.

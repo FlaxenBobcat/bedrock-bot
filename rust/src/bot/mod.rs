@@ -189,7 +189,7 @@ impl Bot {
     pub fn announce(&self, message: impl Into<String>) {
         let message = message.into();
         self.log(format!("[says] {message}"));
-        self.send(send::chat(&self.life.settings.username, &message));
+        self.send(send::chat(&self.life.player(), &message));
     }
 
     // ---- How we stand ----
@@ -349,7 +349,7 @@ impl Bot {
     }
 
     fn on_chat(self: &Rc<Self>, sender: &str, message: &str) {
-        if sender == self.life.settings.username {
+        if *sender == *self.life.player() {
             return;
         }
         self.log(format!("<{sender}> {message}"));

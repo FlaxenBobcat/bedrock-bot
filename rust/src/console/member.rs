@@ -77,6 +77,8 @@ pub struct State {
 
 pub struct Member {
     pub name: String,
+    /// What it's called in the game. A Microsoft account has a name of its own.
+    pub player: RefCell<String>,
     /// Held while something is done with the bot, so that a click can't land in the middle of a step.
     pub turn: Mutex<()>,
     pub state: RefCell<State>,
@@ -249,7 +251,7 @@ pub struct Brief {
 
 impl Member {
     pub fn new(name: &str) -> Member {
-        Member { name: name.into(), turn: Mutex::default(), state: RefCell::default() }
+        Member { name: name.into(), player: RefCell::new(name.into()), turn: Mutex::default(), state: RefCell::default() }
     }
 
     pub fn brief(&self) -> Brief {

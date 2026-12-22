@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -11,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::chests::read_home;
 use super::course::Plans;
 use super::work::Again;
+use crate::net::identity::Passport;
 use crate::path::router::Own;
 use crate::proto::Pos;
 use crate::skin::Skin;
@@ -248,6 +250,10 @@ pub struct Life {
     pub progress: RefCell<Progress>,
     /// Waiting for someone to sign in.
     pub sign_in: RefCell<Option<SignIn>>,
+    /// What we're called in the game. A Microsoft account has a name of its own.
+    player: RefCell<Rc<str>>,
+    /// Who we are, as long as that's still good.
+    pub passport: RefCell<Option<Rc<Passport>>>,
     /// Our own skin as we last wore it, and one that the server didn't take.
     pub worn_skin: RefCell<Option<Skin>>,
     pub refused_skin: RefCell<Option<Skin>>,
@@ -259,7 +265,6 @@ impl Life {
         Life {
             friends: Friends::new(Some(names_file)),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
-            settings,
             journal,
             own: RefCell::default(),
             quiet: Cell::default(),
@@ -267,6 +272,9 @@ impl Life {
             unfinished: RefCell::default(),
             progress: RefCell::default(),
             sign_in: RefCell::default(),
+            player: RefCell::new(settings.username.as_str().into()),
+            passport: RefCell::default(),
+            settings,
             worn_skin: RefCell::default(),
             refused_skin: RefCell::default(),
         }
@@ -274,6 +282,15 @@ impl Life {
 
     pub fn log(&self, text: impl Into<String>) {
         self.journal.log(text);
+    }
+
+    pub fn player(&self) -> Rc<str> {
+        self.player.borrow().clone()
+    }
+
+    pub fn take_passport(&self, passport: Rc<Passport>) {
+        self.player.replace(passport.papers.name.as_str().into());
+        self.passport.replace(Some(passport));
     }
 
     pub fn begin_order(&self) {

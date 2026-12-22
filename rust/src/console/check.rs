@@ -9,6 +9,7 @@ use tokio::net::{TcpStream, UdpSocket, lookup_host};
 use tokio::time::timeout;
 
 use crate::net::identity::GAME_VERSION;
+use crate::net::is_this_pc;
 
 const PATIENCE: Duration = Duration::from_secs(4);
 const ASK_AGAIN: Duration = Duration::from_millis(700);
@@ -36,10 +37,6 @@ impl Verdict {
     fn no(text: impl Into<String>) -> Verdict {
         Verdict { ok: false, text: text.into(), max: None, is_full: false }
     }
-}
-
-pub fn is_this_pc(host: &str) -> bool {
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
 }
 
 fn other_version(version: &str) -> String {

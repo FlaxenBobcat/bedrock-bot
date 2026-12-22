@@ -82,7 +82,8 @@ impl Bot {
     pub fn hear(self: &Rc<Self>, sender: &str, message: &str, quiet: bool) {
         let settings = &self.life.settings;
         let words: Vec<&str> = message.strip_prefix(['!', '#']).unwrap_or_default().split_whitespace().collect();
-        let is_named = words.first().is_some_and(|w| w.eq_ignore_ascii_case(&settings.username));
+        let player = self.life.player();
+        let is_named = words.first().is_some_and(|w| w.eq_ignore_ascii_case(&settings.username) || w.eq_ignore_ascii_case(&player));
         let words = match message.strip_prefix(&settings.command_prefix) {
             _ if is_named => words[1..].to_vec(),
             Some(rest) => rest.split_whitespace().collect(),

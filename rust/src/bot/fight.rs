@@ -378,7 +378,7 @@ impl Bot {
     /// see, so they agree without talking: one stays close, and the others share out the mobs, nearest bot first.
     fn duty(&self, ward: Vec3) -> Duty {
         const TEAM_RANGE: f64 = 24.0;
-        let me = &self.life.settings.username;
+        let me = self.life.player();
         let mut team = self.team_around(ward, TEAM_RANGE);
         if team.len() < 2 || flat(self.position.get(), ward) >= TEAM_RANGE {
             return Duty::default();

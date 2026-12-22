@@ -136,7 +136,7 @@ impl Bot {
             // The server shares where everyone is for its locator bar, so we can find people who are out of sight.
             Event::PlayerLocation { unique_id, position: Some(position) } => {
                 let name = self.roster.borrow().iter().find(|p| p.0 == *unique_id).map(|p| p.1.clone());
-                let Some(name) = name.filter(|n| *n != self.life.settings.username) else { return };
+                let Some(name) = name.filter(|n| **n != *self.life.player()) else { return };
                 let mut players = self.players.borrow_mut();
                 match players.iter_mut().find(|p| p.unique == *unique_id) {
                     Some(p) if p.gone => p.pos = *position,

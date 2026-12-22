@@ -297,7 +297,8 @@ impl Console {
     }
 
     fn share_names(&self) {
-        let names = json!(self.members.borrow().keys().collect::<Vec<_>>());
+        let names: BTreeSet<String> = self.all().iter().flat_map(|m| [m.name.clone(), m.player.borrow().clone()]).collect();
+        let names = json!(names);
         if let Err(e) = fs::create_dir_all(&self.paths.bots).and_then(|()| crate::replace_file(&self.names_file(), &names.to_string())) {
             self.log(format!("Could not save the bots' names: {e}"));
         }
@@ -502,7 +503,14 @@ impl Console {
     async fn look_at(&self, member: &Member) -> bool {
         let Some(handle) = member.state.borrow().handle() else { return false };
         let Ok(Some(report)) = timeout(PATIENCE, handle.state()).await else { return false };
+        let is_new = *member.player.borrow() != report.player;
+        if is_new {
+            member.player.replace(report.player.clone());
+        }
         member.state.borrow_mut().take_report(report, Instant::now());
+        if is_new {
+            self.share_names();
+        }
         true
     }
 
