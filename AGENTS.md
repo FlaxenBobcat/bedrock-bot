@@ -15,7 +15,7 @@ Run these in the repository's folder, with Node.js 24.
 | Try on a real server | `node test/live.js --server <server folder>` | About a minute and a half. Uses a copy of the server with a new world. See [docs/live-test.md](docs/live-test.md). |
 | Lint | none yet | The style is that of [standard](https://standardjs.com): no semicolons, two spaces, a space before the brackets of a function. |
 | Typecheck | none yet | |
-| Build | `node build-app.js` | Makes the Windows program in `dist/`. 64-bit Windows only. |
+| Build | `node build-app.js` | Makes the Windows program in `dist/`. 64-bit Windows only. `.github/workflows/windows-program.yml` runs it for pull requests, and makes a release for every change to `main`. |
 | Run | `node console.js` or `node bot.js` | Joins a real server, the one in `config.json`. |
 
 Before finishing, run `npm run check` and `npm test`, and report what they printed. `npm test` doesn't join a server, so also run `test/live.js` for a change that a server would notice.

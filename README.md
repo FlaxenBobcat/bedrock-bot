@@ -83,7 +83,7 @@ This needs [Node.js](https://nodejs.org) 24 or newer.
 
 To run a single bot without the console, use `node bot.js`. Its own page is at http://localhost:8420.
 
-`node build-app.js` builds the Windows program. To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
+`node build-app.js` builds the Windows program. GitHub also builds it: a new release for every change to `main`, and a test build for every pull request. To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
 
 ### Settings in `config.json`
 
