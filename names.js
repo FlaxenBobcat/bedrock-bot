@@ -34,4 +34,44 @@ function botNames (file = FILE) {
   }
 }
 
-module.exports = { BUILT_IN, badName, botNames }
+// ---- Who may give orders in game chat ----
+const MOST_LISTENED = 50
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase()
+
+// What's wrong with a player's name, or null.
+function badPlayer (name) {
+  if (typeof name === 'string' && name.trim() && name.length <= 32 && !/[\p{C}§]/u.test(name)) return null
+  return "Type the player's name as it shows in the game, up to 32 characters."
+}
+
+// The names in "listenTo" of a config. Anything else in there counts for nobody.
+function listenedTo (config) {
+  return Array.isArray(config?.listenTo) ? config.listenTo.filter(n => !badPlayer(n)).map(n => n.trim()) : []
+}
+
+// The list with one player added or taken off. Doing it twice changes nothing more.
+function changeListeners (list, name, on) {
+  const others = list.filter(n => !sameName(n, name))
+  if (!on) return others
+  return others.length < list.length ? list : [...list, name]
+}
+
+// To ask whether a player is in "listenTo" of a config file. Looks at the file
+// again at most every 2 seconds, so a change also counts for bots already playing.
+function listeners (file) {
+  let names = []
+  let looked = 0
+  let changed = 0
+  return (name) => {
+    if (Date.now() - looked > 2000) {
+      looked = Date.now()
+      try {
+        const at = fs.statSync(file).mtimeMs
+        if (at !== changed) { names = listenedTo(JSON.parse(fs.readFileSync(file, 'utf8'))); changed = at }
+      } catch { names = []; changed = 0 } // no list to be read: listen to nobody
+    }
+    return names.some(n => sameName(n, name))
+  }
+}
+
+module.exports = { BUILT_IN, MOST_LISTENED, badName, badPlayer, botNames, changeListeners, listenedTo, listeners }
