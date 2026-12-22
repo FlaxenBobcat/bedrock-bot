@@ -116,7 +116,7 @@ const { Survival } = require('./survival')
 const { loginSkin, skinRefused } = require('./skin')
 const { Body } = require('./physics')
 const AIR = { name: 'air', boundingBox: 'empty' }
-const { Worker, SOURCES, ALIASES, STAND_BACK } = require('./worker')
+const { Worker, SOURCES, ALIASES, STAND_BACK, giveOrder } = require('./worker')
 const WALK_SPEED = 0.2158 // blocks per tick: normal walking, about 4.3 blocks a second
 const ARRIVE_DISTANCE = 0.6 // horizontal blocks from the target that count as "there"
 const EYE_HEIGHT = 1.62 // reported positions are at eye level
@@ -671,10 +671,9 @@ const commands = {
   // "give <item> [count]".
   give: (args, sender) => {
     if (!worker) return say('My inventory is not ready yet.')
-    const what = (args[0] || 'gear').toLowerCase()
-    const to = args[2] || (findPlayer(sender) ? sender : following)
+    const { what, count, to: named } = giveOrder(args, (name) => name === 'gear' || worker.count(name) > 0 || !!worker.planner.tokenFor(name))
+    const to = named ? [named, named.split(' ')[0]].find(findPlayer) : findPlayer(sender) ? sender : following
     if (!to || !findPlayer(to)) return say('Who should I give it to?')
-    const count = Math.floor(Number(args[1])) || 64
     worker.start(`giving ${what} to ${to}`, () => worker.give(what, count, () => { return findPlayer(to)?.pos }), true)
   },
   // Empty our bag into the chest nearest to whoever asked. Keeps armour and a sword.

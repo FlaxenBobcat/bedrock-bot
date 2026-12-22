@@ -18,6 +18,14 @@ const ALIASES = { wood: 'log', logs: 'log', cobble: 'rock', cobblestone: 'rock',
 
 const STAND_BACK = 'Stand back, I am'
 
+function giveOrder (args, known) {
+  const name = (n) => args.slice(0, n).join('_').toLowerCase()
+  let words = args.length
+  while (words > 1 && !known(name(words))) words--
+  const [count, ...to] = args.slice(words)
+  return { what: name(words) || 'gear', count: Math.floor(Number(count)) || 64, to: to.join(' ') || null }
+}
+
 // Blocks that a click opens or uses.
 const OPENS = /crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|stonecutter|loom|shulker/
 
@@ -830,4 +838,4 @@ class Worker {
 
 Object.assign(Worker.prototype, require('./jobs'))
 
-module.exports = { Worker, SOURCES, ALIASES, NAMES, STAND_BACK }
+module.exports = { Worker, SOURCES, ALIASES, NAMES, STAND_BACK, giveOrder }
