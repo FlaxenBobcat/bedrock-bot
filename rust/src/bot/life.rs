@@ -13,6 +13,7 @@ use super::course::Plans;
 use super::work::Again;
 use crate::path::router::Own;
 use crate::proto::Pos;
+use crate::skin::Skin;
 
 /// Somewhere to leave alone: everything within `r` blocks of a place.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -93,6 +94,13 @@ impl Settings {
         Ok(Settings { folder, ..settings })
     }
 
+    /// For a bot by itself: `BOT_CONFIG` names the settings, `BOT_COMMANDS` the bot's folder. Usually both are right here.
+    pub fn from_environment() -> Result<Settings, String> {
+        let folder = std::env::var_os("BOT_COMMANDS").map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let file = std::env::var_os("BOT_CONFIG").map_or_else(|| folder.join("config.json"), PathBuf::from);
+        Settings::read(&file, folder)
+    }
+
     pub fn homes_file(&self) -> PathBuf {
         self.folder.join("homes.json")
     }
@@ -143,6 +151,11 @@ impl Journal {
 
 // ---- Friends ----
 
+/// Names that are bots' names even when nobody has said so.
+pub fn is_usual_name(name: &str) -> bool {
+    name_is!(name, r"^(HelperBot|Guard(One|Two|Three|Four|Five|Six|Seven|Eight)|TestBot\w*)$")
+}
+
 /// Which players are bots of ours. They count as friends, and may be sparred with without asking. The console keeps the
 /// names people give them in a file.
 #[derive(Default)]
@@ -159,7 +172,7 @@ impl Friends {
     }
 
     pub fn include(&self, name: &str) -> bool {
-        if name_is!(name, r"^(HelperBot|Guard(One|Two|Three|Four|Five|Six|Seven|Eight)|TestBot\w*)$") {
+        if is_usual_name(name) {
             return true;
         }
         self.look_again();
@@ -184,6 +197,33 @@ impl Friends {
     }
 }
 
+// ---- Orders ----
+
+/// How an order ended, and what there is to say about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    Done(String),
+    Failed(String),
+    /// It couldn't even begin, but may later: someone isn't in sight, or the bot has only just joined.
+    NotYet(String),
+}
+
+/// The latest order, by number, and how it ended if it has. It's for whoever gave it, to tell when it's over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub order: u64,
+    pub end: Option<End>,
+}
+
+// ---- Signing in ----
+
+/// What someone has to do to sign the bot in: open the page and type the code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SignIn {
+    pub url: String,
+    pub code: String,
+}
+
 // ---- All of it ----
 
 /// What to take up again after a lost connection.
@@ -204,6 +244,12 @@ pub struct Life {
     pub quiet: Cell<bool>,
     pub last_reply: RefCell<String>,
     pub unfinished: RefCell<Option<Unfinished>>,
+    pub progress: RefCell<Progress>,
+    /// Waiting for someone to sign in.
+    pub sign_in: RefCell<Option<SignIn>>,
+    /// Our own skin as we last wore it, and one that the server didn't take.
+    pub worn_skin: RefCell<Option<Skin>>,
+    pub refused_skin: RefCell<Option<Skin>>,
 }
 
 impl Life {
@@ -218,11 +264,33 @@ impl Life {
             quiet: Cell::default(),
             last_reply: RefCell::default(),
             unfinished: RefCell::default(),
+            progress: RefCell::default(),
+            sign_in: RefCell::default(),
+            worn_skin: RefCell::default(),
+            refused_skin: RefCell::default(),
         }
     }
 
     pub fn log(&self, text: impl Into<String>) {
         self.journal.log(text);
+    }
+
+    pub fn begin_order(&self) {
+        let mut progress = self.progress.borrow_mut();
+        *progress = Progress { order: progress.order + 1, end: None };
+    }
+
+    /// The number of the order we're on.
+    pub fn order(&self) -> u64 {
+        self.progress.borrow().order
+    }
+
+    /// An order is over. The first word on that counts, and another order may have come since.
+    pub fn conclude(&self, order: u64, end: End) {
+        let mut progress = self.progress.borrow_mut();
+        if progress.order == order && progress.end.is_none() {
+            progress.end = Some(end);
+        }
     }
 }
 

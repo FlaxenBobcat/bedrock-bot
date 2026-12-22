@@ -39,9 +39,11 @@ const states = registry.blockStates.map(({ name, states }, id) => {
 
 const speeds = materials.list.map(m => Object.fromEntries(Object.entries(registry.materials[m] || {}).map(([id, speed]) => [tool(id), speed]).filter(([t]) => t && t !== 'undefined')))
 const items = registry.itemsArray.map(i => [i.name, i.displayName, i.stackSize ?? 64, i.maxDurability ?? 0])
+// Why a server turns someone away, by number.
+const reasons = registry.protocol.types.DisconnectFailReason[1].mappings
 const { AnimatedImageData, ...skin } = require('minecraft-data')(VERSION).defaultSkin
 
-const data = { version: registry.version.minecraftVersion, protocol: registry.version.version, blocks, states, shapes: shapes.list, properties: properties.list, materials: materials.list, speeds, items, skin: { AnimatedImageData, ...skin } }
+const data = { version: registry.version.minecraftVersion, protocol: registry.version.version, blocks, states, shapes: shapes.list, properties: properties.list, materials: materials.list, speeds, items, reasons, skin: { AnimatedImageData, ...skin } }
 const file = path.join(__dirname, '..', 'data', 'game.json.gz')
 fs.writeFileSync(file, zlib.gzipSync(JSON.stringify(data), { level: 9 }))
 console.log(`${blocks.length} blocks, ${states.length} states, ${shapes.list.length} shapes, ${properties.list.length} property sets, ${items.length} items: ${fs.statSync(file).size} bytes`)

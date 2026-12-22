@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Bot;
 use super::bag::{BAG_SIZE, Slot, spaced, wear};
-use super::life::{Life, Line};
+use super::life::{Life, Line, Progress, SignIn};
 use super::walk::{distance, feet_of};
 use crate::game::data::data;
 use crate::proto::Pos;
@@ -32,7 +32,7 @@ pub struct Person {
     pub distance: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub x: i32,
     pub y: i32,
@@ -71,6 +71,11 @@ pub struct Report {
     pub items: Vec<Option<Thing>>,
     pub players: Vec<Person>,
     pub log: Vec<Line>,
+    /// It has said that it can't find a way.
+    pub stuck: bool,
+    pub sign_in: Option<SignIn>,
+    #[serde(skip)]
+    pub progress: Progress,
 }
 
 impl Report {
@@ -83,7 +88,8 @@ impl Report {
             folder: life.settings.folder.clone(),
             armour: vec![None; 4],
             items: vec![None; BAG_SIZE],
-            log: life.journal.recent(),
+            progress: life.progress.borrow().clone(),
+            sign_in: life.sign_in.borrow().clone(),
             ..Default::default()
         }
     }
@@ -167,6 +173,7 @@ impl Bot {
             armour: (0..4).map(|i| self.describe_item(&self.bag.item(Slot::Armour(i)))).collect(),
             items: self.bag.items().iter().map(|i| self.describe_item(i)).collect(),
             players,
+            stuck: self.is_stuck(),
             ..Report::away(&self.life)
         }
     }

@@ -8,6 +8,7 @@ use super::chests::Farm;
 use super::course::Target;
 use super::entities::Player;
 use super::hands::REACH;
+use super::life::End;
 use super::planner::{Token, first_source};
 use crate::proto::{Pos, pos, vec3};
 
@@ -73,6 +74,7 @@ fn coordinate(text: &str, here: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+pub const NOT_HERE: &str = "The bot is not in the game right now.";
 const NO_NUMBERS: &str = "Those coordinates aren't numbers.";
 
 impl Bot {
@@ -101,13 +103,13 @@ impl Bot {
             return Err("Unknown command".into());
         }
         if !self.is_here.get() {
-            return Ok("The bot is not in the game right now.".into());
+            return Err(NOT_HERE.into());
         }
         let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.is_empty()).collect();
         let about = args.first().copied().unwrap_or_default();
         // Nobody in the game is asking, so a duel can't be accepted for a person from here.
         if name == "duel" && !self.find_player(about).is_some_and(|p| self.life.friends.include(&p.name)) {
-            return Ok("I only spar with other bots from here. People can ask me in chat.".into());
+            return Err("I only spar with other bots from here. People can ask me in chat.".into());
         }
         self.life.quiet.set(true);
         self.life.last_reply.borrow_mut().clear();
@@ -118,13 +120,36 @@ impl Bot {
 
     /// "!" for people in the game, nothing on the page.
     fn usage(&self, text: &str) {
-        self.say(format!("Usage: {}{text}", self.life.settings.command_prefix));
+        self.refuse(format!("Usage: {}{text}", self.life.settings.command_prefix));
+    }
+
+    pub(super) fn refuse(&self, why: impl Into<String>) {
+        self.say(why);
+        self.life.conclude(self.life.order(), End::Failed(self.life.last_reply.borrow().clone()));
+    }
+
+    /// It may work later.
+    pub(super) fn refuse_for_now(&self, why: impl Into<String>) {
+        self.say(why);
+        self.life.conclude(self.life.order(), End::NotYet(self.life.last_reply.borrow().clone()));
     }
 
     fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
-        if !QUESTIONS.contains(&name) {
-            self.life.unfinished.take();
+        if QUESTIONS.contains(&name) || name == "skill" {
+            return self.carry_out(name, args, sender);
         }
+        self.life.unfinished.take();
+        self.life.begin_order();
+        self.ordering.set(Some(self.life.order()));
+        self.carry_out(name, args, sender);
+        self.ordering.set(None);
+        // Some orders are over at once.
+        if !self.is_working() && self.is_free() && self.duel_with().is_none() {
+            self.life.conclude(self.life.order(), End::Done(self.life.last_reply.borrow().clone()));
+        }
+    }
+
+    fn carry_out(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
         match name {
             "help" => self.say_help(),
             "pos" => self.say(format!("I'm at {}", self.place_text())),
@@ -141,7 +166,7 @@ impl Bot {
                     there.label = sender.into();
                     self.go_to(there);
                 }
-                None => self.say(format!("I can't see you, {sender}. Try {}goto with your coordinates.", self.life.settings.command_prefix)),
+                None => self.refuse_for_now(format!("I can't see you, {sender}. Try {}goto with your coordinates.", self.life.settings.command_prefix)),
             },
             "follow" => self.order_follow(args.first().copied().unwrap_or(sender)),
             "guard" => self.order_guard(args.first().copied().unwrap_or(sender)),
@@ -229,14 +254,14 @@ impl Bot {
             [x, z] => (coordinate(x, me.x), None, coordinate(z, me.z)),
             [x, y, z, ..] => match coordinate(y, self.feet().y.into()) {
                 Some(y) => (coordinate(x, me.x), Some(y.floor() as i32), coordinate(z, me.z)),
-                None => return self.say(NO_NUMBERS),
+                None => return self.refuse(NO_NUMBERS),
             },
             _ => {
                 let p = &self.life.settings.command_prefix;
-                return self.say(format!("Usage: {p}goto <x> <z>  or  {p}goto <x> <y> <z>"));
+                return self.refuse(format!("Usage: {p}goto <x> <z>  or  {p}goto <x> <y> <z>"));
             }
         };
-        let (Some(x), Some(z)) = (x, z) else { return self.say(NO_NUMBERS) };
+        let (Some(x), Some(z)) = (x, z) else { return self.refuse(NO_NUMBERS) };
         let label = y.map_or(format!("{x:.1}, {z:.1}"), |y| format!("{x:.1}, {y}, {z:.1}"));
         self.say(format!("On my way to {label}."));
         self.stand_down("going somewhere else");
@@ -244,7 +269,7 @@ impl Bot {
     }
 
     fn order_follow(&self, name: &str) {
-        let Some(p) = self.find_player(name) else { return self.say(format!("I can't see {name}.")) };
+        let Some(p) = self.find_player(name) else { return self.refuse_for_now(format!("I can't see {name}.")) };
         self.stand_down("starting to follow");
         self.stop_job();
         let name = p.name;
@@ -257,7 +282,7 @@ impl Bot {
     }
 
     fn order_guard(self: &Rc<Self>, name: &str) {
-        let Some(p) = self.find_player(name) else { return self.say(format!("I can't find {name}.")) };
+        let Some(p) = self.find_player(name) else { return self.refuse_for_now(format!("I can't find {name}.")) };
         self.stop_walking("starting guard duty");
         self.stop_job();
         self.say(format!("Guarding {}.", p.name));
@@ -306,7 +331,7 @@ impl Bot {
         let Some(Wanted { token, count, label }) = self.wanted(args, 1) else { return self.usage("get <item> [how many]") };
         let plan = match self.explain(token, count) {
             Ok(plan) => plan,
-            Err(why) => return self.say(why),
+            Err(why) => return self.refuse(why),
         };
         self.stand_down("starting a job");
         self.say(format!("Getting {label}: {plan}."));
@@ -320,10 +345,10 @@ impl Bot {
         if args.is_empty() {
             return self.usage("farm <item> [how many]");
         }
-        let Some(Wanted { token, count, label }) = self.wanted(args, 0) else { return self.say(format!("I don't know what \"{}\" is.", args.join(" "))) };
+        let Some(Wanted { token, count, label }) = self.wanted(args, 0) else { return self.refuse(format!("I don't know what \"{}\" is.", args.join(" "))) };
         let plan = match self.explain(token, count.max(1)) {
             Ok(plan) => plan,
-            Err(why) => return self.say(why),
+            Err(why) => return self.refuse(why),
         };
         let chest = self.home();
         self.stand_down("starting a job");
@@ -348,12 +373,15 @@ impl Bot {
         }
         let me = self.position.get();
         let near = if let [x, y, z, ..] = args {
-            let (Some(x), Some(y), Some(z)) = (coordinate(x, me.x), coordinate(y, me.y), coordinate(z, me.z)) else { return self.say(NO_NUMBERS) };
+            let (Some(x), Some(y), Some(z)) = (coordinate(x, me.x), coordinate(y, me.y), coordinate(z, me.z)) else { return self.refuse(NO_NUMBERS) };
             vec3(x, y, z)
         } else {
             self.find_player(sender).map_or(me, |p| p.pos)
         };
-        self.say(self.choose_home(near).map_or("I can't see a chest there.".into(), |c| format!("I'll use the chest at {}, {}, {}.", c.x, c.y, c.z)));
+        match self.choose_home(near) {
+            Some(c) => self.say(format!("I'll use the chest at {}, {}, {}.", c.x, c.y, c.z)),
+            None => self.refuse("I can't see a chest there."),
+        }
     }
 
     fn order_take(self: &Rc<Self>, args: &[&str], sender: &str) {
@@ -387,7 +415,7 @@ impl Bot {
             Some(to) => [Some(to.as_str()), to.split(' ').next()].into_iter().flatten().find(|n| is_found(n)).map(str::to_owned),
             None => Some(sender.to_owned()).filter(|n| is_found(n)).or_else(|| self.course.following().filter(|n| is_found(n))),
         };
-        let Some(to) = to else { return self.say("Who should I give it to?") };
+        let Some(to) = to else { return self.refuse_for_now("Who should I give it to?") };
         self.start_job(format!("giving {what} to {to}"), true, move |bot| {
             let (what, to) = (what.clone(), to.clone());
             async move { bot.give(&what, count, &|| bot.find_player(&to).map(|p| p.pos)).await }

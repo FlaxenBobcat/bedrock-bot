@@ -120,6 +120,8 @@ pub struct Bot {
     was_sprinting: Cell<bool>,
     was_sneaking: Cell<bool>,
     resume_at: Cell<Option<i64>>,
+    /// The order we're just being given, by number.
+    ordering: Cell<Option<u64>>,
 }
 
 impl Bot {
@@ -158,6 +160,7 @@ impl Bot {
             was_sprinting: Cell::default(),
             was_sneaking: Cell::default(),
             resume_at: Cell::default(),
+            ordering: Cell::default(),
         })
     }
 
@@ -381,10 +384,7 @@ impl Bot {
             return;
         }
         self.lose_duel();
-        let plans = self.course.plans();
-        if plans.following.is_none() {
-            self.stop_walking("died");
-        }
+        self.died_on_the_way();
         self.mover.stop();
         self.moves.stop();
         self.forget_fight();

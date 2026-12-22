@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HelperBot</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="panel.css">
+<script src="panel.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="name">HelperBot</h1>
+    <span id="connection" role="status">Connecting…</span>
+    <span class="dim" id="place"></span>
+  </header>
+
+  <div class="column">
+    <section>
+      <div class="dim">Doing now</div>
+      <div id="task">…</div>
+      <div class="dim" id="order"></div>
+      <div class="meters">
+        <div class="meter" id="health"><div><span>Health</span><b></b></div><div class="bar"><i></i></div></div>
+        <div class="meter" id="hunger"><div><span>Hunger</span><b></b></div><div class="bar"><i></i></div></div>
+      </div>
+    </section>
+    <section>
+      <h2>Armour</h2>
+      <div class="slots armour" id="armour"></div>
+    </section>
+    <section>
+      <h2>Inventory</h2>
+      <div class="slots" id="hotbar"></div>
+      <div class="gap"></div>
+      <div class="slots" id="bag"></div>
+    </section>
+  </div>
+
+  <div class="column">
+    <section>
+      <h2>Players</h2>
+      <div id="players"></div>
+      <form id="goto">
+        <label>X<input name="x" inputmode="numeric" autocomplete="off" required></label>
+        <label>Y (optional)<input name="y" inputmode="numeric" autocomplete="off"></label>
+        <label>Z<input name="z" inputmode="numeric" autocomplete="off" required></label>
+        <button>Go</button>
+      </form>
+      <form><button type="button" class="main" id="stop">Stop</button></form>
+      <p id="reply" role="status"></p>
+    </section>
+    <section>
+      <h2>Jobs</h2>
+      <form id="mine">
+        <label>Mine<select name="what"><option value="wood">Wood</option><option value="cobble">Cobblestone</option><option value="coal">Coal</option><option value="iron">Iron</option><option value="copper">Copper</option><option value="gold">Gold</option><option value="redstone">Redstone</option><option value="lapis">Lapis</option><option value="diamond">Diamond</option><option value="emerald">Emerald</option><option value="sand">Sand</option><option value="dirt">Dirt</option></select></label>
+        <label>How many<input name="count" type="number" min="1" max="640" value="16" required></label>
+        <button>Mine</button>
+      </form>
+      <form>
+        <button type="button" data-gear="iron">Make iron gear</button>
+        <button type="button" data-gear="diamond">Make diamond gear</button>
+        <button type="button" id="surface">Dig to the surface</button>
+      </form>
+    </section>
+    <section>
+      <h2>Activity</h2>
+      <div id="log" tabindex="0" aria-label="Activity log"></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

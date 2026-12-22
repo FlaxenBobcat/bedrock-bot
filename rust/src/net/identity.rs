@@ -19,6 +19,10 @@ pub fn b64(bytes: impl AsRef<[u8]>) -> String {
     STANDARD.encode(bytes)
 }
 
+pub fn from_b64(text: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(text).ok()
+}
+
 /// The key this bot signs with. A new one for every start of the program.
 pub struct Key {
     secret: SigningKey,

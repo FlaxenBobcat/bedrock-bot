@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::Bot;
 use super::entities::Player;
+use super::life::End;
 use super::mover::{State, Trip};
 use super::script::Step;
 use super::walk::{distance, feet_of, flat, middle};
@@ -19,6 +20,8 @@ const ARRIVED: f64 = 0.6;
 const FOLLOW_DISTANCE: f64 = 2.0;
 /// Bots with the same person stand in a ring this wide around them.
 const RING: f64 = 2.8;
+/// Gives up on getting somewhere after dying on the way more often than this.
+const MOST_DEATHS: u32 = 3;
 
 /// Where to go.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +70,11 @@ pub struct Course {
     /// Out of someone's way: the spot we're moving to, and until when.
     spot: Cell<Option<(Pos, i64)>>,
     planned: Cell<i64>,
+    /// The order the target came with, and how often we've died on the way.
+    order: Cell<u64>,
+    deaths: Cell<u32>,
+    /// When we last said that there's no way.
+    stuck: Cell<Option<i64>>,
 }
 
 impl Course {
@@ -100,7 +108,24 @@ impl Bot {
         self.log(format!("Walking to {} ({:.1}, {}, {:.1})", target.label, target.x, target.y.map_or("?".into(), |y| y.to_string()), target.z));
         *self.course.plans.borrow_mut() = Plans { target: Some(target), ..Default::default() };
         self.course.misses.set(0);
+        self.course.order.set(self.life.order());
+        self.course.deaths.set(0);
         self.set_out();
+    }
+
+    /// After dying we set out again, unless it keeps happening.
+    pub(super) fn died_on_the_way(&self) {
+        let deaths = self.course.deaths.get() + 1;
+        self.course.deaths.set(deaths);
+        if deaths > MOST_DEATHS && self.course.following().is_none() && self.course.target().is_some() {
+            self.life.conclude(self.course.order.get(), End::Failed(format!("I died {deaths} times on the way.")));
+            self.stop_walking("I keep dying on the way");
+        }
+    }
+
+    /// In the last minute we said that there's no way.
+    pub fn is_stuck(&self) -> bool {
+        self.course.stuck.get().is_some_and(|at| self.tick.get() - at < 1200)
     }
 
     pub fn follow(&self, name: String) {
@@ -155,6 +180,7 @@ impl Bot {
     pub fn pick_up(self: &Rc<Self>, plans: Plans, now: bool) {
         let is_guard = plans.ward.is_some();
         *self.course.plans.borrow_mut() = plans;
+        self.course.order.set(self.life.order());
         match now {
             true if is_guard => self.take_up_guard(),
             true => self.set_out(),
@@ -226,6 +252,7 @@ impl Bot {
 
     fn arrive(&self, t: &Target) {
         self.say(format!("Arrived at {}.", t.label));
+        self.life.conclude(self.course.order.get(), End::Done("Arrived.".into()));
         self.stop_walking("arrived");
     }
 
@@ -252,6 +279,7 @@ impl Bot {
             if state == State::Failed {
                 self.course.misses.set(self.course.misses.get() + 1);
                 if self.course.misses.get() == 3 {
+                    self.course.stuck.set(Some(self.tick.get()));
                     self.say(format!("I can't find a way to you, {}. I'll keep trying.", t.label));
                 }
             }
@@ -263,7 +291,9 @@ impl Bot {
             }
         } else if state == State::Failed {
             let p = self.position.get();
+            self.course.stuck.set(Some(self.tick.get()));
             self.say(format!("I'm stuck at {:.1}, {:.1}, {:.1} and can't find a way to {}.", p.x, p.y, p.z, t.label));
+            self.life.conclude(self.course.order.get(), End::Failed(self.life.last_reply.borrow().clone()));
             self.stop_walking("stuck");
         }
         None

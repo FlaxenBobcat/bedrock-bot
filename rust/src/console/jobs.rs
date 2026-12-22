@@ -1,0 +1,363 @@
+//! Jobs the console can give a bot, in plain terms. A job is a list of steps, and each step is one order.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::bot::report::{Place, Report, Thing};
+use crate::game::data::data;
+
+/// The items that people can choose from: what the game shows, by id.
+pub type Items = BTreeMap<&'static str, &'static str>;
+
+/// The game also lists technical blocks. This keeps one entry for each name that's shown.
+pub fn items() -> Items {
+    let mut by_label: BTreeMap<&str, &str> = BTreeMap::new();
+    for item in &data().items {
+        if name_is!(
+            &item.name,
+            r"^(item\.|element_|deprecated_|lit_|unlit_|unpowered_|powered_(re|com)|light_block_|underwater_|hard_)|_double_slab$|(standing|wall)_sign$|(^|_)air$|_with_berries$|piston_arm"
+        ) {
+            continue;
+        }
+        let id = by_label.entry(&item.label).or_insert(&item.name);
+        if item.name.len() < id.len() {
+            *id = &item.name;
+        }
+    }
+    by_label.into_iter().map(|(label, id)| (id, label)).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    Order { name: String, args: Vec<String> },
+    /// Get so many of an item. After an interruption only what's still missing.
+    Collect { item: String, count: i32 },
+    /// Back to where the job began.
+    Return,
+}
+
+impl Step {
+    fn order(name: &str, args: &[&str]) -> Step {
+        Step::Order { name: name.into(), args: args.iter().map(|a| a.to_string()).collect() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub label: String,
+    /// It goes on until told otherwise.
+    pub endless: bool,
+    pub steps: Vec<Step>,
+}
+
+/// A job as the page asks for it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Wish {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub player: String,
+    pub endless: bool,
+    /// Share the amount between the bots.
+    pub split: bool,
+    pub count: Value,
+    friendly: bool,
+    item: String,
+    then: String,
+    tier: String,
+    x: Value,
+    y: Value,
+    z: Value,
+}
+
+fn whole(value: &Value, what: &str, least: i32, most: i32) -> Result<i32, String> {
+    let number = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    };
+    let number = number.filter(|n: &f64| n.fract() == 0.0 && (f64::from(least)..=f64::from(most)).contains(n));
+    number.map(|n| n as i32).ok_or_else(|| format!("{what} has to be a whole number from {least} to {most}."))
+}
+
+impl Wish {
+    fn player(&self) -> Result<&str, String> {
+        let name = self.player.trim();
+        if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) { Err("Choose a player.".into()) } else { Ok(name) }
+    }
+
+    /// Beside whom the chest is, if not beside the bot.
+    fn near(&self) -> Result<Option<&str>, String> {
+        if self.player.is_empty() { Ok(None) } else { self.player().map(Some) }
+    }
+
+    fn item(&self, items: &Items) -> Result<(&'static str, &'static str), String> {
+        items.get_key_value(self.item.as_str()).map(|(id, label)| (*id, *label)).ok_or("Choose an item from the list.".into())
+    }
+
+    pub fn total(&self) -> Result<i32, String> {
+        whole(&self.count, "The amount", 1, 640)
+    }
+
+    /// Works out the steps, or says what's wrong with the wish.
+    pub fn plan(&self, items: &Items, is_bot: impl Fn(&str) -> bool) -> Result<Plan, String> {
+        let once = |label: String, steps: Vec<Step>| Ok(Plan { label, endless: false, steps });
+        let endless = |label: String, step: Step| Ok(Plan { label, endless: true, steps: vec![step] });
+        match self.kind.as_str() {
+            "farm" => {
+                let (id, label) = self.item(items)?;
+                if self.endless {
+                    return endless(format!("Farm {label} until stopped"), Step::order("farm", &[id]));
+                }
+                let count = self.total()?;
+                let collect = Step::Collect { item: id.into(), count };
+                match (self.then.as_str(), self.near()?) {
+                    ("give", _) => {
+                        let to = self.player()?;
+                        once(format!("Farm {count} {label}, then give it to {to}"), vec![collect, Step::order("give", &[id, &count.to_string(), to])])
+                    }
+                    ("chest", Some(near)) => {
+                        once(format!("Farm {count} {label}, then empty the bag into a chest near {near}"), vec![collect, Step::order("deposit", &[near])])
+                    }
+                    ("chest", None) => {
+                        let label = format!("Farm {count} {label}, then empty the bag into the chest by the starting point");
+                        once(label, vec![collect, Step::Return, Step::order("deposit", &[])])
+                    }
+                    _ => once(format!("Farm {count} {label}"), vec![collect]),
+                }
+            }
+            "protect" => endless(format!("Protect {}", self.player()?), Step::order("guard", &[self.player()?])),
+            "follow" => endless(format!("Follow {}", self.player()?), Step::order("follow", &[self.player()?])),
+            "come" => once(format!("Go to {}", self.player()?), vec![Step::order("come", &[self.player()?])]),
+            "goto" => {
+                let mut at = vec![whole(&self.x, "X", -30_000_000, 30_000_000)?];
+                if !self.y.is_null() && self.y != "" {
+                    at.push(whole(&self.y, "The height", -64, 320)?);
+                }
+                at.push(whole(&self.z, "Z", -30_000_000, 30_000_000)?);
+                let args: Vec<String> = at.iter().map(i32::to_string).collect();
+                once(format!("Go to {}", args.join(", ")), vec![Step::Order { name: "goto".into(), args }])
+            }
+            "gear" => match self.tier.as_str() {
+                tier @ ("iron" | "diamond") => once(format!("Make {tier} gear"), vec![Step::order("gear", &[tier])]),
+                _ => Err("Choose iron or diamond.".into()),
+            },
+            "give" => {
+                let to = self.player()?;
+                if self.item == "gear" {
+                    return once(format!("Give spare gear to {to}"), vec![Step::order("give", &["gear", "64", to])]);
+                }
+                let ((id, label), count) = (self.item(items)?, whole(&self.count, "The amount", 1, 2304)?);
+                once(format!("Give {count} {label} to {to}"), vec![Step::order("give", &[id, &count.to_string(), to])])
+            }
+            "chest" => match self.near()? {
+                Some(near) => once(format!("Empty the bag into a chest near {near}"), vec![Step::order("deposit", &[near])]),
+                None => once("Empty the bag into a chest nearby".into(), vec![Step::order("deposit", &[])]),
+            },
+            "surface" => once("Dig up to the surface".into(), vec![Step::order("surface", &[])]),
+            "spar" => {
+                let foe = self.player()?;
+                if !is_bot(foe) {
+                    return Err("Bots only practise against other bots.".into());
+                }
+                if self.friendly {
+                    return once(format!("Practice fight with {foe}"), vec![Step::order("duel", &[foe, "friendly"])]);
+                }
+                once(format!("Practice fight with {foe}, to the death"), vec![Step::order("duel", &[foe])])
+            }
+            _ => Err("Unknown job.".into()),
+        }
+    }
+}
+
+/// What a bot is busy with, whoever told it to.
+pub fn busy_with(report: &Report) -> Option<String> {
+    if let Some(job) = &report.job {
+        return Some(job.clone());
+    }
+    match (&report.duel, &report.guarding, &report.following) {
+        (Some(foe), ..) => Some(format!("duel with {foe}")),
+        (_, Some(ward), _) => Some(format!("guarding {ward}")),
+        (.., Some(leader)) => Some(format!("following {leader}")),
+        _ => report.walking.then(|| "walking somewhere".into()),
+    }
+}
+
+/// How many of an item it carries.
+pub fn carrying(report: &Report, id: &str) -> i32 {
+    report.items.iter().flatten().filter(|i| i.id == id).map(|i| i32::from(i.count)).sum()
+}
+
+// ---- Warnings ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Bad,
+    Warn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Warning {
+    pub level: Level,
+    pub text: String,
+}
+
+fn is_food(id: &str) -> bool {
+    name_is!(
+        id,
+        r"^(cooked_(beef|porkchop|mutton|chicken|salmon|rabbit|cod)|rabbit_stew|mushroom_stew|beetroot_soup|baked_potato|bread|apple|carrot|beef|porkchop|rabbit|mutton|cod|salmon|melon_slice|cookie|golden_carrot|pumpkin_pie|sweet_berries|glow_berries|beetroot|potato|dried_kelp|tropical_fish|golden_apple|enchanted_golden_apple)$"
+    )
+}
+
+/// What someone looking after the bot should know. For a bot in the game.
+pub fn warnings(report: &Report, is_stuck: bool) -> Vec<Warning> {
+    let mut all = Vec::new();
+    let mut warn = |level, text: String| all.push(Warning { level, text });
+    if report.health <= 0.0 {
+        return vec![Warning { level: Level::Bad, text: "Dead, coming back".into() }];
+    }
+    if is_stuck {
+        warn(Level::Bad, "Stuck".into());
+    }
+    if report.health <= 8.0 {
+        warn(Level::Bad, "Low health".into());
+    }
+    if report.hunger <= 6.0 {
+        warn(Level::Bad, "Starving".into());
+    }
+    let bag: Vec<&Thing> = report.items.iter().flatten().collect();
+    if !bag.iter().any(|i| is_food(i.id)) {
+        warn(if report.hunger <= 12.0 { Level::Bad } else { Level::Warn }, "No food".into());
+    }
+    // Worn out: what it wears, and the best of each kind of tool it carries.
+    let left = |i: &Thing| i.max - i.damage;
+    let is_thin = |i: &Thing| i.max > 0 && f64::from(left(i)) < 0.15 * f64::from(i.max);
+    let thin: Vec<&Thing> = report.armour.iter().flatten().filter(|i| is_thin(i)).collect();
+    match thin[..] {
+        [] => {}
+        [one] => warn(Level::Warn, format!("{} nearly worn out", one.name)),
+        _ => warn(Level::Warn, "Armour nearly worn out".into()),
+    }
+    for kind in ["sword", "pickaxe"] {
+        let best = bag.iter().filter(|i| i.max > 0 && i.id.ends_with(kind)).max_by_key(|i| left(i));
+        if let Some(best) = best.filter(|i| is_thin(i)) {
+            warn(Level::Warn, format!("{} nearly worn out", best.name));
+        }
+    }
+    if !bag.is_empty() && bag.len() == report.items.len() {
+        warn(Level::Warn, "Bag full".into());
+    }
+    all
+}
+
+// ---- A job under way ----
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub id: u64,
+    pub label: String,
+    #[serde(default)]
+    pub endless: bool,
+    pub steps: Vec<Step>,
+    #[serde(default)]
+    pub step: usize,
+    /// Where the bot stood when it began.
+    #[serde(default)]
+    pub from: Option<Place>,
+    /// How many of the item to collect it had when it began.
+    #[serde(default)]
+    pub had: Option<i32>,
+    /// What it's waiting for.
+    #[serde(default)]
+    pub note: String,
+    /// What the last step ended with.
+    #[serde(default)]
+    pub last: String,
+    /// The number of the order that carries out this step. None: it hasn't been given yet.
+    #[serde(skip)]
+    pub order: Option<u64>,
+    #[serde(skip)]
+    pub retry_at: Option<Instant>,
+}
+
+impl Job {
+    pub fn new(id: u64, plan: Plan) -> Job {
+        let Plan { label, endless, steps } = plan;
+        Job { id, label, endless, steps, step: 0, from: None, had: None, note: String::new(), last: String::new(), order: None, retry_at: None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn plan(value: Value) -> Result<Plan, String> {
+        serde_json::from_value::<Wish>(value).unwrap().plan(&items(), |n| n == "Rex")
+    }
+
+    #[test]
+    fn wishes_become_orders() {
+        let steps = |value: Value| plan(value).unwrap().steps;
+        assert_eq!(steps(json!({ "type": "farm", "item": "iron_ingot", "endless": true })), [Step::order("farm", &["iron_ingot"])]);
+        assert_eq!(
+            steps(json!({ "type": "farm", "item": "dirt", "count": 5, "then": "chest" })),
+            [Step::Collect { item: "dirt".into(), count: 5 }, Step::Return, Step::order("deposit", &[])]
+        );
+        assert_eq!(steps(json!({ "type": "goto", "x": "-12", "y": "", "z": "7" })), [Step::order("goto", &["-12", "7"])]);
+        assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
+        assert_eq!(steps(json!({ "type": "spar", "player": "Rex", "friendly": true })), [Step::order("duel", &["Rex", "friendly"])]);
+        assert_eq!(plan(json!({ "type": "give", "item": "dirt", "count": 3, "player": " Some One " })).unwrap().label, "Give 3 Dirt to Some One");
+    }
+
+    #[test]
+    fn wishes_that_make_no_sense_are_turned_down() {
+        for value in [
+            json!({ "type": "farm", "item": "nonsense", "count": 1 }),
+            json!({ "type": "farm", "item": "dirt", "count": 0 }),
+            json!({ "type": "farm", "item": "dirt", "count": 1.5 }),
+            json!({ "type": "follow", "player": " " }),
+            json!({ "type": "goto", "x": "a", "z": 1 }),
+            json!({ "type": "goto", "x": 1, "y": 999, "z": 1 }),
+            json!({ "type": "gear", "tier": "gold" }),
+            json!({ "type": "spar", "player": "Somebody" }),
+            json!({ "type": "dance" }),
+        ] {
+            assert!(plan(value.clone()).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn the_list_has_every_item_once() {
+        let items = items();
+        assert_eq!((items["iron_ingot"], items["dirt"]), ("Iron Ingot", "Dirt"));
+        assert!(!items.contains_key("air") && !items.contains_key("lit_furnace"));
+        let mut labels: Vec<_> = items.values().collect();
+        labels.sort();
+        labels.dedup();
+        assert_eq!(labels.len(), items.len());
+    }
+
+    #[test]
+    fn warns_of_what_matters() {
+        let thing = |id: &'static str, max, damage| Some(Thing { name: id.into(), id, count: 1, max, damage });
+        let mut report = Report { health: 20.0, hunger: 20.0, items: vec![None; 36], armour: vec![None; 4], ..Default::default() };
+        let texts = |r: &Report| warnings(r, false).into_iter().map(|w| w.text).collect::<Vec<_>>();
+        assert_eq!(texts(&report), ["No food"]);
+        report.items[0] = thing("bread", 0, 0);
+        report.items[1] = thing("iron_pickaxe", 250, 240);
+        report.armour[2] = thing("iron_leggings", 225, 220);
+        assert_eq!(texts(&report), ["iron_leggings nearly worn out", "iron_pickaxe nearly worn out"]);
+        report.items[2] = thing("stone_pickaxe", 131, 0);
+        report.items.iter_mut().skip(3).for_each(|i| *i = thing("dirt", 0, 0));
+        assert_eq!(texts(&report), ["iron_leggings nearly worn out", "Bag full"]);
+        report.health = 0.0;
+        assert_eq!(texts(&report), ["Dead, coming back"]);
+    }
+}

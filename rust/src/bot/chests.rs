@@ -168,7 +168,7 @@ impl Bot {
             (_, 0) => "All in the chest.".into(),
             _ => format!("I put {stacks} stacks in the chest, but {left} didn't fit."),
         });
-        Ok(())
+        if left > 0 { Err(GiveUp::Told) } else { Ok(()) }
     }
 
     fn best_tool_of(&self, kind: &str) -> Option<usize> {

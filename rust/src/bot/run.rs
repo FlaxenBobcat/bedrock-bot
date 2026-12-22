@@ -7,14 +7,18 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
 use super::Bot;
-use super::life::Life;
+use super::life::{Life, Progress};
+use super::orders::NOT_HERE;
 use super::report::Report;
+use crate::game::data::data;
+use crate::mistake;
 use crate::net::Failure;
 use crate::net::identity::{Key, Papers};
 use crate::net::link::{Link, Next, packets};
 use crate::net::login::{Login, Step};
 use crate::proto::packets::{self, Event};
 use crate::proto::send;
+use crate::skin::Skin;
 
 const TICK: Duration = Duration::from_millis(50);
 /// After a longer pause than this, such as the PC having slept, the ticks we missed are skipped.
@@ -25,10 +29,13 @@ const SPARE: Duration = Duration::from_millis(3);
 const JOIN_TIME: Duration = Duration::from_secs(30);
 const FILES_EVERY: Duration = Duration::from_secs(1);
 
+/// What the bot said to an order and how far the order has got, or why it isn't one.
+pub type Answer = Result<(String, Progress), String>;
+
 /// What others may ask of a running bot.
 pub enum Order {
     /// An order from the panel, with where its answer goes.
-    Command { name: String, args: Vec<String>, reply: oneshot::Sender<Result<String, String>> },
+    Command { name: String, args: Vec<String>, reply: oneshot::Sender<Answer> },
     State(oneshot::Sender<Report>),
     Leave,
 }
@@ -46,9 +53,19 @@ pub async fn run(life: Rc<Life>, mut orders: mpsc::Receiver<Order>) {
         let _ = std::fs::remove_file(file);
     }
     loop {
-        match live(&life, &mut orders).await {
-            Ended::Left => return,
-            Ended::Lost(why) => life.log(format!("Disconnected: {why}")),
+        match mistake::catch_in(live(&life, &mut orders)).await {
+            Ok(Ended::Left) => return,
+            Ok(Ended::Lost(why)) => {
+                let why = why.to_string();
+                if name_is!(&why, "(?i)skin")
+                    && let Some(skin) = life.worn_skin.take()
+                {
+                    life.refused_skin.replace(Some(skin));
+                    life.log("The server does not accept this skin. Trying again with the default one.");
+                }
+                life.log(format!("Disconnected: {why}"));
+            }
+            Err(why) => life.log(format!("Disconnected: {why}")),
         }
         let pause = life.settings.reconnect_seconds;
         if pause == 0 {
@@ -70,7 +87,7 @@ async fn meanwhile<T>(life: &Life, orders: &mut mpsc::Receiver<Order>, task: imp
             biased;
             done = &mut task => return Some(done),
             order = orders.recv() => match order {
-                Some(Order::Command { reply, .. }) => _ = reply.send(Ok("The bot is not in the game right now.".into())),
+                Some(Order::Command { reply, .. }) => _ = reply.send(Err(NOT_HERE.into())),
                 Some(Order::State(reply)) => _ = reply.send(Report::away(life)),
                 Some(Order::Leave) | None => return None,
             },
@@ -99,6 +116,21 @@ fn read_command(life: &Life) -> Option<String> {
     }
 }
 
+/// Our own skin for the login, if we have one.
+fn dress(life: &Life) -> serde_json::Map<String, serde_json::Value> {
+    let skin = life.settings.skin_file.as_deref().map_or(Ok(None), Skin::read).unwrap_or_else(|why| {
+        life.log(format!("Can't use the skin, so it has the default one: {why}"));
+        None
+    });
+    let skin = skin.filter(|s| life.refused_skin.borrow().as_ref() != Some(s));
+    let fields = skin.as_ref().map(|skin| {
+        life.log(format!("Wearing its own skin ({} arms).", skin.arms.name()));
+        skin.for_login()
+    });
+    life.worn_skin.replace(skin);
+    fields.unwrap_or_default()
+}
+
 /// One connection, from joining to its end.
 async fn live(life: &Rc<Life>, orders: &mut mpsc::Receiver<Order>) -> Ended {
     let settings = &life.settings;
@@ -110,7 +142,7 @@ async fn live(life: &Rc<Life>, orders: &mut mpsc::Receiver<Order>) -> Ended {
         Some(Err(why)) => return Ended::Lost(why),
         None => return Ended::Left,
     };
-    let login = Login { key: &key, papers: &papers, account: &settings.username, server: format!("{}:{}", settings.host, settings.port), skin: Default::default() };
+    let login = Login { key: &key, papers: &papers, account: &settings.username, server: format!("{}:{}", settings.host, settings.port), skin: dress(life) };
     let bot = Bot::new(life.clone());
     let mut session = Session { bot: bot.clone(), link, login, spawned: false, began: Instant::now() };
     let ended = session.run(orders).await.unwrap_or_else(Ended::Lost);
@@ -119,10 +151,9 @@ async fn live(life: &Rc<Life>, orders: &mut mpsc::Receiver<Order>) -> Ended {
         life.log("Leaving...");
         life.unfinished.take();
         bot.send(send::goodbye("Bot shutting down"));
-        if session.flush().is_ok() {
-            session.link.close().await;
-        }
+        let _ = session.flush();
     }
+    session.link.close().await;
     ended
 }
 
@@ -208,7 +239,7 @@ impl Session<'_> {
     fn react(&mut self, event: Event) -> Result<(), Failure> {
         if let Event::Disconnect { message, reason } = &event {
             let why = if message.is_empty() { "(no message)" } else { message };
-            return Err(format!("Kicked: {why} [reason: {reason}]").into());
+            return Err(format!("Kicked: {why} [reason: {}]", data().reason(*reason)).into());
         }
         let step = self.login.on(&event, self.bot.me.get(), &mut self.bot.out.borrow_mut())?;
         if step == Step::Marked {
@@ -225,7 +256,10 @@ impl Session<'_> {
     /// Returns whether to stay.
     fn obey(&self, order: Option<Order>) -> bool {
         match order {
-            Some(Order::Command { name, args, reply }) => _ = reply.send(self.bot.order_from_panel(&name, &args)),
+            Some(Order::Command { name, args, reply }) => {
+                let answer = self.bot.order_from_panel(&name, &args);
+                _ = reply.send(answer.map(|text| (text, self.bot.life.progress.borrow().clone())));
+            }
             Some(Order::State(reply)) => _ = reply.send(self.bot.report()),
             Some(Order::Leave) | None => return false,
         }

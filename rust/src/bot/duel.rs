@@ -11,6 +11,7 @@ use super::Bot;
 use super::bag::Slot;
 use super::entities::LONG_AGO;
 use super::fight::{ARROW_SPEED, Foe, behind_shield, SKILLED_REACH, SNEAK_SLOW, SWING_TICKS};
+use super::life::End;
 use super::script::{Look, Step};
 use super::senses::Tally;
 use super::survive::{Errand, HURT_START};
@@ -73,6 +74,8 @@ pub struct Duel {
     called: Cell<Option<i64>>,
     has_begun: Cell<bool>,
     pub(super) to_death: bool,
+    /// The order it came with, by number.
+    order: u64,
     /// When and where we last saw one of them.
     met: Cell<Option<(i64, Vec3)>>,
     tactics: RefCell<Arc<Tactics>>,
@@ -107,7 +110,7 @@ pub struct Duel {
 }
 
 impl Duel {
-    fn new(names: Vec<String>, starts: i64, has_countdown: bool, to_death: bool, tactics: Arc<Tactics>) -> Duel {
+    fn new(names: Vec<String>, starts: i64, has_countdown: bool, to_death: bool, order: u64, tactics: Arc<Tactics>) -> Duel {
         Duel {
             name: RefCell::new(names.first().cloned().unwrap_or_default()),
             names: RefCell::new(names),
@@ -115,6 +118,7 @@ impl Duel {
             called: Cell::new(has_countdown.then_some(i64::MAX)),
             has_begun: Cell::default(),
             to_death,
+            order,
             met: Cell::default(),
             tactics: RefCell::new(tactics),
             seen_near: Cell::default(),
@@ -179,7 +183,7 @@ impl Bot {
         let asked = if asked.is_empty() { &[sender][..] } else { asked };
         let mut foes: Vec<String> = Vec::new();
         for name in asked {
-            let Some(p) = self.sparring_partner(name) else { return self.say(format!("I can't see {name}.")) };
+            let Some(p) = self.sparring_partner(name) else { return self.refuse_for_now(format!("I can't see {name}.")) };
             if !foes.contains(&p.name) {
                 foes.push(p.name);
             }
@@ -187,10 +191,10 @@ impl Bot {
         let is_bot = |n: &String| self.life.friends.include(n);
         if let Some(name) = foes.iter().find(|n| !is_bot(n) && *n != sender) {
             let prefix = &self.life.settings.command_prefix;
-            return self.say(format!("I only spar with people who ask for it themselves. {name} can type {prefix}duel."));
+            return self.refuse(format!("I only spar with people who ask for it themselves. {name} can type {prefix}duel."));
         }
         if !self.life.settings.survival || !self.bag.ready.get() {
-            return self.say("I am not ready yet.");
+            return self.refuse_for_now("I am not ready yet.");
         }
         self.stop_job();
         let has_people = !foes.iter().all(is_bot);
@@ -206,7 +210,7 @@ impl Bot {
         self.senses.tally.replace(Tally::default());
         self.survival.throwing.set(None);
         self.survival.fight.lower_bow();
-        self.survival.duel.replace(Some(Rc::new(Duel::new(foes, starts, has_people, to_death, tactics))));
+        self.survival.duel.replace(Some(Rc::new(Duel::new(foes, starts, has_people, to_death, self.life.order(), tactics))));
     }
 
     /// Whom we're sparring with.
@@ -234,6 +238,7 @@ impl Bot {
         self.survival.throwing.set(None);
         self.survival.fight.stop();
         let (name, health) = (duel.name.borrow(), self.health.get().ceil());
+        self.life.conclude(duel.order, End::Done(match why { "won" => "Won.".into(), "yield" => "Lost.".into(), _ => format!("The fight is over: {why}.") }));
         match why {
             // With a person there was a countdown. Between bots nobody needs to read who won, but giving in does count: the
             // other bot listens for that.
@@ -248,6 +253,7 @@ impl Bot {
     pub(super) fn lose_duel(&self) {
         if let Some(duel) = self.survival.duel.take() {
             self.log_result(&duel, "lost");
+            self.life.conclude(duel.order, End::Done("Lost.".into()));
         }
     }
 
@@ -257,6 +263,7 @@ impl Bot {
         if !duel.has_several() && *duel.name.borrow() == sender && name_is!(message, r"^(I yield|Duel with .*over)") {
             self.survival.duel.take();
             self.survival.fight.stop();
+            self.life.conclude(duel.order, End::Done("Won.".into()));
             self.log(format!("Duel won against {sender} with {:.1} health left", self.health.get()));
         }
     }

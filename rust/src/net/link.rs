@@ -20,6 +20,9 @@ use super::identity::Key;
 use crate::proto::Reader;
 
 const JOIN_TIME: Duration = Duration::from_secs(12);
+/// How long the last packets get to arrive before we close, and the closing itself after that.
+const LAST_WORDS: Duration = Duration::from_millis(600);
+const GOODBYE: Duration = Duration::from_millis(200);
 /// The most that goes into one message on the channel. More is cut up.
 const PIECE: usize = 10_000;
 /// Squeezing less than this costs more than it saves.
@@ -136,6 +139,7 @@ impl Link {
                         None => continue,
                     },
                     Event::ChannelClose(id) if id == self.channel => return Err("the server closed the connection".into()),
+                    Event::Closed => return Err("the server closed the connection".into()),
                     Event::IceConnectionStateChange(IceConnectionState::Disconnected) => return Err("the connection is lost".into()),
                     _ => continue,
                 },
@@ -189,15 +193,17 @@ impl Link {
         }
     }
 
-    /// Gives what was sent a moment to leave, then closes.
+    /// Gives what was sent a moment to arrive, then tells the other side that this is the end. Otherwise the server would
+    /// keep our place for a while, and we couldn't come back.
     pub async fn close(mut self) {
-        let until = Instant::now() + Duration::from_millis(600);
-        while let Ok(next) = self.next(until).await {
-            if matches!(next, Next::Quiet) {
-                break;
-            }
+        self.run_until(Instant::now() + LAST_WORDS).await;
+        if self.rtc.close().is_ok() {
+            self.run_until(Instant::now() + GOODBYE).await;
         }
-        self.rtc.disconnect();
+    }
+
+    async fn run_until(&mut self, until: Instant) {
+        while self.rtc.is_alive() && matches!(self.next(until).await, Ok(Next::Batch(_) | Next::Open)) {}
     }
 }
 

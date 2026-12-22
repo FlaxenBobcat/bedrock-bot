@@ -244,16 +244,16 @@ impl Bot {
         let slots = if is_gear { self.spare_gear() } else { self.slots_with(token) };
         if slots.is_empty() {
             self.say(if is_gear { "I have no spare gear.".into() } else { format!("I have no {}.", super::bag::spaced(token)) });
-            return Ok(());
+            return Err(GiveUp::Told);
         }
         if whereabouts().is_none() {
             self.say("I can't find you.");
-            return Ok(());
+            return Err(GiveUp::Told);
         }
         self.catch_up(whereabouts).await; // they may be a long way off, and moving
         let Some(at) = whereabouts().filter(|&at| distance(at, self.position.get()) <= 10.0) else {
             self.say("I couldn't get to you.");
-            return Ok(());
+            return Err(GiveUp::Told);
         };
         let p = feet_of(at);
         self.travel(Goal::around(p, move |f| (1.4..=3.0).contains(&apart(f, p)) && (f.y - p.y).abs() <= 1), 2).await;
@@ -281,7 +281,7 @@ impl Bot {
         self.close_screen();
         if given.is_empty() {
             self.say("I couldn't throw it to you.");
-            return Ok(());
+            return Err(GiveUp::Told);
         }
         self.say(format!("Here you go: {}.", given.join(", ")));
         self.stand_back(whereabouts, 160).await;

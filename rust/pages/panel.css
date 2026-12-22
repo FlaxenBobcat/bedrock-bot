@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#e9ece6, #171b18);
+  --panel: light-dark(#f8f9f5, #202621);
+  --slot: light-dark(#dfe4da, #2a322b);
+  --line: light-dark(#c9d0c3, #38423a);
+  --text: light-dark(#1d241e, #e4e9e1);
+  --dim: light-dark(#576156, #9aa698);
+  --accent: light-dark(#2f6b3c, #7cc088);
+  --on-accent: light-dark(#ffffff, #10190f);
+  --health: light-dark(#b8352f, #e0675f);
+  --hunger: light-dark(#a0661a, #d99a4a);
+  --good: light-dark(#3d8a4c, #6fb97c);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 32px; display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.column { display: grid; gap: 16px; min-width: 0; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+.dim { color: var(--dim); }
+#connection { font-weight: 600; color: var(--good); }
+#connection.off { color: var(--health); }
+#task { font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }
+.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+.meter div:first-child { display: flex; justify-content: space-between; }
+.bar { height: 10px; background: var(--slot); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.bar i { display: block; height: 100%; width: 0; transition: width .25s; }
+#health i { background: var(--health); }
+#hunger i { background: var(--hunger); }
+.slots { display: grid; gap: 5px; grid-template-columns: repeat(9, minmax(0, 1fr)); }
+.armour { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.slot { position: relative; background: var(--slot); border: 1px solid transparent; border-radius: 4px; min-height: 60px; padding: 4px; font-size: 10px; line-height: 1.25; overflow: hidden; overflow-wrap: break-word; }
+.slot.held { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.slot .count { position: absolute; right: 5px; bottom: 5px; font-weight: 700; font-size: 13px; }
+.slot .wear { position: absolute; left: 5px; right: 5px; bottom: 5px; height: 4px; background: var(--line); border-radius: 2px; }
+.slot .wear i { display: block; height: 100%; border-radius: 2px; }
+.armour .slot { font-size: 13px; min-height: 64px; }
+.gap { height: 8px; }
+button { font: inherit; font-weight: 600; color: var(--text); background: var(--slot); border: 1px solid var(--line); border-radius: 6px; padding: 7px 13px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button:disabled { opacity: .5; cursor: default; }
+input, select { font: inherit; width: 100%; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 14px; }
+h2 + form { margin-top: 0; }
+label { flex: 1; min-width: 70px; font-size: 13px; color: var(--dim); }
+.player { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.player:first-child { border-top: 0; padding-top: 0; }
+.player span { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
+#reply { min-height: 1.45em; margin: 12px 0 0; }
+#log { height: 300px; overflow-y: auto; font: 12.5px/1.5 Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+#log time { color: var(--dim); margin-right: 8px; }
+@media (max-width: 800px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .slots:not(.armour) { grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); }
+  .armour { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

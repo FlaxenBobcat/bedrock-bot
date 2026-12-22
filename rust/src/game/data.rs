@@ -18,6 +18,7 @@ struct File {
     properties: Vec<Map<String, Value>>,
     speeds: Vec<FxHashMap<String, f64>>,
     items: Vec<(String, String, u16, i32)>,
+    reasons: FxHashMap<i32, String>,
     skin: Map<String, Value>,
 }
 
@@ -67,6 +68,7 @@ pub struct Data {
     hashes: Vec<u32>,
     blocks_by_name: FxHashMap<String, u16>,
     items_by_name: FxHashMap<String, u16>,
+    reasons: FxHashMap<i32, String>,
     skin: Map<String, Value>,
 }
 
@@ -86,6 +88,7 @@ static DATA: LazyLock<Data> = LazyLock::new(|| {
         shapes: file.shapes,
         properties: file.properties,
         speeds: file.speeds,
+        reasons: file.reasons,
         skin: file.skin,
     }
 });
@@ -130,6 +133,11 @@ impl Data {
 
     pub fn property(&self, state: u16, name: &str) -> Option<&Value> {
         self.properties[usize::from(self.states[usize::from(state)].properties)].get(name)
+    }
+
+    /// Why a server turned us away, such as "server_full".
+    pub fn reason(&self, number: i32) -> &str {
+        self.reasons.get(&number).map_or("unknown", String::as_str)
     }
 
     /// How many times as fast as a hand a tool digs this.

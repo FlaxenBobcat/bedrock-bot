@@ -17,7 +17,11 @@ path = "src/main.rs"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1.1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 md-5 = "0.10"
+png = "0.18"
 p384 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 rand = "0.9"
 regex = "1"

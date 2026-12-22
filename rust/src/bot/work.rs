@@ -3,16 +3,17 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
+use super::life::End;
 use super::planner::Token;
 use super::script::{Next, Script, Step, until, wait};
 use super::walk::feet_of;
+use crate::mistake;
 use crate::proto::packets::Item;
 use crate::proto::{Pos, Vec3};
 
@@ -21,6 +22,8 @@ use crate::proto::{Pos, Vec3};
 pub enum GiveUp {
     /// There's no room left in the bag.
     Full,
+    /// We've said why already.
+    Told,
     Because(String),
     /// These can't be had from the ground, or from animals. There may be other ways to get them.
     OutOf { why: String, gather: Vec<Token>, hunt: Vec<Token> },
@@ -36,6 +39,7 @@ impl std::fmt::Display for GiveUp {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             GiveUp::Full => "my inventory is full",
+            GiveUp::Told => "I said why",
             GiveUp::Because(why) | GiveUp::OutOf { why, .. } => why,
         })
     }
@@ -52,6 +56,8 @@ pub struct Again {
     /// A small errand: only its failure is worth announcing.
     quiet: bool,
     make: Make,
+    /// The order it carries out, by number.
+    order: Option<u64>,
 }
 
 struct Job {
@@ -100,7 +106,9 @@ impl Bot {
         F: Future<Output = Outcome> + 'static,
     {
         let make: Make = Rc::new(move |bot| Script::new(make(bot)));
-        self.start_again(Again { label: label.into().into(), quiet, make });
+        // Getting ready to guard someone isn't all of that order.
+        let order = self.ordering.get().filter(|_| self.course.ward().is_none());
+        self.start_again(Again { label: label.into().into(), quiet, make, order });
     }
 
     pub fn start_again(self: &Rc<Self>, again: Again) {
@@ -158,24 +166,35 @@ impl Bot {
             self.look_after_needs();
         }
         let mut run = self.work.job.borrow_mut().as_mut()?.run.take()?;
-        let result = catch_unwind(AssertUnwindSafe(|| run.step()));
-        let (label, quiet, began) = self.work.job.borrow().as_ref().map(|j| (j.again.label.clone(), j.again.quiet, j.began))?;
-        match result {
+        let result = mistake::catch(|| run.step());
+        let (Again { label, quiet, order, .. }, began) = self.work.job.borrow().as_ref().map(|j| (j.again.clone(), j.began))?;
+        let end = match result {
             Ok(Next::Step(step)) => {
                 if let Some(job) = &mut *self.work.job.borrow_mut() {
                     job.run = Some(run);
                 }
                 return Some(step);
             }
+            Ok(Next::Done(Ok(()))) if quiet => End::Done(Some(self.life.last_reply.borrow().clone()).filter(|r| !r.is_empty()).unwrap_or_else(|| format!("Finished {label}."))),
             Ok(Next::Done(Ok(()))) => {
                 let s = began.elapsed().as_secs();
                 let time = if s >= 60 { format!("{}m {}s", s / 60, s % 60) } else { format!("{s}s") };
-                if !quiet {
-                    self.say(format!("Done: {label} ({time})."));
-                }
+                self.say(format!("Done: {label} ({time})."));
+                End::Done(self.life.last_reply.borrow().clone())
             }
-            Ok(Next::Done(Err(why))) => self.say(format!("I had to give up on {label}: {why}")),
-            Err(_) => self.say(format!("I had to give up on {label}: a mistake in my program")),
+            Ok(Next::Done(Err(GiveUp::Told))) => End::Failed(self.life.last_reply.borrow().clone()),
+            Ok(Next::Done(Err(why))) => {
+                self.say(format!("I had to give up on {label}: {why}"));
+                End::Failed(why.to_string())
+            }
+            Err(why) => {
+                self.log(format!("In {label}: {why}"));
+                self.say(format!("I had to give up on {label}: a mistake in my program"));
+                End::Failed("a mistake in the bot's program".into())
+            }
+        };
+        if let Some(order) = order {
+            self.life.conclude(order, end);
         }
         self.stop_job();
         Some(Step::default())
