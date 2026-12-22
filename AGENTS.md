@@ -42,7 +42,7 @@ Change these only when a failing test shows a bug in them, and then change as li
 
 ## Things that go wrong easily
 
-- **Code in a folder is shared between bots.** `group.js` runs up to 12 bots in one process and gives each its own copy of the `.js` files next to `bot.js`, and of those only. A module in a subfolder that remembers anything would mix the bots up. Until `group.js` handles folders, new modules with state belong in the root.
+- **Three files are shared between bots.** `group.js` runs up to 12 bots in one process and gives each its own copy of our code, except `lean.js`, `world.js` and `blocks.js` (`SHARED`). Anything those three, or a package, remember at the top of the file is remembered for all of the bots.
 - `group.js` hands modules their own `process`, `console` and timers. Use those, not `globalThis.setTimeout` or `require('node:timers')`, or a timer outlives its bot.
 - The console reads the bots' log lines and answers (`outcome` and `readReply` in `swarm-jobs.js`, `explain` in `server-check.js`). Changing the words of a message can break the console.
 - `build-app.js` finds files by the text of each `require('...')`. A path put together at run time is left out of the Windows program.

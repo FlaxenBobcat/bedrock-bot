@@ -1,6 +1,6 @@
 # Refactor plan
 
-Where the code stands, and how to get to `protocol/`, `state/`, `tools/` and `agent/` in small steps without disturbing the connection. Phase 1 (this document, `AGENTS.md` and the tests around the existing behaviour) moves no code. Line numbers are as of commit `0f84fe3`.
+Where the code stands, and how to get to fewer files with clear borders in small steps, without disturbing the connection. Line numbers are as of commit `0f84fe3`.
 
 ## What there is
 
@@ -49,19 +49,43 @@ Those marked **seen** were reproduced with a pretend client. The rest come from 
 | 11 | No linter, type checking or CI. `lean.js` needs `protodef`, which `package.json` doesn't name. | |
 | 12 | The README asks for Node 24, the Docker image uses 22. `arena.js:13` has a folder from one PC as its default. | |
 
+## Fewer files
+
+The aim is half as many files. What was measured, in the 38 `.js` files of the root:
+
+- **Files: 38 can become 25,** a third fewer, with no file much over what it is now and nothing protected touched. Going on to 19 would mean files of 2,000 to 4,000 lines (`worker.js` with `jobs.js`, `inventory.js` with `survival.js`), which are harder to work in, for people and for AI tools.
+- **Lines: half isn't realistic without losing features.** There are 10,779 lines of code. A search for repeated blocks of six lines or more found 18 lines, and one for functions nobody calls found 2 (`floatable` in `pathfinder.js`, `recipeFor` in `worker.js`). Merging files moves lines, it doesn't remove them.
+
+| New file | Made of | Files saved |
+|---|---|---|
+| `combat.js` | `smash.js`, `press.js`, `crystal.js`, `cart.js` | 3 |
+| `router.js` | and `pathfinder.js`, `tunnel.js`, `common.js` | 3 |
+| `mover.js` | and `moves.js`, `walk.js` | 2 |
+| `swarm-jobs.js` | and `names.js`, which has nearly the same list of bot names | 1 |
+| `dev.js` | `arena.js`, `guards.js`, `trips.js`, `cmd.js`, `skin-samples.js`, as `node dev.js arena` and so on | 4 |
+
+Watch out for: `group.js` shares `lean.js`, `world.js` and `blocks.js` between bots by name, so nothing that remembers a bot may be merged into those. `bench.js` stays apart from `dev.js`, or the Windows program would carry the developer's tools along.
+
+**Features that could go, if they aren't wanted.** This is the only real saving in lines, and Brad's choice:
+
+- Fighting with crystals, TNT minecarts, pearls and our own mace: 34 of the 165 fighting settings are off in every kind of fight, and only the `BOT_TACTICS` variable turns them on. Roughly 600 lines. Dodging someone else's mace is on, and stays.
+- The developer's tools: `dev.js`, `bench.js` and `sparring.js` (which the fighting tests use), about 1,250 lines.
+
+Both together are about 1,850 of 12,829 lines, or 14%.
+
 ## Where it should go
 
+Single files instead of the folders planned at first, for the same separation with fewer files:
+
 ```
-protocol/   connection, sign-in, packet adapters: http-signalling, lean, the client's options, authInput, respawn and dimension exchanges
-state/      connection (joining, playing, waiting, stopped), position, players, inventory, world. Pure: (state, event) -> state
-tools/      one file per action: input schema, permission, rate limit, time limit, result { ok, value } or { ok: false, code, message }
-agent/      optional planner or chat model. Sees snapshots from state/ and calls tools/. May not require protocol/ or see a packet
-bot.js      puts the four together
+http-signalling.js, lean.js   the protocol side. Protected, stay as they are
+state.js    connection (joining, playing, waiting, stopped), position, players. Pure: (state, event) -> state
+tools.js    the actions: input schema, permission, rate limit, time limit, result { ok, value } or { ok: false, code, message }
+agent.js    only if a planner or chat model is wanted. Sees snapshots and calls tools, may not see a packet
+bot.js      puts them together
 ```
 
-Movement, digging and fighting (`mover.js`, `router.js`, `worker.js`, `jobs.js`, `survival.js` and so on) are the skills that tools call. They stay where they are.
-
-Requires only go one way: `agent` to `tools` to `state` and the skills, and `bot.js` to all. A test can hold that rule.
+Movement, digging and fighting are the skills that tools call. Requires go one way: `agent` to `tools` to `state` and the skills, and `bot.js` to all. A test can hold that rule.
 
 "Idempotent" for tools means that each call carries an id. The same id again gives the first call's answer and doesn't start the job twice.
 
@@ -69,15 +93,14 @@ Requires only go one way: `agent` to `tools` to `state` and the skills, and `bot
 
 Each is one pull request that leaves `npm test` green. The protected list is in `AGENTS.md`.
 
-1. **Let `group.js` handle folders.** It only gives each bot its own copy of files in the root. **Seen:** two bots shared a list kept in a subfolder. `openGroups` in `console.js:443` also only looks at the root for changed code. This has to come first, or `state/` would mix up the bots.
-2. **`state/connection.js`.** A pure state machine for joining, playing, waiting and stopped, with a growing, spread-out wait. `bot.js` asks it when to rejoin. Fixes gaps 1 to 3. The connection code itself stays the same.
-3. **`tools/` with its first three actions:** `goto`, `stop`, `status`. Chat, page and `CMD` file go through the same check. Fixes gaps 4 to 7 for those, and keeps the sentences the console reads.
-4. **The other orders,** a few at a time.
-5. **`state/` for position and players,** out of `bot.js`.
-6. **`agent/`,** if wanted, on top of `tools/`.
-7. **`protocol/` last,** as plain moves with nothing rewritten, after a try on a real server. It gains the least and risks the most.
+1. **Done: `group.js` handles folders.** Two bots in one process used to share whatever a file in a folder remembered. The console now also sees changed code in folders. The new layout hardly needs this, but nobody can fall into it any more.
+2. **Merge files,** one row of the table at a time, moving code without rewriting it. Starts when the branches for who may command the bots and for food are in, as those change the same files.
+3. **`state.js` for the connection,** with a growing, spread-out wait. Fixes gaps 1 to 3. The connection code itself stays the same.
+4. **`tools.js`,** a few orders at a time, starting with `goto`, `stop` and `status`. Fixes gaps 5 to 7 and keeps the sentences the console reads. Gap 4 is being fixed on its own branch.
+5. **Position and players** out of `bot.js` into `state.js`.
+6. **`agent.js`,** if wanted.
 
-Type checking fits best from step 2 on: JSDoc types with `tsc --checkJs`, only for the new folders.
+Type checking fits best from step 3 on: JSDoc types with `tsc --checkJs`, only for the new files.
 
 ## What the tests don't cover
 
