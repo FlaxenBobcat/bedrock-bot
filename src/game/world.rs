@@ -73,7 +73,11 @@ impl Section {
                 })
             });
             if let Some(known) = known {
-                cells[i] = known as u8;
+                let old = std::mem::replace(&mut cells[i], known as u8);
+                // What's gone must not stay listed, or it's still taken to be near.
+                if !cells.contains(&old) {
+                    states[usize::from(old)] = state;
+                }
                 return;
             }
             let all: Vec<u16> = cells.iter().map(|&c| states[usize::from(c)]).collect();
@@ -84,7 +88,7 @@ impl Section {
         }
     }
 
-    /// The states in it. Some may be gone from it since.
+    /// The states in it. The server may list some that aren't.
     fn states(&self) -> &[u16] {
         match self {
             Section::One(state) => std::slice::from_ref(state),
@@ -547,6 +551,16 @@ mod tests {
         assert_eq!(map.kind(3, 4, 5).unwrap().name, "stone");
         map.doubt(pos(0, 0, 0), 2000, &mut out);
         assert_eq!(out.waiting.len(), 9 * one, "in a corner it can be any of eight sections");
+    }
+
+    #[test]
+    fn what_is_gone_from_a_section_is_not_counted_as_near() {
+        let mut map = rock();
+        let holds = |map: &World, name: &str| map.nearest_of_each(|_| Some(1.0)).iter().any(|(k, _)| k.name == name);
+        map.set_named(pos(3, 4, 5), "obsidian");
+        assert!(holds(&map, "obsidian") && holds(&map, "stone"));
+        map.set_air(pos(3, 4, 5));
+        assert!(!holds(&map, "obsidian") && holds(&map, "air"));
     }
 
     #[test]
