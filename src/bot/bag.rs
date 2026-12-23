@@ -150,6 +150,14 @@ fn risky_food(name: &str) -> f64 {
     }
 }
 
+/// What's safe comes first, and what could make us ill counts for far less, but for more than nothing.
+fn last_resort_points(name: &str) -> f64 {
+    match food_points(name) {
+        0.0 => risky_food(name) / 10.0,
+        safe => safe,
+    }
+}
+
 fn healing_food(name: &str) -> f64 {
     match name {
         "enchanted_golden_apple" => 9.0,
@@ -399,6 +407,11 @@ impl Bag {
     /// Whatever fills us at all, raw or not.
     pub fn any_food(&self) -> Option<Best> {
         self.best(food_points)
+    }
+
+    /// The same, and with nothing safe, what could make us ill.
+    pub fn last_resort(&self) -> Option<Best> {
+        self.best(last_resort_points)
     }
 
     /// The best thing to eat now. `keep`: what we've been told to bring, so not that.
@@ -809,6 +822,13 @@ mod tests {
         assert!(takes_risks(4.0, 20.0), "starving");
         assert!(takes_risks(14.0, 7.0), "hurt, and it won't heal");
         assert!(!takes_risks(14.0, 16.0) && !takes_risks(18.0, 7.0));
+    }
+
+    #[test]
+    fn behind_walls_whatever_fills_will_do() {
+        assert!(last_resort_points("potato") > last_resort_points("rotten_flesh"), "safe food first");
+        assert!(last_resort_points("rotten_flesh") > 0.0);
+        assert_eq!(last_resort_points("spider_eye"), 0.0, "poison is never food");
     }
 
     #[test]

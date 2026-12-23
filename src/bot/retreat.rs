@@ -191,7 +191,7 @@ impl Bot {
     /// Walls itself in while nothing is after us yet, when anything at all would finish us off.
     pub(super) fn lie_low(self: &Rc<Self>) -> Option<Step> {
         let health = self.health.get() + self.absorption.get();
-        let can_heal = self.hunger.get() >= 18.0 || self.bag.any_food().is_some();
+        let can_heal = self.hunger.get() >= 18.0 || self.bag.last_resort().is_some();
         // What a witch throws comes through walls.
         let is_busy = self.is_working() && self.course.ward().is_none() && !self.is_witch_near();
         if !is_busy || !had_better_lie_low(health, self.is_night(), self.is_poorly_equipped(), can_heal) {
@@ -218,7 +218,7 @@ impl Bot {
             }
             // Never straight back in, whatever ended it: walls that turn out not to be there (the server takes no block
             // where something stands), a witch's poison, or nothing to eat, which won't come to us here.
-            let is_hopeless = bot.hunger.get() < 18.0 && bot.bag.any_food().is_none();
+            let is_hopeless = bot.hunger.get() < 18.0 && bot.bag.last_resort().is_none();
             bot.survival.retreat.no_hiding.set(bot.tick.get() + if is_hopeless { HOPELESS } else { STAND });
             is_in
         });
@@ -325,8 +325,8 @@ impl Bot {
                 break;
             }
             let (health, hunger) = (self.health.get(), self.hunger.get());
-            // Anything will do now, raw or not.
-            let food = self.bag.food(hunger, health, |_| false).or_else(|| self.bag.any_food());
+            // Anything will do now: raw, or rotten. Without it we may sit here all night and be no better for it.
+            let food = self.bag.food(hunger, health, |_| false).or_else(|| self.bag.last_resort());
             if !is_waiting_worth_it(hunger >= 18.0 || food.is_some(), tick - busy, tick - began, self.is_night()) {
                 break;
             }
