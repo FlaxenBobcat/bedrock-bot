@@ -317,6 +317,9 @@ impl Bot {
 
     /// With nothing to do, keeps the larder stocked. Called every tick that there's no job.
     pub fn look_after_needs(self: &Rc<Self>) {
+        if self.turn_in() {
+            return;
+        }
         let next = &self.work.gather.next.larder;
         let t = self.tick.get();
         if !self.life.settings.auto_food || t < next.get() {

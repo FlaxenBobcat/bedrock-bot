@@ -69,6 +69,9 @@ impl Bot {
         if memory.is_sparing() {
             return Ok(false);
         }
+        if self.nap().await {
+            return Ok(true);
+        }
         // What's left to do at the table or the furnace is as safe as a hole.
         let goes_out = plan.iter().any(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. }));
         if self.before_dark().await? || goes_out && self.carry_blocks().await || goes_out && self.shelter(false).await? || self.feed().await {
@@ -138,13 +141,21 @@ impl Bot {
             return Ok(false);
         }
         next.set(self.tick.get() + 1200);
-        let is_near = || self.world.borrow().find(|k| k.name.ends_with("_log"), self.position.get(), 1).first().is_some_and(|f| f.1 < 24.0);
-        if self.bag.find(|n| is_log(n) || is_planks(n)).is_none() && !is_near() {
-            return if self.is_night() { self.shelter(true).await } else { Ok(false) };
+        if self.make_sword().await {
+            return Ok(true);
         }
-        self.log("Making a sword before anything else: it is getting dark");
+        if self.is_night() { self.shelter(true).await } else { Ok(false) }
+    }
+
+    /// Any sword, if we have none and there's wood at hand. Returns whether it tried.
+    pub(super) async fn make_sword(self: &Rc<Self>) -> bool {
+        let is_near = || self.world.borrow().find(|k| k.name.ends_with("_log"), self.position.get(), 1).first().is_some_and(|f| f.1 < 24.0);
+        if self.bag.best(weapon_score).is_some() || self.bag.find(|n| is_log(n) || is_planks(n)).is_none() && !is_near() {
+            return false;
+        }
+        self.log("Making a sword before anything else: it is dark");
         self.try_for(if self.count("rock") >= 2 && self.pick_level() > 0 { "stone_sword" } else { "wooden_sword" }, 1).await;
-        Ok(true)
+        true
     }
 
     // ---- Nights ----

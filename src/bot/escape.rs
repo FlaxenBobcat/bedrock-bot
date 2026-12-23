@@ -55,7 +55,7 @@ pub(super) struct Escapes {
     script: RefCell<Option<Script<bool>>>,
     buried: Cell<u32>,
     /// Till when we leave alone what wouldn't give way.
-    stuck: Cell<i64>,
+    pub(super) stuck: Cell<i64>,
     /// The highest our feet have been since we last stood on something.
     top: Cell<f64>,
     /// Where we last stood on something.

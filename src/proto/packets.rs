@@ -109,6 +109,7 @@ pub mod meta {
     pub mod flag_extended {
         pub const BLOCKING: i64 = 1 << 7;
         pub const TRANSITION_BLOCKING: i64 = 1 << 8;
+        pub const SLEEPING: i64 = 1 << 12;
     }
 }
 

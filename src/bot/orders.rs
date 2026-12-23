@@ -13,9 +13,9 @@ use super::planner::{Token, first_source};
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 20] = [
+pub const FROM_PANEL: [&str; 21] = [
     "duel", "skill", "deposit", "give", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan", "farm", "home",
-    "take", "harvest", "plant",
+    "take", "harvest", "plant", "sleep",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -192,6 +192,11 @@ impl Bot {
                 self.start_job("harvesting", true, |bot| async move { bot.harvest().await });
             }
             "plant" => self.order_plant(args),
+            "sleep" => {
+                self.stand_down("starting a job");
+                self.say("Good night.");
+                self.start_job("sleeping", true, |bot| async move { bot.go_to_bed(super::beds::ALL_NIGHT).await });
+            }
             "surface" => {
                 self.say("Digging a way up. Follow me!");
                 self.start_job("digging to the surface", true, |bot| async move { bot.surface().await });
@@ -242,6 +247,7 @@ impl Bot {
             "take <item> [count]",
             "harvest",
             "plant <crop>",
+            "sleep",
             "gear iron|diamond",
             "guard [player]",
             "duel [bot]",
