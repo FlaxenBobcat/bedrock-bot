@@ -18,7 +18,7 @@ use crate::proto::packets::{Item, Response, window};
 use crate::proto::send::{self, Change, container};
 
 pub const BAG_SIZE: usize = 36;
-const WEAPON_SLOT: usize = 0;
+pub(super) const WEAPON_SLOT: usize = 0;
 const FOOD_SLOT: usize = 1;
 const BOW_SLOT: usize = 6;
 /// How long to wait for the server's answer, in ticks.

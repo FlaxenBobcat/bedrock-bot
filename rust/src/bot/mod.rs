@@ -4,6 +4,8 @@
 //! are scripts that pause halfway, can hold on to the bot. Nothing keeps a cell borrowed across such a pause.
 
 pub mod bag;
+mod blasts;
+mod carts;
 pub mod chests;
 pub mod course;
 pub mod craft;
@@ -14,11 +16,13 @@ mod food;
 pub mod gather;
 pub mod hands;
 pub mod life;
+mod mace;
 pub mod mover;
 pub mod moves;
 pub mod needs;
 pub mod orders;
 mod outnumbered;
+mod pearls;
 pub mod planner;
 mod potions;
 pub mod report;

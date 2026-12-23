@@ -70,6 +70,7 @@ Players on the list type their orders in chat. Bots added in the console answer 
 - Bots look after themselves: they keep food with them and eat, wear their best gear, fight off mobs, and rejoin and go on after a disconnect.
 - They dig, bridge, climb, swim, dive and open wooden doors to get where they're going. They try not to damage anything that looks built.
 - They only fight players who are on the list and ask for a duel.
+- In a fight to the death they use what they carry: totems, golden apples, a mace with wind charges, end crystals with obsidian, TNT minecarts with rails and a Flame bow, and ender pearls.
 - They can't fish yet.
 
 ## Run it from the code

@@ -103,7 +103,7 @@ impl Bot {
             // In the air: steer so that we come down on the landing block, not past it.
             let world = self.world.borrow();
             let past = |push, sprint| {
-                let p = body.landing(&*world, me, push, sprint, f64::from(to.y));
+                let (p, _) = body.landing(&*world, me, push, sprint, f64::from(to.y));
                 (p.x - cx) * ux + (p.z - cz) * uz
             };
             if past(step.push, step.sprint) > 0.1 {

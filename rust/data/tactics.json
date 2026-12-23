@@ -2,7 +2,7 @@
  "one": {
   "swingGap": 2,
   "punish": 2,
-  "patience": 107,
+  "patience": 400,
   "steady": true,
   "bravePlain": 3,
   "respect": 75,
@@ -21,7 +21,6 @@
   "regenAt": 2,
   "mid": 1,
   "wait": 2,
-  "tap": 6,
   "openFor": 1,
   "riposte": 1,
   "axe": true,
@@ -110,7 +109,7 @@
  "onePots": {
   "swingGap": 1,
   "punish": 2,
-  "patience": 99,
+  "patience": 400,
   "steady": true,
   "hop2": 4.34,
   "hopWait": 3,

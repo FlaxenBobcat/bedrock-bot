@@ -147,17 +147,19 @@ impl Body {
         at
     }
 
-    /// Where we'd come down if we pushed this way for the rest of the jump, counting only as far as feet height `y`.
-    pub fn landing(&self, ground: &impl Ground, from: Vec3, push: Option<Push>, sprint: bool, y: f64) -> Vec3 {
+    /// Where we'd come down if we pushed this way for the rest of the jump, counting only as far as feet height `y`, and in
+    /// how many ticks.
+    pub fn landing(&self, ground: &impl Ground, from: Vec3, push: Option<Push>, sprint: bool, y: f64) -> (Vec3, i64) {
         let mut ghost = Body { vel: self.vel, on_ground: false };
-        let mut p = from;
-        for _ in 0..30 {
+        let (mut p, mut ticks) = (from, 0);
+        while ticks < 60 {
+            ticks += 1;
             p = ghost.step(ground, p, push, Effort { sprint, ..Default::default() });
             if ghost.on_ground || ghost.vel.y < 0.0 && p.y - EYE <= y {
                 break;
             }
         }
-        p
+        (p, ticks)
     }
 
     /// One tick. `from` and what's returned are at the height of the eyes.
@@ -266,6 +268,29 @@ mod tests {
         fn kind(&self, x: i32, _: i32, z: i32) -> Option<&'static Kind> {
             Some(kind_of(data().block(if (x, z) == (0, 0) { "ladder" } else { "air" })?.state))
         }
+    }
+
+    /// Solid up to a height of 50.
+    struct Plain;
+
+    impl Ground for Plain {
+        fn kind(&self, _: i32, y: i32, _: i32) -> Option<&'static Kind> {
+            Some(kind_of(data().block(if y < 50 { "stone" } else { "air" })?.state))
+        }
+    }
+
+    #[test]
+    fn says_when_and_where_a_fall_ends() {
+        let body = Body { vel: Vec3::default(), on_ground: false };
+        let from = vec3(0.5, 60.0 + EYE, 0.5);
+        let (straight, ticks) = body.landing(&Plain, from, None, false, 0.0);
+        assert!((straight.y - 50.0 - EYE).abs() < 0.01 && (straight.x, straight.z) == (0.5, 0.5));
+        let mut ghost = Body { vel: Vec3::default(), on_ground: false };
+        assert!((1..ticks).fold(from, |p, _| ghost.step(&Plain, p, None, Effort::default())).y > straight.y);
+        let (steered, _) = body.landing(&Plain, from, Some((1.0, 0.0)), true, 0.0);
+        assert!(steered.x > 1.5);
+        // No further than the height we ask for.
+        assert!(body.landing(&Plain, from, None, false, 55.0).1 < ticks);
     }
 
     #[test]
