@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use super::Bot;
 use super::bag::{spaced, weapon_score};
+use super::gather::is_on_sea_bed;
 use super::planner::{Act, Blocked, PlanStep, Token, is_log, is_planks, level_of};
 use super::script::{until, wait};
 use super::work::Outcome;
@@ -213,8 +214,13 @@ impl Bot {
             return false;
         }
         next.set(self.tick.get() + 2400);
-        let earth = self.world.borrow().find(|k| matches!(k.name, "dirt" | "grass_block"), self.position.get(), 1);
-        if earth.first().is_none_or(|f| f.1 > 8.0) {
+        // Not from under water: that takes five times as long, and walls aren't worth a dive.
+        let has_dry_earth = {
+            let world = self.world.borrow();
+            let earth = world.find(|k| matches!(k.name, "dirt" | "grass_block"), self.position.get(), 24);
+            earth.iter().any(|&(p, far)| far <= 8.0 && !is_on_sea_bed(&world, p))
+        };
+        if self.in_water() || !has_dry_earth {
             return false;
         }
         self.try_for("dirt", ENOUGH).await;
