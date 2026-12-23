@@ -7,15 +7,16 @@ use super::bag::spaced;
 use super::chests::Farm;
 use super::course::Target;
 use super::entities::Player;
+use super::fish::{NO_ROD, Tally};
 use super::hands::REACH;
 use super::life::End;
 use super::planner::{Token, first_source};
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 21] = [
+pub const FROM_PANEL: [&str; 22] = [
     "duel", "skill", "deposit", "give", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan", "farm", "home",
-    "take", "harvest", "plant", "sleep",
+    "take", "harvest", "plant", "sleep", "fish",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -192,6 +193,7 @@ impl Bot {
                 self.start_job("harvesting", true, |bot| async move { bot.harvest().await });
             }
             "plant" => self.order_plant(args),
+            "fish" => self.order_fish(args),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -246,6 +248,7 @@ impl Bot {
             "home",
             "take <item> [count]",
             "harvest",
+            "fish [count]",
             "plant <crop>",
             "sleep",
             "gear iron|diamond",
@@ -433,6 +436,29 @@ impl Bot {
             let got = bot.take(token, count, near).await?;
             bot.say(if got > 0 { format!("I took {got} {}.", spaced(token)) } else { "There is none in the chest.".into() });
             Ok(())
+        });
+    }
+
+    /// `fish [how many]`: until told to stop without a number.
+    fn order_fish(self: &Rc<Self>, args: &[&str]) {
+        let count = match args.first().map(|n| n.parse::<u32>()) {
+            None => None,
+            Some(Ok(n @ 1..=640)) => Some(n),
+            Some(_) => return self.usage("fish [how many]"),
+        };
+        // Better to say so now than after a long walk.
+        if self.world.borrow().find(|k| k.name == "water", self.position.get(), 1).is_empty() {
+            return self.refuse("I see no water to fish in. Take me to a lake or the sea first.");
+        }
+        if !self.can_rig() {
+            return self.refuse(NO_ROD);
+        }
+        self.stand_down("starting a job");
+        self.say(count.map_or("Going fishing until you say stop.".into(), |n| format!("Going fishing for {n} catches.")));
+        let tally = Rc::new(Tally::new(count));
+        self.start_job("fishing", false, move |bot| {
+            let tally = tally.clone();
+            async move { bot.go_fishing(tally).await }
         });
     }
 

@@ -170,6 +170,18 @@ const MOBS: [(&str, &[(Token, f64)]); 20] = [
     ("slime", &[("slime_ball", 1.0)]),
 ];
 
+/// What a rod brings up, and how often a cast does: the game's odds without luck or enchantments. The rest is junk and
+/// treasure.
+const CATCHES: [(&str, f64); 4] = [("cod", 0.51), ("salmon", 0.21), ("pufferfish", 0.11), ("tropical_fish", 0.017)];
+/// A cast, the wait for a bite and reeling in.
+const CAST_TICKS: f64 = 500.0;
+/// How near a spider or a cobweb has to be to count as string for a rod: nobody goes looking for one.
+const STRING_IN_VIEW: f64 = 48.0;
+
+fn catch_share(token: &str) -> Option<f64> {
+    CATCHES.iter().find(|c| c.0 == token).map(|c| c.1)
+}
+
 pub fn is_animal(mob: &str) -> bool {
     matches!(mob, "cow" | "mooshroom" | "pig" | "sheep" | "chicken" | "rabbit" | "cod" | "salmon" | "squid" | "glow_squid")
 }
@@ -257,7 +269,7 @@ fn hopeless(token: &str) -> Option<&'static str> {
             (r"^(trident|totem|heart_of_the_sea|nautilus|music_disc|name_tag|saddle|enchanted|horn|goat|heavy_core|mace|breeze|trial|ominous|disc_|\w*armor_trim|\w*pottery_sherd|sponge|chainmail|\w+_horse_armor|tipped|sniffer|echo_shard|experience_bottle|recovery)", "it is only found as treasure or dropped by rare mobs"),
             (r"^(egg|milk|honey|honeycomb|\w*froglight|scute|turtle_scute|armadillo_scute|dragon_breath)", "it has to be collected from a living animal, which I cannot do yet"),
             (r"(command|barrier|bedrock|structure|spawn_egg|jigsaw|light_block|deny|allow|end_portal|mob_spawner|reinforced)", "nobody can get it in survival"),
-            (r"^(cod|salmon|pufferfish|tropical_fish|prismarine|sponge)", "it comes from the water, and I cannot dive or fish yet"),
+            (r"^(prismarine|sponge)", "it comes from the water, and I cannot dive yet"),
         ]
         .into_iter()
         .map(|(pattern, why)| (Regex::new(pattern).expect("a valid pattern"), why))
@@ -354,6 +366,11 @@ fn find_wild() -> Wild {
     for b in &data().blocks {
         let name = b.name.as_str();
         let Some(hardness) = b.hardness.filter(|&h| h >= 0.0) else { continue };
+        // Cobwebs give string to a sword, which digging takes up for them.
+        if name == "web" {
+            sources.list("string").push(Source { block: "web", each: 1.0, pick: 0, hardness, is_crop: false });
+            continue;
+        }
         if name.starts_with("stripped_") || !(is_natural(name) || is_wild(name) || real_drops(name).is_some()) {
             continue;
         }
@@ -455,6 +472,14 @@ pub struct Sight {
     pub mobs: FxHashMap<&'static str, f64>,
 }
 
+impl Sight {
+    /// Whether there's a spider or a cobweb close by.
+    pub fn has_string(&self) -> bool {
+        let found = [self.mobs.get("spider"), self.mobs.get("cave_spider"), self.blocks.get("web")];
+        found.into_iter().flatten().any(|&d| d <= STRING_IN_VIEW)
+    }
+}
+
 /// What we have to work with.
 #[derive(Clone, Debug, Default)]
 pub struct Means {
@@ -467,7 +492,17 @@ pub struct Means {
     pub table: bool,
     /// So many furnaces are, with nothing in them as far as we know.
     pub furnaces: i32,
+    /// How far the nearest water is, if there is any to fish in.
+    pub water: Option<f64>,
     pub blocked: Blocked,
+}
+
+impl Means {
+    /// Whether there's a rod or the string for one, or somewhere close to get it.
+    fn can_rig(&self) -> bool {
+        let has = |name, n| self.have.iter().any(|h| h.0 == name && h.1 >= n);
+        has("fishing_rod", 1) || has("string", 2) || self.sight.has_string()
+    }
 }
 
 /// What we've tried to get and couldn't.
@@ -479,10 +514,17 @@ pub struct Blocked {
 
 #[derive(Clone, Debug)]
 pub enum Act {
-    Gather { pick: u8, blocks: Vec<&'static str> },
-    Hunt { mobs: Vec<&'static str> },
+    Gather {
+        pick: u8,
+        blocks: Vec<&'static str>,
+    },
+    Hunt {
+        mobs: Vec<&'static str>,
+    },
     Craft(Arc<Way>),
     Smelt(Arc<Way>),
+    /// Takes a rod to the water.
+    Fish,
 }
 
 #[derive(Clone, Debug)]
@@ -653,11 +695,17 @@ impl Planner {
                 lower(&mut cost, token, trip / 6.0 + dig / s.each + tool);
             }
         }
+        if let Some(water) = means.water.filter(|_| means.can_rig()) {
+            for (token, share) in CATCHES {
+                lower(&mut cost, token, water * TICKS_PER_BLOCK / 6.0 + CAST_TICKS / share);
+            }
+        }
         for (token, list) in &WILD.prey {
             if means.blocked.hunt.contains(token) {
                 continue;
             }
-            for m in list {
+            // Fish only flop about where they can be hit. Those in the water are for the rod.
+            for m in list.iter().filter(|m| catch_share(token).is_none() || means.sight.mobs.contains_key(m.mob)) {
                 let wild = is_animal(m.mob);
                 let trip = means.sight.mobs.get(m.mob).map_or(UNSEEN * if wild { 1.0 } else { 2.0 }, |d| d * 6.0);
                 // Monsters hit back: only when there's no other way.
@@ -730,7 +778,13 @@ impl Planner {
                 None => break,
             }
         }
-        let reason = if blocked(at) {
+        let reason = if catch_share(at).is_some() {
+            match means.water {
+                None => "there is no water in sight to fish in".into(),
+                Some(_) if !means.can_rig() => "fishing takes a rod or 2 string, and I see no spider or cobweb".into(),
+                Some(_) => "I found no good place to fish".into(),
+            }
+        } else if blocked(at) {
             format!("I looked and could not get any {}", worded(at))
         } else if let Some(reason) = hopeless(at) {
             reason.into()
@@ -747,13 +801,14 @@ impl Planner {
 
 /// A plan in words, for the log and chat.
 pub fn describe(steps: &[PlanStep]) -> String {
-    let mut parts: [(&str, Vec<String>); 4] = [("gather", vec![]), ("hunt for", vec![]), ("smelt", vec![]), ("craft", vec![])];
+    let mut parts: [(&str, Vec<String>); 5] = [("gather", vec![]), ("hunt for", vec![]), ("fish for", vec![]), ("smelt", vec![]), ("craft", vec![])];
     for s in steps {
         let part = match s.act {
             Act::Gather { .. } => 0,
             Act::Hunt { .. } => 1,
-            Act::Smelt(_) => 2,
-            Act::Craft(_) => 3,
+            Act::Fish => 2,
+            Act::Smelt(_) => 3,
+            Act::Craft(_) => 4,
         };
         parts[part].1.push(format!("{} {}", s.count, worded(s.token)));
     }
@@ -826,7 +881,7 @@ impl Planning<'_> {
         let same = |s: &&mut PlanStep| {
             s.token == token
                 && match (&s.act, &act) {
-                    (Act::Gather { .. }, Act::Gather { .. }) | (Act::Hunt { .. }, Act::Hunt { .. }) => true,
+                    (Act::Gather { .. }, Act::Gather { .. }) | (Act::Hunt { .. }, Act::Hunt { .. }) | (Act::Fish, Act::Fish) => true,
                     (Act::Craft(a), Act::Craft(b)) => a.recipe.as_ref().map(|r| &r.id) == b.recipe.as_ref().map(|r| &r.id),
                     (Act::Smelt(a), Act::Smelt(b)) => a.needs == b.needs,
                     _ => false,
@@ -862,7 +917,14 @@ impl Planning<'_> {
                 choices.push(Choice { cost: near * TICKS_PER_BLOCK + f64::from(n) * dig / best.each, act, times: 0 });
             }
         }
-        if let Some(prey) = WILD.prey.get(token).filter(|_| !blocked.hunt.contains(token)) {
+        if let Some(share) = catch_share(token)
+            && let Some(water) = self.means.water.filter(|_| self.means.can_rig())
+        {
+            let cost = water * TICKS_PER_BLOCK + f64::from(n) * CAST_TICKS / share;
+            choices.push(Choice { cost, act: Act::Fish, times: 0 });
+        }
+        let is_in_reach = |p: &&Vec<Prey>| catch_share(token).is_none() || p.iter().any(|p| sight.mobs.contains_key(p.mob));
+        if let Some(prey) = WILD.prey.get(token).filter(|_| !blocked.hunt.contains(token)).filter(is_in_reach) {
             let unseen = |mob| UNSEEN * if is_animal(mob) { 1.0 } else { 2.0 } / TICKS_PER_BLOCK;
             let near = prey.iter().map(|p| sight.mobs.get(p.mob).copied().unwrap_or_else(|| unseen(p.mob))).fold(f64::INFINITY, f64::min);
             let each = prey.iter().map(|p| p.each).fold(0.0, f64::max);
@@ -917,7 +979,7 @@ impl Planning<'_> {
             _ => 2,
         };
         for (i, choice) in choices.iter().enumerate() {
-            if i >= width && !matches!(choice.act, Act::Gather { .. } | Act::Hunt { .. }) {
+            if i >= width && !matches!(choice.act, Act::Gather { .. } | Act::Hunt { .. } | Act::Fish) {
                 continue;
             }
             let saved = self.draft.clone();
@@ -934,13 +996,29 @@ impl Planning<'_> {
 
     fn follow(&mut self, token: Token, n: i32, choice: &Choice) -> bool {
         match &choice.act {
-            Act::Gather { pick, .. } => {
+            Act::Gather { pick, blocks } => {
                 if *pick > self.draft.level && !self.tool(*pick) {
                     return false;
+                }
+                // Only a sword gets the string out of a cobweb.
+                if blocks.contains(&"web") && !self.draft.bag.iter().any(|b| b.1 > 0 && b.0.ends_with("_sword")) {
+                    if !self.need("wooden_sword", 1) {
+                        return false;
+                    }
+                    self.put("wooden_sword", 1);
                 }
                 self.step(token, n, choice.act.clone());
             }
             Act::Hunt { .. } => self.step(token, n, choice.act.clone()),
+            Act::Fish => {
+                if self.held("fishing_rod") == 0 {
+                    if !self.need("fishing_rod", 1) {
+                        return false;
+                    }
+                    self.put("fishing_rod", 1);
+                }
+                self.step(token, n, Act::Fish);
+            }
             Act::Craft(way) | Act::Smelt(way) => {
                 if !way.smelt && way.size > 2 && !self.draft.has_table {
                     if !self.need("crafting_table", 1) {
@@ -1006,5 +1084,76 @@ impl Planning<'_> {
         let added = self.draft.steps.len() - before;
         self.draft.steps[at..].rotate_right(added);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::packets::Made;
+
+    /// A planner that knows how to make a rod, and what it takes.
+    fn planner() -> Planner {
+        let mut names = Names::default();
+        let names_in_order = ["stick", "planks", "crafting_table", "fishing_rod"];
+        for (id, name) in (1..).zip(names_in_order) {
+            names.insert(id, name);
+        }
+        let recipe = |out: i32, count: u16, side: i32, needs: &[(&str, i32)]| Recipe {
+            id: out.to_string(),
+            shape: Some((side, side)),
+            input: needs.iter().map(|&(name, count)| Ingredient { want: Want::Item(name.into()), meta: 0, count }).collect(),
+            output: vec![Made { id: out, count, meta: 0, block: 0 }],
+            block: "crafting_table".into(),
+            priority: 0,
+            network_id: 0,
+        };
+        let recipes = [recipe(1, 4, 2, &[("planks", 2)]), recipe(3, 1, 2, &[("planks", 4)]), recipe(4, 1, 3, &[("stick", 3), ("string", 2)])];
+        Planner::learn(&recipes, Arc::new(names))
+    }
+
+    fn means(have: &[(&'static str, i32)], water: Option<f64>) -> Means {
+        let mut means = Means { have: have.to_vec(), water, ..Default::default() };
+        means.sight.blocks.insert("oak_log", 10.0);
+        means
+    }
+
+    fn steps(means: &Means, token: Token, count: i32) -> Result<String, String> {
+        planner().plan(&[(token, count)], means).map(|p| describe(&p))
+    }
+
+    #[test]
+    fn fish_come_by_rod() {
+        let rod = means(&[("fishing_rod", 1)], Some(20.0));
+        assert_eq!(steps(&rod, "cod", 5).unwrap(), "fish for 5 cod");
+        let string = means(&[("string", 2)], Some(20.0));
+        let plan = planner().plan(&[("salmon", 1)], &string).unwrap();
+        assert_eq!(describe(&plan), "gather 2 logs; fish for 1 salmon; craft 6 planks, 1 crafting table, 3 stick, 1 fishing rod");
+        assert!(matches!(plan.last().unwrap().act, Act::Fish), "the rod comes first");
+        let mut spider = means(&[], Some(20.0));
+        spider.sight.mobs.insert("spider", 8.0);
+        assert!(steps(&spider, "cod", 1).unwrap().contains("hunt for 2 string"));
+    }
+
+    #[test]
+    fn says_at_once_why_there_is_no_fish() {
+        assert_eq!(steps(&means(&[("fishing_rod", 1)], None), "cod", 1).unwrap_err(), "there is no water in sight to fish in");
+        assert_eq!(steps(&means(&[], Some(20.0)), "cod", 1).unwrap_err(), "fishing takes a rod or 2 string, and I see no spider or cobweb");
+    }
+
+    #[test]
+    fn string_comes_from_a_cobweb_with_a_sword() {
+        let mut web = means(&[("wooden_sword", 1)], Some(20.0));
+        web.sight.blocks.insert("web", 9.0);
+        assert!(steps(&web, "cod", 1).unwrap().contains("2 string"));
+        web.sight.blocks.insert("web", 90.0);
+        assert!(steps(&web, "cod", 1).is_err(), "nobody goes looking for one");
+    }
+
+    #[test]
+    fn hunts_only_a_fish_that_is_out_of_the_water() {
+        let mut flopping = means(&[], None);
+        flopping.sight.mobs.insert("cod", 3.0);
+        assert_eq!(steps(&flopping, "cod", 1).unwrap(), "hunt for 1 cod");
     }
 }

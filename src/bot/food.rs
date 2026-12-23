@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 
 use super::Bot;
 use super::bag::{food_points, is_raw};
+use super::fish::Tally;
 use super::gather::{Choice, Quarry};
 use super::planner::{Act, PlanStep, Token, fits};
 use super::travel::apart;
@@ -36,6 +37,9 @@ const PASSING: f64 = 24.0;
 const NEARBY: f64 = 60.0;
 /// The same for our own chest.
 const CHEST: f64 = 100.0;
+
+/// How near water has to be to go fishing for a meal.
+const WATERSIDE: f64 = 32.0;
 
 /// So many of each kind of animal are left, to have more of them later.
 const PAIR: usize = 2;
@@ -230,7 +234,7 @@ impl Bot {
             return self.prey(None, false).iter().any(is_near) && self.next_food(trip.points, trip.range).is_some();
         }
         trip.far
-            || trip.cook && (self.dishes().next().is_some() || self.chest_with_food().is_some())
+            || trip.cook && (self.dishes().next().is_some() || self.chest_with_food().is_some() || self.can_fish())
             || self.next_food(trip.points, trip.range).is_some()
     }
 
@@ -261,6 +265,21 @@ impl Bot {
         true
     }
 
+    /// Water close by, and a rod or the string for one.
+    fn can_fish(&self) -> bool {
+        (self.count("fishing_rod") > 0 || self.count("string") >= 2)
+            && self.world.borrow().find(|k| k.name == "water", self.position.get(), 1).first().is_some_and(|w| w.1 < WATERSIDE)
+    }
+
+    /// Fishes until there's enough to eat, or it has taken too long.
+    async fn fish_for_food(self: &Rc<Self>, points: f64, began: i64) -> Outcome {
+        let is_enough = || {
+            let Need { ready, raw, .. } = self.need();
+            ready + raw >= points || self.tick.get() - began >= LONGEST
+        };
+        self.fish(&Tally::default(), &is_enough).await
+    }
+
     /// Gets food until there's enough, and cooks it if that's asked for.
     async fn stock_up(self: &Rc<Self>, trip: Trip) {
         let began = self.tick.get();
@@ -269,7 +288,7 @@ impl Bot {
         let _shopping = Shopping { bot: self, trouble: memory.trouble.take() };
         memory.shopping.set(Some(trip));
         self.log("Seeing to some food first");
-        let mut has_looked = false;
+        let (mut has_looked, mut has_fished) = (false, false);
         while self.tick.get() - began < LONGEST {
             let Need { ready, raw, .. } = self.need();
             let short = trip.points - ready - raw;
@@ -286,6 +305,11 @@ impl Bot {
                 }
                 let result = match self.next_food(short, trip.range) {
                     Some(job) => self.fetch(vec![job]).await,
+                    // No other meal around, and water right here.
+                    None if trip.cook && !has_fished && self.can_fish() => {
+                        has_fished = true;
+                        self.fish_for_food(trip.points, began).await
+                    }
                     None if trip.far && to_cook == 0 && ready < LOW => {
                         let mut jobs = vec![Self::hunt_for(GAME.map(|g| g.0).to_vec(), short)];
                         jobs.extend(self.ways_to_food(short).into_iter().map(|w| w.0).filter(|j| matches!(j.act, Act::Gather { .. })));

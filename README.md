@@ -58,6 +58,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `harvest` | Harvests ripe crops and replants them |
 | `sleep` | Sleeps until morning, in a bed close by or in its own |
 | `plant <crop> [count]` | Plants wheat, carrots, potatoes or beetroot |
+| `fish [count]` | Fishes from open water nearby, for so many catches or until told to stop. It makes its own rod. |
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour, with a shield |
 | `give <item> [count]` or `give gear` | Gives you items, or spare gear |
 | `take <item> [count]` | Takes items from the nearest chest |
@@ -75,7 +76,8 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 - They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.
 - They only fight players who are on the list and ask for a duel.
 - In a fight to the death they use everything they have, including totems, golden apples, maces, end crystals, TNT minecarts and ender pearls.
-- They can't fish yet.
+- A rod takes sticks and 2 string. They get the string from spiders or cobwebs close by, so give it to them where there are none.
+- They also fish for a meal when there's water close by and nothing else to eat.
 
 ## Run it from the code
 
