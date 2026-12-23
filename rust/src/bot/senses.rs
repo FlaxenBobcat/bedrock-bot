@@ -19,7 +19,10 @@ pub mod effect {
     pub const STRENGTH: i32 = 5;
     pub const REGENERATION: i32 = 10;
     pub const WEAKNESS: i32 = 18;
+    pub const FIRE_RESISTANCE: i32 = 12;
     pub const POISON: i32 = 19;
+    pub const WITHER: i32 = 20;
+    pub const SLOW_FALLING: i32 = 27;
 }
 
 /// A mob that dies within this many ticks of our blow counts as ours.
@@ -130,6 +133,12 @@ impl Bot {
             Event::AddPlayer { id, held, metadata, .. } => {
                 senses.note(*id, |o| o.held = self.bag.name_of(held));
                 self.read_flags(*id, metadata);
+            }
+            Event::SetEntityData { id, metadata } if *id == me => {
+                if let Some(flags) = detail(metadata, meta::FLAGS) {
+                    self.survival.escapes.is_burning.set(flags & meta::flag::ON_FIRE != 0);
+                    self.survival.escapes.is_swimming.set(flags & meta::flag::SWIMMING != 0);
+                }
             }
             Event::SetEntityData { id, metadata } => self.read_flags(*id, metadata),
             Event::MobEquipment { id, item, window: window::INVENTORY, .. } if *id != me => senses.note(*id, |o| o.held = self.bag.name_of(item)),

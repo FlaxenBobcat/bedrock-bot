@@ -11,6 +11,7 @@ use super::Bot;
 use super::bag::{Best, Slot, spaced, weapon_score};
 use super::duel::Duel;
 use super::entities::LONG_AGO;
+use super::escape::Escapes;
 use super::fight::Fight;
 use super::planner::fits;
 use super::potions::Throw;
@@ -36,6 +37,8 @@ pub(super) const HURT_START: f64 = 15.0;
 
 /// Ticks we can stay under water.
 const BREATH: i64 = 300;
+/// The first look for a way up comes this soon: with a lid on the water, digging takes most of our breath.
+const FIRST_LOOK: i64 = 280;
 /// Ticks it takes to swim one block, on the safe side, and what's to be left when we come up.
 const SWIM_TICKS: i64 = 10;
 const LAST_BREATH: i64 = 40;
@@ -65,6 +68,7 @@ impl Meal {
 pub(super) enum Errand {
     Mob(u64),
     Item(u64),
+    Water,
 }
 
 struct Trip {
@@ -77,6 +81,7 @@ struct Trip {
 }
 
 pub struct Survival {
+    pub(super) escapes: Escapes,
     pub(super) fight: Fight,
     pub(super) duel: RefCell<Option<Rc<Duel>>>,
     pub(super) eating: RefCell<Option<Meal>>,
@@ -97,6 +102,7 @@ pub struct Survival {
 impl Default for Survival {
     fn default() -> Self {
         Survival {
+            escapes: Escapes::default(),
             fight: Fight::default(),
             duel: RefCell::default(),
             eating: RefCell::default(),
@@ -133,6 +139,9 @@ impl Bot {
             return None;
         }
         let survival = &self.survival;
+        if let Some(step) = self.escape() {
+            return Some(step);
+        }
         if let Some(foe) = self.rival() {
             return Some(self.fight_rival(foe));
         }
@@ -147,6 +156,9 @@ impl Bot {
                 return Some(Step { using: chew.using, ..self.back_away() });
             }
             return Some(self.fight_mob(foe));
+        }
+        if let Some(step) = self.cure() {
+            return Some(step);
         }
         if let Some(step) = self.seek_rival() {
             return Some(step);
@@ -194,6 +206,7 @@ impl Bot {
         survival.throwing.set(None);
         survival.drop_errand();
         survival.fight.stop();
+        survival.escapes.stop();
         self.absorption.set(0.0);
         self.senses.forget_effects();
     }
@@ -201,7 +214,7 @@ impl Bot {
     // ---- Breathing ----
 
     /// Up for air, in time to get there. None: there's no need, or no way.
-    fn breathe(&self) -> Option<Step> {
+    fn breathe(self: &Rc<Self>) -> Option<Step> {
         let survival = &self.survival;
         let me = self.position.get();
         let head = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
@@ -212,12 +225,12 @@ impl Bot {
         }
         let left = survival.breath.get() - 1;
         survival.breath.set(left);
-        if !survival.is_gasping.get() && (left > BREATH / 2 || left % 10 != 0) {
+        if !survival.is_gasping.get() && left != FIRST_LOOK && (left > BREATH / 2 || left % 10 != 0) {
             return None;
         }
         let Some((far, next)) = self.way_to_air(head) else {
             survival.is_gasping.set(false);
-            return None;
+            return self.break_lid();
         };
         if !survival.is_gasping.get() {
             if left > far * SWIM_TICKS + LAST_BREATH {
@@ -312,7 +325,9 @@ impl Bot {
             return Some(Step::default());
         };
         let item = self.bag.item(Slot::Bag(meal.slot));
-        let is_done = hunger > meal.hunger || item.count < meal.count || meal.is_drink && self.bag.name_of(&item) != "potion";
+        let is_done = hunger > meal.hunger
+            || item.count < meal.count
+            || meal.is_drink && self.bag.name_of(&item) != meal.name.split(' ').next().unwrap_or_default();
         if !is_done && tick < meal.until() {
             return Some(Step::default()); // stands still and chews
         }
@@ -340,7 +355,7 @@ impl Bot {
     /// Starts drinking what's in a slot of the hotbar, which is held already.
     pub(super) fn begin_drink(&self, slot: usize) {
         let item = self.bag.item(Slot::Bag(slot));
-        let name = format!("potion {}", item.meta);
+        let name = format!("{} {}", self.bag.name_of(&item), item.meta);
         let began = self.tick.get();
         self.survival.eating.replace(Some(Meal { name, is_drink: true, began, hunger: 99.0, count: item.count, slot, urgent: true }));
         self.use_held(UseOn::Air);
