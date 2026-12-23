@@ -13,6 +13,11 @@ use crate::game::kind::is_filler;
 use crate::proto::packets::Clock;
 use crate::proto::{Pos, pos};
 
+/// Whether something solid is on all four sides of a player at `at`, legs and head.
+fn is_walled(at: Pos, is_solid: impl Fn(Pos) -> bool) -> bool {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(x, z)| (0..2).all(|up| is_solid(pos(at.x + x, at.y + up, at.z + z))))
+}
+
 /// The ticks from when on to look into each need again.
 #[derive(Default)]
 pub struct Next {
@@ -219,8 +224,7 @@ impl Bot {
     /// Whether the block we're in has walls all around and a lid.
     pub(super) fn is_dug_in(&self) -> bool {
         let p = self.feet();
-        let is_wall = |x, z| self.is_solid(pos(p.x + x, p.y, p.z + z)) && self.is_solid(pos(p.x + x, p.y + 1, p.z + z));
-        self.is_solid(pos(p.x, p.y + 2, p.z)) && is_wall(1, 0) && is_wall(-1, 0) && is_wall(0, 1) && is_wall(0, -1)
+        self.is_solid(pos(p.x, p.y + 2, p.z)) && is_walled(p, |q| self.is_solid(q))
     }
 
     /// Out at night, badly armed and badly hurt: digs in and covers the hole, until it's light or we've recovered. `now`:
@@ -248,11 +252,19 @@ impl Bot {
         Ok(true)
     }
 
-    /// Solid ground under us, and nothing that we mustn't dig.
+    /// Solid ground under us, nothing that we mustn't dig, and ground all around where we'd end up: on a slope the hole
+    /// would be open on one side.
     pub(super) fn can_dig_in(&self) -> bool {
         let f = self.feet();
         let down = |d: i32| pos(f.x, f.y - d, f.z);
-        (1..=4).all(|d| self.is_solid(down(d)) && (d == 4 || self.may_dig(down(d))))
+        (1..=4).all(|d| self.is_solid(down(d)) && (d == 4 || self.may_dig(down(d)))) && is_walled(down(3), |q| self.is_solid(q))
+    }
+
+    /// Ticks it takes to dig those three blocks.
+    pub(super) fn dig_in_ticks(&self) -> f64 {
+        let f = self.feet();
+        let ticks = |d: i32| self.kind(pos(f.x, f.y - d, f.z)).and_then(|k| self.best_tool(k.block)).map_or(f64::INFINITY, |t| t.1);
+        (1..=3).map(ticks).sum()
     }
 
     /// Three blocks down, and a lid on top. Returns whether we're in there.
@@ -276,5 +288,17 @@ impl Bot {
             self.place_against(lid, name).await;
         }
         self.is_solid(lid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hole_on_a_slope_is_open_on_one_side() {
+        let at = pos(0, 60, 0);
+        assert!(is_walled(at, |p| p.y < 64 && p != at), "flat ground all around");
+        assert!(!is_walled(at, |p| p.y < 64 - 4 * i32::from(p.x > 0)), "the ground drops away towards +x");
     }
 }

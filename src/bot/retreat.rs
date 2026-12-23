@@ -30,6 +30,8 @@ const BREAK_OUT_TICKS: f64 = 40.0;
 const HEAD_START: f64 = 9.0;
 /// Two ticks for every block of ten, and some more in case a mob is in the way.
 const BUILD_TURNS: usize = 80;
+/// A hole that takes longer than this to dig is no use with something after us.
+const QUICK_DIG: f64 = 100.0;
 /// Comes out again with so much health, or when nothing has been about for so long and it wouldn't get any better.
 const RECOVERED: f64 = 14.0;
 /// The same with something waiting for us this close by.
@@ -119,7 +121,7 @@ impl Bot {
         // A warden's cry goes through walls.
         let hide = hide && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
         let can_build = hide && walls <= self.wall_count() as usize;
-        if can_build || hide && has_time && self.can_dig_in() {
+        if can_build || hide && has_time && self.can_dig_in() && self.dig_in_ticks() <= QUICK_DIG {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
             let bot = self.clone();
             self.begin_escape(async move {
