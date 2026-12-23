@@ -22,12 +22,14 @@ use crate::proto::{Vec3, pos, vec3};
 /// The game's full reach.
 pub(super) const SKILLED_REACH: f64 = 3.0;
 const REACH: f64 = 2.9;
-/// Goes after mobs this close, and further for those that shoot.
+/// Goes after mobs this close, and further for those that shoot, above all when it's at us.
 const FIGHT_RANGE: f64 = 7.0;
+const UNNOTICED_RANGE: f64 = 4.5;
 const RANGED_FIGHT_RANGE: f64 = 12.0;
-/// Mobs that leave players alone, unless something has just hurt us and they're right there.
-const NEUTRAL_RANGE: f64 = 4.0;
-const HURT_LATELY: i64 = 100;
+const SHOT_AT_RANGE: f64 = 16.0;
+/// Goes after a mob for so many ticks without reaching it, and then leaves it alone for so many.
+const CHASE_TICKS: i64 = 120;
+const DULL_TICKS: i64 = 400;
 /// Goes on after a mob for so many ticks once it's out of sight.
 const LOSE_SIGHT_TICKS: i64 = 40;
 /// A mob or a player can only be hurt twice a second, but different ones can be hit in between.
@@ -35,10 +37,6 @@ pub(super) const ATTACK_TICKS: i64 = 10;
 pub(super) const SWING_TICKS: i64 = 3;
 /// With so many up close, keep moving.
 const SURROUNDED: usize = 3;
-/// Creepers blow up about 30 ticks after getting this close: hit, then get clear.
-const CREEPER_CONTACT: f64 = 3.2;
-const CREEPER_HIT_TICKS: i64 = 14;
-const CREEPER_RETREAT_TICKS: i64 = 40;
 
 /// Attacks mobs this close to someone we're guarding.
 const GUARD_RANGE: f64 = 10.0;
@@ -59,7 +57,7 @@ const BOW_REST: i64 = 60;
 pub(super) const ARROW_SPEED: f64 = 3.0;
 pub(super) const ARROW_DROP: f64 = 0.05;
 
-fn is_hostile(kind: &str) -> bool {
+pub(super) fn is_hostile(kind: &str) -> bool {
     matches!(
         kind,
         "zombie"
@@ -93,15 +91,39 @@ fn is_hostile(kind: &str) -> bool {
             | "guardian"
             | "breeze"
             | "creaking"
+            | "shulker"
+            | "ghast"
+            | "elder_guardian"
+            | "warden"
     )
 }
 
-fn is_neutral(kind: &str) -> bool {
-    matches!(kind, "enderman" | "zombie_pigman" | "piglin" | "polar_bear")
+/// Nothing we carry helps against these: we only get away from them.
+pub(super) fn is_too_strong(kind: &str) -> bool {
+    matches!(kind, "warden" | "elder_guardian" | "iron_golem")
 }
 
-fn shoots(kind: &str) -> bool {
-    matches!(kind, "skeleton" | "stray" | "bogged" | "parched" | "pillager" | "witch" | "blaze")
+/// They leave players alone until one of them does something to them.
+fn is_neutral(kind: &str) -> bool {
+    matches!(
+        kind,
+        "enderman"
+            | "zombie_pigman"
+            | "piglin"
+            | "polar_bear"
+            | "wolf"
+            | "bee"
+            | "goat"
+            | "panda"
+            | "llama"
+            | "trader_llama"
+            | "dolphin"
+            | "iron_golem"
+    )
+}
+
+pub(super) fn shoots(kind: &str) -> bool {
+    matches!(kind, "skeleton" | "stray" | "bogged" | "parched" | "pillager" | "witch" | "blaze" | "shulker" | "ghast")
 }
 
 /// How high something thrown this fast gets by the time it's so far off, and the ticks that takes.
@@ -203,8 +225,6 @@ pub(super) struct Fight {
     /// By id.
     motions: RefCell<FxHashMap<u64, Motion>>,
     /// Since when a creeper has been close, and until when to keep clear of it.
-    contact: Cell<Option<i64>>,
-    retreat_until: Cell<i64>,
     /// We're the one who stays with whoever is guarded, and this mob is further off.
     holds_post: Cell<bool>,
     pub last_attack: Cell<i64>,
@@ -230,8 +250,6 @@ impl Default for Fight {
         Fight {
             with: Cell::default(),
             motions: RefCell::default(),
-            contact: Cell::default(),
-            retreat_until: long_ago(),
             holds_post: Cell::default(),
             last_attack: long_ago(),
             last_target: Cell::default(),
@@ -338,10 +356,15 @@ impl Bot {
         }
     }
 
+    /// Dangerous, or it has just taken against us.
+    fn is_foe(&self, e: &Entity) -> bool {
+        is_hostile(e.kind) || is_neutral(e.kind) && self.is_after_us(e)
+    }
+
     /// Dangerous mobs within a distance, closest first.
     pub(super) fn crowd(&self, range: f64) -> Vec<Foe> {
         let mut all: Vec<Foe> =
-            self.entities.borrow().iter().filter(|(_, e)| is_hostile(e.kind)).map(|(&id, e)| self.mob(id, e)).filter(|m| m.far <= range).collect();
+            self.entities.borrow().iter().filter(|(_, e)| self.is_foe(e)).map(|(&id, e)| self.mob(id, e)).filter(|m| m.far <= range).collect();
         all.sort_by(|a, b| a.far.total_cmp(&b.far));
         all
     }
@@ -351,26 +374,37 @@ impl Bot {
         let (fight, tick) = (&self.survival.fight, self.tick.get());
         let ward = self.ward_at();
         let duty = ward.map(|w| self.duty(w));
-        let is_hurt = self.was_hurt(HURT_LATELY - 1);
         let to_ward = |at: Vec3| ward.map_or(f64::INFINITY, |w| super::walk::distance(vec3(at.x, at.y + EYE, at.z), w));
         let mut near: Vec<(f64, Foe)> = Vec::new();
         for (&id, e) in &*self.entities.borrow() {
-            let hostile = is_hostile(e.kind);
-            if !hostile && !(is_hurt && is_neutral(e.kind)) {
+            if !self.is_foe(e) {
                 continue;
             }
             let mob = self.mob(id, e);
-            let range = if !hostile {
-                NEUTRAL_RANGE
-            } else if shoots(e.kind) {
-                RANGED_FIGHT_RANGE
-            } else {
-                FIGHT_RANGE
+            let is_after_us = self.is_after_us(e);
+            let range = match shoots(e.kind) {
+                // It stays up in the air, so it's only worth going for with a bow.
+                _ if e.kind == "ghast" => {
+                    if self.has_bow() {
+                        BOW_RANGE
+                    } else {
+                        REACH
+                    }
+                }
+                true if is_after_us => SHOT_AT_RANGE,
+                true => RANGED_FIGHT_RANGE,
+                false if is_after_us => FIGHT_RANGE,
+                false => UNNOTICED_RANGE,
             };
             // Sees a fight through.
-            let range = if fight.with.get().is_some_and(|w| w.0 == id) { range + 4.0 } else { range };
+            let is_same = fight.with.get().is_some_and(|w| w.0 == id);
+            let range = if is_same { range + 4.0 } else { range };
+            // Some can't be got at, and walking up and down in front of them takes all night.
+            if tick < e.dull && mob.far > REACH + 0.5 && !is_same && ward.is_none() {
+                continue;
+            }
             // Guarding someone: whatever comes near them is our business too.
-            let from_ward = if hostile { to_ward(e.pos) } else { f64::INFINITY };
+            let from_ward = to_ward(e.pos);
             let threatens = from_ward <= GUARD_RANGE && mob.far <= GUARD_RANGE * 2.0;
             // On guard, only leaves their side for what's ours to deal with.
             if let Some(duty) = duty.filter(|_| mob.far > REACH + 0.5) {
@@ -386,7 +420,8 @@ impl Bot {
             let order = match duty.filter(|_| mob.far > REACH) {
                 Some(duty) if duty.mine == Some(id) => 2.9,
                 Some(_) => 3.0 + from_ward.min(mob.far),
-                None => mob.far,
+                // Doesn't dither between two of them. A witch does the most harm, also through walls.
+                None => mob.far - if is_same { 1.5 } else { 0.0 } - if e.kind == "witch" { 4.0 } else { 0.0 },
             };
             near.push((order, mob));
         }
@@ -442,7 +477,6 @@ impl Bot {
         if fight.with.get().is_none_or(|w| w.0 != foe.id) {
             self.log(format!("Fighting a {} {:.1} blocks away", spaced(foe.kind), foe.far));
             fight.with.set(Some((foe.id, foe.kind)));
-            fight.contact.set(None);
             self.survival.drop_errand();
         }
         fight.watch(foe, self.tick.get());
@@ -453,7 +487,7 @@ impl Bot {
     }
 
     pub(super) fn fight_mob(self: &Rc<Self>, foe: Foe) -> Step {
-        let (fight, tick) = (&self.survival.fight, self.tick.get());
+        let fight = &self.survival.fight;
         self.begin_fight(&foe);
         self.survival.eating.take();
         if let Some(step) = self.shoot(&foe, None, false) {
@@ -461,20 +495,16 @@ impl Bot {
         }
         self.ready_weapon();
         self.hold_weapon();
+        if let Some(e) = self.entities.borrow_mut().get_mut(&foe.id) {
+            e.chased = if foe.far <= REACH { 0 } else { e.chased + 1 };
+            if e.chased > CHASE_TICKS {
+                (e.chased, e.dull) = (0, self.tick.get() + DULL_TICKS);
+                fight.with.set(None);
+            }
+        }
         // Whoever stays close shoots at what's further off, but doesn't chase it.
         if fight.holds_post.get() && foe.far > REACH {
             return Step::look(self.face(foe.chest()));
-        }
-        if foe.kind == "creeper" {
-            if foe.far < CREEPER_CONTACT {
-                fight.contact.set(fight.contact.get().or(Some(tick)));
-            } else if tick >= fight.retreat_until.get() {
-                fight.contact.set(None);
-            }
-            if fight.contact.get().is_some_and(|c| tick - c >= CREEPER_HIT_TICKS) {
-                fight.retreat_until.set(tick + CREEPER_RETREAT_TICKS);
-                fight.contact.set(None);
-            }
         }
         self.close_combat(foe, None)
     }
@@ -508,7 +538,7 @@ impl Bot {
         let is_low = self.health.get() <= 8.0;
         let flees = is_creeper && foe.far < 6.0 && (is_low || self.is_unarmed());
         // Outnumbered: keeps giving ground while swinging, so that they can't surround us.
-        if flees || tick < fight.retreat_until.get() || close.len() >= SURROUNDED || !close.is_empty() && is_low {
+        if flees || close.len() >= SURROUNDED || !close.is_empty() && is_low {
             return Step { look: (!close.is_empty()).then_some(look), ..self.back_away() };
         }
         if foe.far <= REACH - 0.6 {

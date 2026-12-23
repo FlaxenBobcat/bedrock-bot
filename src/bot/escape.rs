@@ -151,13 +151,13 @@ impl Bot {
 
     // ---- Digging out ----
 
-    fn begin_escape(&self, run: impl Future<Output = bool> + 'static) {
+    pub(super) fn begin_escape(&self, run: impl Future<Output = bool> + 'static) {
         self.survival.eating.take();
         self.survival.fight.lower_bow();
         self.survival.escapes.script.replace(Some(Script::new(run)));
     }
 
-    fn go_on_escaping(self: &Rc<Self>) -> Option<Step> {
+    pub(super) fn go_on_escaping(self: &Rc<Self>) -> Option<Step> {
         let (escapes, tick) = (&self.survival.escapes, self.tick.get());
         if escapes.script.borrow().is_none() {
             let is_buried = tick >= escapes.stuck.get() && self.buried_by().is_some();

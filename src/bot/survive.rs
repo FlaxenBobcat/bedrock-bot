@@ -15,6 +15,7 @@ use super::escape::Escapes;
 use super::fight::Fight;
 use super::planner::fits;
 use super::potions::Throw;
+use super::retreat::Retreat;
 use super::script::Step;
 use super::senses::effect;
 use super::walk::{WALK_SPEED, distance, flat};
@@ -82,6 +83,7 @@ struct Trip {
 
 pub struct Survival {
     pub(super) escapes: Escapes,
+    pub(super) retreat: Retreat,
     pub(super) fight: Fight,
     pub(super) duel: RefCell<Option<Rc<Duel>>>,
     pub(super) eating: RefCell<Option<Meal>>,
@@ -103,6 +105,7 @@ impl Default for Survival {
     fn default() -> Self {
         Survival {
             escapes: Escapes::default(),
+            retreat: Retreat::default(),
             fight: Fight::default(),
             duel: RefCell::default(),
             eating: RefCell::default(),
@@ -148,11 +151,16 @@ impl Bot {
         if let Some(step) = self.breathe() {
             return Some(step);
         }
+        if let Some(step) = self.take_cover() {
+            return Some(step);
+        }
+        let needs_rescue = self.needs_rescue();
+        if !needs_rescue && let Some(step) = self.retreat() {
+            return Some(step);
+        }
         if let Some(foe) = self.danger() {
             // Badly hurt: eats a golden apple while backing away.
-            if self.needs_rescue()
-                && let Some(chew) = self.eat(None, true)
-            {
+            if needs_rescue && let Some(chew) = self.eat(None, true) {
                 return Some(Step { using: chew.using, ..self.back_away() });
             }
             return Some(self.fight_mob(foe));
@@ -191,6 +199,9 @@ impl Bot {
         if let Some(meal) = &*survival.eating.borrow() {
             return Some(format!("Eating {}", spaced(&meal.name)));
         }
+        if survival.retreat.is_hiding.get() {
+            return Some("Recovering in a safe place".into());
+        }
         if let Some(kind) = survival.fight.with() {
             return Some(format!("Fighting a {}", spaced(kind)));
         }
@@ -207,6 +218,7 @@ impl Bot {
         survival.drop_errand();
         survival.fight.stop();
         survival.escapes.stop();
+        survival.retreat.is_hiding.set(false);
         self.absorption.set(0.0);
         self.senses.forget_effects();
     }
@@ -272,10 +284,14 @@ impl Bot {
 
     // ---- Eating ----
 
+    pub(super) fn may_eat(&self) -> bool {
+        self.tick.get() >= self.survival.next_meal.get()
+    }
+
     fn should_eat(&self) -> bool {
         let (health, hunger) = (self.health.get(), self.hunger.get());
         // Health only comes back by itself with hunger at 18 or more.
-        self.tick.get() >= self.survival.next_meal.get() && hunger < 20.0 && (hunger <= 14.0 || health < 19.0 && hunger < 18.0 || health <= 8.0)
+        self.may_eat() && hunger < 20.0 && (hunger <= 14.0 || health < 19.0 && hunger < 18.0 || health <= 8.0)
     }
 
     /// Golden apples work on a full stomach, and what they do lasts for a while.
@@ -424,7 +440,7 @@ impl Bot {
     pub(super) fn back_away(&self) -> Step {
         const LOOK_AHEAD: i32 = 4;
         let f = self.feet();
-        let (mobs, friends) = (self.crowd(10.0), self.company(5.0));
+        let (mobs, friends) = (self.crowd(18.0), self.company(5.0));
         let danger = |x: i32, z: i32| {
             let at = vec3(f64::from(x) + 0.5, 0.0, f64::from(z) + 0.5);
             let close: f64 = mobs.iter().map(|m| if m.kind == "creeper" { 3.0 } else { 1.0 } / (flat(m.at, at).powi(2) + 1.0)).sum();

@@ -69,6 +69,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 ## Good to know
 
 - Bots eat, put on their best gear and fight off mobs without being told. If they get disconnected they rejoin and carry on.
+- A bot that's losing a fight gets away, walls itself in and heals, then goes on with its job.
 - They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.
 - They only fight players who are on the list and ask for a duel.
 - In a fight to the death they use everything they have, including totems, golden apples, maces, end crystals, TNT minecarts and ender pearls.

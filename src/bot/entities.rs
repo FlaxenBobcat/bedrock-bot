@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::Bot;
 use super::bag::lasting;
+use super::mobs::{Mind, is_shot};
 use super::walk::distance;
 use crate::game::physics::EYE;
 use crate::proto::packets::{Event, Item, MetaValue, Metadata, meta, meta::flag};
@@ -23,6 +24,10 @@ pub struct Entity {
     /// The tick we last hit it, and last saw it.
     pub hit: i64,
     pub seen: i64,
+    /// Ticks we've been after it without getting to it, and till when we leave it alone because of that.
+    pub chased: i64,
+    pub dull: i64,
+    pub mind: Mind,
 }
 
 /// By the ids the server gives them for now. Those only go up, so this is also the order they showed up in.
@@ -70,9 +75,27 @@ impl Bot {
         match event {
             Event::AddEntity { unique_id, id, kind, position, velocity, metadata, .. } => {
                 let kind = lasting(kind.strip_prefix("minecraft:").unwrap_or(kind));
+                if is_shot(kind) {
+                    self.note_shot(*position, detail(metadata, meta::OWNER));
+                }
+                let mut mind = Mind::default();
+                mind.read(metadata, tick);
+                let (pos, velocity) = (*position, *velocity);
                 self.add_entity(
                     *id,
-                    Entity { unique: *unique_id, kind, pos: *position, velocity: *velocity, item: None, born: tick, hit: LONG_AGO, seen: LONG_AGO },
+                    Entity {
+                        unique: *unique_id,
+                        kind,
+                        pos,
+                        velocity,
+                        item: None,
+                        born: tick,
+                        hit: LONG_AGO,
+                        seen: LONG_AGO,
+                        chased: 0,
+                        dull: LONG_AGO,
+                        mind,
+                    },
                 );
                 self.note_animal(*id, metadata);
                 if detail(metadata, meta::FLAGS).is_some_and(|f| f & flag::BABY != 0) {
@@ -92,6 +115,9 @@ impl Bot {
                         born: tick,
                         hit: LONG_AGO,
                         seen: LONG_AGO,
+                        chased: 0,
+                        dull: LONG_AGO,
+                        mind: Mind::default(),
                     },
                 );
             }
@@ -112,7 +138,12 @@ impl Bot {
                     change(&mut e.pos.z, *z);
                 }
             }
-            Event::SetEntityData { id, metadata } => self.note_animal(*id, metadata),
+            Event::SetEntityData { id, metadata } => {
+                if let Some(e) = self.entities.borrow_mut().get_mut(id) {
+                    e.mind.read(metadata, tick);
+                }
+                self.note_animal(*id, metadata);
+            }
             Event::AddPlayer { unique_id, id, name, position, yaw, .. } => {
                 let mut players = self.players.borrow_mut();
                 players.retain(|p| p.unique != *unique_id);

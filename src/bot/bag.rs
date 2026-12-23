@@ -365,6 +365,11 @@ impl Bag {
     }
 
     /// The best thing to eat now. `keep`: what we've been told to bring, so not that.
+    /// Whatever fills us at all, raw or not.
+    pub fn any_food(&self) -> Option<Best> {
+        self.best(food_points)
+    }
+
     pub fn food(&self, hunger: f64, health: f64, keep: impl Fn(&str) -> bool) -> Option<Best> {
         let healing = || self.healing_food();
         if health <= 8.0

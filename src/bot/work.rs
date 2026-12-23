@@ -88,6 +88,9 @@ pub struct Work {
     pub owned: RefCell<FxHashSet<u64>>,
     /// The time of day, and the tick we heard it.
     pub time: Cell<Option<(i32, i64)>>,
+    /// Whether it's always the same time, and which of the world's clocks we go by.
+    pub(super) is_time_still: Cell<bool>,
+    pub(super) clock: Cell<Option<u64>>,
     pub gather: super::gather::Memory,
 }
 
