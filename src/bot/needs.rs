@@ -8,6 +8,7 @@ use super::bag::{spaced, weapon_score};
 use super::planner::{Act, Blocked, PlanStep, Token, is_log, is_planks, level_of};
 use super::script::{until, wait};
 use super::work::Outcome;
+use crate::game::data::data;
 use crate::game::kind::is_filler;
 use crate::proto::packets::Clock;
 use crate::proto::{Pos, pos};
@@ -17,6 +18,7 @@ use crate::proto::{Pos, pos};
 pub struct Next {
     dark: Cell<i64>,
     arm: Cell<i64>,
+    tool: Cell<i64>,
     blocks: Cell<i64>,
     pub(super) feed: Cell<i64>,
     pub(super) larder: Cell<i64>,
@@ -59,7 +61,7 @@ impl Bot {
 
     /// Sees to our own needs before going on with a plan. Returns whether that calls for a new plan.
     pub async fn look_after(self: &Rc<Self>, plan: &[PlanStep]) -> Outcome<bool> {
-        if self.arm_up().await? {
+        if self.arm_up().await? || self.pay_for_tool(plan).await? {
             return Ok(true);
         }
         let memory = &self.work.gather;
@@ -117,20 +119,57 @@ impl Bot {
             wanted.push("stone_pickaxe");
         }
         for tool in wanted {
-            let Ok(plan) = self.plan_for(&[(tool, 1)], &Blocked::default()) else { continue };
-            if !plan.iter().all(|s| matches!(s.act, Act::Craft(_))) {
-                continue;
-            }
             next.set(self.tick.get() + 1200);
-            for s in &plan {
-                if let Act::Craft(way) = &s.act {
-                    self.craft_step(s.token, s.count, way).await?;
-                }
-            }
+            let is_made = self.make_from_bag(tool).await?;
             next.set(self.tick.get() + 60);
-            return Ok(true);
+            if is_made {
+                return Ok(true);
+            }
         }
         Ok(false)
+    }
+
+    /// An axe for a lot of wood, or a shovel for a lot of earth, as soon as what's in the bag is enough to make one. With
+    /// bare hands a log takes three seconds, and with a wooden axe half of that.
+    async fn pay_for_tool(self: &Rc<Self>, plan: &[PlanStep]) -> Outcome<bool> {
+        const TOOLS: [Token; 4] = ["stone_axe", "wooden_axe", "stone_shovel", "wooden_shovel"];
+        const WORTH_IT: f64 = 240.0;
+        let next = &self.work.gather.next.tool;
+        if next.get() > self.tick.get() || self.bag.find(|n| is_log(n) || is_planks(n) || n == "stick").is_none() {
+            return Ok(false);
+        }
+        let saves = |tool: Token| -> f64 {
+            let per_step = |s: &PlanStep| {
+                let Act::Gather { blocks, .. } = &s.act else { return 0.0 };
+                let Some(block) = data().block(blocks[0]) else { return 0.0 };
+                let now = self.best_tool(block).map_or(f64::INFINITY, |t| t.1);
+                (now - self.ticks_with(block, tool)).max(0.0) * f64::from(s.count)
+            };
+            plan.iter().map(per_step).filter(|t| t.is_finite()).sum()
+        };
+        let mut wanted: Vec<(Token, f64)> = TOOLS.into_iter().map(|t| (t, saves(t))).filter(|t| t.1 >= WORTH_IT).collect();
+        wanted.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (tool, _) in wanted {
+            if self.make_from_bag(tool).await? {
+                next.set(self.tick.get() + 60);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Makes something if that only takes crafting. Returns whether it did.
+    async fn make_from_bag(self: &Rc<Self>, thing: Token) -> Outcome<bool> {
+        let Ok(plan) = self.plan_for(&[(thing, self.count(thing) + 1)], &Blocked::default()) else { return Ok(false) };
+        if !plan.iter().all(|s| matches!(s.act, Act::Craft(_))) {
+            return Ok(false);
+        }
+        for s in &plan {
+            if let Act::Craft(way) = &s.act {
+                self.craft_step(s.token, s.count, way).await?;
+            }
+        }
+        Ok(true)
     }
 
     /// A sword before dark, or first thing when caught out without one. Failing that, with monsters about, a hole in the
@@ -160,11 +199,12 @@ impl Bot {
 
     // ---- Nights ----
 
-    /// Some earth in the bag before dark, if there's any close by. Walls of it are the quickest way out of a fight.
+    /// Some earth in the bag before dark, if there's any close by and no wood either. Walls are the quickest way out of a
+    /// fight.
     async fn carry_blocks(self: &Rc<Self>) -> bool {
         const ENOUGH: i32 = 12;
         let next = &self.work.gather.next.blocks;
-        if !(10500..=22500).contains(&self.day_time()) || self.filler_count() >= 10 || next.get() > self.tick.get() {
+        if !(10500..=22500).contains(&self.day_time()) || self.wall_count() >= 10 || next.get() > self.tick.get() {
             return false;
         }
         next.set(self.tick.get() + 2400);
@@ -201,8 +241,9 @@ impl Bot {
             }
         }
         self.now("Sheltering until it is safe");
-        while self.is_night() && self.health.get() < 18.0 {
-            wait(400).await;
+        let heals = || self.hunger.get() >= 18.0 || self.bag.any_food().is_some();
+        while self.is_night() && self.health.get() < 14.0 && heals() {
+            wait(40).await;
         }
         Ok(true)
     }

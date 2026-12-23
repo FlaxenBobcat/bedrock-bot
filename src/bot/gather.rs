@@ -240,6 +240,13 @@ fn goal_at(vein: Rc<[Pos]>, reach: bool) -> Goal {
     Goal { reached: Rc::new(move |f| vein.iter().any(|p| is_near(f, p))), guess: Rc::new(guess) }
 }
 
+/// Right beside the lowest part of a tree.
+fn goal_beside(vein: Rc<[Pos]>) -> Option<Goal> {
+    let low = *vein.iter().min_by_key(|p| p.y)?;
+    let is_beside = move |f: Pos| (f.x - low.x).abs() + (f.z - low.z).abs() == 1 && (-1..=2).contains(&(low.y - f.y));
+    Some(Goal { reached: Rc::new(is_beside), ..goal_at(Rc::new([low]), false) })
+}
+
 fn names_of(jobs: &[PlanStep]) -> String {
     let mut names: Vec<String> = Vec::new();
     for name in jobs.iter().map(|j| spaced(j.token)) {
@@ -664,12 +671,21 @@ impl Bot {
         let vein: Rc<[Pos]> = vein.iter().map(|f| f.at).collect();
         // From dry land, if that will do: afloat, digging takes five times as long, or twenty-five.
         let goal = goal_at(vein.clone(), reach);
+        let trunk = if is_wood(&job) { goal_beside(vein.clone()) } else { None };
         let is_sunk = !is_dry && [1, 2].iter().all(|up| self.is_water(pos(first.at.x, first.at.y + up, first.at.z)));
         let level = self.pick_level();
         let is_worn_out = || self.pick_level() < level;
         self.work.gather.pick.set(level);
-        let is_there =
-            if is_sunk { self.dive(goal).await } else { is_dry && self.go_dry(goal.clone()).await || !is_worn_out() && self.travel(goal, 2).await };
+        let is_there = if is_sunk {
+            self.dive(goal).await
+        } else {
+            // Right beside a tree, what we chop falls at our feet.
+            let is_beside = match trunk {
+                Some(trunk) if is_dry => self.stand_firm(trunk, true).await,
+                _ => false,
+            };
+            is_beside || is_dry && self.stand_firm(goal.clone(), false).await || !is_worn_out() && self.travel(goal, 2).await
+        };
         self.work.gather.pick.set(0);
         if !is_there && is_worn_out() {
             return Ok(());
