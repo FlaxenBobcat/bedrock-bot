@@ -345,7 +345,7 @@ impl Bot {
             at: e.pos,
             far: self.reach_to(e.pos),
             hit: e.hit,
-            held: "",
+            held: self.senses.other(id).map_or("", |o| o.held),
             using: None,
             blocking: false,
             swung: LONG_AGO,

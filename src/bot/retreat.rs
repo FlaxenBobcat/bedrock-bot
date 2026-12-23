@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::Bot;
 use super::entities::LONG_AGO;
-use super::fight::{SWING_TICKS, is_too_strong, shoots};
+use super::fight::{Foe, SWING_TICKS, is_too_strong, shoots};
 use super::hands::beyond;
 use super::script::{Step, turn};
 use super::senses::effect;
@@ -65,7 +65,7 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
         return f64::INFINITY;
     }
     // A witch is weak up close, and getting away from her costs more than going at her.
-    let weight: u32 = kinds.iter().map(|&k| if shoots(k) && k != "witch" { 2 } else { 1 }).sum();
+    let weight: u32 = kinds.iter().map(|&k| if (shoots(k) || k == "trident") && k != "witch" { 2 } else { 1 }).sum();
     match weight {
         0 => 0.0,
         // One bottle of hers can take 6.
@@ -78,6 +78,8 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
         }
         // Bare hands lose even to a single zombie.
         _ if is_bare && is_unarmed => 14.0,
+        // A thrown trident takes 9, so two of them do for us.
+        _ if is_bare && kinds.contains(&"trident") => 13.0,
         _ if is_bare => 9.0,
         _ => 7.0,
     }
@@ -111,10 +113,12 @@ impl Bot {
         if tick < retreat.stand.get() || self.course.ward().is_some() {
             return None;
         }
+        // (Some of the drowned have a trident to throw.)
+        let as_foe = |f: &Foe| if f.held == "trident" { "trident" } else { f.kind };
         let mut foes = self.crowd(FAR);
-        foes.retain(|f| f.far < NEAR || is_too_strong(f.kind) || shoots(f.kind) && self.can_see(f.at));
+        foes.retain(|f| f.far < NEAR || is_too_strong(f.kind) || (shoots(f.kind) || as_foe(f) == "trident") && self.can_see(f.at));
         let health = self.health.get() + self.absorption.get();
-        let kinds: Vec<&str> = foes.iter().map(|f| f.kind).collect();
+        let kinds: Vec<&str> = foes.iter().map(as_foe).collect();
         let has_run = tick - retreat.last.get() < BREATHER;
         if health > too_little(&kinds, self.is_unarmed(), self.is_poorly_equipped()).max(if has_run { SPENT } else { 0.0 }) {
             return None;
@@ -281,6 +285,7 @@ mod tests {
         assert!(limit(&["zombie"]) < limit(&["zombie", "zombie"]));
         assert_eq!(limit(&["skeleton"]), limit(&["zombie", "zombie"]), "one that shoots is as bad as two that don't");
         assert!(limit(&["iron_golem"]) > 20.0);
+        assert!(too_little(&["trident"], false, true) > too_little(&["drowned"], false, true), "one that throws from afar");
         assert!(too_little(&["zombie"], true, true) > too_little(&["zombie"], false, true), "bare hands are no use");
     }
 
