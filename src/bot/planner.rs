@@ -335,15 +335,20 @@ fn is_rare(block: &str) -> bool {
 const SMELT_TICKS: f64 = 200.0;
 /// Mining a block of obsidian, with the diamond pickaxe it takes.
 const OBSIDIAN_DIG: f64 = 360.0;
+/// To dig the stone for a furnace, make it, set it down, fill and empty it, and pick it up again.
+const FURNACE_TICKS: f64 = 240.0;
 /// Of distance, with some digging and detours.
 const TICKS_PER_BLOCK: f64 = 8.0;
 /// Exploring for something takes about this long.
 const UNSEEN: f64 = 6000.0;
 
-/// How many furnaces make the quickest job of it: each takes about seven seconds to dig for, make, place and pick up
-/// again, and ten to smelt an item.
+/// How many furnaces make the quickest job of it. They all burn at once, so it's done when the fullest one is.
 pub fn furnaces_for(count: i32) -> i32 {
-    ((f64::from(count) * SMELT_TICKS / 140.0).sqrt().round() as i32).clamp(1, 8)
+    let ticks = |furnaces: i32| {
+        let in_the_fullest = (count + furnaces - 1) / furnaces;
+        f64::from(furnaces) * FURNACE_TICKS + f64::from(in_the_fullest) * SMELT_TICKS
+    };
+    (1..=8).min_by(|&a, &b| ticks(a).total_cmp(&ticks(b))).unwrap_or(1)
 }
 
 // ---- The order of the steps ----
@@ -1292,6 +1297,14 @@ mod tests {
         assert_eq!(planned("obsidian", 10, &kit, 4), Ok("make 10 obsidian".into()));
         let bucket_first = [("bucket", 1), ("diamond_pickaxe", 1)];
         assert_eq!(planned("obsidian", 4, &bucket_first, 4), Ok("fill 1 water bucket; make 4 obsidian".into()));
+    }
+
+    #[test]
+    fn no_more_furnaces_than_are_worth_making() {
+        assert_eq!(furnaces_for(1), 1);
+        assert_eq!(furnaces_for(8), 2);
+        assert_eq!(furnaces_for(30), 5, "a sixth saves less than it takes to make");
+        assert_eq!(furnaces_for(500), 8);
     }
 
     /// A way of making something: what, whether in a furnace, from what, and how many of it that makes.
