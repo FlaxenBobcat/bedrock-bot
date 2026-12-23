@@ -1,4 +1,5 @@
-//! The same answers as the JavaScript version gave, on made-up terrain (see tools/gen-reference.js).
+//! The same answers as the older JavaScript version gave, on made-up terrain. The script that asked it for them went with it:
+//! rust/tools/gen-reference.js at the tag v0.1.4.
 
 use std::io::Read;
 use std::rc::Rc;

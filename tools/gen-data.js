@@ -1,5 +1,5 @@
 // Packs what the bot needs to know about the game into data/game.json.gz, which the program carries inside itself.
-// Run it from the folder with the JavaScript version's node_modules: node rust/tools/gen-data.js
+// Only needed for a new version of the game. Needs Node.js: npm install --prefix tools && node tools/gen-data.js
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')

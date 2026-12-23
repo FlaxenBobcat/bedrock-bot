@@ -22,19 +22,17 @@ You need a Bedrock Dedicated Server that you're allowed to bring bots to. In its
 - `max-players` needs room for the bots as well as you.
 - If `allow-list=true`, add each bot's name to the allow list.
 
-To keep `online-mode=true`, each bot needs its own Microsoft account. On 1.26.70 and newer, this only works if the server is on the same PC as the bots.
+To keep `online-mode=true`, each bot needs its own Microsoft account, and the server has to be on the same PC as the bots. The connection to a server isn't protected, so the sign-in could otherwise be read on the way.
 
 ## The console
 
-- **Bots:** see each bot's health, food, position and current task. Open one for its inventory (laid out as in the game, with the bot in its skin and armour), queue and log.
+- **Bots:** see each bot's health, food, position and current task. Open one to see it in its skin and armour, with its inventory, queue and log.
 - **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
 - **Map:** click a spot to send a bot there.
 
-The pictures of items and armour come from [Mojang's samples on GitHub](https://github.com/Mojang/bedrock-samples). The console downloads each one the first time it's needed, keeps it, and gets it again when Mojang brings out a new version. They are subject to the [Minecraft licence](https://www.minecraft.net/en-us/eula), which you agree to by downloading them. Without internet, items are shown by name and armour as plain shapes.
+The pictures of the items belong to Mojang, so they aren't part of this program. It gets each one from [Mojang's own repository](https://github.com/Mojang/bedrock-samples) when a page first shows it, and keeps it in `bots/.pictures`. Without internet access you see the items' names instead.
 
-You can run up to 48 bots at once. When you close the console, you can leave the bots playing.
-
-The console puts up to 12 bots into one Node.js process, where they share the game data and the map. Each bot then takes about 40 MB of memory. If that process dies, its 12 bots leave together. For smaller groups, start the console with the environment variable `CONSOLE_GROUP` set to another number, for example `1` for a process per bot.
+You can run up to 48 bots at once. When the console closes, the bots leave the server. When it starts again, they come back and go on with what they were doing.
 
 ## Chat commands
 
@@ -52,7 +50,7 @@ Players on the list type their orders in chat. Bots added in the console answer 
 | `stop` | Stops what it's doing |
 | `get <item> [count]` | Gets an item by mining, crafting, smelting, hunting or harvesting |
 | `plan <item> [count]` | Says what getting an item would take |
-| `mine <block> [count]` | Mines wood, stone, ore, sand or dirt |
+| `mine <block> [count]` | Mines anything that can be dug |
 | `farm <item> [count]` | Keeps collecting an item and storing it in the home chest. With a count it stops after that many. |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
 | `harvest` | Harvests ripe crops and replants them |
@@ -68,47 +66,69 @@ Players on the list type their orders in chat. Bots added in the console answer 
 
 ## Good to know
 
-- Bots look after themselves: they eat, wear their best gear, fight off mobs, get out of lava, fire, deep water and falling sand, soften a fall, and rejoin after a disconnect.
-- They dig, bridge, climb, swim and open wooden doors to get where they're going. They try not to damage anything that looks built.
+- Bots look after themselves: they keep food with them and eat, wear their best gear, fight off mobs, and rejoin and go on after a disconnect.
+- They dig, bridge, climb, swim, dive and open wooden doors to get where they're going. They try not to damage anything that looks built.
 - They only fight players who are on the list and ask for a duel.
+- In a fight to the death they use what they carry: totems, golden apples, a mace with wind charges, end crystals with obsidian, TNT minecarts with rails and a Flame bow, and ender pearls.
 - They can't fish yet.
 
 ## Run it from the code
 
-This needs [Node.js](https://nodejs.org) 24 or newer.
+This needs [Rust](https://rustup.rs) and nothing else.
 
-1. Download this repository and run `npm install` in its folder.
-2. Copy `config-local.json` to `config.json` and set your server's address. For 1.26.70 or 1.26.71, also add `"version": "1.26.70"`.
-3. Run `node console.js` and open http://localhost:8440.
+- `cargo run --release` opens the console at http://localhost:8440. Say in its settings which server to join.
+- `cargo run --release -- bot` runs a single bot without the console, as `config.json` says. Its page is at http://localhost:8420.
+- `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` builds the Windows program. GitHub also builds it: a new release for every change to `main`, and a test build for every pull request.
+- To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
 
-To run a single bot without the console, use `node bot.js`. Its own page is at http://localhost:8420.
+`cargo test` checks the parts that need no server. To try the bots on a real one, see [the live test](docs/live-test.md).
 
-`node build-app.js` builds the Windows program. GitHub also builds it: a new release for every change to `main`, and a test build for every pull request. To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
+### Settings
 
-### Settings in `config.json`
+They're in `config.json`, in the folder the program is started from.
 
 | Setting | Meaning |
 |---|---|
 | `host`, `port` | The server's address |
-| `version` | The game version, as above |
 | `username` | The bot's name, when run without the console |
 | `offline` | `false` to sign in with a Microsoft account. Keep the `auth-cache` folder this makes private. |
 | `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. After failed tries in a row the wait doubles, up to 2 minutes. |
-| `joinSeconds` | How long each step of joining may take before the bot gives up and tries again, `45` unless you set it |
-| `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
+| `joinSeconds` | How long joining may take before the bot gives up and tries again, `45` unless you set it |
 | `listenTo` | The players who may give orders in game chat, such as `["Steve"]`. Nobody unless you set it. The console changes this for you. |
-| `panelPort` | The port of the bot's own page, `8420` unless you set it. `false` turns the page off. |
+| `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
+| `panelPort` | The port of the bot's own page, when run without the console. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
-| `autoFood` | `false` to stop it stocking up on food ahead of time. It then hunts only during a job, when it is hungry and has nothing to eat. |
+| `autoFood` | `false` to stop it stocking up on food ahead of time (animals, crops, berries, its home chest). It then gets some only during a job, when it is hungry and has nothing to eat. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
+
+These environment variables put things elsewhere: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).
+
+### Where things are
+
+| Folder | What's in it |
+|---|---|
+| `src/net` | The connection: signing in, the handshake, encryption |
+| `src/proto` | The game's messages |
+| `src/game` | Blocks, items and recipes, and the map as the server sends it |
+| `src/path` | Movement and finding routes |
+| `src/bot` | A bot: what it senses, decides and does |
+| `src/console` | The console: the bots and their queues |
+| `pages` | The web pages |
+| `data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item, made by `tools/gen-pictures.js` |
+
+Each bot runs on one thread and shares nothing with the others but the game's data. A job is written as a plain sequence of steps that wait for the next tick.
+
+## Coming from the JavaScript version
+
+Bots used to run on Node.js. This version reads the same settings, queues and homes, so keep your `config.json`, `bots` and `auth-cache`, or the `data` folder of the Windows program. The old code is at the tag [v0.1.4](https://github.com/FlaxenBobcat/bedrock-bot/tree/v0.1.4). For a server in Docker, see [Docker](docs/docker.md#coming-from-the-javascript-version).
 
 ## If something goes wrong
 
-- **"Connection failed":** the server, your game and the bots all need matching versions. Check for a newer release after Minecraft updates.
+- **"Can't join":** the server, your game and the bots all need matching versions. Check for a newer release after Minecraft updates.
 - **A bot can't rejoin (`server_id_conflict`):** the server still thinks it's online. Type `kick <bot name>` in the server's console.
 
 ## Credits
 
-Built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. Some fighting ideas come from the AI PvP Bot by Ash Blast.
+Began as a rewrite of a JavaScript version, which was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game's data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some fighting ideas come from the AI PvP Bot by Ash Blast.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
