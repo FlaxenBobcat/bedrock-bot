@@ -934,7 +934,7 @@ impl Bot {
                 misses += 1; // it may still come our way
             }
             turn(Step::default()).await;
-            if misses > 1 || self.tick.get() - began > 400 && hit == LONG_AGO {
+            if misses > 1 || self.tick.get() - began.max(hit) > 400 {
                 break;
             }
         }

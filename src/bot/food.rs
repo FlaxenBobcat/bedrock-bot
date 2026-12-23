@@ -25,13 +25,13 @@ const FULL: f64 = 160.0;
 
 /// At this many points of hunger we can't run any more. Without anything to eat, nothing is spared then.
 const STARVING: f64 = 6.0;
-/// With nothing to eat we set out to look for some before that: during a job, and with nothing to do.
+/// With nothing to eat we set out to look for some before that, even during a job.
 const SET_OUT: f64 = 8.0;
-const IDLE_SET_OUT: f64 = 14.0;
 /// We eat at this many, so that's when it has to be ready.
 const HUNGRY: f64 = 14.0;
 
-/// How far food may be, in blocks: when passing by, and when it's what we're out for.
+/// How far food may be, in blocks: when it's right by our way, when passing by, and when it's what we're out for.
+const HANDY: f64 = 10.0;
 const PASSING: f64 = 24.0;
 const NEARBY: f64 = 60.0;
 /// The same for our own chest.
@@ -108,15 +108,19 @@ impl Need {
         if self.ready == 0.0 && is_hungry && (self.raw > 0.0 || self.hunger <= 10.0) {
             return Some(Trip { points: JOB, range: NEARBY, far: self.hunger <= SET_OUT, cook: true });
         }
-        let is_low = self.ready + self.raw < LOW;
-        (may_top_up && is_low && (is_hungry || is_long)).then_some(Trip { points: JOB, range: PASSING, far: false, cook: false })
+        let range = if self.is_low() && (is_hungry || is_long) { PASSING } else { HANDY };
+        (may_top_up && self.ready + self.raw < JOB).then_some(Trip { points: JOB, range, far: false, cook: false })
     }
 
     /// The same with nothing to do. `is_free`: it isn't following or guarding anyone either.
     fn with_nothing_to_do(self, is_free: bool) -> Option<Trip> {
-        let far = is_free && self.ready == 0.0 && self.hunger <= IDLE_SET_OUT;
+        let far = is_free && self.is_low();
         let points = if is_free { FULL } else { JOB };
         (self.is_starving() || is_free && self.ready < IDLE_LOW).then_some(Trip { points, range: NEARBY, far, cook: true })
+    }
+
+    fn is_low(self) -> bool {
+        self.ready + self.raw < LOW
     }
 
     fn is_starving(self) -> bool {
@@ -221,6 +225,10 @@ impl Bot {
 
     /// Whether a trip would lead anywhere.
     fn is_worth_it(&self, trip: Trip) -> bool {
+        if trip.range <= HANDY {
+            let is_near = |q: &Quarry| q.away <= HANDY && GAME.iter().any(|g| g.0 == q.kind);
+            return self.prey(None, false).iter().any(is_near) && self.next_food(trip.points, trip.range).is_some();
+        }
         trip.far
             || trip.cook && (self.dishes().next().is_some() || self.chest_with_food().is_some())
             || self.next_food(trip.points, trip.range).is_some()
@@ -244,6 +252,7 @@ impl Bot {
         let after = self.need();
         let has_more = after.ready + after.raw > before.ready + before.raw || after.ready > before.ready;
         let pause = match () {
+            () if has_more && trip.range <= HANDY => 200,
             () if has_more => 2400,
             () if after.ready == 0.0 => 1200,
             () => 6000,
@@ -277,7 +286,7 @@ impl Bot {
                 }
                 let result = match self.next_food(short, trip.range) {
                     Some(job) => self.fetch(vec![job]).await,
-                    None if trip.far && to_cook == 0 && ready == 0.0 => {
+                    None if trip.far && to_cook == 0 && ready < LOW => {
                         let mut jobs = vec![Self::hunt_for(GAME.map(|g| g.0).to_vec(), short)];
                         jobs.extend(self.ways_to_food(short).into_iter().map(|w| w.0).filter(|j| matches!(j.act, Act::Gather { .. })));
                         self.search(&jobs).await
@@ -316,9 +325,11 @@ impl Bot {
         next.set(t + 200);
         let is_free = self.is_free();
         let before = self.need();
-        let Some(trip) = before.with_nothing_to_do(is_free) else { return };
-        let can_wait = !before.is_starving() && self.is_night() && self.is_poorly_equipped();
-        if can_wait || !self.is_worth_it(trip) {
+        let Some(mut trip) = before.with_nothing_to_do(is_free) else { return };
+        let can_wait = !before.is_starving() && self.is_night();
+        // Animals are hard to find in the dark, and archers aren't.
+        trip.far &= !can_wait;
+        if can_wait && self.is_poorly_equipped() || !self.is_worth_it(trip) {
             return;
         }
         next.set(t + 6000); // not again for five minutes, if something stops us
@@ -359,7 +370,8 @@ mod tests {
         assert!(job(need(13.0, 0.0, 14.0)).unwrap().cook, "hungry, with raw meat in the bag");
         assert!(job(need(8.0, 0.0, 0.0)).unwrap().far, "while it can still run");
         assert!(!job(need(10.0, 0.0, 0.0)).unwrap().far);
-        assert_eq!(need(20.0, 0.0, 0.0).during_a_job(false, true), None, "a short job on a full stomach");
+        assert_eq!(need(20.0, 0.0, 0.0).during_a_job(false, true).unwrap().range, HANDY, "a short job on a full stomach");
+        assert_eq!(job(need(20.0, 40.0, 20.0)).unwrap().range, HANDY, "not low, but there's room for more");
         assert_eq!(need(13.0, 0.0, 0.0).during_a_job(true, false), None, "told not to stock up");
         assert!(need(9.0, 0.0, 0.0).during_a_job(true, false).is_some(), "but not to starve either");
     }
@@ -369,7 +381,7 @@ mod tests {
         let free = |n: Need| n.with_nothing_to_do(true);
         assert_eq!(free(need(20.0, 64.0, 0.0)), None);
         assert_eq!(free(need(20.0, 10.0, 0.0)).unwrap().points, FULL);
-        assert!(free(need(12.0, 0.0, 0.0)).unwrap().far && !free(need(12.0, 5.0, 0.0)).unwrap().far);
+        assert!(free(need(20.0, 10.0, 8.0)).unwrap().far && !free(need(20.0, 10.0, 16.0)).unwrap().far, "goes looking before it's all gone");
         assert_eq!(need(7.0, 0.0, 0.0).with_nothing_to_do(false), None, "stays with whoever it guards");
         assert!(!need(6.0, 0.0, 0.0).with_nothing_to_do(false).unwrap().far);
     }
