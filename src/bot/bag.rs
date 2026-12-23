@@ -136,6 +136,11 @@ pub(super) fn is_raw(name: &str) -> bool {
     matches!(name, "beef" | "porkchop" | "rabbit" | "mutton" | "cod" | "salmon" | "potato")
 }
 
+/// Starving, or hurt with nothing healing by itself: then even rotten flesh is better than none.
+fn takes_risks(hunger: f64, health: f64) -> bool {
+    hunger <= 6.0 || health <= 10.0 && hunger < 18.0
+}
+
 /// Things that can make you ill, for when there's nothing else. What's poisonous isn't in here.
 fn risky_food(name: &str) -> f64 {
     match name {
@@ -409,7 +414,7 @@ impl Bag {
         self.best(|n| if keep(n) { 0.0 } else { meal_points(n) })
             .or_else(|| hungry.then(|| self.best(food_points)).flatten())
             .or_else(healing)
-            .or_else(|| hungry.then(|| self.best(risky_food)).flatten())
+            .or_else(|| takes_risks(hunger, health).then(|| self.best(risky_food)).flatten())
     }
 
     // ---- What the server tells us ----
@@ -798,6 +803,13 @@ impl Bag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotten_flesh_is_for_when_there_is_nothing_else() {
+        assert!(takes_risks(4.0, 20.0), "starving");
+        assert!(takes_risks(14.0, 7.0), "hurt, and it won't heal");
+        assert!(!takes_risks(14.0, 16.0) && !takes_risks(18.0, 7.0));
+    }
 
     #[test]
     fn worth_is_told_from_the_name() {
