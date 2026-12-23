@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use super::data::data;
 use super::kind::{Kind, kind_of};
-use crate::proto::packets::{SECTION_FOUND, SectionReply};
+use crate::proto::packets::{SECTION_FOUND, SECTION_OF_AIR, SectionReply};
 use crate::proto::{Broken, Outbox, Pos, Read, Reader, Vec3, pos, send};
 
 const SIZE: usize = 16 * 16 * 16;
@@ -24,6 +24,20 @@ pub const MAX_Y: i32 = MIN_Y + SECTIONS as i32 * 16;
 /// Counts in level_chunk that mean: ask for the sections yourself.
 const REQUEST_ALL: u32 = u32::MAX;
 const REQUEST_UP_TO: u32 = u32::MAX - 1;
+
+/// Asks no more often than this about the same section.
+const DOUBT_TICKS: i64 = 200;
+/// Checks what we've done to the map after so long. The server has dealt with it after a few ticks.
+const CHECK_TICKS: i64 = 30;
+const SETTLE_TICKS: i64 = 10;
+
+/// Somewhere our map differed from the server's.
+#[derive(Debug, PartialEq)]
+pub struct Mistake {
+    pub at: Pos,
+    pub was: &'static str,
+    pub is: &'static str,
+}
 
 #[derive(Clone)]
 enum Section {
@@ -178,6 +192,10 @@ pub struct World {
     columns: Vec<Column>,
     /// The columns looked at last. Finding them in `places` every time would be slow.
     near: Near,
+    /// The sections we've asked for again, and when.
+    doubts: FxHashMap<Pos, i64>,
+    /// Where we've dug or put something down and haven't checked it yet, and when.
+    unsure: Vec<(Pos, i64)>,
     pub dimension: i32,
     hashed: bool,
     pub stats: Stats,
@@ -191,6 +209,10 @@ impl Default for Near {
     fn default() -> Self {
         Near([const { Cell::new(NOWHERE) }; 256])
     }
+}
+
+fn section_of(p: Pos) -> Pos {
+    pos(p.x >> 4, p.y >> 4, p.z >> 4)
 }
 
 impl World {
@@ -231,26 +253,87 @@ impl World {
         Ok(())
     }
 
-    pub fn on_sections(&mut self, entries: &[SectionReply]) -> Read<()> {
+    /// Returns what was wrong on our map, of the sections that we've asked for again.
+    pub fn on_sections(&mut self, entries: &[SectionReply]) -> Read<Vec<Mistake>> {
+        let mut mistakes = Vec::new();
         for e in entries {
-            let (SECTION_FOUND, Some(payload)) = (e.result, e.payload) else {
-                self.stats.empty += 1;
-                continue;
+            let asked = self.doubts.get(&e.at).copied();
+            let is_doubted = asked.is_some();
+            let section = match (e.result, e.payload) {
+                (SECTION_FOUND, Some(payload)) => shared(payload, self.hashed)?,
+                (SECTION_OF_AIR, _) if is_doubted => Arc::new(Section::One(air())),
+                _ => {
+                    self.stats.empty += 1;
+                    continue;
+                }
             };
             let Some(column) = self.place(e.at.x, e.at.z) else { continue };
-            let section = shared(payload, self.hashed)?;
+            let is_fresh = |u: &&(Pos, i64)| section_of(u.0) == e.at && asked.is_some_and(|a| u.1 > a - SETTLE_TICKS);
+            let fresh: Vec<_> = self.unsure.iter().filter(is_fresh).filter_map(|u| Some((u.0, self.state(u.0.x, u.0.y, u.0.z)?))).collect();
             if let Some(place) = usize::try_from(e.at.y - (MIN_Y >> 4)).ok().and_then(|i| self.columns[column].get_mut(i)) {
+                if let Some(old) = place.as_ref().filter(|_| is_doubted) {
+                    let corner = pos(e.at.x << 4, e.at.y << 4, e.at.z << 4);
+                    let cells = (0..SIZE).filter(|&i| old.get(i) != section.get(i));
+                    let differ = cells.map(|i| (i as i32, kind_of(old.get(i)).name, kind_of(section.get(i)).name)).filter(|(_, was, is)| was != is);
+                    mistakes.extend(differ.map(|(i, was, is)| {
+                        let at = pos(corner.x + (i >> 8), corner.y + (i & 15), corner.z + (i >> 4 & 15));
+                        Mistake { at, was, is }
+                    }));
+                }
+                // The answer may be older than what we've done since.
                 *place = Some(section);
                 self.stats.decoded += 1;
+                for (at, ours) in fresh {
+                    mistakes.retain(|m| m.at != at);
+                    self.set(at, ours);
+                }
             }
         }
-        Ok(())
+        Ok(mistakes)
+    }
+
+    /// Asks the server again for what's around a place where we don't get on, as our map may be wrong there.
+    pub fn doubt(&mut self, at: Pos, tick: i64, out: &mut Outbox) {
+        for (dx, dy, dz) in (0..8).map(|i| (i & 1, i >> 1 & 1, i >> 2)) {
+            let section = pos((at.x - 1 + dx * 2) >> 4, (at.y - 1 + dy * 3) >> 4, (at.z - 1 + dz * 2) >> 4);
+            if self.doubts.get(&section).is_none_or(|&last| tick - last > DOUBT_TICKS) {
+                self.ask_again(section, tick, out);
+            }
+        }
+    }
+
+    fn ask_again(&mut self, section: Pos, tick: i64, out: &mut Outbox) {
+        self.doubts.insert(section, tick);
+        out.push(send::subchunk_request(self.dimension, pos(section.x, 0, section.z), section.y..section.y + 1));
     }
 
     /// The server says what a block is now.
     pub fn on_block(&mut self, at: Pos, network_id: u32) {
+        self.unsure.retain(|u| u.0 != at);
         if let Some(state) = data().state_of(network_id, self.hashed) {
             self.set(at, state);
+        }
+    }
+
+    /// We've dug a block. We carry on as if it's gone, and the server mostly puts it back if it disagrees.
+    pub fn dig(&mut self, at: Pos, tick: i64) {
+        self.set_air(at);
+        self.unsure.push((at, tick));
+    }
+
+    /// Expects a block that we've just put down, before the server says so.
+    pub fn placed(&mut self, at: Pos, tick: i64) {
+        self.set_named(at, "cobblestone");
+        self.unsure.push((at, tick));
+    }
+
+    /// One in a few hundred of the blocks we dig is still there on the server, and it doesn't say so. So asks.
+    pub fn check(&mut self, tick: i64, out: &mut Outbox) {
+        while let Some(&(at, _)) = self.unsure.first().filter(|u| tick - u.1 >= CHECK_TICKS) {
+            let section = section_of(at);
+            // The rest of what we've done there gets its answer along with it, unless it's too fresh.
+            self.unsure.retain(|u| section_of(u.0) != section || tick - u.1 < SETTLE_TICKS);
+            self.ask_again(section, tick, out);
         }
     }
 
@@ -295,11 +378,6 @@ impl World {
         if section.get(i) != state {
             Arc::make_mut(section).set(i, state);
         }
-    }
-
-    /// Expects a block that we've just put down, before the server says so.
-    pub fn placed(&mut self, at: Pos) {
-        self.set_named(at, "cobblestone");
     }
 
     pub fn set_air(&mut self, at: Pos) {
@@ -440,16 +518,53 @@ mod tests {
     use super::*;
     use crate::proto::vec3;
 
-    /// A map of one section, all stone.
-    fn rock() -> World {
+    fn send_stone(map: &mut World) -> Vec<Mistake> {
         // One layer of one block: version 9, one layer, y 0, no bits.
         let stone = data().block("stone").unwrap().state;
         let mut payload = crate::proto::Writer::default();
         payload.u8(9).u8(1).u8(0).u8(1).zigzag32(data().network_id(stone, true) as i32);
+        map.on_sections(&[SectionReply { at: pos(0, 0, 0), result: SECTION_FOUND, payload: Some(&payload.out) }]).unwrap()
+    }
+
+    /// A map of one section, all stone.
+    fn rock() -> World {
         let mut map = World::new(0, true);
         map.add_empty(0, 0);
-        map.on_sections(&[SectionReply { at: pos(0, 0, 0), result: SECTION_FOUND, payload: Some(&payload.out) }]).unwrap();
+        send_stone(&mut map);
         map
+    }
+
+    #[test]
+    fn a_doubt_finds_what_is_wrong_on_the_map() {
+        let (mut map, mut out) = (rock(), Outbox::default());
+        map.set_air(pos(3, 4, 5));
+        map.doubt(pos(3, 4, 5), 1000, &mut out);
+        let one = out.waiting.len();
+        assert!(one > 0);
+        map.doubt(pos(4, 4, 5), 1100, &mut out);
+        assert_eq!(out.waiting.len(), one, "it has only just asked");
+        assert_eq!(send_stone(&mut map), [Mistake { at: pos(3, 4, 5), was: "air", is: "stone" }]);
+        assert_eq!(map.kind(3, 4, 5).unwrap().name, "stone");
+        map.doubt(pos(0, 0, 0), 2000, &mut out);
+        assert_eq!(out.waiting.len(), 9 * one, "in a corner it can be any of eight sections");
+    }
+
+    #[test]
+    fn a_block_that_did_not_break_comes_back() {
+        let (mut map, mut out) = (rock(), Outbox::default());
+        map.dig(pos(3, 4, 5), 1000);
+        map.dig(pos(3, 5, 5), 1015);
+        map.check(1029, &mut out);
+        assert!(out.waiting.is_empty(), "it may still say so itself");
+        map.dig(pos(3, 6, 5), 1028);
+        map.check(1030, &mut out);
+        let one = out.waiting.len();
+        assert!(one > 0);
+        let back = send_stone(&mut map).into_iter().map(|m| m.at).collect::<Vec<_>>();
+        assert_eq!(back, [pos(3, 4, 5), pos(3, 5, 5)]);
+        assert_eq!(map.kind(3, 6, 5).unwrap().name, "air", "the server may not have got to this one");
+        map.check(1058, &mut out);
+        assert_eq!(out.waiting.len(), 2 * one);
     }
 
     #[test]

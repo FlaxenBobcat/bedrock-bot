@@ -321,6 +321,7 @@ impl Mover {
         if let Some(n) = n
             && why != Why::WorldChanged
         {
+            bot.doubt_map(n.at);
             *self.bad.borrow_mut().entry(n.at).or_default() += 40.0;
         }
         if self.trip().fixed {
@@ -596,6 +597,7 @@ impl Mover {
                     let next = self.path.borrow().get(index + 1).filter(|s| s.kind == Move::Bridge).cloned();
                     if let Some(next) = next
                         && since % 6 == 1
+                        && next.more.place.is_some_and(|p| !bot.opens_at(p.on))
                         && !holds_up(&bot, next.at)
                         && bot.hold_filler().await
                         && let Some(place) = next.more.place
@@ -619,6 +621,10 @@ impl Mover {
             self.lost(bot, Why::Other("no blocks left"));
             return false;
         }
+        let sneak = n.more.place.is_some_and(|p| bot.opens_at(p.on));
+        if sneak {
+            turn(self.settle(bot, from, Step { sneak, ..Default::default() })).await;
+        }
         for tries in 0..24 {
             if holds_up(bot, n.at) {
                 return true;
@@ -632,7 +638,7 @@ impl Mover {
             }
             // Up to the edge, not over it.
             let look = bot.face(vec3(f64::from(n.at.x) + 0.5, f64::from(n.at.y) - 0.5, f64::from(n.at.z) + 0.5));
-            turn(self.settle(bot, from, Step::look(look))).await;
+            turn(self.settle(bot, from, Step { sneak, ..Step::look(look) })).await;
         }
         if !holds_up(bot, n.at) {
             self.lost(bot, Why::Other("could not place"));
@@ -880,7 +886,8 @@ impl Mover {
             }
             turn(self.settle(bot, n.at, Step::look(DOWN))).await;
         }
-        turn(Step { jump: true, ..Step::look(DOWN) }).await;
+        let sneak = n.more.place.is_some_and(|p| bot.opens_at(p.on));
+        turn(Step { jump: true, sneak, ..Step::look(DOWN) }).await;
         let mut put = false;
         for _ in 0..14 {
             if !put && !bot.hold_filler().await {
@@ -892,10 +899,10 @@ impl Mover {
             {
                 bot.put_down(place);
                 // Stand on it at once. The server corrects us if it isn't there.
-                bot.world.borrow_mut().placed(place.at);
+                bot.world.borrow_mut().placed(place.at, bot.tick.get());
                 put = true;
             }
-            turn(self.settle(bot, n.at, Step::look(DOWN))).await;
+            turn(self.settle(bot, n.at, Step { sneak, ..Step::look(DOWN) })).await;
             if put && bot.on_ground() {
                 break;
             }

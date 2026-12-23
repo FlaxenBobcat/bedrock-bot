@@ -109,6 +109,11 @@ impl Bot {
         self.kind(p).is_some_and(|k| k.bulk)
     }
 
+    /// Whether a click on this block opens or uses it. Nothing can be put on it then, unless we sneak.
+    pub fn opens_at(&self, p: Pos) -> bool {
+        opens(self.block_name(p))
+    }
+
     pub fn is_water(&self, p: Pos) -> bool {
         self.kind(p).is_some_and(|k| k.water)
     }
@@ -203,8 +208,9 @@ impl Bot {
             let me = self.position.get();
             let eyes = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
             let is_under = self.is_water(eyes);
-            // Under water we hold on to the bottom, if it's close: afloat it takes five times as long.
-            let dive = is_under && (2..4).any(|d| self.is_solid(pos(eyes.x, eyes.y - d, eyes.z)));
+            // In water we hold on to the bottom, if it's close: afloat it takes five times as long.
+            let depth = if is_under { 3 } else { 2 };
+            let dive = self.in_water() && (2..=depth).any(|d| self.is_solid(pos(eyes.x, eyes.y - d, eyes.z)));
             // On a ladder or a vine we stay where we are.
             let hangs = !self.on_ground() && self.kind(self.feet()).is_some_and(|k| k.climb);
             for _ in 0..if hangs {
@@ -243,11 +249,11 @@ impl Bot {
             if server_times {
                 // And lets go of it: or else the server goes on digging in the same place, and breaks what we put there next.
                 turn(acts(&[action::PREDICT_BREAK, action::ABORT_BREAK])).await;
-                self.world.borrow_mut().set_air(p);
+                self.world.borrow_mut().dig(p, self.tick.get());
             } else {
                 let block = self.world.borrow().network_id(p);
                 self.use_held(UseOn::Break { at: p, face: side, block });
-                self.world.borrow_mut().set_air(p);
+                self.world.borrow_mut().dig(p, self.tick.get());
                 turn(act(action::STOP_BREAK)).await;
             }
             self.work.gather.note_progress();
@@ -407,7 +413,7 @@ impl Bot {
         let below = pos(p.x, p.y - 1, p.z);
         let Some(here) = self.kind(p).filter(|k| (wet || !k.water) && !k.danger) else { return Ok(None) };
         // Clicking on some blocks would open them, not build on them.
-        if !self.is_solid(below) || opens(self.block_name(below)) || here.bulk != cut {
+        if !self.is_solid(below) || self.opens_at(below) || here.bulk != cut {
             return Ok(None);
         }
         if cut {
@@ -441,7 +447,7 @@ impl Bot {
         for side in [4, 5, 2, 3, 1, 0] {
             // The neighbour that has us on this side of it.
             let n = beyond(p, side ^ 1);
-            if !self.is_solid(n) {
+            if !self.is_solid(n) || self.opens_at(n) {
                 continue;
             }
             let (a, b) = (middle(n), middle(p));
