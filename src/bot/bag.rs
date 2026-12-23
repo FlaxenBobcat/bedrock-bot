@@ -83,6 +83,19 @@ pub fn armour_of(name: &str) -> Option<(usize, f64)> {
     Some((slot, armour_points(material)?[slot]))
 }
 
+/// The same, but a piece about to break is worth less than any other.
+fn worth_wearing(name: &str, item: &Item) -> Option<(usize, f64)> {
+    let (slot, points) = armour_of(name)?;
+    Some((slot, if is_spent(name, item) { points * 0.01 } else { points }))
+}
+
+/// A few more hits and it breaks.
+fn is_spent(name: &str, item: &Item) -> bool {
+    const LAST_HITS: i32 = 12;
+    let (uses, damage) = wear(name, item);
+    uses > 0 && uses - damage <= LAST_HITS
+}
+
 pub fn weapon_score(name: &str) -> f64 {
     let material = |m: &str| match m {
         "wooden" | "golden" => 1.0,
@@ -142,7 +155,11 @@ fn healing_food(name: &str) -> f64 {
 
 /// Whether something lying on the ground is worth walking over to.
 pub fn is_useful(name: &str) -> bool {
-    matches!(name, "bow" | "arrow") || armour_of(name).is_some() || weapon_score(name) > 0.0 || food_points(name) > 0.0 || healing_food(name) > 0.0
+    matches!(name, "bow" | "arrow" | "shield" | "string" | "feather")
+        || armour_of(name).is_some()
+        || weapon_score(name) > 0.0
+        || food_points(name) > 0.0
+        || healing_food(name) > 0.0
 }
 
 /// "stone_pickaxe" as "stone pickaxe".
@@ -364,12 +381,12 @@ impl Bag {
         self.best(healing_food)
     }
 
-    /// The best thing to eat now. `keep`: what we've been told to bring, so not that.
     /// Whatever fills us at all, raw or not.
     pub fn any_food(&self) -> Option<Best> {
         self.best(food_points)
     }
 
+    /// The best thing to eat now. `keep`: what we've been told to bring, so not that.
     pub fn food(&self, hunger: f64, health: f64, keep: impl Fn(&str) -> bool) -> Option<Best> {
         let healing = || self.healing_food();
         if health <= 8.0
@@ -641,16 +658,26 @@ impl Bot {
     pub fn wear_best(&self) -> bool {
         (0..4).any(|i| {
             let name = self.bag.name_in(Slot::Armour(i));
-            let worn = armour_of(name);
-            // An elytra or a pumpkin stays on.
-            if !name.is_empty() && worn.is_none() {
+            let worn = worth_wearing(name, &self.bag.armour.borrow()[i]).map_or(0.0, |w| w.1);
+            // An elytra stays on, but a pumpkin or a head is no use.
+            if name == "elytra" {
                 return false;
             }
-            let better = self.bag.best(|n| armour_of(n).filter(|a| a.0 == i).map_or(0.0, |a| a.1));
-            better.is_some_and(|b| {
-                b.score > worn.map_or(0.0, |w| w.1) && self.move_item(Slot::Bag(b.slot), Slot::Armour(i), format!("put on {}", b.name))
+            let better = {
+                let items = self.bag.items();
+                let worth = |(slot, item)| Some((slot, worth_wearing(self.bag.name_of(item), item).filter(|w| w.0 == i)?.1));
+                items.iter().enumerate().filter_map(worth).filter(|b| b.1 > worn).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+            };
+            better.is_some_and(|(slot, _)| {
+                let what = format!("put on {}", self.bag.name_in(Slot::Bag(slot)));
+                self.move_item(Slot::Bag(slot), Slot::Armour(i), what)
             })
         })
+    }
+
+    /// Whether something we wear is about to break.
+    pub(super) fn is_armour_spent(&self) -> bool {
+        self.bag.armour.borrow().iter().any(|i| is_spent(self.bag.name_of(i), i))
     }
 
     /// Puts a shield in the off hand.
@@ -756,5 +783,18 @@ mod tests {
         assert_eq!(weapon_score("strange_axe"), 0.0);
         assert_eq!(weapon_score("stone_pickaxe"), 0.0);
         assert!(is_useful("bread") && !is_useful("dirt"));
+    }
+
+    #[test]
+    fn a_piece_about_to_break_is_worth_less_than_any_other() {
+        let worn = |damage: i32| {
+            let extra = [&[255, 255, 1, 10, 0, 0, 3, 6, 0][..], b"Damage", &damage.to_le_bytes(), &[0]].concat();
+            Item { extra: extra.into(), ..Default::default() }
+        };
+        let uses = wear("iron_helmet", &worn(0)).0;
+        let points = |name, damage| worth_wearing(name, &worn(damage)).unwrap().1;
+        assert_eq!(points("iron_helmet", uses / 2), 2.0);
+        assert!(points("iron_helmet", uses - 5) < points("leather_helmet", 0));
+        assert!(points("iron_helmet", uses - 5) > 0.0, "still better than nothing");
     }
 }

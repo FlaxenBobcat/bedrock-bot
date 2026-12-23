@@ -58,7 +58,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `harvest` | Harvests ripe crops and replants them |
 | `sleep` | Sleeps until morning, in a bed close by or in its own |
 | `plant <crop> [count]` | Plants wheat, carrots, potatoes or beetroot |
-| `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour |
+| `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour, with a shield |
 | `give <item> [count]` or `give gear` | Gives you items, or spare gear |
 | `take <item> [count]` | Takes items from the nearest chest |
 | `deposit` | Empties its bag into the nearest chest |

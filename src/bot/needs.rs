@@ -63,7 +63,7 @@ impl Bot {
             return Ok(true);
         }
         let memory = &self.work.gather;
-        if memory.dressing.get() {
+        if memory.dressing.get() || self.is_armour_spent() {
             self.dress().await;
         }
         if memory.is_sparing() {

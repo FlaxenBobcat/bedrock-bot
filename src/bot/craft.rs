@@ -382,9 +382,23 @@ impl Bot {
         if tier == "diamond" {
             self.gear_of("diamond", tier).await?;
         }
+        self.make_bow().await;
         self.ready_weapon();
         until(60, || !self.bag.is_waiting()).await;
+        self.ready_shield();
+        until(60, || !self.bag.is_waiting()).await;
         Ok(())
+    }
+
+    /// A bow and arrows, if we've come by string and feathers on the way. Going out to look for spiders takes too long.
+    async fn make_bow(self: &Rc<Self>) {
+        if self.count("bow") == 0 && self.count("string") >= 3 {
+            self.try_for("bow", 1).await;
+        }
+        let arrows = 4 * self.count("feather").min(8);
+        if self.count("bow") > 0 && self.count("arrow") < 16 && arrows > 0 {
+            self.try_for("arrow", self.count("arrow") + arrows).await;
+        }
     }
 
     async fn gear_of(self: &Rc<Self>, material: &str, tier: &str) -> Outcome {
@@ -392,7 +406,10 @@ impl Bot {
         let is_passed_over = |kind: &str| material == "iron" && kind == "pickaxe" && tier == "diamond" && self.count("diamond") >= 3;
         let kinds = ["pickaxe", "sword", "chestplate", "leggings", "helmet", "boots"];
         let missing = kinds.into_iter().filter(|k| !self.has_at_least(material, k) && !is_passed_over(k));
-        let todo: Vec<(Token, i32)> = missing.map(|k| (super::bag::lasting(&format!("{material}_{k}")), 1)).collect();
+        let mut todo: Vec<(Token, i32)> = missing.map(|k| (super::bag::lasting(&format!("{material}_{k}")), 1)).collect();
+        if !self.bag.has_shield() && self.count("shield") == 0 {
+            todo.push(("shield", 1));
+        }
         if todo.is_empty() {
             return Ok(());
         }
