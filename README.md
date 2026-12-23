@@ -7,17 +7,17 @@ Works with Bedrock 1.26.70 and 1.26.71.
 ## Get started on Windows
 
 1. Download `BotConsole.zip` from the [latest release](https://github.com/FlaxenBobcat/bedrock-bot/releases/latest).
-2. Unpack the whole zip and open `BotConsole.exe`. There's nothing to install.
+2. Unpack the whole zip and open `BotConsole.exe`.
 3. Enter your server's address, press **Test connection**, then **Save**.
 4. Name a bot and press **Add bot**.
 
 The program isn't signed, so Windows may warn you the first time. `README.txt` in the zip explains this, and where your files are kept.
 
-## Your server
+## Joining servers
 
-You need a Bedrock Dedicated Server that you're allowed to bring bots to. In its `server.properties`:
+You can run a Bedrock Dedicated Server that you're allowed to bring bots to. In its `server.properties`:
 
-- `online-mode=false` lets bots join without a Microsoft account. Only use this on a server that isn't open to the internet, because anyone could then join under any name.
+- `online-mode=false` lets bots join without a Microsoft account. Recommended to not have this publicly facing.
 - `player-idle-timeout=0` stops the server kicking bots that stand still.
 - `max-players` needs room for the bots as well as you.
 - If `allow-list=true`, add each bot's name to the allow list.
