@@ -9,8 +9,9 @@ use std::sync::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::Bot;
-use super::bag::{Slot, open_place, spaced};
+use super::bag::{Slot, food_points, open_place, spaced};
 use super::craft::stack_size;
+use super::food::{self, meal_points};
 use super::planner::{Token, first_source, fits, is_coal, is_log, is_planks, tool_level};
 use super::script::{until, wait};
 use super::work::{GiveUp, Outcome};
@@ -136,24 +137,63 @@ impl Bot {
         let mut got = 0;
         let slots = self.bag.container().len();
         for slot in 0..slots {
-            let item = self.bag.container()[slot].clone();
-            let name = self.bag.name_of(&item);
-            if name.is_empty() || !fits(token, name) {
-                continue;
-            }
-            let n = item.count.min((count - got).max(0) as u16);
-            if n == 0 {
-                break;
-            }
-            let Some(to) = self.room_for(&item, n) else { break };
-            let from = Place { kind, slot: slot as u8, stack_id: item.stack_id.unwrap_or(0) };
-            let change = Change::Put { count: n as u8, from, to: open_place(&self.bag, to) };
-            if self.ask(vec![change], format!("took {n} {name}"), Some(item)).await {
-                got += i32::from(n);
+            if got < count && fits(token, self.name_in_chest(slot)) {
+                got += self.take_out(kind, slot, count - got).await;
             }
         }
-        self.close_screen();
+        self.leave_chest(chest);
         Ok(got)
+    }
+
+    fn name_in_chest(&self, slot: usize) -> &'static str {
+        self.bag.container().get(slot).map_or("", |i| self.bag.name_of(i))
+    }
+
+    /// Takes up to so many of what's in a slot of the open chest. Returns how many.
+    async fn take_out(&self, kind: u8, slot: usize, most: i32) -> i32 {
+        let Some(item) = self.bag.container().get(slot).cloned() else { return 0 };
+        let n = item.count.min(most.clamp(0, 64) as u16);
+        let Some(to) = self.room_for(&item, n).filter(|_| n > 0) else { return 0 };
+        let from = Place { kind, slot: slot as u8, stack_id: item.stack_id.unwrap_or(0) };
+        let change = Change::Put { count: n as u8, from, to: open_place(&self.bag, to) };
+        let what = format!("took {n} {}", self.bag.name_of(&item));
+        if self.ask(vec![change], what, Some(item)).await { n.into() } else { 0 }
+    }
+
+    /// Gets something to eat out of a chest, worth so many points: what's ready first.
+    pub(super) async fn take_meals(self: &Rc<Self>, chest: Pos, points: f64) -> Outcome {
+        self.now("Getting food from the chest");
+        let kind = self.open_chest(chest).await?;
+        let slots = self.bag.container().len();
+        let mut left = points;
+        for worth in [meal_points, food_points] {
+            for slot in 0..slots {
+                let each = worth(self.name_in_chest(slot));
+                if each > 0.0 && left > 0.0 {
+                    left -= each * f64::from(self.take_out(kind, slot, (left / each).ceil() as i32).await);
+                }
+            }
+        }
+        self.leave_chest(chest);
+        Ok(())
+    }
+
+    /// Closes a chest. We remember what's in it if it's our own.
+    fn leave_chest(&self, chest: Pos) {
+        if self.home() == Some(chest) {
+            let mut stock: Vec<(&'static str, i32)> = Vec::new();
+            for item in self.bag.container().iter().filter(|i| !i.is_empty()) {
+                stock.push((self.bag.name_of(item), item.count.into()));
+            }
+            self.work.gather.stock.replace(Some((chest, self.tick.get(), stock)));
+        }
+        self.close_screen();
+    }
+
+    /// What was in our chest, if we've seen that lately.
+    pub(super) fn stock_at(&self, chest: Pos) -> Option<Vec<(&'static str, i32)>> {
+        let stock = self.work.gather.stock.borrow();
+        stock.as_ref().filter(|s| s.0 == chest && self.tick.get() - s.1 < 24000).map(|s| s.2.clone())
     }
 
     /// Puts everything except our armour and best sword into the chest nearest to a player, or to us.
@@ -162,7 +202,7 @@ impl Bot {
         let kind = self.open_chest(chest).await?;
         let sword = self.best_tool_of("sword");
         let Stored { stacks, left } = self.store(kind, |slot| Some(slot) == sword).await;
-        self.close_screen();
+        self.leave_chest(chest);
         self.say(match (stacks, left) {
             (0, 0) => "I had nothing to put away.".into(),
             (_, 0) => "All in the chest.".into(),
@@ -240,7 +280,7 @@ impl Bot {
         let kind = self.open_chest(chest).await?;
         let keep = self.slots_to_keep();
         let stored = self.store(kind, |slot| keep.contains(&slot) && !fits(token, self.bag.name_in(Slot::Bag(slot)))).await;
-        self.close_screen();
+        self.leave_chest(chest);
         self.refresh_bag();
         wait(22).await;
         farm.trips.set(farm.trips.get() + 1);
@@ -275,11 +315,23 @@ impl Bot {
         self.try_for(name, self.count(name) + 1).await;
     }
 
-    /// What to hang on to when emptying the bag: the best of each tool, a meal, and what it takes to replace a tool on
+    /// What to hang on to when emptying the bag: the best of each tool, our food, and what it takes to replace a tool on
     /// the spot.
     fn slots_to_keep(&self) -> Vec<usize> {
         let mut keep: Vec<Option<usize>> = ["sword", "pickaxe", "axe", "shovel", "hoe"].iter().map(|k| self.best_tool_of(k)).collect();
-        keep.push(self.bag.meal().map(|b| b.slot));
+        let points = |slot: usize| meal_points(self.bag.name_in(Slot::Bag(slot))) * f64::from(self.bag.item(Slot::Bag(slot)).count);
+        let mut meals: Vec<(usize, f64)> = (0..super::bag::BAG_SIZE).map(|slot| (slot, points(slot))).filter(|m| m.1 > 0.0).collect();
+        meals.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut kept = 0.0;
+        for (slot, points) in meals {
+            if kept < food::JOB {
+                keep.push(Some(slot));
+                kept += points;
+            }
+        }
+        if kept == 0.0 {
+            keep.push(self.bag.meal().map(|b| b.slot));
+        }
         keep.extend(["crafting_table", "furnace", "shears", "bow", "arrow"].iter().map(|n| self.bag.has(n)));
         keep.push(self.bag.find(is_log).or_else(|| self.bag.find(is_planks)));
         keep.push(self.bag.find(is_coal));

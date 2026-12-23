@@ -1,0 +1,391 @@
+//! Keeping something to eat: where food comes from, how much of it to have, and when to see to it.
+//!
+//! Food is counted in hunger points. A steak is 8, a full bar 20, and a busy day takes about 70.
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+
+use super::Bot;
+use super::bag::{food_points, is_raw};
+use super::gather::{Choice, Quarry};
+use super::planner::{Act, PlanStep, Token, fits};
+use super::travel::apart;
+use super::walk::{flat, middle};
+use super::work::{GiveUp, Outcome};
+use crate::path::router::Goal;
+use crate::proto::Pos;
+
+/// With less than this we top up during a job, and that's how far.
+const LOW: f64 = 24.0;
+pub(super) const JOB: f64 = 80.0;
+/// The same for when there's nothing to do.
+const IDLE_LOW: f64 = 64.0;
+const FULL: f64 = 160.0;
+
+/// At this many points of hunger we can't run any more. Without anything to eat, nothing is spared then.
+const STARVING: f64 = 6.0;
+/// With nothing to eat we set out to look for some before that: during a job, and with nothing to do.
+const SET_OUT: f64 = 8.0;
+const IDLE_SET_OUT: f64 = 14.0;
+/// We eat at this many, so that's when it has to be ready.
+const HUNGRY: f64 = 14.0;
+
+/// How far food may be, in blocks: when passing by, and when it's what we're out for.
+const PASSING: f64 = 24.0;
+const NEARBY: f64 = 60.0;
+/// The same for our own chest.
+const CHEST: f64 = 100.0;
+
+/// So many of each kind of animal are left, to have more of them later.
+const PAIR: usize = 2;
+/// So much is cooked at a time, to have something to show for it if we're interrupted.
+const BATCH: i32 = 10;
+/// Orders may be waiting, so it's over after this many ticks.
+const LONGEST: i64 = 6000;
+
+/// Something that takes a little work before it's worth eating.
+struct Dish {
+    raw: Token,
+    meal: Token,
+    /// How many it takes for one meal.
+    takes: i32,
+    points: f64,
+}
+
+const DISHES: [Dish; 5] = [
+    Dish { raw: "raw_meat", meal: "cooked_meat", takes: 1, points: 7.0 },
+    Dish { raw: "potato", meal: "baked_potato", takes: 1, points: 5.0 },
+    Dish { raw: "wheat", meal: "bread", takes: 3, points: 5.0 },
+    Dish { raw: "cod", meal: "cooked_cod", takes: 1, points: 5.0 },
+    Dish { raw: "salmon", meal: "cooked_salmon", takes: 1, points: 6.0 },
+];
+
+/// Peaceful animals that are food, and the points in one of them once it's cooked.
+const GAME: [(&str, f64); 6] = [("cow", 16.0), ("mooshroom", 16.0), ("pig", 16.0), ("sheep", 9.0), ("chicken", 6.0), ("rabbit", 2.5)];
+
+/// Plants that are food, and the points in one block of them.
+const PLANTS: [(&str, Token, f64); 6] = [
+    ("wheat", "wheat", 1.6),
+    ("carrots", "carrot", 7.5),
+    ("potatoes", "potato", 12.5),
+    ("sweet_berry_bush", "sweet_berries", 4.0),
+    ("cave_vines_head_with_berries", "glow_berries", 2.0),
+    ("melon_block", "melon_slice", 10.0),
+];
+
+/// Ticks to catch an animal, to harvest a plant, and to cook a piece of meat with several furnaces going.
+const CATCH_TICKS: f64 = 100.0;
+const HARVEST_TICKS: f64 = 15.0;
+const COOK_TICKS: f64 = 60.0;
+
+/// Getting food.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Trip {
+    /// How much we want to have.
+    points: f64,
+    /// How far it may be.
+    range: f64,
+    /// Goes looking for some if there's none in sight.
+    pub far: bool,
+    /// Gets it ready too. Otherwise that waits until we're hungry or have a furnace going.
+    cook: bool,
+}
+
+/// What decides about a trip.
+#[derive(Clone, Copy, Debug)]
+struct Need {
+    hunger: f64,
+    /// The points that are ready to eat, and those that aren't yet.
+    ready: f64,
+    raw: f64,
+}
+
+impl Need {
+    /// What a bot in the middle of a job should do about food now. `is_long`: the job takes more than a moment.
+    fn during_a_job(self, is_long: bool, may_top_up: bool) -> Option<Trip> {
+        let is_hungry = self.hunger <= HUNGRY;
+        if self.ready == 0.0 && is_hungry && (self.raw > 0.0 || self.hunger <= 10.0) {
+            return Some(Trip { points: JOB, range: NEARBY, far: self.hunger <= SET_OUT, cook: true });
+        }
+        let is_low = self.ready + self.raw < LOW;
+        (may_top_up && is_low && (is_hungry || is_long)).then_some(Trip { points: JOB, range: PASSING, far: false, cook: false })
+    }
+
+    /// The same with nothing to do. `is_free`: it isn't following or guarding anyone either.
+    fn with_nothing_to_do(self, is_free: bool) -> Option<Trip> {
+        let far = is_free && self.ready == 0.0 && self.hunger <= IDLE_SET_OUT;
+        let points = if is_free { FULL } else { JOB };
+        (self.is_starving() || is_free && self.ready < IDLE_LOW).then_some(Trip { points, range: NEARBY, far, cook: true })
+    }
+
+    fn is_starving(self) -> bool {
+        self.ready == 0.0 && self.hunger <= STARVING
+    }
+}
+
+/// Leaves out the last pair of each kind of animal, the ones farthest away. They're in order of distance.
+pub(super) fn spare_pairs(list: &mut Vec<Quarry>) {
+    let is_game = |q: &Quarry| !q.shear && GAME.iter().any(|g| g.0 == q.kind);
+    let mut left: FxHashMap<&str, usize> = FxHashMap::default();
+    list.iter().filter(|q| is_game(q)).for_each(|q| *left.entry(q.kind).or_default() += 1);
+    list.retain(|q| {
+        let Some(n) = left.get_mut(q.kind).filter(|_| is_game(q)) else { return true };
+        *n -= 1;
+        *n >= PAIR
+    });
+}
+
+/// Seeing to food, until this is dropped.
+struct Shopping<'a> {
+    bot: &'a Bot,
+    trouble: FxHashMap<Token, u32>,
+}
+
+impl Drop for Shopping<'_> {
+    fn drop(&mut self) {
+        let memory = &self.bot.work.gather;
+        memory.shopping.set(None);
+        memory.trouble.replace(std::mem::take(&mut self.trouble));
+    }
+}
+
+impl Bot {
+    fn is_ordered(&self, name: &str) -> bool {
+        self.work.gather.ordered.borrow().iter().any(|t| fits(t, name))
+    }
+
+    /// Whether food is what we've been told to get.
+    fn is_getting_food(&self) -> bool {
+        self.work.gather.ordered.borrow().iter().any(|t| food_points(t) > 0.0 || matches!(*t, "raw_meat" | "cooked_meat" | "chicken"))
+    }
+
+    /// What we could make a meal of, and how many meals.
+    fn dishes(&self) -> impl Iterator<Item = (&'static Dish, i32)> {
+        let is_ours = |d: &&Dish| !self.is_ordered(d.raw) && !self.is_ordered(d.meal);
+        DISHES.iter().filter(is_ours).map(|d| (d, self.count(d.raw) / d.takes)).filter(|d| d.1 > 0)
+    }
+
+    fn need(&self) -> Need {
+        Need { hunger: self.hunger.get(), ready: self.bag.meals(), raw: self.dishes().map(|(d, n)| d.points * f64::from(n)).sum() }
+    }
+
+    pub(super) fn is_starving(&self) -> bool {
+        self.need().is_starving()
+    }
+
+    /// What to cook as well, now that there's going to be a furnace.
+    pub(super) fn raw_food(&self) -> Vec<(Token, i32)> {
+        self.dishes().filter(|(d, _)| d.takes == 1).map(|(d, n)| (d.meal, self.count(d.meal) + n.min(BATCH * 2))).collect()
+    }
+
+    /// Our own chest, if it's close and there may be something to eat in it.
+    fn chest_with_food(&self) -> Option<Pos> {
+        let home = self.home().filter(|&h| flat(middle(h), self.position.get()) < CHEST)?;
+        let is_empty = self.stock_at(home).is_some_and(|stock| !stock.iter().any(|s| food_points(s.0) > 0.0));
+        (!is_empty).then_some(home)
+    }
+
+    /// Going for these kinds of animals.
+    fn hunt_for(mobs: Vec<&'static str>, points: f64) -> PlanStep {
+        PlanStep { token: "raw_meat", count: (points / 7.0).ceil() as i32, act: Act::Hunt { mobs } }
+    }
+
+    /// Every way to get food, as jobs to choose from.
+    fn ways_to_food(&self, points: f64) -> Vec<(PlanStep, f64)> {
+        let plant = |&(block, token, each): &(&'static str, Token, f64)| {
+            (PlanStep { token, count: (points / each).ceil() as i32, act: Act::Gather { pick: 0, blocks: vec![block] } }, each)
+        };
+        let animals = GAME.iter().map(|&(mob, each)| (Self::hunt_for(vec![mob], points), each));
+        let ways = animals.chain(PLANTS.iter().map(plant));
+        ways.filter(|(job, _)| !self.is_ordered(job.token) && !self.work.gather.has_failed(job.token)).collect()
+    }
+
+    /// What gets us the most to eat for the time it takes, of what's no farther than this.
+    fn next_food(&self, points: f64, range: f64) -> Option<PlanStep> {
+        let worth = |(job, each): (PlanStep, f64)| {
+            let (way, choice) = self.choose_for(&job)?;
+            let (away, n, ticks) = match &choice {
+                Choice::Hunt(_, q) => {
+                    let Act::Hunt { mobs } = &job.act else { return None };
+                    let herd = self.prey(Some(mobs), false).iter().filter(|o| flat(o.pos, q.pos) < 12.0).count();
+                    (q.away, herd, CATCH_TICKS + COOK_TICKS * each / 8.0)
+                }
+                Choice::Dig { vein, need, .. } => (vein[0].away, vein.len().min(*need), HARVEST_TICKS),
+            };
+            let n = (n as f64).min((points / each).ceil());
+            (away <= range).then(|| (job, (way + ticks * n) / (n * each).min(points)))
+        };
+        self.ways_to_food(points).into_iter().filter_map(worth).min_by(|a, b| a.1.total_cmp(&b.1)).map(|w| w.0)
+    }
+
+    /// Whether a trip would lead anywhere.
+    fn is_worth_it(&self, trip: Trip) -> bool {
+        trip.far
+            || trip.cook && (self.dishes().next().is_some() || self.chest_with_food().is_some())
+            || self.next_food(trip.points, trip.range).is_some()
+    }
+
+    /// During a job: sees to food when we're hungry and have none ready, or when it's running low and there's some right
+    /// here. Returns whether it did.
+    pub(super) async fn feed(self: &Rc<Self>) -> bool {
+        let next = &self.work.gather.next.feed;
+        if next.get() > self.tick.get() || self.is_getting_food() {
+            return false;
+        }
+        let before = self.need();
+        let Some(trip) = before.during_a_job(self.job_seconds() > 120, self.life.settings.auto_food) else { return false };
+        if !self.is_worth_it(trip) {
+            next.set(self.tick.get() + 100);
+            return false;
+        }
+        // (Cooking can mean getting something first, which sees to food as well.)
+        Box::pin(self.stock_up(trip)).await;
+        let after = self.need();
+        let has_more = after.ready + after.raw > before.ready + before.raw || after.ready > before.ready;
+        let pause = match () {
+            () if has_more => 2400,
+            () if after.ready == 0.0 => 1200,
+            () => 6000,
+        };
+        next.set(self.tick.get() + pause);
+        true
+    }
+
+    /// Gets food until there's enough, and cooks it if that's asked for.
+    async fn stock_up(self: &Rc<Self>, trip: Trip) {
+        let began = self.tick.get();
+        let memory = &self.work.gather;
+        let _errand = memory.spare();
+        let _shopping = Shopping { bot: self, trouble: memory.trouble.take() };
+        memory.shopping.set(Some(trip));
+        self.log("Seeing to some food first");
+        let mut has_looked = false;
+        while self.tick.get() - began < LONGEST {
+            let Need { ready, raw, .. } = self.need();
+            let short = trip.points - ready - raw;
+            let to_cook: i32 = self.dishes().map(|d| d.1).sum();
+            // A few pieces will do when there's nothing at all.
+            let is_batch = to_cook >= if ready == 0.0 && self.hunger.get() <= SET_OUT { 3 } else { BATCH };
+            if short > 0.0 && !(trip.cook && is_batch) {
+                if let Some(chest) = self.chest_with_food().filter(|_| trip.cook && !has_looked) {
+                    has_looked = true;
+                    if let Err(why) = self.take_meals(chest, short).await {
+                        self.log(format!("Nothing from the chest: {why}"));
+                    }
+                    continue;
+                }
+                let result = match self.next_food(short, trip.range) {
+                    Some(job) => self.fetch(vec![job]).await,
+                    None if trip.far && to_cook == 0 && ready == 0.0 => {
+                        let mut jobs = vec![Self::hunt_for(GAME.map(|g| g.0).to_vec(), short)];
+                        jobs.extend(self.ways_to_food(short).into_iter().map(|w| w.0).filter(|j| matches!(j.act, Act::Gather { .. })));
+                        self.search(&jobs).await
+                    }
+                    None if to_cook == 0 || !trip.cook => return,
+                    None => self.cook().await,
+                };
+                let Err(why) = result else { continue };
+                self.log(format!("No luck with food: {why}"));
+                // There may be other food than what we've just given up on.
+                let is_over = !matches!(why, GiveUp::OutOf { .. }) || to_cook == 0 && self.next_food(short, trip.range).is_none();
+                if is_over && (to_cook == 0 || !trip.cook || self.cook().await.is_err()) {
+                    return;
+                }
+            } else if to_cook == 0 || !trip.cook {
+                return;
+            } else if let Err(why) = self.cook().await {
+                return self.log(format!("I can't cook: {why}"));
+            }
+        }
+    }
+
+    /// Makes meals of everything raw that we have.
+    async fn cook(self: &Rc<Self>) -> Outcome {
+        let meals: Vec<(Token, i32)> = self.dishes().map(|(d, n)| (d.meal, self.count(d.meal) + n)).collect();
+        self.obtain_all(meals).await
+    }
+
+    /// With nothing to do, keeps the larder stocked. Called every tick that there's no job.
+    pub fn look_after_needs(self: &Rc<Self>) {
+        let next = &self.work.gather.next.larder;
+        let t = self.tick.get();
+        if !self.life.settings.auto_food || t < next.get() {
+            return;
+        }
+        next.set(t + 200);
+        let is_free = self.is_free();
+        let before = self.need();
+        let Some(trip) = before.with_nothing_to_do(is_free) else { return };
+        let can_wait = !before.is_starving() && self.is_night() && self.is_poorly_equipped();
+        if can_wait || !self.is_worth_it(trip) {
+            return;
+        }
+        next.set(t + 6000); // not again for five minutes, if something stops us
+        let from = self.feet();
+        self.start_job("stocking up on food", true, move |bot| async move {
+            bot.stock_up(trip).await;
+            bot.work.gather.next.larder.set(bot.tick.get() + if bot.need().ready > before.ready { 2400 } else { 12000 });
+            // Back to where we were left.
+            if is_free && apart(bot.feet(), from) > 16.0 {
+                bot.travel(Goal::near(from, 4.0, 4), 4).await;
+            }
+            Ok(())
+        });
+    }
+}
+
+/// What a kind of thing in the bag is worth without any work.
+pub(super) fn meal_points(name: &str) -> f64 {
+    if is_raw(name) { 0.0 } else { food_points(name) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::vec3;
+
+    fn need(hunger: f64, ready: f64, raw: f64) -> Need {
+        Need { hunger, ready, raw }
+    }
+
+    #[test]
+    fn sees_to_food_before_it_is_urgent() {
+        let job = |n: Need| n.during_a_job(true, true);
+        assert_eq!(job(need(20.0, 80.0, 0.0)), None, "there's plenty");
+        assert_eq!(job(need(20.0, 0.0, 80.0)), None, "enough to cook, and no hunger yet");
+        let passing = job(need(20.0, 10.0, 0.0)).unwrap();
+        assert!(!passing.far && !passing.cook && passing.range == PASSING, "only what's right here");
+        assert!(job(need(13.0, 0.0, 14.0)).unwrap().cook, "hungry, with raw meat in the bag");
+        assert!(job(need(8.0, 0.0, 0.0)).unwrap().far, "while it can still run");
+        assert!(!job(need(10.0, 0.0, 0.0)).unwrap().far);
+        assert_eq!(need(20.0, 0.0, 0.0).during_a_job(false, true), None, "a short job on a full stomach");
+        assert_eq!(need(13.0, 0.0, 0.0).during_a_job(true, false), None, "told not to stock up");
+        assert!(need(9.0, 0.0, 0.0).during_a_job(true, false).is_some(), "but not to starve either");
+    }
+
+    #[test]
+    fn idle_bots_keep_the_larder_full() {
+        let free = |n: Need| n.with_nothing_to_do(true);
+        assert_eq!(free(need(20.0, 64.0, 0.0)), None);
+        assert_eq!(free(need(20.0, 10.0, 0.0)).unwrap().points, FULL);
+        assert!(free(need(12.0, 0.0, 0.0)).unwrap().far && !free(need(12.0, 5.0, 0.0)).unwrap().far);
+        assert_eq!(need(7.0, 0.0, 0.0).with_nothing_to_do(false), None, "stays with whoever it guards");
+        assert!(!need(6.0, 0.0, 0.0).with_nothing_to_do(false).unwrap().far);
+    }
+
+    #[test]
+    fn a_pair_of_each_kind_is_left() {
+        let animal = |id, kind, away, shear| Quarry { id, kind, pos: vec3(0.0, 0.0, 0.0), shear, away };
+        let mut list = vec![
+            animal(1, "cow", 1.0, false),
+            animal(2, "pig", 2.0, false),
+            animal(3, "cow", 3.0, false),
+            animal(4, "sheep", 4.0, true),
+            animal(5, "cow", 5.0, false),
+            animal(6, "zombie", 6.0, false),
+        ];
+        spare_pairs(&mut list);
+        assert_eq!(list.iter().map(|q| q.id).collect::<Vec<_>>(), [1, 4, 6]);
+    }
+}

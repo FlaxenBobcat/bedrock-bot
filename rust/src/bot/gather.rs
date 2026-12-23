@@ -10,7 +10,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::Bot;
 use super::bag::{spaced, weapon_score};
 use super::entities::{Entity, LONG_AGO};
-use super::hands::{PLACE_SLOT, REACH};
+use super::food::{Trip, spare_pairs};
+use super::hands::{PLACE_SLOT, REACH, side_facing};
 use super::planner::{self, Act, Blocked, CROPS, Means, PlanStep, Sight, Token, Way, crop, fits, is_animal, tries_for};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
@@ -26,8 +27,11 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// What a block on the sea bed costs on top, in ticks: digging under water is slow, and there's the way back up for air.
 const DIVING: f64 = 120.0;
-/// A crop is ripe at this stage.
+/// A crop is ripe at this stage, and a bush has berries from this one.
 const RIPE: i64 = 7;
+const BERRIES: i64 = 2;
+/// After so many trips for something that came to nothing, we give up on it.
+const MOST_WASTED: u32 = 8;
 
 /// A kind of animal and the square it was in.
 type Herd = (&'static str, i32, i32);
@@ -47,7 +51,7 @@ pub struct Memory {
     kept: RefCell<FxHashMap<u64, (i64, Vec3, bool)>>,
     skip_mobs: RefCell<FxHashMap<u64, i64>>,
     /// Trips for each thing that came to nothing.
-    trouble: RefCell<FxHashMap<Token, u32>>,
+    pub(super) trouble: RefCell<FxHashMap<Token, u32>>,
     /// What we've been told to bring: not to be eaten.
     pub ordered: RefCell<Vec<Token>>,
     /// Busy with an errand of our own on the way to something else.
@@ -59,11 +63,22 @@ pub struct Memory {
     /// How good a pickaxe we set out with. Without it we'd rather make another than go on digging by hand.
     pub pick: Cell<u8>,
     pub next: super::needs::Next,
+    /// Set while seeing to food.
+    pub(super) shopping: Cell<Option<Trip>>,
+    /// What was in our own chest: where that is, when we looked, and what we saw.
+    pub(super) stock: RefCell<Option<Stock>>,
 }
+
+type Stock = (Pos, i64, Vec<(&'static str, i32)>);
 
 impl Memory {
     pub fn note_progress(&self) {
         self.progress.set(self.progress.get() + 1);
+    }
+
+    /// Whether we've given up on something for now.
+    pub(super) fn has_failed(&self, token: Token) -> bool {
+        self.trouble.borrow().get(token).is_some_and(|&n| n > MOST_WASTED)
     }
 
     pub fn is_sparing(&self) -> bool {
@@ -107,12 +122,12 @@ pub struct Quarry {
 
 /// A block we've found.
 #[derive(Clone, Copy, Debug)]
-struct Found {
+pub(super) struct Found {
     at: Pos,
-    away: f64,
+    pub away: f64,
 }
 
-enum Choice {
+pub(super) enum Choice {
     Hunt(PlanStep, Quarry),
     Dig {
         job: PlanStep,
@@ -147,13 +162,23 @@ fn looks_man_made(k: &Kind) -> bool {
         && !k.natural
         && name_is!(
             k.name,
-            r"planks$|_stairs|_slab|door|glass|fence|bricks$|^bed$|^torch$|chest|barrel|carpet|ladder|lantern|crafting_table|furnace|_wool$|^campfire|_sign|bookshelf"
+            r"planks$|_stairs|_slab|door|glass|fence|bricks$|^bed$|^torch$|chest|barrel|carpet|ladder|lantern|crafting_table|furnace|composter|hay_block|_wool$|^campfire|_sign|bookshelf"
         )
 }
 
 /// Whether there's something to harvest. Whatever isn't a crop always is.
 fn is_ripe(k: &Kind) -> bool {
-    crop(k.name).is_none() || data().property(k.state, "growth").and_then(serde_json::Value::as_i64).is_none_or(|g| g >= RIPE)
+    let ripe = match k.name {
+        "sweet_berry_bush" => BERRIES,
+        name if crop(name).is_some() => RIPE,
+        _ => return true,
+    };
+    data().property(k.state, "growth").and_then(serde_json::Value::as_i64).is_none_or(|g| g >= ripe)
+}
+
+/// Berries are picked, and grow again.
+fn has_berries(name: &str) -> bool {
+    name == "sweet_berry_bush" || name.ends_with("_with_berries")
 }
 
 /// Whether water is on top of a block, or of the few above it.
@@ -237,7 +262,7 @@ impl Bot {
         self.into_forbidden(x, z) > 0.0
     }
 
-    fn may_go(&self, p: Pos) -> bool {
+    pub(super) fn may_go(&self, p: Pos) -> bool {
         !self.is_forbidden(p.x.into(), p.z.into()) && self.work.skip.borrow().get(&p).is_none_or(|&until| until < self.tick.get())
     }
 
@@ -323,7 +348,7 @@ impl Bot {
         heights.into_iter().any(|y| (-r..=r).any(|x| (-r..=r).any(|z| is_built(pos(c.x + x, c.y + y, c.z + z)))))
     }
 
-    /// Mobs that may be hunted, nearest first. Only wild animals. With shears and wool wanted, sheep are to be shorn.
+    /// Mobs that may be hunted, nearest first. Only wild animals, and not the last pair of a kind. With shears and wool wanted, sheep are to be shorn.
     pub fn prey(&self, kinds: Option<&[&str]>, wool: bool) -> Vec<Quarry> {
         let clip = wool && self.count("shears") > 0;
         let (t, me) = (self.tick.get(), self.position.get());
@@ -347,6 +372,9 @@ impl Bot {
             list.push(Quarry { id, kind: e.kind, pos: e.pos, shear, away });
         }
         list.sort_by(|a, b| a.away.total_cmp(&b.away));
+        if !list.is_empty() && !self.is_starving() {
+            spare_pairs(&mut list);
+        }
         list
     }
 
@@ -373,9 +401,20 @@ impl Bot {
             sight: self.sight(),
             pick: self.pick_level(),
             table: self.near_table().is_some(),
+            furnaces: self.near_furnaces().len() as i32,
             blocked: blocked.clone(),
         };
         planner.plan(targets, &means)
+    }
+
+    /// The same. With a furnace needed anyway, what raw food we have goes in as well.
+    fn plan_with_food(&self, targets: &[(Token, i32)], blocked: &Blocked) -> Result<Vec<PlanStep>, String> {
+        let plan = self.plan_for(targets, blocked)?;
+        if self.work.gather.is_sparing() || !plan.iter().any(|s| matches!(s.act, Act::Smelt(_))) {
+            return Ok(plan);
+        }
+        let more: Vec<(Token, i32)> = targets.iter().copied().chain(self.raw_food()).collect();
+        if more.len() == targets.len() { Ok(plan) } else { self.plan_for(&more, blocked).or(Ok(plan)) }
     }
 
     /// Says what it would take to get some more of something, or why that can't be done.
@@ -417,12 +456,12 @@ impl Bot {
         let (mut stalls, mut failures) = (0, 0);
         for round in 0..2000 {
             until(60, || !self.bag.is_waiting()).await;
-            let mut plan = self.plan_for(&targets, &blocked);
+            let mut plan = self.plan_with_food(&targets, &blocked);
             if plan.as_ref().map_or(true, Vec::is_empty) {
                 // Be sure, as our record can be behind.
                 self.refresh_bag();
                 wait(if round > 0 { 8 } else { 2 }).await;
-                plan = self.plan_for(&targets, &blocked);
+                plan = self.plan_with_food(&targets, &blocked);
             }
             let plan = plan.map_err(GiveUp::Because)?;
             if plan.is_empty() {
@@ -478,7 +517,20 @@ impl Bot {
         let next = upgrade.filter(|(_, way)| self.holds_for(way)).map_or(&plan[0], |u| u.0);
         match &next.act {
             Act::Craft(way) => return self.craft_step(next.token, next.count, way).await,
-            Act::Smelt(way) => return self.smelt(way.needs[0].0, next.count).await,
+            Act::Smelt(_) => {
+                // All that's ready for it at once.
+                let mut inputs: Vec<(Token, i32)> = Vec::new();
+                for s in std::iter::once(next).chain(plan.iter().filter(|s| !std::ptr::eq(*s, next))) {
+                    let Act::Smelt(way) = &s.act else { continue };
+                    let input = way.needs[0].0;
+                    if let Some(same) = inputs.iter_mut().find(|i| i.0 == input) {
+                        same.1 += s.count;
+                    } else if inputs.is_empty() || self.count(input) >= s.count {
+                        inputs.push((input, s.count));
+                    }
+                }
+                return self.smelt(&inputs).await;
+            }
             _ => {}
         }
         let level = self.pick_level();
@@ -509,7 +561,7 @@ impl Bot {
     }
 
     /// Where to go for one job, and what the way there costs: wherever each piece costs the least time.
-    fn choose_for(&self, job: &PlanStep) -> Option<(f64, Choice)> {
+    pub(super) fn choose_for(&self, job: &PlanStep) -> Option<(f64, Choice)> {
         let blocks = match &job.act {
             Act::Gather { blocks, .. } => blocks,
             Act::Hunt { mobs } => {
@@ -520,6 +572,8 @@ impl Bot {
             }
             _ => return None,
         };
+        // On our own account we keep off fields that look like somebody's.
+        let is_picky = self.work.gather.shopping.get().is_some() && !self.is_starving();
         let is_risky = self.is_night() && self.is_poorly_equipped();
         let first = blocks[0];
         let is_crop = crop(first).is_some();
@@ -541,6 +595,9 @@ impl Bot {
             }
             if reach && !is_crop && self.is_built_around(at, 3, -3..=3) {
                 vein.iter().for_each(|f| self.skip(f.at, 12000));
+                continue;
+            }
+            if is_crop && is_picky && self.is_built_around(at, 8, -3..=5) {
                 continue;
             }
             best = Some((score, way, vein));
@@ -574,7 +631,7 @@ impl Bot {
         let mut trouble = self.work.gather.trouble.borrow_mut();
         let n = trouble.entry(token).or_default();
         *n += 1;
-        if *n > 8 {
+        if *n > MOST_WASTED {
             return Err(GiveUp::OutOf { why: format!("I keep failing to get {}", spaced(token)), gather: vec![token], hunt: vec![token] });
         }
         Ok(())
@@ -584,7 +641,7 @@ impl Bot {
         self.work.gather.trouble.borrow_mut().remove(token);
     }
 
-    async fn fetch(self: &Rc<Self>, jobs: Vec<PlanStep>) -> Outcome {
+    pub(super) async fn fetch(self: &Rc<Self>, jobs: Vec<PlanStep>) -> Outcome {
         let choice = self.choose(&jobs);
         let say_so = |job: &PlanStep| self.now(format!("Getting {} ({} {} to go)", names_of(&jobs), job.count, spaced(job.token)));
         let (job, vein, reach, need) = match choice {
@@ -648,7 +705,8 @@ impl Bot {
             if pick > 0 && self.uses_left("pickaxe", pick) < 2 {
                 break; // sort out a new one first
             }
-            if !self.dig(p).await {
+            let is_done = if has_berries(k.name) { self.pick(p).await } else { self.dig(p).await };
+            if !is_done {
                 if self.distance_to(p) > REACH + 1.0 {
                     break; // up for air, or chased away
                 }
@@ -685,6 +743,14 @@ impl Bot {
         self.wasted(job.token)
     }
 
+    /// Picks the berries off a plant. Returns whether that worked.
+    async fn pick(&self, p: Pos) -> bool {
+        let before = self.kind(p).map(|k| k.state);
+        turn(Step::look(self.face(middle(p)))).await;
+        self.click(p, side_facing(p, self.position.get()));
+        until(12, || self.kind(p).map(|k| k.state) != before).await
+    }
+
     /// Blocks around us that will do, nearest first.
     fn within(&self, range: f64, will_do: impl Fn(&'static Kind) -> bool) -> Vec<(Pos, &'static Kind)> {
         let me = self.position.get();
@@ -708,9 +774,15 @@ impl Bot {
 
     /// Nothing in sight: walks until there is. Keeps to one direction, since the map loads about 10 chunks ahead,
     /// choosing the one with the least water.
-    async fn search(self: &Rc<Self>, jobs: &[PlanStep]) -> Outcome {
-        let names = names_of(jobs);
+    pub(super) async fn search(self: &Rc<Self>, jobs: &[PlanStep]) -> Outcome {
         let memory = &self.work.gather;
+        let shopping = memory.shopping.get();
+        let names = if shopping.is_some() && jobs.len() > 4 { "something to eat".into() } else { names_of(jobs) };
+        let tokens = |hunt: bool| jobs.iter().filter(|j| matches!(j.act, Act::Hunt { .. }) == hunt).map(|j| j.token).collect();
+        if shopping.is_some_and(|t| !t.far) {
+            // Topping up isn't worth a long walk.
+            return Err(GiveUp::OutOf { why: format!("there is no {names} close by"), gather: tokens(false), hunt: tokens(true) });
+        }
         // A field that's still growing is worth waiting for.
         let crops: Vec<&'static str> = jobs.iter().flat_map(blocks_of).copied().filter(|b| crop(b).is_some()).collect();
         let only_crops = jobs.iter().all(|j| blocks_of(j).first().is_some_and(|b| crop(b).is_some()));
@@ -755,7 +827,6 @@ impl Bot {
                 }
             }
         }
-        let tokens = |hunt: bool| jobs.iter().filter(|j| matches!(j.act, Act::Hunt { .. }) == hunt).map(|j| j.token).collect();
         Err(GiveUp::OutOf { why: format!("I explored and found no {names}"), gather: tokens(false), hunt: tokens(true) })
     }
 

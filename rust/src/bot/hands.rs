@@ -230,7 +230,9 @@ impl Bot {
             let side = side_facing(p, me);
             let look = self.face(middle(p));
             let still = Step { dive, sneak: hangs, ..Step::look(look) };
-            let act = |action| Step { actions: vec![BlockAction { action, at: p, face: side.into() }], ..still.clone() };
+            let acts =
+                |all: &[i32]| Step { actions: all.iter().map(|&action| BlockAction { action, at: p, face: side.into() }).collect(), ..still.clone() };
+            let act = |action| acts(&[action]);
             let server_times = self.server_times_digging.get();
             turn(act(action::START_BREAK)).await;
             for _ in 1..ticks as u32 {
@@ -239,7 +241,8 @@ impl Bot {
             // Carry on as if it's gone; the server puts it back if it disagrees. When we time it ourselves that's before
             // the turn, or it could wipe out gravel that has just fallen in.
             if server_times {
-                turn(act(action::PREDICT_BREAK)).await;
+                // And lets go of it: or else the server goes on digging in the same place, and breaks what we put there next.
+                turn(acts(&[action::PREDICT_BREAK, action::ABORT_BREAK])).await;
                 self.world.borrow_mut().set_air(p);
             } else {
                 let block = self.world.borrow().network_id(p);

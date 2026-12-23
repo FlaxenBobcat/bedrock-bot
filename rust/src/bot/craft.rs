@@ -29,6 +29,15 @@ struct Load {
     count: i32,
 }
 
+/// The same, once it's burning.
+struct Running {
+    at: Pos,
+    load: Load,
+    ready: i64,
+    /// We've put it down ourselves just now.
+    is_ours: bool,
+}
+
 /// Shares out what there is of each kind among so many furnaces, so that the last one is done as early as can be.
 fn share_out(kinds: &[Load], furnaces: usize) -> Vec<Load> {
     let mut parts = vec![1; kinds.len()];
@@ -187,22 +196,26 @@ impl Bot {
     // ---- Smelting ----
 
     /// Smelts things in as many furnaces as make the quickest job of it, of those we have.
-    pub async fn smelt(self: &Rc<Self>, input: Token, count: i32) -> Outcome {
-        let mut kinds: Vec<(&'static str, i32)> = self.belongings().into_iter().filter(|b| fits(input, b.0)).collect();
-        kinds.sort_by_key(|k| -k.1);
-        let mut left = count;
+    pub async fn smelt(self: &Rc<Self>, inputs: &[(Token, i32)]) -> Outcome {
         let mut loads: Vec<Load> = Vec::new();
-        for (kind, have) in kinds {
-            let count = have.min(left);
-            if count > 0 {
-                loads.push(Load { kind, count });
-                left -= count;
+        for &(input, count) in inputs {
+            let mut kinds: Vec<(&'static str, i32)> = self.belongings().into_iter().filter(|b| fits(input, b.0)).collect();
+            kinds.sort_by_key(|k| -k.1);
+            let mut left = count;
+            for (kind, have) in kinds {
+                let count = have.min(left);
+                if count > 0 {
+                    loads.push(Load { kind, count });
+                    left -= count;
+                }
             }
         }
+        let names = inputs.iter().map(|i| spaced(i.0)).collect::<Vec<_>>().join(" and ");
         if loads.is_empty() {
-            return GiveUp::because(format!("I have no {} to smelt", spaced(input)));
+            return GiveUp::because(format!("I have no {names} to smelt"));
         }
-        let have = self.count("furnace");
+        let mut standing = self.near_furnaces();
+        let have = self.count("furnace") + standing.len() as i32;
         if have == 0 {
             return GiveUp::because("I have no furnace");
         }
@@ -210,8 +223,8 @@ impl Bot {
         let furnaces = have.min(furnaces_for(total).max(loads.len() as i32)) as usize;
         loads.truncate(furnaces);
         let loads = share_out(&loads, furnaces);
-        self.now(format!("Smelting {total} {} in {} furnace{}", spaced(input), loads.len(), if loads.len() > 1 { "s" } else { "" }));
-        let mut running: Vec<(Pos, Load, i64)> = Vec::new();
+        self.now(format!("Smelting {total} {names} in {} furnace{}", loads.len(), if loads.len() > 1 { "s" } else { "" }));
+        let mut running: Vec<Running> = Vec::new();
         for mut load in loads {
             let Some(fuel) = self.fuel_for(load.count) else {
                 if running.is_empty() {
@@ -220,16 +233,24 @@ impl Bot {
                 break;
             };
             load.count = load.count.min((f64::from(fuel.count) * fuel.each) as i32);
-            let p = self.place("furnace").await?;
-            self.open(p, screen::FURNACE).await?;
+            let used = self.open_empty_furnace(&mut standing).await;
+            let at = match used {
+                Some(p) => p,
+                None if self.count("furnace") == 0 && !running.is_empty() => break,
+                None => {
+                    let p = self.place("furnace").await?;
+                    self.open(p, screen::FURNACE).await?;
+                    p
+                }
+            };
             self.put_in_furnace(load.kind, load.count, container::FURNACE_INGREDIENT, 0).await?;
             self.put_in_furnace(fuel.name, fuel.count, container::FURNACE_FUEL, 1).await?;
             self.close_screen();
             turn(Step::default()).await;
             let ready = self.tick.get() + i64::from(load.count) * SMELT_TICKS + 4;
-            running.push((p, load, ready));
+            running.push(Running { at, load, ready, is_ours: used.is_none() });
         }
-        for (p, load, ready) in running {
+        for Running { at: p, load, ready, is_ours } in running {
             if !self.block_name(p).contains("furnace") {
                 continue;
             }
@@ -239,12 +260,38 @@ impl Bot {
                 self.travel(goal, 2).await;
             }
             self.empty_furnace(p, load.count).await?;
-            self.dig(p).await;
+            // By hand it takes a quarter of a minute and breaks for good. Left standing we may use it again.
+            if is_ours && self.pick_level() > 0 {
+                self.dig(p).await;
+            }
         }
         wait(4).await;
         self.collect(&|n| n == "furnace", 7.0).await;
         self.refresh_bag();
         Ok(())
+    }
+
+    /// Furnaces close enough to walk to, that aren't burning. Nearest first.
+    pub fn near_furnaces(&self) -> Vec<Pos> {
+        let near = self.world.borrow().find(|k| k.name == "furnace", self.position.get(), 12);
+        near.into_iter().filter(|&(p, away)| away <= 12.0 && self.may_go(p)).map(|f| f.0).collect()
+    }
+
+    /// Opens the next of these that has nothing in it.
+    async fn open_empty_furnace(self: &Rc<Self>, standing: &mut Vec<Pos>) -> Option<Pos> {
+        while !standing.is_empty() {
+            let p = standing.remove(0);
+            let is_there = self.distance_to(p) <= REACH || self.travel(Goal::beside(p), 1).await;
+            if is_there && self.open(p, screen::FURNACE).await.is_ok() {
+                until(10, || !self.bag.container().is_empty()).await;
+                if self.bag.container().iter().all(Item::is_empty) {
+                    return Some(p);
+                }
+                self.close_screen();
+            }
+            self.skip(p, 2400);
+        }
+        None
     }
 
     /// What to burn for so many items: enough of one kind.

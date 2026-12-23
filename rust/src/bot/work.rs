@@ -100,6 +100,11 @@ impl Bot {
         self.work.job.borrow().as_ref().map(|j| j.again.label.clone())
     }
 
+    /// How long the job has been going on.
+    pub fn job_seconds(&self) -> u64 {
+        self.work.job.borrow().as_ref().map_or(0, |j| j.began.elapsed().as_secs())
+    }
+
     /// What the job is doing right now.
     pub fn job_status(&self) -> String {
         self.work.status.borrow().clone()
