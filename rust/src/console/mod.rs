@@ -30,7 +30,7 @@ use tokio::time::{interval, sleep, timeout};
 use self::check::check;
 use self::jobs::{Items, Job, Wish};
 use self::member::{Finished, Member, Result as Ending, Running};
-use crate::bot::life::{Journal, Line, Settings, is_usual_name};
+use crate::bot::life::{Journal, Line, MOST_LISTENED, Settings, change_listened, is_usual_name, listened_to, player_trouble};
 use crate::bot::report::{Place, Thing};
 use crate::bot::run::Order;
 use crate::fleet::Fleet;
@@ -495,6 +495,7 @@ impl Console {
         base.insert("username".into(), name.into());
         base.insert("panelPort".into(), false.into());
         base.insert("namesFile".into(), json!(self.names_file()));
+        base.insert("listenFile".into(), json!(self.paths.config));
         base.insert("skinFile".into(), json!(self.skin_file(name)));
         base.entry("signInFolder").or_insert_with(|| json!(self.paths.sign_in));
         base.entry("reconnectSeconds").or_insert(RECONNECT_SECONDS.into());
@@ -510,10 +511,10 @@ impl Console {
     async fn look_after(self: Rc<Self>, member: Rc<Member>, mut ended: oneshot::Receiver<()>) {
         let mut looks = interval(LOOK_EVERY);
         looks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
+        let broke_down = loop {
             tokio::select! {
                 biased;
-                _ = &mut ended => break,
+                word = &mut ended => break word.is_err(),
                 _ = looks.tick() => {
                     let _turn = member.turn.lock().await;
                     if self.look_at(&member).await {
@@ -521,9 +522,19 @@ impl Console {
                     }
                 }
             }
-        }
+        };
         let _turn = member.turn.lock().await;
-        member.state.borrow_mut().is_gone(&member.name, self.is_closing.get());
+        let is_to_return = {
+            let mut s = member.state.borrow_mut();
+            let is_to_return = broke_down && s.wanted && !self.is_closing.get();
+            s.is_gone(&member.name, is_to_return || self.is_closing.get());
+            s.is_starting |= is_to_return;
+            is_to_return
+        };
+        if is_to_return {
+            self.log(format!("The thread of {} broke down. The bot comes back.", member.name));
+            tokio::task::spawn_local(self.clone().launch(member.clone(), true));
+        }
         self.save();
     }
 
@@ -830,13 +841,15 @@ impl Console {
         let mut bots: Vec<_> = members.iter().map(|m| m.brief()).collect();
         bots.sort_by(|a, b| place(&a.name).cmp(&place(&b.name)).then_with(|| natural(&a.name, &b.name)));
         let free: Vec<String> = usual_names().filter(|n| !here.contains(n) && !members.iter().any(|m| m.name == *n)).take(12).collect();
+        let settings = self.settings();
         json!({
             "bots": bots,
             "people": people,
+            "listeners": settings.as_ref().map(listened_to).unwrap_or_default(),
             "places": { "used": online.map(|o| o.len()), "max": self.max_players.get() },
             "free": free,
             "maxBots": MOST_BOTS,
-            "ready": self.settings().is_ok(),
+            "ready": settings.is_ok(),
             "fixed": self.fixed.is_some(),
         })
     }
@@ -885,6 +898,28 @@ impl Console {
         })
     }
 
+    fn save_settings(&self, settings: &Map<String, Value>) -> Result<(), Refusal> {
+        let text = serde_json::to_string_pretty(settings).expect("settings have a JSON form");
+        let folder = self.paths.config.parent().filter(|p| !p.as_os_str().is_empty());
+        let saved = folder.map_or(Ok(()), fs::create_dir_all).and_then(|()| crate::replace_file(&self.paths.config, &text));
+        saved.or_else(|e| refuse(500, format!("Can't save the settings: {e}")))
+    }
+
+    /// Whether the bots take orders from someone in the game's chat. They read it from the same file.
+    fn set_listener(&self, name: &str, on: bool) -> Reply {
+        if let Some(trouble) = player_trouble(name) {
+            return refuse(400, trouble);
+        }
+        let mut settings = self.settings()?;
+        let names = change_listened(listened_to(&settings), name.trim(), on);
+        if names.len() > MOST_LISTENED {
+            return refuse(400, format!("The bots can listen to {MOST_LISTENED} players at most."));
+        }
+        settings.insert("listenTo".into(), json!(names));
+        self.save_settings(&settings)?;
+        Ok(json!({ "done": 1 }))
+    }
+
     fn change_settings(self: &Rc<Self>, server: Server, max: Option<f64>) -> Reply {
         if self.fixed.is_some() {
             return refuse(409, "The server is set from outside this program.");
@@ -894,15 +929,7 @@ impl Console {
         let old = self.settings().unwrap_or_default();
         let mut new = old.clone();
         new.extend([("host".into(), json!(host)), ("port".into(), json!(port)), ("offline".into(), json!(offline))]);
-        let text = serde_json::to_string_pretty(&new).expect("settings have a JSON form");
-        let saved = self
-            .paths
-            .config
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| crate::replace_file(&self.paths.config, &text));
-        saved.or_else(|e| refuse(500, format!("Can't save the settings: {e}")))?;
+        self.save_settings(&new)?;
         let has_moved = !old.is_empty() && ["host", "port", "offline"].iter().any(|k| old.get(*k) != new.get(*k));
         Ok(json!({ "done": 1, "restart": has_moved && !self.running().is_empty() }))
     }

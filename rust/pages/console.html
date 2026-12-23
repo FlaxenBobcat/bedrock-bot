@@ -37,6 +37,20 @@
     <ul id="bots"></ul>
   </section>
 
+  <section id="chat" aria-labelledby="chat-title">
+    <div class="bar">
+      <h2 id="chat-title">Who can give orders in game chat</h2>
+      <form id="listen">
+        <label for="listen-name" class="hidden">Player to listen to</label>
+        <input id="listen-name" list="listen-names" placeholder="Player's name" maxlength="32" autocomplete="off" spellcheck="false" required>
+        <datalist id="listen-names"></datalist>
+        <button>Add player</button>
+      </form>
+    </div>
+    <p id="chat-note" class="dim"></p>
+    <ul id="listeners"></ul>
+  </section>
+
   <section id="work" aria-labelledby="work-title">
     <h2 id="work-title">Give a job</h2>
     <p id="who" class="dim"></p>
