@@ -9,11 +9,13 @@ use super::bag::{EFFICIENCY, Slot, enchantment, open_place, spaced, wear};
 use super::planner::{Token, fits, is_log, is_planks, tool_level};
 use super::script::{Step, turn, until, wait};
 use super::senses::effect;
-use super::walk::middle;
+use super::walk::{distance, middle};
 use super::work::{GiveUp, Outcome};
 use crate::game::data::{Block, data};
 use crate::game::kind::{Kind, is_filler};
-use crate::path::router::{DigTicks, Options, can_dig};
+use crate::game::physics::EYE;
+use crate::game::view::View;
+use crate::path::router::{DigTicks, Goal, Options, can_dig};
 use crate::proto::send::{self, BlockAction, Change, UseOn, action};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
@@ -197,8 +199,43 @@ impl Bot {
         can_dig(&self.world.borrow(), &self.life.own.borrow(), &Options::default(), &self.dig_table(), p)
     }
 
-    /// Breaks one block. Returns whether it's gone.
+    /// Where we see a block from here, or what's in front of it.
+    pub fn view(&self, p: Pos) -> Result<View, Vec<Pos>> {
+        self.world.borrow().view(self.position.get(), p)
+    }
+
+    /// Steps to where a block is within reach and in view, unless it is already.
+    pub async fn get_in_view(self: &Rc<Self>, p: Pos) -> bool {
+        if self.view(p).is_ok() {
+            return true;
+        }
+        let bot = self.clone();
+        let sees = move |f: Pos| {
+            let eyes = vec3(f64::from(f.x) + 0.5, f64::from(f.y) + EYE, f64::from(f.z) + 0.5);
+            distance(eyes, middle(p)) <= REACH - 0.4 && bot.world.borrow().view(eyes, p).is_ok()
+        };
+        self.pop_over(Goal::around(p, sees), 1).await && self.view(p).is_ok()
+    }
+
+    /// Breaks a block. Nobody can hit one through another, so what's in front of it goes first, if we may dig that.
+    /// Returns whether it's gone.
     pub async fn dig(&self, p: Pos) -> bool {
+        const MOST_BEFORE: u32 = 4;
+        for _ in 0..MOST_BEFORE {
+            if self.kind(p).is_some_and(|k| k.name == "air") {
+                return true;
+            }
+            let Err(before) = self.view(p) else { return self.dig_one(p).await };
+            let Some(&first) = before.iter().find(|&&b| self.may_dig(b)) else { return false };
+            if !self.dig_one(first).await {
+                return false;
+            }
+        }
+        self.view(p).is_ok() && self.dig_one(p).await
+    }
+
+    /// Breaks one block that's in view.
+    async fn dig_one(&self, p: Pos) -> bool {
         let Some(kind) = self.kind(p).filter(|k| k.name != "air") else { return true };
         let is_gone = || self.kind(p).is_none_or(|k| k.name != kind.name);
         for attempt in 0..4 {
@@ -242,8 +279,8 @@ impl Bot {
                 ticks *= 5.0;
             }
             ticks += f64::from(attempt * 4); // the server counts a little differently now and then
-            let side = side_facing(p, me);
-            let look = self.face(middle(p));
+            let View { side, at } = self.view(p).unwrap_or(View { side: side_facing(p, me), at: middle(p) });
+            let look = self.face(at);
             let still = Step { dive, sneak: hangs, ..Step::look(look) };
             let acts =
                 |all: &[i32]| Step { actions: all.iter().map(|&action| BlockAction { action, at: p, face: side.into() }).collect(), ..still.clone() };
@@ -387,11 +424,15 @@ impl Bot {
     }
 
     /// Looks at a block and opens it.
-    pub async fn open(&self, p: Pos, screen: i32) -> Outcome {
+    pub async fn open(self: &Rc<Self>, p: Pos, screen: i32) -> Outcome {
         for _ in 0..3 {
             self.close_screen();
-            turn(Step::look(self.face(middle(p)))).await;
-            self.click(p, side_facing(p, self.position.get()));
+            if !self.get_in_view(p).await {
+                break;
+            }
+            let Ok(view) = self.view(p) else { continue };
+            turn(Step::look(self.face(view.at))).await;
+            self.click(p, view.side);
             if until(20, || self.bag.screen.get().is_some_and(|s| s.kind == screen)).await {
                 return Ok(());
             }
@@ -435,7 +476,7 @@ impl Bot {
         let below = pos(p.x, p.y - 1, p.z);
         let Some(here) = self.kind(p).filter(|k| (wet || !k.water) && !k.danger) else { return Ok(None) };
         // Clicking on some blocks would open them, not build on them.
-        if !self.is_solid(below) || self.opens_at(below) || here.bulk != cut {
+        if !self.is_solid(below) || self.opens_at(below) || here.bulk != cut || self.view(p).is_err() {
             return Ok(None);
         }
         if cut {
@@ -463,7 +504,7 @@ impl Bot {
     /// Puts a block at a place by clicking on a solid neighbour.
     pub async fn place_against(&self, p: Pos, name: Token) -> bool {
         let Some(slot) = self.slot_of(name) else { return false };
-        if !self.hold(slot, PLACE_SLOT).await {
+        if self.view(p).is_err() || !self.hold(slot, PLACE_SLOT).await {
             return false;
         }
         for side in [4, 5, 2, 3, 1, 0] {

@@ -325,7 +325,7 @@ impl Bot {
     }
 
     /// Takes what a furnace has made.
-    async fn empty_furnace(&self, p: Pos, count: i32) -> Outcome {
+    async fn empty_furnace(self: &Rc<Self>, p: Pos, count: i32) -> Outcome {
         let mut got = 0;
         let made = || self.bag.container().get(2).cloned().unwrap_or_default();
         for round in 0..6 {
