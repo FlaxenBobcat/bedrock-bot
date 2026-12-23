@@ -21,7 +21,7 @@ use crate::proto::{Vec3, pos, vec3};
 
 /// The game's full reach.
 pub(super) const SKILLED_REACH: f64 = 3.0;
-const REACH: f64 = 2.9;
+pub(super) const REACH: f64 = 2.9;
 /// Goes after mobs this close, and further for those that shoot, above all when it's at us.
 const FIGHT_RANGE: f64 = 7.0;
 const UNNOTICED_RANGE: f64 = 4.5;

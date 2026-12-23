@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::Bot;
 use super::entities::LONG_AGO;
-use super::fight::{Foe, SWING_TICKS, is_too_strong, shoots};
+use super::fight::{Foe, REACH, SWING_TICKS, is_too_strong, shoots};
 use super::hands::beyond;
 use super::script::{Step, turn};
 use super::senses::effect;
@@ -269,7 +269,17 @@ impl Bot {
                 break;
             }
             let meal = if self.survival.is_eating() || hunger < 18.0 && food.is_some() && self.may_eat() { self.eat(food, false) } else { None };
-            turn(meal.unwrap_or_default()).await;
+            let mut step = meal.unwrap_or_default();
+            // What got in with us, or reaches us through a gap, gets hit.
+            let at_us = self.crowd(REACH).into_iter().find(|m| m.can_be_hurt(tick) && self.can_see(m.at));
+            if let Some(m) = at_us
+                && !self.survival.is_eating()
+                && tick - self.survival.fight.last_attack.get() >= SWING_TICKS
+            {
+                step.look = Some(self.face(m.chest()));
+                self.attack(&m, None);
+            }
+            turn(step).await;
         }
         retreat.is_hiding.set(false);
         self.log(format!("Coming out again (health {})", self.health.get().ceil()));
