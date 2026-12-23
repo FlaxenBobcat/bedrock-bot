@@ -43,6 +43,8 @@ const PATIENCE: i64 = 3600;
 pub(super) struct Retreat {
     /// Till when we don't try again.
     stand: Cell<i64>,
+    /// Till when we don't try to hide, and only run.
+    no_hiding: Cell<i64>,
     /// When we began to run.
     ran: Cell<i64>,
     /// When we last ran.
@@ -52,7 +54,8 @@ pub(super) struct Retreat {
 
 impl Default for Retreat {
     fn default() -> Self {
-        Retreat { stand: Cell::new(LONG_AGO), ran: Cell::new(LONG_AGO), last: Cell::new(LONG_AGO), is_hiding: Cell::default() }
+        let long_ago = || Cell::new(LONG_AGO);
+        Retreat { stand: long_ago(), no_hiding: long_ago(), ran: long_ago(), last: long_ago(), is_hiding: Cell::default() }
     }
 }
 
@@ -119,7 +122,7 @@ impl Bot {
         let walls = self.walls_to_build(self.feet());
         let hide = self.on_ground() && self.is_solid(beyond(self.feet(), 0)) && !self.in_water();
         // A warden's cry goes through walls.
-        let hide = hide && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
+        let hide = hide && tick >= retreat.no_hiding.get() && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
         let can_build = hide && walls <= self.wall_count() as usize;
         if can_build || hide && has_time && self.can_dig_in() && self.dig_in_ticks() <= QUICK_DIG {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
@@ -129,7 +132,7 @@ impl Bot {
                 if is_in {
                     bot.heal_up().await;
                 } else {
-                    bot.survival.retreat.stand.set(bot.tick.get() + STAND);
+                    bot.survival.retreat.no_hiding.set(bot.tick.get() + STAND);
                 }
                 is_in
             });
