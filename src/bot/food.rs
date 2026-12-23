@@ -30,6 +30,9 @@ const STARVING: f64 = 6.0;
 const SET_OUT: f64 = 8.0;
 /// We eat at this many, so that's when it has to be ready.
 const HUNGRY: f64 = 14.0;
+/// With less health than this we're hurt, and it only comes back with this much food in us.
+const HURT: f64 = 10.0;
+const HEALS_FROM: f64 = 18.0;
 
 /// How far food may be, in blocks: when it's right by our way, when passing by, and when it's what we're out for.
 const HANDY: f64 = 10.0;
@@ -103,14 +106,18 @@ struct Need {
     /// The points that are ready to eat, and those that aren't yet.
     ready: f64,
     raw: f64,
+    /// Badly off for health.
+    is_hurt: bool,
 }
 
 impl Need {
     /// What a bot in the middle of a job should do about food now. `is_long`: the job takes more than a moment.
     fn during_a_job(self, is_long: bool, may_top_up: bool) -> Option<Trip> {
         let is_hungry = self.hunger <= HUNGRY;
-        if self.ready == 0.0 && is_hungry && (self.raw > 0.0 || self.hunger <= 10.0) {
-            return Some(Trip { points: JOB, range: NEARBY, far: self.hunger <= SET_OUT, cook: true });
+        // Hurt and with nothing to eat, we'd stay that way for good.
+        let is_stuck_hurt = self.is_hurt && self.hunger < HEALS_FROM;
+        if self.ready == 0.0 && (is_stuck_hurt || is_hungry && (self.raw > 0.0 || self.hunger <= 10.0)) {
+            return Some(Trip { points: JOB, range: NEARBY, far: is_stuck_hurt || self.hunger <= SET_OUT, cook: true });
         }
         let range = if self.is_low() && (is_hungry || is_long) { PASSING } else { HANDY };
         (may_top_up && self.ready + self.raw < JOB).then_some(Trip { points: JOB, range, far: false, cook: false })
@@ -175,7 +182,8 @@ impl Bot {
     }
 
     fn need(&self) -> Need {
-        Need { hunger: self.hunger.get(), ready: self.bag.meals(), raw: self.dishes().map(|(d, n)| d.points * f64::from(n)).sum() }
+        let raw = self.dishes().map(|(d, n)| d.points * f64::from(n)).sum();
+        Need { hunger: self.hunger.get(), ready: self.bag.meals(), raw, is_hurt: self.health.get() <= HURT }
     }
 
     pub(super) fn is_starving(&self) -> bool {
@@ -384,7 +392,7 @@ mod tests {
     use crate::proto::vec3;
 
     fn need(hunger: f64, ready: f64, raw: f64) -> Need {
-        Need { hunger, ready, raw }
+        Need { hunger, ready, raw, is_hurt: false }
     }
 
     #[test]
@@ -401,6 +409,9 @@ mod tests {
         assert_eq!(job(need(20.0, 40.0, 20.0)).unwrap().range, HANDY, "not low, but there's room for more");
         assert_eq!(need(13.0, 0.0, 0.0).during_a_job(true, false), None, "told not to stock up");
         assert!(need(9.0, 0.0, 0.0).during_a_job(true, false).is_some(), "but not to starve either");
+        let hurt = |hunger| Need { is_hurt: true, ..need(hunger, 0.0, 0.0) }.during_a_job(true, false);
+        assert!(hurt(16.0).unwrap().far, "it won't heal on that");
+        assert_eq!(hurt(19.0), None, "but it will on this");
     }
 
     #[test]
