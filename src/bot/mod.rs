@@ -123,6 +123,8 @@ pub struct Bot {
     pub leave_items: Cell<i64>,
     moved: RefCell<VecDeque<Moved>>,
     corrections: Cell<u32>,
+    /// Where the server last put us, when, and how often in a row that was the same place.
+    held_up: Cell<(Vec3, i64, u32)>,
     was_sprinting: Cell<bool>,
     was_sneaking: Cell<bool>,
     resume_at: Cell<Option<i64>>,
@@ -163,6 +165,7 @@ impl Bot {
             leave_items: Cell::default(),
             moved: RefCell::default(),
             corrections: Cell::default(),
+            held_up: Cell::default(),
             was_sprinting: Cell::default(),
             was_sneaking: Cell::default(),
             resume_at: Cell::default(),
@@ -268,8 +271,14 @@ impl Bot {
             }
             Event::Subchunks { dimension, entries, .. } if dimension == self.world.borrow().dimension => {
                 let read = self.world.borrow_mut().on_sections(&entries);
-                if let Err(e) = read {
-                    self.log(format!("Chunk sections: {e}"));
+                match read {
+                    Ok(mistakes) => {
+                        if let Some(m) = mistakes.first() {
+                            let more = mistakes.len() - 1;
+                            self.log(format!("My map was wrong: {} at {},{},{}, not {} (and {more} more)", m.is, m.at.x, m.at.y, m.at.z, m.was));
+                        }
+                    }
+                    Err(e) => self.log(format!("Chunk sections: {e}")),
                 }
             }
             Event::UpdateBlock { at, block, layer: 0 } => self.world.borrow_mut().on_block(at, block),
@@ -337,21 +346,33 @@ impl Bot {
     /// The server found us somewhere else than we thought in one of the last ticks. Takes its word for that one and does
     /// the ticks since then over, as we've already told it what we did in them.
     fn on_correction(&self, position: Vec3, delta: Vec3, on_ground: bool, tick: i64) {
-        let world = self.world.borrow();
-        let mut body = self.body.borrow_mut();
-        *body = Body { vel: delta, on_ground };
         let mut p = position;
-        let mut moved = self.moved.borrow_mut();
-        moved.retain(|m| m.tick > tick);
-        for m in moved.iter() {
-            p = body.step(&*world, p, m.push, m.how);
+        {
+            let (world, mut body, mut moved) = (self.world.borrow(), self.body.borrow_mut(), self.moved.borrow_mut());
+            *body = Body { vel: delta, on_ground };
+            moved.retain(|m| m.tick > tick);
+            for m in moved.iter() {
+                p = body.step(&*world, p, m.push, m.how);
+            }
         }
         self.position.set(p);
+        // Again and again in the same place: there's something that isn't on our map.
+        let (at, last, times) = self.held_up.get();
+        let is_same = walk::distance(at, position) < 0.8 && tick - last < 40;
+        self.held_up.set((position, tick, if is_same { times + 1 } else { 0 }));
+        if is_same && times % 4 == 3 {
+            self.doubt_map(self.feet());
+        }
         // A few while walking are normal. A sample of them helps to spot trouble.
         self.corrections.set(self.corrections.get() + 1);
         if self.corrections.get() % 20 == 1 {
             self.log(format!("Server corrected position to {:.1}, {:.1}, {:.1} ({} so far)", p.x, p.y, p.z, self.corrections.get()));
         }
+    }
+
+    /// We don't get on here, which may be because our map is wrong.
+    pub(crate) fn doubt_map(&self, at: Pos) {
+        self.world.borrow_mut().doubt(at, self.tick.get(), &mut self.out.borrow_mut());
     }
 
     fn on_chat(self: &Rc<Self>, sender: &str, message: &str) {
@@ -445,6 +466,7 @@ impl Bot {
 
     pub fn run_tick(self: &Rc<Self>) {
         self.tick.set(self.tick.get() + 1);
+        self.world.borrow_mut().check(self.tick.get(), &mut self.out.borrow_mut());
         self.mind_bag();
         self.mind_respawn();
         self.resume();

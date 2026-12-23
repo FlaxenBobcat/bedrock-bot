@@ -166,6 +166,7 @@ pub struct SectionReply<'a> {
 }
 
 pub const SECTION_FOUND: u8 = 1;
+pub const SECTION_OF_AIR: u8 = 6;
 
 #[derive(Debug)]
 pub struct Attribute {

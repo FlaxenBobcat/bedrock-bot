@@ -84,18 +84,22 @@ impl Bot {
         }
     }
 
-    /// Bare hands take half a minute to beat a zombie. As soon as there's a spare moment at a table with the wood or
-    /// stone in the bag, makes a sword.
+    /// Bare hands take half a minute to beat a zombie, and seven seconds for a stone. As soon as the wood or stone for it is
+    /// in the bag, makes a sword, and another pickaxe when the last one has worn out.
     async fn arm_up(self: &Rc<Self>) -> Outcome<bool> {
         let next = &self.work.gather.next.arm;
-        if self.bag.best(weapon_score).is_some() || next.get() > self.tick.get() {
+        if next.get() > self.tick.get() || self.bag.find(|n| is_log(n) || is_planks(n)).is_none() {
             return Ok(false);
         }
-        if self.bag.find(|n| is_log(n) || is_planks(n)).is_none() {
-            return Ok(false);
+        let mut wanted = Vec::new();
+        if self.bag.best(weapon_score).is_none() {
+            wanted.extend(["stone_sword", "wooden_sword"]);
         }
-        for sword in ["stone_sword", "wooden_sword"] {
-            let Ok(plan) = self.plan_for(&[(sword, 1)], &Blocked::default()) else { continue };
+        if self.pick_level() == 0 && self.count("rock") >= 3 {
+            wanted.push("stone_pickaxe");
+        }
+        for tool in wanted {
+            let Ok(plan) = self.plan_for(&[(tool, 1)], &Blocked::default()) else { continue };
             if !plan.iter().all(|s| matches!(s.act, Act::Craft(_))) {
                 continue;
             }
@@ -105,6 +109,7 @@ impl Bot {
                     self.craft_step(s.token, s.count, way).await?;
                 }
             }
+            next.set(self.tick.get() + 60);
             return Ok(true);
         }
         Ok(false)
