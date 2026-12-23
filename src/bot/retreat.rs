@@ -120,7 +120,12 @@ impl Bot {
         let health = self.health.get() + self.absorption.get();
         let kinds: Vec<&str> = foes.iter().map(as_foe).collect();
         let has_run = tick - retreat.last.get() < BREATHER;
-        if health > too_little(&kinds, self.is_unarmed(), self.is_poorly_equipped()).max(if has_run { SPENT } else { 0.0 }) {
+        // What shoots and can't be got at is only to be got away from.
+        let is_pinned = foes.iter().any(|f| {
+            let is_shooter = shoots(f.kind) || as_foe(f) == "trident";
+            is_shooter && f.far > REACH + 0.5 && self.entities.borrow().get(&f.id).is_some_and(|e| tick < e.dull)
+        });
+        if !is_pinned && health > too_little(&kinds, self.is_unarmed(), self.is_poorly_equipped()).max(if has_run { SPENT } else { 0.0 }) {
             return None;
         }
         // In a hole, whoever shoots needs only get to the edge of it, also if we can't see them just now.
@@ -129,13 +134,13 @@ impl Bot {
         let hide = self.on_ground() && self.is_solid(beyond(self.feet(), 0)) && !self.in_water();
         // A warden's cry goes through walls.
         let hide = hide && tick >= retreat.no_hiding.get() && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
+        // Fit, there's nothing to wait for in a hole.
+        let hide = hide && health < RECOVERED;
         let can_build = hide && walls <= self.wall_count() as usize;
         if can_build || hide && has_time && self.can_dig_in() && self.dig_in_ticks() <= QUICK_DIG {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
             let bot = self.clone();
             self.begin_escape(async move {
-        // Fit, there's nothing to wait for in a hole.
-        let hide = hide && health < RECOVERED;
                 let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
                 if is_in {
                     bot.heal_up().await;

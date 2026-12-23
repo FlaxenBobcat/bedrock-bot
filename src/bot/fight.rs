@@ -29,6 +29,8 @@ const RANGED_FIGHT_RANGE: f64 = 12.0;
 const SHOT_AT_RANGE: f64 = 16.0;
 /// Goes after a mob for so many ticks without reaching it, and then leaves it alone for so many.
 const CHASE_TICKS: i64 = 120;
+/// The same for one that shoots, which hits us all that time: counted from when we last got a block closer.
+const SHOOTER_TICKS: i64 = 60;
 const DULL_TICKS: i64 = 400;
 /// Goes on after a mob for so many ticks once it's out of sight.
 const LOSE_SIGHT_TICKS: i64 = 40;
@@ -120,6 +122,18 @@ fn is_neutral(kind: &str) -> bool {
             | "dolphin"
             | "iron_golem"
     )
+}
+
+/// For how long we've been after one that's out of reach, and how close we've got. With one that shoots, getting a block
+/// closer starts the count again.
+fn chase(chased: i64, closest: f64, far: f64, is_shooter: bool) -> (i64, f64) {
+    if far <= REACH {
+        (0, f64::INFINITY)
+    } else if is_shooter && far < closest - 1.0 {
+        (0, far)
+    } else {
+        (chased + 1, closest)
+    }
 }
 
 pub(super) fn shoots(kind: &str) -> bool {
@@ -478,6 +492,9 @@ impl Bot {
             self.log(format!("Fighting a {} {:.1} blocks away", spaced(foe.kind), foe.far));
             fight.with.set(Some((foe.id, foe.kind)));
             self.survival.drop_errand();
+            if let Some(e) = self.entities.borrow_mut().get_mut(&foe.id) {
+                e.closest = f64::INFINITY;
+            }
         }
         fight.watch(foe, self.tick.get());
         // A shield or a piece of armour has worn out: the spare one on, without stopping.
@@ -496,8 +513,9 @@ impl Bot {
         self.ready_weapon();
         self.hold_weapon();
         if let Some(e) = self.entities.borrow_mut().get_mut(&foe.id) {
-            e.chased = if foe.far <= REACH { 0 } else { e.chased + 1 };
-            if e.chased > CHASE_TICKS {
+            let is_shooter = shoots(e.kind) || foe.held == "trident";
+            (e.chased, e.closest) = chase(e.chased, e.closest, foe.far, is_shooter);
+            if e.chased > if is_shooter { SHOOTER_TICKS } else { CHASE_TICKS } {
                 (e.chased, e.dull) = (0, self.tick.get() + DULL_TICKS);
                 fight.with.set(None);
             }
@@ -849,6 +867,15 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shooter_we_get_no_closer_to_is_given_up_sooner() {
+        assert_eq!(chase(30, f64::INFINITY, 12.0, true), (0, 12.0), "the first look");
+        assert_eq!(chase(30, 12.0, 10.5, true), (0, 10.5), "a block closer");
+        assert_eq!(chase(30, 10.5, 10.0, true), (31, 10.5), "not a whole block");
+        assert_eq!(chase(30, 10.5, 2.0, true), (0, f64::INFINITY), "in reach");
+        assert_eq!(chase(30, f64::INFINITY, 12.0, false).0, 31, "one that doesn't shoot costs nothing while it's out of reach");
+    }
 
     #[test]
     fn throws_land_where_they_are_meant_to() {
