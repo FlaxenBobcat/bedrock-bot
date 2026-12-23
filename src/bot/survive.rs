@@ -164,7 +164,7 @@ impl Bot {
             return Some(step);
         }
         let needs_rescue = self.needs_rescue();
-        if !needs_rescue && let Some(step) = self.retreat() {
+        if !needs_rescue && let Some(step) = self.retreat().or_else(|| self.lie_low()) {
             return Some(step);
         }
         if let Some(foe) = self.danger() {

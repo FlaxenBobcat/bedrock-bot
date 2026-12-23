@@ -40,6 +40,8 @@ const FIT: f64 = 17.0;
 const WAITING: f64 = 8.0;
 const QUIET: i64 = 100;
 const PATIENCE: i64 = 3600;
+/// With no more health than this, one more hit of anything may be the end.
+const HARDLY_ANY: f64 = 6.0;
 
 pub(super) struct Retreat {
     /// Till when we don't try again.
@@ -86,6 +88,12 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
         _ if is_bare => 9.0,
         _ => 7.0,
     }
+}
+
+/// Whether to wait behind walls although nothing is after us: left this weak, as after a witch's poison, a bot with no
+/// armour that goes on working in the dark is as good as dead. Only with something to eat does the waiting help.
+fn had_better_lie_low(health: f64, is_night: bool, is_bare: bool, can_heal: bool) -> bool {
+    health <= HARDLY_ANY && is_night && is_bare && can_heal
 }
 
 /// The cells around the one at `at`, those of `sides` in turn, and then the lid with what holds it up. Where the ground
@@ -147,19 +155,7 @@ impl Bot {
         let can_build = hide && walls <= self.wall_count() as usize;
         if can_build || hide && has_time && self.can_dig_in() && self.dig_in_ticks() <= QUICK_DIG {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
-            let bot = self.clone();
-            self.begin_escape(async move {
-                let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
-                if is_in {
-                    bot.heal_up().await;
-                }
-                // Also after walls that turn out not to be there: the server takes no block where something stands.
-                if !is_in || !bot.is_dug_in() {
-                    bot.survival.retreat.no_hiding.set(bot.tick.get() + STAND);
-                }
-                is_in
-            });
-            return self.go_on_escaping();
+            return self.hide(can_build);
         }
         // Runs. After a while without getting anywhere it may as well fight.
         if tick - retreat.last.get() > STAND {
@@ -179,6 +175,40 @@ impl Bot {
         let chew = (has_room && self.should_eat() || self.survival.is_eating()).then(|| self.eat(None, false)).flatten();
         let using = chew.is_some_and(|c| c.using);
         Some(Step { sprint: !using, using, look: Some(look), ..step })
+    }
+
+    /// Walls itself in while nothing is after us yet, when anything at all would finish us off.
+    pub(super) fn lie_low(self: &Rc<Self>) -> Option<Step> {
+        let health = self.health.get() + self.absorption.get();
+        let can_heal = self.hunger.get() >= 18.0 || self.bag.any_food().is_some();
+        let is_busy = self.is_working() && self.course.ward().is_none();
+        if !is_busy || !had_better_lie_low(health, self.is_night(), self.is_poorly_equipped(), can_heal) {
+            return None;
+        }
+        let can_stand = self.on_ground() && self.is_solid(beyond(self.feet(), 0)) && !self.in_water();
+        let can_build = self.tick.get() >= self.survival.retreat.no_hiding.get() && self.walls_to_build(self.feet()) <= self.wall_count() as usize;
+        if !can_stand || !can_build {
+            return None;
+        }
+        self.log(format!("Too hurt to go on (health {}): walling up", health.ceil()));
+        self.hide(true)
+    }
+
+    /// Puts up walls, or digs in, and waits there until we're better.
+    fn hide(self: &Rc<Self>, can_build: bool) -> Option<Step> {
+        let bot = self.clone();
+        self.begin_escape(async move {
+            let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
+            if is_in {
+                bot.heal_up().await;
+            }
+            // Also after walls that turn out not to be there: the server takes no block where something stands.
+            if !is_in || !bot.is_dug_in() {
+                bot.survival.retreat.no_hiding.set(bot.tick.get() + STAND);
+            }
+            is_in
+        });
+        self.go_on_escaping()
     }
 
     fn is_witch_near(&self) -> bool {
@@ -319,6 +349,15 @@ mod tests {
         assert!(too_little(&["trident"], false, true) > too_little(&["drowned"], false, true), "one that throws from afar");
         assert!(too_little(&["zombie"], true, true) > too_little(&["zombie"], false, true), "bare hands are no use");
         assert!(too_little(&["enderman"], false, true) >= 14.0, "hits too hard to stay with");
+    }
+
+    #[test]
+    fn hardly_alive_in_the_dark_it_waits_even_with_nothing_about() {
+        assert!(had_better_lie_low(2.0, true, true, true));
+        assert!(!had_better_lie_low(9.0, true, true, true), "can take a hit");
+        assert!(!had_better_lie_low(2.0, false, true, true), "by day there's little to run into");
+        assert!(!had_better_lie_low(2.0, true, false, true), "armour does its share");
+        assert!(!had_better_lie_low(2.0, true, true, false), "without food it wouldn't get any better");
     }
 
     #[test]
