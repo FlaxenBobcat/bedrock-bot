@@ -52,7 +52,12 @@ pub fn is_axe(name: &str) -> bool {
 }
 
 fn is_digging_tool(name: &str) -> bool {
-    name.ends_with("_pickaxe") || name.ends_with("_axe") || name.ends_with("_shovel")
+    name.ends_with("_pickaxe") || name.ends_with("_axe") || name.ends_with("_shovel") || name.ends_with("_sword")
+}
+
+/// A sword is for cobwebs: elsewhere it would only wear out.
+fn suits(tool: Tool, block: &Block) -> bool {
+    block.name == "web" || !tool.name.ends_with("_sword")
 }
 
 /// What we dig with. The default is a bare hand.
@@ -158,7 +163,7 @@ impl Bot {
     pub fn best_tool(&self, block: &Block) -> Option<(Option<usize>, f64)> {
         let pace = self.digging_pace();
         let mut best = (None, dig_ticks(block, Tool::default(), pace)?);
-        for (slot, tool) in self.digging_tools() {
+        for (slot, tool) in self.digging_tools().into_iter().filter(|t| suits(t.1, block)) {
             if let Some(ticks) = dig_ticks(block, tool, pace)
                 && ticks < best.1
             {
@@ -177,7 +182,7 @@ impl Bot {
     pub fn dig_table(&self) -> DigTicks {
         let tools: FxHashSet<Tool> = self.digging_tools().into_iter().map(|t| t.1).chain([Tool::default()]).collect();
         let pace = self.digging_pace();
-        Rc::new(move |k| tools.iter().filter_map(|&t| dig_ticks(k.block, t, pace)).fold(f64::INFINITY, f64::min))
+        Rc::new(move |k| tools.iter().filter(|&&t| suits(t, k.block)).filter_map(|&t| dig_ticks(k.block, t, pace)).fold(f64::INFINITY, f64::min))
     }
 
     /// Our tools for digging, and their slots.

@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::Bot;
 use super::bag::{spaced, weapon_score};
 use super::entities::{Entity, LONG_AGO};
+use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
 use super::hands::{PLACE_SLOT, REACH, side_facing};
 use super::planner::{self, Act, Blocked, CROPS, Means, PlanStep, Sight, Token, Way, crop, fits, is_animal, tries_for};
@@ -319,7 +320,7 @@ impl Bot {
         near.min_by(|a, b| a.2.total_cmp(&b.2)).map(|h| (h.0, h.1))
     }
 
-    fn sight(&self) -> Sight {
+    pub(super) fn sight(&self) -> Sight {
         self.take_census();
         let mut mobs: FxHashMap<&'static str, f64> = FxHashMap::default();
         for q in self.prey(None, true) {
@@ -348,7 +349,7 @@ impl Bot {
     }
 
     /// Whether someone has built something around here. Our own table and chest don't count.
-    fn is_built_around(&self, c: Pos, r: i32, heights: RangeInclusive<i32>) -> bool {
+    pub(super) fn is_built_around(&self, c: Pos, r: i32, heights: RangeInclusive<i32>) -> bool {
         let ours = [self.work.table.get(), self.home()];
         let world = self.world.borrow();
         let is_built = |p: Pos| world.at(p).is_some_and(looks_man_made) && !ours.contains(&Some(p));
@@ -403,9 +404,12 @@ impl Bot {
 
     pub fn plan_for(&self, targets: &[(Token, i32)], blocked: &Blocked) -> Result<Vec<PlanStep>, String> {
         let planner = self.planner().ok_or("I have not learned the recipes yet")?;
+        let sight = self.sight();
+        let water = sight.blocks.get("water").copied().filter(|&d| d <= 64.0);
         let means = Means {
             have: self.belongings(),
-            sight: self.sight(),
+            sight,
+            water,
             pick: self.pick_level(),
             table: self.near_table().is_some(),
             furnaces: self.near_furnaces().len() as i32,
@@ -493,6 +497,10 @@ impl Bot {
             if why == GiveUp::Full && memory.farming.get() {
                 return Err(why); // a farm has a chest for that
             }
+            // Fishing has its own patience: another go would only take as long again.
+            if matches!(plan[0].act, Act::Fish) && matches!(why, GiveUp::Because(_)) {
+                return Err(why);
+            }
             self.log(format!("Setback: {why}"));
             if let GiveUp::OutOf { gather, hunt, .. } = why {
                 blocked.gather.extend(gather);
@@ -537,6 +545,11 @@ impl Bot {
                     }
                 }
                 return self.smelt(&inputs).await;
+            }
+            Act::Fish => {
+                let (token, total) = (next.token, self.count(next.token) + next.count);
+                self.make_room(&[token]).await?;
+                return Box::pin(self.fish(&Tally::default(), &|| self.count(token) >= total)).await;
             }
             _ => {}
         }

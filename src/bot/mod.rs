@@ -14,6 +14,7 @@ pub mod duel;
 pub mod entities;
 mod escape;
 mod fight;
+pub mod fish;
 mod food;
 pub mod gather;
 pub mod hands;
@@ -112,6 +113,7 @@ pub struct Bot {
     pub senses: Senses,
     pub survival: Survival,
     sleep: beds::Sleep,
+    line: fish::Line,
     pub entities: RefCell<Entities>,
     pub players: RefCell<Vec<Player>>,
     /// Everyone online: unique ids and names.
@@ -160,6 +162,7 @@ impl Bot {
             senses: Senses::default(),
             survival: Survival::default(),
             sleep: beds::Sleep::default(),
+            line: fish::Line::default(),
             entities: RefCell::default(),
             players: RefCell::default(),
             roster: RefCell::default(),
@@ -264,6 +267,7 @@ impl Bot {
     pub fn on(self: &Rc<Self>, event: Event) {
         self.track(&event);
         self.feel(&event);
+        self.watch_line(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
             Event::ItemRegistry(items) => self.bag.learn_names(&items),
