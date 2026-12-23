@@ -10,6 +10,7 @@ use super::fight::{Foe, REACH, SWING_TICKS, is_too_strong, shoots};
 use super::hands::beyond;
 use super::script::{Step, turn};
 use super::senses::effect;
+use super::survive::MEAL_ROOM;
 use super::walk::{WALK_SPEED, flat, middle};
 use crate::proto::{Pos, pos, vec3};
 
@@ -168,7 +169,11 @@ impl Bot {
         retreat.last.set(tick);
         let me = self.position.get();
         let look = self.face(vec3(me.x + push.0 * 50.0, me.y, me.z + push.1 * 50.0));
-        Some(Step { sprint: true, look: Some(look), ..step })
+        // Health only comes back with food in us, and chewing leaves the legs free. There's no sprinting with a mouth full.
+        let has_room = foes.iter().all(|f| f.far > MEAL_ROOM);
+        let chew = (has_room && self.should_eat() || self.survival.is_eating()).then(|| self.eat(None, false)).flatten();
+        let using = chew.is_some_and(|c| c.using);
+        Some(Step { sprint: !using, using, look: Some(look), ..step })
     }
 
     fn is_witch_near(&self) -> bool {

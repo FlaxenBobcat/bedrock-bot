@@ -27,7 +27,7 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 /// Eating takes 32 ticks. This leaves a margin.
 const EAT_TICKS: i64 = 40;
 /// A meal that's begun goes on with a mob this far off.
-const MEAL_ROOM: f64 = 5.0;
+pub(super) const MEAL_ROOM: f64 = 5.0;
 const PICKUP_RANGE: f64 = 8.0;
 /// Something we couldn't get to in so many ticks isn't tried again for so many.
 const PICKUP_PATIENCE: i64 = 160;
@@ -305,7 +305,7 @@ impl Bot {
         self.tick.get() >= self.survival.next_meal.get()
     }
 
-    fn should_eat(&self) -> bool {
+    pub(super) fn should_eat(&self) -> bool {
         let (health, hunger) = (self.health.get(), self.hunger.get());
         // Health only comes back by itself with hunger at 18 or more.
         self.may_eat() && hunger < 20.0 && (hunger <= 14.0 || health < 19.0 && hunger < 18.0 || health <= 8.0)
