@@ -328,7 +328,7 @@ impl Digging<'_> {
             }
         }
         let down = pos(x, y - 1, z);
-        if (under || wet && o.dive) && w.at(down).is_some_and(|k| k.water) {
+        if (under || wet && o.dive) && w.at(down).is_some_and(|k| k.swims()) {
             reach(Move::Swim, down, SWIM, Need::NONE, More::default());
         }
         let low = k0.map_or(0.0, |k| k.low);
@@ -360,7 +360,7 @@ impl Digging<'_> {
                 }
             }
             let above = pos(nx, y + 1, nz);
-            if kn.water {
+            if kn.swims() {
                 let under = w.at(above).is_some_and(|k| k.water);
                 if under || w.passable_at(above) {
                     let need = if under { Need::NONE } else { Need::of(&[above]) };
@@ -380,7 +380,7 @@ impl Digging<'_> {
                     for d in 1..=100 {
                         let Some(b) = w.kind(nx, y - d, nz) else { break };
                         let deep = f64::from(d).sqrt();
-                        if b.water {
+                        if b.swims() {
                             reach(Move::Drop, pos(nx, y - d, nz), run + t + 2.0 + 5.0 * deep, need, More::default());
                             break;
                         }
@@ -444,7 +444,7 @@ impl Digging<'_> {
         }
         let through = |a: i32, b: i32| {
             w.kind(a, y, b).is_some_and(|k| {
-                (k.open || k.climb || k.low > 0.0 || k.water) && w.passable(a, y + 1, b) && (k.low <= 0.2 || w.passable(a, y + 2, b))
+                (k.open || k.climb || k.low > 0.0 || k.swims()) && w.passable(a, y + 1, b) && (k.low <= 0.2 || w.passable(a, y + 2, b))
             })
         };
         for (dx, dz) in CORNERS {
@@ -453,7 +453,7 @@ impl Digging<'_> {
             if !through(nx, nz) || !through(nx, z) || !through(x, nz) {
                 continue;
             }
-            if kn.water {
+            if kn.swims() {
                 reach(Move::Swim, pos(nx, y, nz), SWIM * DIAGONAL, Need::NONE, More::default());
             } else if w.floor(nx, y, nz) {
                 reach(Move::Walk, pos(nx, y, nz), run * DIAGONAL, Need::NONE, More::default());
@@ -854,6 +854,7 @@ impl Heap {
 mod tests {
     use super::*;
     use crate::game::data::data;
+    use crate::game::kind::kind_of;
 
     /// Rock from y 40 to 60 with air above it, and what's put in it.
     fn rock(boxes: &[(&str, [i32; 3], [i32; 3])]) -> World {
@@ -894,6 +895,15 @@ mod tests {
         let steps = route(&world, pos(10, 45, 10), options, |p| p.y == 61);
         let roof = steps.iter().find(|s| s.at == pos(10, 48, 10)).expect("up to the roof");
         assert!(roof.need.iter().any(|p| p == pos(10, 49, 10)));
+    }
+
+    #[test]
+    fn goes_round_a_column_that_would_drag_it_down() {
+        let mut world = rock(&[("water", [5, 60, 4], [15, 60, 6])]);
+        let drags = (0..data().states.len() as u16).find(|&s| kind_of(s).drags).expect("a bubble column over magma");
+        world.set(pos(10, 60, 5), drags);
+        let steps = route(&world, pos(5, 60, 5), Options::default(), |p| p.x >= 15);
+        assert!(steps.iter().all(|s| (s.at.x, s.at.z) != (10, 5)), "round it, not through it");
     }
 
     #[test]

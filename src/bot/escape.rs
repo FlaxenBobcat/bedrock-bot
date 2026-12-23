@@ -113,9 +113,9 @@ fn fall_harm(blocks: f64, onto: Option<&Kind>) -> f64 {
     }
 }
 
-/// Being in it hurts.
+/// Being in it hurts, or, in a column that drags down, keeps us there.
 fn is_harmful(k: &Kind) -> bool {
-    k.danger && !k.bulk
+    k.drags || k.danger && !k.bulk
 }
 
 /// There's room for a body, never mind what it does to us.
@@ -474,5 +474,7 @@ mod tests {
         let is = |name: &str| kind_of(data().block(name).unwrap().state);
         assert!(is_harmful(is("lava")) && has_room(is("lava")) && has_room(is("fire")));
         assert!(!is_harmful(is("magma")) && !has_room(is("magma")) && !is_harmful(is("water")));
+        let drags = (0..data().states.len() as u16).map(kind_of).find(|k| k.drags).expect("a bubble column over magma");
+        assert!(is_harmful(drags) && has_room(drags));
     }
 }
