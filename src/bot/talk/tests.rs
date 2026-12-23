@@ -23,6 +23,8 @@ const SENTENCES: &[(&str, &str)] = &[
     ("get me two stacks of dirt", "fetch dirt 128; give dirt 128 @me"),
     ("get me a dozen torches", "fetch torch 12; give torch 12 @me"),
     ("i want a few apples", "fetch apple 4; give apple 4 @me"),
+    ("get me some water", "fetch water_bucket 1; give water_bucket 1 @me"),
+    ("bring me a bucket of lava", "fetch lava_bucket 1; give lava_bucket 1 @me"),
     ("get me a couple of buckets", "fetch bucket 2; give bucket 2 @me"),
     ("gimme some food", "fetch cooked_meat 8; give cooked_meat 8 @me"),
     ("im hungry", "fetch cooked_meat 8; give cooked_meat 8 @me"),

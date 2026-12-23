@@ -41,6 +41,38 @@ pub fn is_planks(name: &str) -> bool {
     name.ends_with("_planks")
 }
 
+/// What a bucket can be filled with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Liquid {
+    Water,
+    Lava,
+    Milk,
+}
+
+impl Liquid {
+    pub const ALL: [Liquid; 3] = [Liquid::Water, Liquid::Lava, Liquid::Milk];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Liquid::Water => "water",
+            Liquid::Lava => "lava",
+            Liquid::Milk => "milk",
+        }
+    }
+
+    pub fn bucket(self) -> Token {
+        match self {
+            Liquid::Water => "water_bucket",
+            Liquid::Lava => "lava_bucket",
+            Liquid::Milk => "milk_bucket",
+        }
+    }
+
+    pub fn in_bucket(token: &str) -> Option<Liquid> {
+        Liquid::ALL.into_iter().find(|l| l.bucket() == token)
+    }
+}
+
 pub fn is_coal(name: &str) -> bool {
     matches!(name, "coal" | "charcoal")
 }
@@ -117,6 +149,9 @@ fn everyday_word(word: &str) -> Option<Token> {
         "sugarcane" => "sugar_cane",
         "sapling" => "oak_sapling",
         "obsidians" => "obsidian",
+        "water" => "water_bucket",
+        "lava" => "lava_bucket",
+        "milk" => "milk_bucket",
         "flower" => "dandelion",
         "terracotta" => "hardened_clay",
         "fence" => "oak_fence",
@@ -264,8 +299,7 @@ fn hopeless(token: &str) -> Option<&'static str> {
             (r"^(elytra|shulker|chorus|popped|purpur|end_|dragon)", "it only comes from the End"),
             (r"^(ice|packed_ice|blue_ice|grass_block|mycelium|podzol|\w+_ore|bee_nest|sculk\w*|\w*coral\w*|glass_pane_silk|turtle_egg)$", "it needs a silk touch tool"),
             (r"^(vine|\w+_leaves|seagrass|glow_lichen|hanging_roots|shears_only)$", "it has to be cut with shears, which I do not use"),
-            (r"^(water|lava|milk|powder_snow)_bucket$", "I cannot fill buckets yet"),
-            (r"^cake$", "it takes milk, and I cannot fill buckets yet"),
+            (r"^powder_snow_bucket$", "I cannot fill a bucket with powder snow"),
             (r"^(trident|totem|heart_of_the_sea|nautilus|music_disc|name_tag|saddle|enchanted|horn|goat|heavy_core|mace|breeze|trial|ominous|disc_|\w*armor_trim|\w*pottery_sherd|sponge|chainmail|\w+_horse_armor|tipped|sniffer|echo_shard|experience_bottle|recovery)", "it is only found as treasure or dropped by rare mobs"),
             (r"^(egg|milk|honey|honeycomb|\w*froglight|scute|turtle_scute|armadillo_scute|dragon_breath)", "it has to be collected from a living animal, which I cannot do yet"),
             (r"(command|barrier|bedrock|structure|spawn_egg|jigsaw|light_block|deny|allow|end_portal|mob_spawner|reinforced)", "nobody can get it in survival"),
@@ -299,6 +333,8 @@ fn is_rare(block: &str) -> bool {
 }
 
 const SMELT_TICKS: f64 = 200.0;
+/// Mining a block of obsidian, with the diamond pickaxe it takes.
+const OBSIDIAN_DIG: f64 = 360.0;
 /// Of distance, with some digging and detours.
 const TICKS_PER_BLOCK: f64 = 8.0;
 /// Exploring for something takes about this long.
@@ -525,6 +561,10 @@ pub enum Act {
     Smelt(Arc<Way>),
     /// Takes a rod to the water.
     Fish,
+    /// Fill empty buckets.
+    Fill(Liquid),
+    /// Make obsidian of lava, with water, and mine it.
+    Obsidian,
 }
 
 #[derive(Clone, Debug)]
@@ -713,6 +753,10 @@ impl Planner {
             }
         }
         cost.retain(|_, c| c.is_finite());
+        // What fills a bucket is found where it is; the bucket is the lesser part.
+        for liquid in Liquid::ALL {
+            cost.entry(liquid.bucket()).or_insert(1000.0);
+        }
         let groups: Vec<(Token, &Arc<Way>)> =
             GROUPS.iter().flat_map(|&(g, _)| self.crafts.get(g).into_iter().flatten().filter(move |w| w.token != g).map(move |w| (g, w))).collect();
         let all: Vec<(Token, &Arc<Way>)> = self.usable.iter().map(|w| (w.token, w)).chain(groups).collect();
@@ -768,6 +812,10 @@ impl Planner {
             if blocked(at) || hopeless(at).is_some() || WILD.sources.contains_key(at) {
                 break;
             }
+            if Liquid::in_bucket(at).is_some() {
+                at = "bucket";
+                continue;
+            }
             let ways = self.crafts.get(at).into_iter().flatten().filter(|w| !w.needs.iter().all(|n| seen.contains(&n.0)));
             let mut lacking: Vec<Vec<Token>> =
                 ways.map(|w| w.needs.iter().map(|n| n.0).filter(|w| !cost.contains_key(w) && !seen.contains(w)).collect()).collect();
@@ -803,7 +851,8 @@ impl Planner {
 
 /// A plan in words, for the log and chat.
 pub fn describe(steps: &[PlanStep]) -> String {
-    let mut parts: [(&str, Vec<String>); 5] = [("gather", vec![]), ("hunt for", vec![]), ("fish for", vec![]), ("smelt", vec![]), ("craft", vec![])];
+    let mut parts: [(&str, Vec<String>); 7] =
+        [("gather", vec![]), ("hunt for", vec![]), ("fish for", vec![]), ("smelt", vec![]), ("craft", vec![]), ("fill", vec![]), ("make", vec![])];
     for s in steps {
         let part = match s.act {
             Act::Gather { .. } => 0,
@@ -811,6 +860,8 @@ pub fn describe(steps: &[PlanStep]) -> String {
             Act::Fish => 2,
             Act::Smelt(_) => 3,
             Act::Craft(_) => 4,
+            Act::Fill(_) => 5,
+            Act::Obsidian => 6,
         };
         parts[part].1.push(format!("{} {}", s.count, worded(s.token)));
     }
@@ -883,7 +934,11 @@ impl Planning<'_> {
         let same = |s: &&mut PlanStep| {
             s.token == token
                 && match (&s.act, &act) {
-                    (Act::Gather { .. }, Act::Gather { .. }) | (Act::Hunt { .. }, Act::Hunt { .. }) | (Act::Fish, Act::Fish) => true,
+                    (Act::Gather { .. }, Act::Gather { .. })
+                    | (Act::Hunt { .. }, Act::Hunt { .. })
+                    | (Act::Fish, Act::Fish)
+                    | (Act::Obsidian, Act::Obsidian) => true,
+                    (Act::Fill(a), Act::Fill(b)) => a == b,
                     (Act::Craft(a), Act::Craft(b)) => a.recipe.as_ref().map(|r| &r.id) == b.recipe.as_ref().map(|r| &r.id),
                     (Act::Smelt(a), Act::Smelt(b)) => a.needs == b.needs,
                     _ => false,
@@ -933,6 +988,15 @@ impl Planning<'_> {
             let danger = if prey.iter().all(|p| !is_animal(p.mob)) { 600.0 * f64::from(n) } else { 0.0 };
             let act = Act::Hunt { mobs: prey.iter().map(|p| p.mob).collect() };
             choices.push(Choice { cost: near * 6.0 + 120.0 * f64::from(n) / each + danger, act, times: 0 });
+        }
+        if let Some(liquid) = Liquid::in_bucket(token) {
+            choices.push(Choice { cost: 400.0 + 100.0 * f64::from(n), act: Act::Fill(liquid), times: n });
+        }
+        if token == "obsidian" {
+            // The same digging as for obsidian that's there already, and the pouring on top: so it's a question of
+            // which is nearer, obsidian or lava.
+            let lava = sight.blocks.get("lava").copied().unwrap_or(UNSEEN / TICKS_PER_BLOCK);
+            choices.push(Choice { cost: lava * TICKS_PER_BLOCK + 400.0 + OBSIDIAN_DIG * f64::from(n), act: Act::Obsidian, times: n });
         }
         for way in self.planner.crafts.get(token).into_iter().flatten() {
             // Dyeing the wool we have doesn't make it more wool.
@@ -1020,6 +1084,19 @@ impl Planning<'_> {
                     self.put("fishing_rod", 1);
                 }
                 self.step(token, n, Act::Fish);
+            }
+            Act::Fill(_) => {
+                if !self.need("bucket", n) {
+                    return false;
+                }
+                self.step(token, n, choice.act.clone());
+            }
+            Act::Obsidian => {
+                if !self.tool(4) || !self.need("water_bucket", 1) {
+                    return false;
+                }
+                self.put("water_bucket", 1); // it comes back with us
+                self.step(token, n, choice.act.clone());
             }
             Act::Craft(way) | Act::Smelt(way) => {
                 if !way.smelt && way.size > 2 && !self.draft.has_table {
@@ -1163,5 +1240,28 @@ mod tests {
         let mut flopping = means(&[], None);
         flopping.sight.mobs.insert("cod", 3.0);
         assert_eq!(steps(&flopping, "cod", 1).unwrap(), "hunt for 1 cod");
+    }
+
+    fn planned(token: Token, n: i32, have: &[(&'static str, i32)], pick: u8) -> Result<String, String> {
+        let planner = Planner::learn(&[], Arc::new(Names::default()));
+        let means = Means { have: have.to_vec(), pick, ..Default::default() };
+        planner.plan(&[(token, n)], &means).map(|steps| describe(&steps))
+    }
+
+    #[test]
+    fn buckets_are_filled_where_something_to_fill_them_with_is() {
+        assert_eq!(planned("water_bucket", 1, &[("bucket", 1)], 0), Ok("fill 1 water bucket".into()));
+        assert_eq!(planned("milk_bucket", 2, &[("bucket", 2)], 0), Ok("fill 2 milk bucket".into()));
+        assert_eq!(planned("water_bucket", 1, &[("water_bucket", 1)], 0), Ok("nothing to do".into()));
+        let why = planned("lava_bucket", 1, &[], 0).unwrap_err();
+        assert!(why.starts_with("it takes bucket"), "{why}");
+    }
+
+    #[test]
+    fn obsidian_is_made_of_lava_with_water_and_a_diamond_pickaxe() {
+        let kit = [("water_bucket", 1), ("diamond_pickaxe", 1)];
+        assert_eq!(planned("obsidian", 10, &kit, 4), Ok("make 10 obsidian".into()));
+        let bucket_first = [("bucket", 1), ("diamond_pickaxe", 1)];
+        assert_eq!(planned("obsidian", 4, &bucket_first, 4), Ok("fill 1 water bucket; make 4 obsidian".into()));
     }
 }

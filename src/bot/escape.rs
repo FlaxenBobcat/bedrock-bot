@@ -9,21 +9,19 @@ use rustc_hash::FxHashMap;
 
 use super::Bot;
 use super::entities::LONG_AGO;
-use super::hands::side_facing;
 use super::script::{Look, Next, Script, Step, turn, until, wait};
 use super::senses::effect;
 use super::survive::Errand;
 use super::walk::{WALK_SPEED, middle};
 use crate::game::kind::Kind;
-use crate::game::physics::EYE;
-use crate::proto::send::UseOn;
+use crate::game::physics::{EYE, HALF_WIDTH};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// Ticks we let the server take us for swimming before we push away from what makes it think so.
 const FLAT: u32 = 5;
 
 /// The place in the hotbar for a bucket.
-const BUCKET_SLOT: usize = 6;
+pub(super) const BUCKET_SLOT: usize = 6;
 
 /// Ticks we have to be inside a block before we take it for real: the server may be about to say we aren't.
 const BURIED: u32 = 3;
@@ -44,8 +42,10 @@ const OFF_LEDGE: f64 = 0.3;
 /// No jump goes higher.
 const JUMP_TOP: f64 = 1.3;
 const FREE_FALL: f64 = 3.0;
-/// How near the ground has to be for the bucket.
-const POUR: f64 = 5.0;
+/// How near the ground has to be for the bucket. From any higher the server takes it for out of reach and does nothing:
+/// it took every pour with our feet up to 4.47 above the ground and none from 4.55 up. A fall covers less than 4 blocks
+/// a tick, so we never go past this without a tick to pour in.
+const POUR: f64 = 4.2;
 
 /// A lid is worth digging through if it's no thicker than this.
 const LID: i32 = 8;
@@ -64,8 +64,9 @@ pub(super) struct Escapes {
     /// The server has us flat in the water.
     pub(super) is_swimming: Cell<bool>,
     flat: Cell<u32>,
-    /// When we last poured water beneath us.
+    /// When we last poured water beneath us, and where it went.
     poured: Cell<i64>,
+    poured_at: Cell<Pos>,
 }
 
 impl Default for Escapes {
@@ -80,6 +81,7 @@ impl Default for Escapes {
             is_swimming: Cell::default(),
             flat: Cell::default(),
             poured: Cell::new(LONG_AGO),
+            poured_at: Cell::default(),
         }
     }
 }
@@ -91,6 +93,13 @@ impl Escapes {
         self.is_swimming.set(false);
         self.top.set(f64::NEG_INFINITY);
     }
+}
+
+/// The blocks a body standing with its feet there can rest on: the one under its middle first.
+fn under(feet: Vec3) -> [Pos; 5] {
+    let y = (feet.y - 0.1).floor() as i32;
+    [(0.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+        .map(|(x, z)| pos((feet.x + x * HALF_WIDTH).floor() as i32, y, (feet.z + z * HALF_WIDTH).floor() as i32))
 }
 
 /// Where a fall ends if we push that way.
@@ -346,7 +355,7 @@ impl Bot {
             // The water did its work, so we take it along again.
             if tick - escapes.poured.get() < 40 && self.bag.has("bucket").is_some() {
                 escapes.poured.set(LONG_AGO);
-                let (bot, at) = (self.clone(), self.cell(0.1));
+                let (bot, at) = (self.clone(), escapes.poured_at.get());
                 self.begin_escape(async move { bot.fetch_water(at).await });
                 return self.go_on_escaping();
             }
@@ -370,15 +379,22 @@ impl Bot {
         let Some(slot) = self.bag.has("water_bucket") else {
             return way.map(|_| steer);
         };
-        if self.bring_to_hand(slot, BUCKET_SLOT, || "water bucket ready to use".into()) {
-            let ground = pos(at.x.floor() as i32, at.y.floor() as i32 - 1, at.z.floor() as i32);
-            if height - at.y <= POUR && tick - escapes.poured.get() > 10 && self.is_solid(ground) {
-                self.click(ground, 1);
-                self.log("Pouring water to land in");
-                escapes.poured.set(tick);
-            }
+        // We may come to rest on the edge of a block, with nothing under our middle.
+        let ground = under(at).into_iter().find(|&p| self.is_solid(p));
+        if self.bring_to_hand(slot, BUCKET_SLOT, || "water bucket ready to use".into())
+            && let Some(ground) = ground.filter(|_| height - at.y <= POUR && tick - escapes.poured.get() > 10)
+        {
+            self.click(ground, 1);
+            self.log("Pouring water to land in");
+            escapes.poured.set(tick);
+            escapes.poured_at.set(pos(ground.x, ground.y + 1, ground.z));
         }
-        Some(Step { look: Some(Look { pitch: 89.9, ..ahead }), ..steer })
+        // While steering we have to look the way we push.
+        let aim = ground.map_or(Look { pitch: 89.9, ..ahead }, |g| {
+            let there = self.face(vec3(f64::from(g.x) + 0.5, f64::from(g.y) + 1.0, f64::from(g.z) + 0.5));
+            if way.is_some() { Look { yaw: ahead.yaw, ..there } } else { there }
+        });
+        Some(Step { look: Some(aim), ..steer })
     }
 
     /// The softest place we can still get to. No push if that makes no difference.
@@ -409,13 +425,9 @@ impl Bot {
 
     /// Pours water where we stand, and takes it back once it has done its work.
     async fn pour_and_fetch(self: Rc<Self>, ground: Pos) -> bool {
-        let Some(slot) = self.bag.has("water_bucket") else { return false };
-        if !self.hold(slot, BUCKET_SLOT).await {
+        if !self.pour_on(ground).await {
             return false;
         }
-        turn(Step::look(self.face(middle(ground)))).await;
-        self.click(ground, 1);
-        until(10, || self.bag.has("water_bucket").is_none()).await;
         until(20, || !self.survival.escapes.is_burning.get()).await;
         self.fetch_water(pos(ground.x, ground.y + 1, ground.z)).await
     }
@@ -423,15 +435,8 @@ impl Bot {
     /// Takes water back into the bucket.
     async fn fetch_water(self: Rc<Self>, at: Pos) -> bool {
         for _ in 0..3 {
-            let Some(slot) = self.bag.has("bucket") else { return true };
-            if !self.hold(slot, BUCKET_SLOT).await {
-                return true;
-            }
-            turn(Step::look(self.face(middle(at)))).await;
-            self.click(at, side_facing(at, self.position.get()));
-            self.use_held(UseOn::Air);
-            if until(12, || self.bag.has("water_bucket").is_some()).await {
-                return true;
+            if self.bag.has("bucket").is_none() || self.take_up(at, "water_bucket").await {
+                break;
             }
         }
         true // nothing depends on it
@@ -467,6 +472,15 @@ mod tests {
         assert_eq!((onto("stone", 3.0), onto("stone", 4.0), onto("stone", 23.0)), (0.0, 1.0, 20.0));
         assert_eq!(onto("slime", 60.0), 0.0);
         assert_eq!(onto("hay_block", 23.0), 4.0);
+    }
+
+    #[test]
+    fn a_body_near_an_edge_rests_on_the_block_beside_its_middle() {
+        let in_the_middle = under(vec3(2.5, 65.0, 7.5));
+        assert!(in_the_middle.iter().all(|&p| p == pos(2, 64, 7)));
+        let at_the_edge = under(vec3(2.8, 65.5, 7.5));
+        assert_eq!(at_the_edge[0], pos(2, 65, 7), "a slab's top is within its block");
+        assert!(at_the_edge.contains(&pos(3, 65, 7)));
     }
 
     #[test]

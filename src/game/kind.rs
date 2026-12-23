@@ -36,6 +36,8 @@ pub struct Kind {
     /// The game counts it as something solid.
     pub bulk: bool,
     pub water: bool,
+    /// Water or lava that isn't running: a bucket takes it.
+    pub source: bool,
     pub danger: bool,
     pub lava: bool,
     pub climb: bool,
@@ -190,6 +192,8 @@ fn learn(state: u16, n: &Names) -> Kind {
         block,
         bulk: block.solid,
         water: n.water,
+        source: matches!(name, "water" | "lava" | "flowing_water" | "flowing_lava")
+            && d.property(state, "liquid_depth").and_then(|v| v.as_i64()) == Some(0),
         danger: n.danger,
         lava: name.contains("lava"),
         climb: n.climb,
@@ -264,5 +268,19 @@ pub fn boxes_at(get: impl Fn(Pos) -> Option<&'static Kind>, k: &'static Kind, at
             [] if k.bulk => each(&FULL[0]),
             shape => shape.iter().for_each(each),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bucket_takes_only_water_and_lava_that_is_not_running() {
+        for name in ["water", "lava", "flowing_water", "flowing_lava"] {
+            let states = (0..data().states.len() as u16).filter(|&s| data().block_at(s).name == name);
+            assert_eq!(states.filter(|&s| kind_of(s).source).count(), 1, "{name}");
+        }
+        assert!(!kind_of(data().block("seagrass").unwrap().state).source);
     }
 }

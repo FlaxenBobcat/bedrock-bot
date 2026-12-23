@@ -50,7 +50,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `goto <x> <z>` or `goto <x> <y> <z>` | Goes to a place. `~` counts from where the bot is. |
 | `surface` | Digs up to open sky |
 | `stop` | Stops what it's doing |
-| `get <item> [count]` | Gets an item by mining, crafting, smelting, hunting or harvesting |
+| `get <item> [count]` | Gets an item by mining, crafting, smelting, hunting or harvesting. Also `water_bucket`, `lava_bucket`, `milk_bucket` and `obsidian`, which it makes by pouring water over lava. |
 | `plan <item> [count]` | Says what getting an item would take |
 | `mine <block> [count]` | Mines anything that can be dug |
 | `farm <item> [count]` | Keeps collecting an item and storing it in the home chest. With a count it stops after that many. |
@@ -110,6 +110,7 @@ It also builds simple shapes and houses without a file. They face the way you're
 - They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.
 - Underground they put up torches, so that monsters don't come up behind them. They make them from coal and sticks they carry.
 - A bot that gets nowhere for 30 seconds tries another way. If nothing helps, it gives up and says why.
+- With a water bucket they break a long fall and take the water back. With milk they cure poison and withering.
 - They only fight players who are on the list and ask for a duel.
 - In a fight to the death they use everything they have, including totems, golden apples, maces, end crystals, TNT minecarts and ender pearls.
 - A rod takes sticks and 2 string. They get the string from spiders or cobwebs close by, so give it to them where there are none.

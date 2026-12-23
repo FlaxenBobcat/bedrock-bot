@@ -6,6 +6,7 @@
 pub mod bag;
 mod beds;
 mod blasts;
+mod buckets;
 pub mod build;
 pub mod buildings;
 mod carts;
