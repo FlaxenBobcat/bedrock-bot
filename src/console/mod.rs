@@ -716,6 +716,30 @@ impl Console {
         .await
     }
 
+    /// A sentence for each of the bots, as if said to them, and what they answer.
+    async fn tell(&self, bots: &[Rc<Member>], text: &str) -> Reply {
+        let text = text.trim();
+        if text.is_empty() {
+            return refuse(400, "Type what they should do.");
+        }
+        let mut replies = Vec::new();
+        for member in bots {
+            let _turn = member.turn.lock().await;
+            let handle = member.state.borrow().handle();
+            let Some(handle) = handle else {
+                replies.push(format!("{} isn't in the game.", member.name));
+                continue;
+            };
+            match handle.command("tell", vec![text.into()]).await {
+                // The sentence was meant for another of them.
+                Ok((reply, _)) if reply.is_empty() => {}
+                Ok((reply, _)) => replies.push(format!("{}: {reply}", member.name)),
+                Err(why) => replies.push(format!("{}: {why}", member.name)),
+            }
+        }
+        Ok(json!({ "replies": replies }))
+    }
+
     async fn leave(self: &Rc<Self>, bots: &[Rc<Member>]) -> Reply {
         self.each(bots, async |member| {
             if !member.is_up() {

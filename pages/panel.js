@@ -92,6 +92,11 @@ $('mine').onsubmit = (e) => {
   e.preventDefault()
   command('mine', e.target.elements.what.value, e.target.elements.count.value)
 }
+$('tell').onsubmit = (e) => {
+  e.preventDefault()
+  command('tell', e.target.elements.text.value)
+  e.target.reset()
+}
 for (const b of document.querySelectorAll('[data-gear]')) b.onclick = () => command('gear', b.dataset.gear)
 $('surface').onclick = () => command('surface')
 $('stop').onclick = () => command('stop')

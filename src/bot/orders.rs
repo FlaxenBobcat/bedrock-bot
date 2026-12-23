@@ -11,6 +11,7 @@ use super::fish::{NO_ROD, Tally};
 use super::hands::REACH;
 use super::life::End;
 use super::planner::{Token, first_source};
+use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
@@ -76,42 +77,67 @@ fn coordinate(text: &str, here: f64) -> Option<f64> {
 }
 
 pub const NOT_HERE: &str = "The bot is not in the game right now.";
-const NO_NUMBERS: &str = "Those coordinates aren't numbers.";
+pub const NO_HOME: &str = "I don't know where home is. Stand by your chest and say \"this is home\".";
+const NO_NUMBERS: &str = "Those coordinates aren't numbers. Say something like goto 100 -200.";
 
 impl Bot {
     /// What someone says in chat. "!duel" is for whoever has that prefix; "!Rex duel" or "#Rex duel" is for Rex only.
+    /// Commands as `help` lists them are done as they always were. Anything else is talk.
     pub fn hear(self: &Rc<Self>, sender: &str, message: &str, quiet: bool) {
+        let command = self.typed_command(message);
+        if let Some((name, args)) = &command
+            && self.listening(|ears| talk::is_exact(name, args, ears))
+        {
+            return self.obey(sender, message, name, args, quiet);
+        }
+        if !self.converse(sender, message, quiet, command.is_some())
+            && let Some((name, args)) = command
+        {
+            self.obey(sender, message, &name, &args, quiet);
+        }
+    }
+
+    /// The words of a message that's typed as a command for us.
+    fn typed_command<'a>(&self, message: &'a str) -> Option<(String, Vec<&'a str>)> {
         let settings = &self.life.settings;
-        let words: Vec<&str> = message.strip_prefix(['!', '#']).unwrap_or_default().split_whitespace().collect();
+        let words: Vec<&'a str> = message.strip_prefix(['!', '#']).unwrap_or_default().split_whitespace().collect();
         let player = self.life.player();
         let is_named = words.first().is_some_and(|w| w.eq_ignore_ascii_case(&settings.username) || w.eq_ignore_ascii_case(&player));
         let words = match message.strip_prefix(&settings.command_prefix) {
             _ if is_named => words[1..].to_vec(),
             Some(rest) => rest.split_whitespace().collect(),
-            None => return,
+            None => return None,
         };
-        let Some((name, args)) = words.split_first() else { return };
+        let (name, args) = words.split_first()?;
         let name = name.to_lowercase();
-        if FROM_PANEL.contains(&name.as_str()) || QUESTIONS.contains(&name.as_str()) {
-            // From the file, which only its owner can write, there's no need to be on the list.
-            if !quiet && !self.life.listeners.include(sender) {
-                return self.log(format!("Ignored an order from {sender}, who is not on the list of players to listen to."));
-            }
-            self.log(format!("Command from {sender}: {message}"));
-            self.life.quiet.set(quiet);
-            self.order(&name, args, sender);
+        (FROM_PANEL.contains(&name.as_str()) || QUESTIONS.contains(&name.as_str())).then(|| (name, args.to_vec()))
+    }
+
+    fn obey(self: &Rc<Self>, sender: &str, message: &str, name: &str, args: &[&str], quiet: bool) {
+        // From the file, which only its owner can write, there's no need to be on the list.
+        if !quiet && !self.life.listeners.include(sender) {
+            return self.log(format!("Ignored an order from {sender}, who is not on the list of players to listen to."));
         }
+        self.log(format!("Command from {sender}: {message}"));
+        self.drop_question(sender);
+        self.life.quiet.set(quiet);
+        self.order(name, args, sender);
     }
 
     /// An order from the page or the console. Returns what the bot would have said.
     pub fn order_from_panel(self: &Rc<Self>, name: &str, args: &[String]) -> Result<String, String> {
-        if !FROM_PANEL.contains(&name) {
+        // "tell" takes a whole sentence.
+        if name != "tell" && !FROM_PANEL.contains(&name) {
             return Err("Unknown command".into());
         }
         if !self.is_here.get() {
             return Err(NOT_HERE.into());
         }
         let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.is_empty()).collect();
+        if name == "tell" {
+            self.log(format!("Panel: {}", args.join(" ")));
+            return Ok(self.tell(&args.join(" ")));
+        }
         let about = args.first().copied().unwrap_or_default();
         // Nobody in the game is asking, so a duel can't be accepted for a person from here.
         if name == "duel" && !self.find_player(about).is_some_and(|p| self.life.friends.include(&p.name)) {
@@ -140,7 +166,7 @@ impl Bot {
         self.life.conclude(self.life.order(), End::NotYet(self.life.last_reply.borrow().clone()));
     }
 
-    fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
+    pub(super) fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
         if QUESTIONS.contains(&name) || name == "skill" {
             return self.carry_out(name, args, sender);
         }
@@ -234,7 +260,7 @@ impl Bot {
         format!("{:.1}, {:.1}, {:.1}", p.x, p.y, p.z)
     }
 
-    fn say_help(&self) {
+    pub(super) fn say_help(&self) {
         let p = &self.life.settings.command_prefix;
         let all = [
             "pos",
@@ -291,6 +317,7 @@ impl Bot {
     fn order_goto(&self, args: &[&str]) {
         let me = self.position.get();
         let (x, y, z) = match args {
+            ["home"] => return self.go_home(),
             [x, z] => (coordinate(x, me.x), None, coordinate(z, me.z)),
             [x, y, z, ..] => match coordinate(y, self.feet().y.into()) {
                 Some(y) => (coordinate(x, me.x), Some(y.floor() as i32), coordinate(z, me.z)),
@@ -308,8 +335,17 @@ impl Bot {
         self.go_to(Target::place(x, y, z, label));
     }
 
+    fn go_home(&self) {
+        let Some(chest) = self.home() else {
+            return self.refuse(NO_HOME);
+        };
+        self.say("On my way home.");
+        self.stand_down("going somewhere else");
+        self.go_to(Target::next_to(chest, "home"));
+    }
+
     fn order_follow(&self, name: &str) {
-        let Some(p) = self.find_player(name) else { return self.refuse_for_now(format!("I can't see {name}.")) };
+        let Some(p) = self.find_player(name) else { return self.refuse_for_now(format!("I can't see {name}. They have to come closer.")) };
         self.stand_down("starting to follow");
         self.stop_job();
         let name = p.name;
@@ -322,7 +358,7 @@ impl Bot {
     }
 
     fn order_guard(self: &Rc<Self>, name: &str) {
-        let Some(p) = self.find_player(name) else { return self.refuse_for_now(format!("I can't find {name}.")) };
+        let Some(p) = self.find_player(name) else { return self.refuse_for_now(format!("I can't find {name}. They have to come closer.")) };
         self.stop_walking("starting guard duty");
         self.stop_job();
         self.say(format!("Guarding {}.", p.name));
@@ -336,6 +372,7 @@ impl Bot {
         let was_busy = self.is_working() || !self.course.is_idle() || had_ward;
         self.stop_job();
         self.stand_down("told to stop");
+        self.life.talk.stopped.replace("You told me to stop.".into());
         self.say(if was_busy { "Stopped." } else { "I'm not walking anywhere." });
     }
 
@@ -388,7 +425,7 @@ impl Bot {
             return self.usage("farm <item> [how many]");
         }
         let Some(Wanted { token, count, label }) = self.wanted(args, 0) else {
-            return self.refuse(format!("I don't know what \"{}\" is.", args.join(" ")));
+            return self.refuse(format!("I don't know what \"{}\" is. Use the game's name, such as oak_log.", args.join(" ")));
         };
         let plan = match self.explain(token, count.max(1)) {
             Ok(plan) => plan,
@@ -424,7 +461,7 @@ impl Bot {
         };
         match self.choose_home(near) {
             Some(c) => self.say(format!("I'll use the chest at {}, {}, {}.", c.x, c.y, c.z)),
-            None => self.refuse("I can't see a chest there."),
+            None => self.refuse("I can't see a chest there. Stand by one and say home."),
         }
     }
 
@@ -478,11 +515,16 @@ impl Bot {
         let is_known = |n: &str| n == "gear" || self.count(n) > 0 || self.planner().is_some_and(|p| p.token_for(n).is_some());
         let Gift { what, count, to } = read_gift(args, is_known);
         let is_found = |n: &str| self.find_player(n).is_some();
+        let asked_for = to.clone().unwrap_or_else(|| sender.to_owned());
         let to = match &to {
             Some(to) => [Some(to.as_str()), to.split(' ').next()].into_iter().flatten().find(|n| is_found(n)).map(str::to_owned),
             None => Some(sender.to_owned()).filter(|n| is_found(n)).or_else(|| self.course.following().filter(|n| is_found(n))),
         };
-        let Some(to) = to else { return self.refuse_for_now("Who should I give it to?") };
+        let Some(to) = to else {
+            let who =
+                if asked_for.is_empty() { "Who should I give it to?".into() } else { format!("I can't see {asked_for}. Come closer and ask again.") };
+            return self.refuse_for_now(who);
+        };
         self.start_job(format!("giving {what} to {to}"), true, move |bot| {
             let (what, to) = (what.clone(), to.clone());
             async move { bot.give(&what, count, &|| bot.find_player(&to).map(|p| p.pos)).await }

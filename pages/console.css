@@ -31,6 +31,10 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 #places input { width: 64px; margin-left: 6px; }
 #add, #listen { margin-left: auto; display: flex; gap: 8px; }
 #chat-note { margin-top: 8px; }
+#tell { display: flex; gap: 8px; margin: 10px 0; }
+#tell input { flex: 1; }
+#tell-reply { white-space: pre-line; margin: 0 0 10px; }
+#tell-reply:empty { display: none; }
 #listeners { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 #listeners li { display: flex; gap: 10px; align-items: center; padding: 4px 4px 4px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
 #none { margin-top: 12px; }

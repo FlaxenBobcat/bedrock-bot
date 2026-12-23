@@ -54,6 +54,11 @@
   <section id="work" aria-labelledby="work-title">
     <h2 id="work-title">Give a job</h2>
     <p id="who" class="dim"></p>
+    <form id="tell">
+      <input id="tell-text" aria-label="Tell them in your own words" placeholder="Tell them: get me some wood and meet me at the house" maxlength="256" autocomplete="off" required>
+      <button>Tell</button>
+    </form>
+    <p id="tell-reply" role="status"></p>
     <form id="job">
       <fieldset id="types">
         <legend class="hidden">What to do</legend>

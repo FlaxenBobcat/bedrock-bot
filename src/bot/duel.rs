@@ -209,7 +209,7 @@ impl Bot {
         let asked = if asked.is_empty() { &[sender][..] } else { asked };
         let mut foes: Vec<String> = Vec::new();
         for name in asked {
-            let Some(p) = self.sparring_partner(name) else { return self.refuse_for_now(format!("I can't see {name}.")) };
+            let Some(p) = self.sparring_partner(name) else { return self.refuse_for_now(format!("I can't see {name}. They have to come closer.")) };
             if !foes.contains(&p.name) {
                 foes.push(p.name);
             }
@@ -220,7 +220,7 @@ impl Bot {
             return self.refuse(format!("I only spar with people who ask for it themselves. {name} can type {prefix}duel."));
         }
         if !self.life.settings.survival || !self.bag.ready.get() {
-            return self.refuse_for_now("I am not ready yet.");
+            return self.refuse_for_now("I am not ready yet. Ask again in a moment.");
         }
         self.stop_job();
         let has_people = !foes.iter().all(is_bot);

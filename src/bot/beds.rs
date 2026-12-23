@@ -131,12 +131,12 @@ impl Bot {
     /// Sleeps in a bed close by, or in our own, which we take along again. Stays for so many ticks at most.
     pub(super) async fn go_to_bed(self: &Rc<Self>, stay: i64) -> Outcome {
         if !self.is_bedtime() {
-            return GiveUp::because("one can only sleep at night");
+            return GiveUp::because("one can only sleep at night. Ask me again after dark");
         }
         let bed = match self.bed_nearby() {
             Some(bed) => bed,
             None if self.count("bed") > 0 => self.make_bed().await?,
-            None => return GiveUp::because("there's no bed around here, and I have none with me"),
+            None => return GiveUp::because("there's no bed around here, and I have none with me. Give me one"),
         };
         self.now("Going to bed");
         let slept = self.sleep_in(bed, stay).await;
@@ -148,12 +148,12 @@ impl Bot {
 
     async fn sleep_in(self: &Rc<Self>, bed: Pos, stay: i64) -> Outcome {
         if !self.travel(Goal::in_reach_of(bed, 2.5), 2).await {
-            return GiveUp::because("I can't get to the bed");
+            return GiveUp::because("I can't get to the bed. Clear the way to it");
         }
         turn(Step::look(self.face(middle(bed)))).await;
         self.click(bed, 1);
         if !until(20, || self.sleep.is_asleep.get()).await {
-            return GiveUp::because("I can't sleep now");
+            return GiveUp::because("I can't sleep now. Get the monsters away and ask again");
         }
         self.now("Sleeping");
         let end = self.tick.get() + stay;
@@ -216,6 +216,6 @@ impl Bot {
             }
             self.step_aside().await;
         }
-        GiveUp::because("there's no room for my bed here")
+        GiveUp::because("there's no room for my bed here. Take me to open ground")
     }
 }

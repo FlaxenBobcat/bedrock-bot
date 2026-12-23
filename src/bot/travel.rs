@@ -236,7 +236,7 @@ impl Bot {
             guess: Rc::new(move |p| f64::from((above(p.x, p.z).unwrap_or(90) + 1 - p.y).max(0)) * STEP * 1.5),
         };
         if !self.travel(goal, 3).await {
-            return GiveUp::because("I could not find a safe way up from here");
+            return GiveUp::because("I could not find a safe way up from here. Dig me a way, or ask again");
         }
         let f = self.feet();
         self.say(format!("The way up is open: it comes out at {}, {}, {}.", f.x, f.y, f.z));
@@ -278,16 +278,20 @@ impl Bot {
         let token = if is_gear || self.count(what) > 0 { what } else { self.planner().and_then(|p| p.token_for(what)).unwrap_or(what) };
         let slots = if is_gear { self.spare_gear() } else { self.slots_with(token) };
         if slots.is_empty() {
-            self.say(if is_gear { "I have no spare gear.".into() } else { format!("I have no {}.", super::bag::spaced(token)) });
+            self.say(if is_gear {
+                "I have no spare gear. Say gear up and I'll make some.".into()
+            } else {
+                format!("I have no {0}. Say get {0} first.", super::bag::spaced(token))
+            });
             return Err(GiveUp::Told);
         }
         if whereabouts().is_none() {
-            self.say("I can't find you.");
+            self.say("I can't find you. Come where I can see you.");
             return Err(GiveUp::Told);
         }
         self.catch_up(whereabouts).await; // they may be a long way off, and moving
         let Some(at) = whereabouts().filter(|&at| distance(at, self.position.get()) <= 10.0) else {
-            self.say("I couldn't get to you.");
+            self.say("I couldn't get to you. Come closer and ask again.");
             return Err(GiveUp::Told);
         };
         let p = feet_of(at);
@@ -315,7 +319,7 @@ impl Bot {
         }
         self.close_screen();
         if given.is_empty() {
-            self.say("I couldn't throw it to you.");
+            self.say("I couldn't throw it to you. Come closer and ask again.");
             return Err(GiveUp::Told);
         }
         self.say(format!("Here you go: {}.", given.join(", ")));

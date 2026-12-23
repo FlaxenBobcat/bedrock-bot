@@ -37,6 +37,7 @@ struct Order {
     name: String,
     anyway: bool,
     max: Option<f64>,
+    text: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -97,6 +98,7 @@ impl Console {
                 _ => refuse(400, "Now or in the queue?"),
             },
             "stop" => self.stop_jobs(&bots()?).await,
+            "tell" => self.tell(&bots()?, &order.text).await,
             "skip" => self.skip_jobs(&bots()?).await,
             "clear" => self.clear_queues(&bots()?).await,
             "unqueue" => self.unqueue(&bots()?, order.id).await,

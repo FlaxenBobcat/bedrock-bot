@@ -778,24 +778,26 @@ impl Planner {
                 None => break,
             }
         }
-        let reason = if catch_share(at).is_some() {
+        let give = "Give me some if you have it";
+        let (reason, next): (String, &str) = if catch_share(at).is_some() {
             match means.water {
-                None => "there is no water in sight to fish in".into(),
-                Some(_) if !means.can_rig() => "fishing takes a rod or 2 string, and I see no spider or cobweb".into(),
-                Some(_) => "I found no good place to fish".into(),
+                None => ("there is no water in sight to fish in".into(), "Take me to a lake or the sea"),
+                Some(_) if !means.can_rig() => ("fishing takes a rod or 2 string, and I see no spider or cobweb".into(), "Give me string or a rod"),
+                Some(_) => ("I found no good place to fish".into(), "Take me to other water"),
             }
         } else if blocked(at) {
-            format!("I looked and could not get any {}", worded(at))
+            (format!("I looked and could not get any {}", worded(at)), "Take me somewhere else, or give me some")
         } else if let Some(reason) = hopeless(at) {
-            reason.into()
+            (reason.into(), give)
         } else if crop(at).is_some() || WILD.sources.get(at).is_some_and(|s| s.iter().all(|s| s.is_crop)) {
-            "it has to be grown, and I see no ripe crops around here".into()
+            ("it has to be grown, and I see no ripe crops around here".into(), "Ask me to plant some")
         } else if WILD.sources.contains_key(at) {
-            "there is none in sight and it is too rare to go looking for".into()
+            ("there is none in sight and it is too rare to go looking for".into(), "Show me where, or give me some")
         } else {
-            "I know no way to get it".into()
+            ("I know no way to get it".into(), give)
         };
-        if at == token { reason } else { format!("it takes {}, and {reason}", worded(at)) }
+        let reason = if at == token { reason } else { format!("it takes {}, and {reason}", worded(at)) };
+        format!("{reason}. {next}")
     }
 }
 
@@ -1137,8 +1139,14 @@ mod tests {
 
     #[test]
     fn says_at_once_why_there_is_no_fish() {
-        assert_eq!(steps(&means(&[("fishing_rod", 1)], None), "cod", 1).unwrap_err(), "there is no water in sight to fish in");
-        assert_eq!(steps(&means(&[], Some(20.0)), "cod", 1).unwrap_err(), "fishing takes a rod or 2 string, and I see no spider or cobweb");
+        assert_eq!(
+            steps(&means(&[("fishing_rod", 1)], None), "cod", 1).unwrap_err(),
+            "there is no water in sight to fish in. Take me to a lake or the sea"
+        );
+        assert_eq!(
+            steps(&means(&[], Some(20.0)), "cod", 1).unwrap_err(),
+            "fishing takes a rod or 2 string, and I see no spider or cobweb. Give me string or a rod"
+        );
     }
 
     #[test]
