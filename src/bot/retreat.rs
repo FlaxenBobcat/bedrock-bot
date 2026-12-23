@@ -40,6 +40,8 @@ const FIT: f64 = 17.0;
 const WAITING: f64 = 8.0;
 const QUIET: i64 = 100;
 const PATIENCE: i64 = 3600;
+/// The same with nothing to eat, when waiting does no good.
+const HOPELESS: i64 = 600;
 /// With no more health than this, one more hit of anything may be the end.
 const HARDLY_ANY: f64 = 6.0;
 
@@ -94,6 +96,13 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
 /// armour that goes on working in the dark is as good as dead. Only with something to eat does the waiting help.
 fn had_better_lie_low(health: f64, is_night: bool, is_bare: bool, can_heal: bool) -> bool {
     health <= HARDLY_ANY && is_night && is_bare && can_heal
+}
+
+/// Whether to stay behind the walls a while longer. Without food health won't come back, so then it's only till it's
+/// quiet, and by day, when we can see where to run, not for long in any case.
+fn is_waiting_worth_it(can_heal: bool, quiet: i64, waited: i64, is_night: bool) -> bool {
+    let patience = if can_heal { PATIENCE } else { HOPELESS };
+    (can_heal || quiet <= QUIET) && (is_night || waited <= patience)
 }
 
 /// The cells around the one at `at`, those of `sides` in turn, and then the lid with what holds it up. Where the ground
@@ -207,6 +216,9 @@ impl Bot {
             // Also after walls that turn out not to be there: the server takes no block where something stands.
             if !is_in || !bot.is_dug_in() {
                 bot.survival.retreat.no_hiding.set(bot.tick.get() + STAND);
+            } else if bot.hunger.get() < 18.0 && bot.bag.any_food().is_none() {
+                // Nor straight back in: something to eat won't come to us here.
+                bot.survival.retreat.no_hiding.set(bot.tick.get() + HOPELESS);
             }
             is_in
         });
@@ -315,8 +327,7 @@ impl Bot {
             let (health, hunger) = (self.health.get(), self.hunger.get());
             // Anything will do now, raw or not.
             let food = self.bag.food(hunger, health, |_| false).or_else(|| self.bag.any_food());
-            let heals = hunger >= 18.0 || food.is_some();
-            if !heals && tick - busy > QUIET || !self.is_night() && tick - began > PATIENCE {
+            if !is_waiting_worth_it(hunger >= 18.0 || food.is_some(), tick - busy, tick - began, self.is_night()) {
                 break;
             }
             let meal = if self.survival.is_eating() || hunger < 18.0 && food.is_some() && self.may_eat() { self.eat(food, false) } else { None };
@@ -361,6 +372,16 @@ mod tests {
         assert!(!had_better_lie_low(2.0, false, true, true), "by day there's little to run into");
         assert!(!had_better_lie_low(2.0, true, false, true), "armour does its share");
         assert!(!had_better_lie_low(2.0, true, true, false), "without food it wouldn't get any better");
+    }
+
+    #[test]
+    fn with_nothing_to_eat_it_does_not_sit_behind_walls_for_long() {
+        assert!(is_waiting_worth_it(true, 0, 3000, false), "healing");
+        assert!(!is_waiting_worth_it(true, 0, 4000, false), "long enough");
+        assert!(is_waiting_worth_it(true, 4000, 4000, true), "the night is waited out");
+        assert!(!is_waiting_worth_it(false, 0, 700, false), "nothing gets better");
+        assert!(is_waiting_worth_it(false, 0, 700, true), "but out there in the dark it could get worse");
+        assert!(!is_waiting_worth_it(false, 200, 200, true), "unless all has gone quiet");
     }
 
     #[test]
