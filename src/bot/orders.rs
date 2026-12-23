@@ -388,7 +388,11 @@ impl Bot {
         };
         self.stand_down("starting a job");
         self.say(format!("Making a full set of {tier} gear."));
-        self.start_job(format!("{tier} gear"), false, move |bot| async move { bot.gear(tier).await });
+        self.start_job(format!("{tier} gear"), false, move |bot| async move {
+            bot.gear(tier).await?;
+            bot.come_up().await;
+            Ok(())
+        });
     }
 
     /// Digs for something, however it's called: `mine iron 20`.
@@ -404,7 +408,7 @@ impl Bot {
         self.stand_down("starting a job");
         self.say(format!("Mining {count} {asked}."));
         let total = self.count(token) + count;
-        self.start_job(format!("mining {count} {asked}"), false, move |bot| async move { bot.obtain(token, total).await });
+        self.start_job(format!("mining {count} {asked}"), false, move |bot| async move { bot.fetch_and_come_up(token, total).await });
     }
 
     /// Gets any item, from scratch if need be.
@@ -417,7 +421,7 @@ impl Bot {
         self.stand_down("starting a job");
         self.say(format!("Getting {label}: {plan}."));
         let total = self.count(token) + count;
-        self.start_job(format!("getting {label}"), false, move |bot| async move { bot.obtain(token, total).await });
+        self.start_job(format!("getting {label}"), false, move |bot| async move { bot.fetch_and_come_up(token, total).await });
     }
 
     /// Get this item, however it's done. With a number it stops there, otherwise it goes on until told to stop, filling

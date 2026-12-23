@@ -143,6 +143,7 @@ Settings are in `config.json`, in the folder you start the program from.
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it stocking up on food ahead of time (animals, crops, berries, its home chest). It then gets some only during a job, when it is hungry and has nothing to eat. |
 | `plansFolder` | Where the building plans are, `plans` beside `config.json` unless you set it |
+| `onlyOreInSight` | `true` makes the bots go only for ore they have seen, as a player has to. With none in sight they look into caves, then dig a lit mine at the right height. It's slower. By default, `false`, they walk straight to the nearest ore on their map, also when it's hidden in rock. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 You can move things with these environment variables: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).

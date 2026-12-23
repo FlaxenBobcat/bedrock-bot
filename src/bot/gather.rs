@@ -14,6 +14,7 @@ use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
 use super::hands::{PLACE_SLOT, REACH, side_facing};
 use super::light::is_underground;
+use super::mine::{Shaft, is_buried};
 use super::planner::{self, Act, Blocked, CROPS, Means, PlanStep, Sight, Token, Way, crop, fits, is_animal, tries_for};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
@@ -69,6 +70,16 @@ pub struct Memory {
     pub(super) shopping: Cell<Option<Trip>>,
     /// What was in our own chest: where that is, when we looked, and what we saw.
     pub(super) stock: RefCell<Option<Stock>>,
+    /// Ore we've had in view.
+    pub(super) seen: RefCell<FxHashSet<Pos>>,
+    /// Parts of caves and mines we've been to, in squares of 8 blocks.
+    pub(super) explored: RefCell<FxHashSet<(i32, i32, i32)>>,
+    /// The mine we're digging.
+    pub(super) shaft: Cell<Option<Shaft>>,
+    /// Where the way down the mine turns, from the top.
+    pub(super) turns: RefCell<Vec<Pos>>,
+    /// Steps of mining that haven't shown what we're after.
+    pub(super) fruitless: Cell<u32>,
 }
 
 type Stock = (Pos, i64, Vec<(&'static str, i32)>);
@@ -308,8 +319,16 @@ impl Bot {
             is_free.then(|| 4.0 + off(me.x, corner.x).hypot(off(me.z, corner.z)).hypot(off(me.y, corner.y) * 1.2))
         });
         let mut near: FxHashMap<&'static str, f64> = FxHashMap::default();
-        for (k, away) in states.into_iter().filter(|(k, _)| is_ripe(k)) {
+        let is_fair = self.life.settings.only_ore_in_sight;
+        for (k, away) in states.into_iter().filter(|(k, _)| is_ripe(k) && !(is_fair && is_buried(k.name))) {
             near.entry(k.name).and_modify(|d| *d = d.min(away)).or_insert(away);
+        }
+        if is_fair {
+            self.look_for_ore();
+            for (p, name) in self.known_ore() {
+                let away = distance(middle(p), me);
+                near.entry(name).and_modify(|d| *d = d.min(away)).or_insert(away);
+            }
         }
         memory.census.replace(Some(Census { tick: t, at: me, near }));
         let prey = self.prey(None, false);
@@ -613,7 +632,17 @@ impl Bot {
         let first = blocks[0];
         let is_crop = crop(first).is_some();
         let reach = !blocks.iter().all(|b| is_natural(b)) || ["_log", "_stem", "leaves"].iter().any(|w| first.contains(w));
-        let found = self.find_blocks(blocks, if is_common(job.token) { 60 } else { 200 });
+        let mut found = self.find_blocks(blocks, if is_common(job.token) { 60 } else { 200 });
+        if self.life.settings.only_ore_in_sight && is_buried(first) {
+            self.look_for_ore();
+            found = self
+                .known_ore()
+                .into_iter()
+                .filter(|&(p, name)| blocks.contains(&name) && self.may_go(p))
+                .map(|(at, _)| Found { at, away: self.distance_to(at) })
+                .collect();
+            found.sort_by(|a, b| a.away.total_cmp(&b.away));
+        }
         let need = (f64::from(job.count) * tries_for(first, job.token)).ceil().max(1.0) as usize;
         let mut best: Option<(f64, f64, Vec<Found>)> = None;
         for vein in veins(&found, if reach { 3 } else { 1 }).into_iter().take(25) {
@@ -745,7 +774,13 @@ impl Bot {
                 let world = self.world.borrow();
                 let will_do = |k: &'static Kind| mine.contains(&k.name) || also.contains(&k.name);
                 let mut all = self.within(REACH + 0.3, will_do);
-                all.retain(|&(p, _)| self.may_go(p) && !self.is_in_building(p) && !(is_dry && is_beside_water(&world, p)));
+                let is_fair = self.life.settings.only_ore_in_sight;
+                all.retain(|&(p, k)| {
+                    self.may_go(p)
+                        && !self.is_in_building(p)
+                        && !(is_dry && is_beside_water(&world, p))
+                        && (!is_fair || !is_buried(k.name) || self.is_known(p))
+                });
                 // What's in view first: to get at the others we have to dig our way through.
                 all.iter().find(|b| self.view(b.0).is_ok()).or(all.first()).copied()
             };
@@ -849,6 +884,13 @@ impl Bot {
             memory.census.take();
             memory.note_progress(); // (patience isn't a stall)
             return Ok(());
+        }
+        // Ore that's in the map but never in view isn't found by walking about: that takes a cave or a mine.
+        if self.life.settings.only_ore_in_sight
+            && let Some(ore) = jobs.iter().find(|j| blocks_of(j).first().is_some_and(|b| is_buried(b)))
+            && jobs.iter().all(|j| is_common(j.token) || blocks_of(j).first().is_some_and(|b| is_buried(b)))
+        {
+            return self.prospect(ore).await;
         }
         self.pack_up().await;
         let start = self.feet();

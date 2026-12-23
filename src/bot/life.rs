@@ -58,6 +58,9 @@ pub struct Settings {
     pub panel_port: Option<u16>,
     pub keep_away: Vec<Area>,
     pub auto_food: bool,
+    /// Go only for ore that's been in view, as a player would, and dig a branch mine for the rest. Without it the bot
+    /// walks straight to whatever ore is in the map it has, hidden or not.
+    pub only_ore_in_sight: bool,
     /// Where the bot's own files go.
     #[serde(skip)]
     pub folder: PathBuf,
@@ -84,6 +87,7 @@ impl Default for Settings {
             panel_port: Some(8420),
             keep_away: Vec::new(),
             auto_food: true,
+            only_ore_in_sight: false,
             folder: PathBuf::from("."),
         }
     }

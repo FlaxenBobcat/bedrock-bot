@@ -24,6 +24,7 @@ pub mod hands;
 pub mod life;
 mod light;
 mod mace;
+mod mine;
 mod mobs;
 pub mod mover;
 pub mod moves;
