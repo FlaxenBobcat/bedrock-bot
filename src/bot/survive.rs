@@ -26,6 +26,8 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// Eating takes 32 ticks. This leaves a margin.
 const EAT_TICKS: i64 = 40;
+/// A meal that's begun goes on with a mob this far off.
+const MEAL_ROOM: f64 = 5.0;
 const PICKUP_RANGE: f64 = 8.0;
 /// Something we couldn't get to in so many ticks isn't tried again for so many.
 const PICKUP_PATIENCE: i64 = 160;
@@ -169,6 +171,13 @@ impl Bot {
             // Badly hurt: eats a golden apple while backing away.
             if needs_rescue && let Some(chew) = self.eat(None, true) {
                 return Some(Step { using: chew.using, ..self.back_away() });
+            }
+            // A meal goes on while it's still a way off: chewing takes under two seconds, and starting over never ends.
+            if survival.is_eating()
+                && foe.far > MEAL_ROOM
+                && let Some(chew) = self.eat(None, false)
+            {
+                return Some(chew);
             }
             return Some(self.fight_mob(foe));
         }
