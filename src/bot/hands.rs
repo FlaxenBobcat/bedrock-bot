@@ -1,5 +1,6 @@
 //! What the bot does with its hands: digging, holding, placing and opening things.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -45,6 +46,19 @@ fn opens(name: &str) -> bool {
 
 fn is_wood(name: &str) -> bool {
     is_planks(name) || is_log(name)
+}
+
+fn is_plain_filler(name: &str) -> bool {
+    is_filler(name) && !matches!(name, "cobblestone" | "cobbled_deepslate" | "blackstone")
+}
+
+/// Blocks held back from building, until this is dropped.
+pub struct Kept<'a>(&'a Cell<u32>);
+
+impl Drop for Kept<'_> {
+    fn drop(&mut self) {
+        self.0.set(0);
+    }
 }
 
 pub fn is_axe(name: &str) -> bool {
@@ -363,7 +377,22 @@ impl Bot {
         self.bag.count(is_filler)
     }
 
+    /// Blocks to build with on the way somewhere, leaving what's about to be crafted from.
+    pub fn spare_filler(&self) -> u32 {
+        self.filler_count().saturating_sub(self.work.keep.get())
+    }
+
+    /// Holds so many blocks back from building, until the result is dropped.
+    pub fn keep_blocks(&self, count: u32) -> Kept<'_> {
+        self.work.keep.set(count);
+        Kept(&self.work.keep)
+    }
+
     pub async fn hold_filler(&self) -> bool {
+        // Rock is what gets crafted from, so with some held back anything else goes first.
+        if self.work.keep.get() > 0 && self.bag.find(is_plain_filler).is_some() {
+            return self.hold_block(is_plain_filler).await;
+        }
         self.hold_block(is_filler).await
     }
 

@@ -10,6 +10,7 @@ use super::script::{Step, turn, until, wait};
 use super::travel::apart;
 use super::work::{GiveUp, Outcome};
 use crate::game::data::data;
+use crate::game::kind::is_filler;
 use crate::game::physics::EYE;
 use crate::path::router::Goal;
 use crate::proto::packets::{Item, Recipe, screen};
@@ -21,6 +22,13 @@ const SMELT_TICKS: i64 = 200;
 
 pub fn stack_size(name: &str) -> u16 {
     data().item(name).map(|i| i.stack).or_else(|| data().block(name).map(|b| b.stack)).unwrap_or(64)
+}
+
+/// How many blocks that we'd also build with go into a recipe made so many times, given what we carry.
+fn blocks_in(ingredients: &[(Token, i32)], times: i32, carried: &[&str]) -> u32 {
+    let is_block = |token: Token| carried.iter().any(|n| is_filler(n) && fits(token, n));
+    let each: i32 = ingredients.iter().filter(|i| is_block(i.0)).map(|i| i.1).sum();
+    u32::try_from(each * times).unwrap_or(0)
 }
 
 /// A furnace at work.
@@ -99,6 +107,10 @@ impl Bot {
         if way.size <= 2 {
             self.open_bag().await;
         } else {
+            // The way to the table mustn't use up what's to be made there.
+            let ingredients: Vec<(Token, i32)> = filled(recipe).filter_map(|i| Some((token_of(&i.want)?, i.count))).collect();
+            let carried: Vec<&str> = self.belongings().iter().map(|b| b.0).collect();
+            let _kept = self.keep_blocks(blocks_in(&ingredients, times, &carried));
             let table = self.bring_up("crafting_table").await?;
             self.open(table, screen::WORKBENCH).await?;
         }
@@ -515,6 +527,14 @@ mod tests {
         assert_eq!(basics(&stocked), ["iron_sword"], "the job's own sword rather than one of stone");
         assert!(basics(&Outfit { pickaxe_at_once: true, has_sword: true, ..stocked }).is_empty());
         assert_eq!(basics(&Outfit { pick: 1, pickaxe_at_once: true, has_sword: true, ..stocked }), ["iron_pickaxe"]);
+    }
+
+    #[test]
+    fn the_rock_for_a_tool_is_not_built_with_on_the_way() {
+        let carried = ["cobblestone", "dirt", "stick", "oak_planks"];
+        assert_eq!(blocks_in(&[("rock", 3), ("stick", 2)], 1, &carried), 3);
+        assert_eq!(blocks_in(&[("cobblestone", 8)], 7, &carried), 56);
+        assert_eq!(blocks_in(&[("planks", 6), ("iron_ingot", 1)], 1, &carried), 0, "planks aren't built with");
     }
 
     #[test]
