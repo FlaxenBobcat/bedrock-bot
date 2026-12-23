@@ -264,6 +264,7 @@ impl Bot {
             let ready = self.tick.get() + i64::from(load.count) * SMELT_TICKS + 4;
             running.push(Running { at, load, ready, is_ours: used.is_none() });
         }
+        let mut trouble = Ok(());
         for Running { at: p, load, ready, is_ours } in running {
             if !self.block_name(p).contains("furnace") {
                 continue;
@@ -271,20 +272,25 @@ impl Bot {
             let patient = self.work.watch.patiently();
             until((i64::from(load.count) * SMELT_TICKS) as u32 + 100, || self.tick.get() >= ready).await;
             drop(patient);
-            if self.distance_to(p) > REACH {
+            // Within reach isn't enough: the other furnaces, or what we built on the way, may hide this one.
+            if self.distance_to(p) > REACH || self.view(p).is_err() {
                 let goal = Goal::around(p, move |f| apart(f, p).hypot(f64::from(f.y + 1 - p.y)) <= 2.5);
                 self.travel(goal, 2).await;
             }
-            self.empty_furnace(p, load.count).await?;
+            // One that can't be got at mustn't lose us what's in the others.
+            let emptied = self.empty_furnace(p, load.count).await;
             // By hand it takes a quarter of a minute and breaks for good. Left standing we may use it again.
-            if is_ours && self.pick_level() > 0 {
-                self.dig(p).await;
+            // One of ours that won't open gets broken all the same, as it then drops what it holds.
+            if is_ours && (self.pick_level() > 0 || emptied.is_err()) && self.dig(p).await && emptied.is_err() {
+                wait(6).await;
+                self.collect(&|_| true, 5.0).await;
             }
+            trouble = trouble.and(emptied);
         }
         wait(4).await;
         self.collect(&|n| n == "furnace", 7.0).await;
         self.refresh_bag();
-        Ok(())
+        trouble
     }
 
     /// Furnaces close enough to walk to, that aren't burning. Nearest first.
