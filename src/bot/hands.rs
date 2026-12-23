@@ -166,6 +166,11 @@ impl Bot {
         Some(best)
     }
 
+    /// How long digging a block would take with a tool that we may not have.
+    pub fn ticks_with(&self, block: &Block, name: Token) -> f64 {
+        dig_ticks(block, Tool { name, efficiency: 0 }, self.digging_pace()).unwrap_or(f64::INFINITY)
+    }
+
     /// How long digging each kind of block takes, with the tools we have now.
     pub fn dig_table(&self) -> DigTicks {
         let tools: FxHashSet<Tool> = self.digging_tools().into_iter().map(|t| t.1).chain([Tool::default()]).collect();

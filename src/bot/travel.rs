@@ -22,6 +22,11 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 /// How long to think about the way for a small errand.
 const BRIEFLY: Duration = Duration::from_millis(60);
 
+/// Whether we pick up what lies at `at` with our feet here: anything within a block of us, or half a block above or below.
+fn picks_up(feet: Vec3, at: Vec3) -> bool {
+    (at.x - feet.x).abs() <= 1.3 && (at.z - feet.z).abs() <= 1.3 && (-0.6..=2.2).contains(&(at.y - feet.y))
+}
+
 /// How far apart two feet blocks are on the level.
 pub fn apart(a: Pos, b: Pos) -> f64 {
     f64::from(a.x - b.x).hypot(f64::from(a.z - b.z))
@@ -91,6 +96,15 @@ impl Bot {
     pub async fn go_dry(self: &Rc<Self>, goal: Goal) -> bool {
         let (bot, reached) = (self.clone(), goal.reached);
         self.travel(Goal { reached: Rc::new(move |p| reached(p) && !bot.is_water(p)), guess: goal.guess }, 1).await
+    }
+
+    /// Goes to a goal, but only to where we stand on something, out of the water. Hanging on to a vine, digging takes five
+    /// times as long. Returns whether it got there.
+    pub async fn stand_firm(self: &Rc<Self>, goal: Goal, briefly: bool) -> bool {
+        let (bot, reached) = (self.clone(), goal.reached);
+        let is_firm = move |p: Pos| reached(p) && !bot.is_water(p) && bot.is_solid(pos(p.x, p.y - 1, p.z));
+        let goal = Goal { reached: Rc::new(is_firm), guess: goal.guess };
+        if briefly { self.pop_over(goal, 1).await } else { self.travel(goal, 1).await }
     }
 
     /// A few steps away from here, and out of the water if we're in it.
@@ -168,15 +182,18 @@ impl Bot {
                 around.map(|(&id, e)| (id, e.pos, distance(e.pos, feet))).filter(|d| d.2 <= range).min_by(|a, b| a.2.total_cmp(&b.2))
             };
             let Some((id, at, _)) = nearest else { return };
-            let p = pos(at.x.floor() as i32, (at.y + 0.1).floor() as i32, at.z.floor() as i32);
-            // Things lie about for half a second before they can be picked up, and only from within a block or so: step
-            // right onto them if that's not enough.
+            // It may still be falling: go to where it comes down.
+            let mut p = pos(at.x.floor() as i32, (at.y + 0.1).floor() as i32, at.z.floor() as i32);
+            let is_air = |p: Pos| self.kind(p).is_some_and(|k| !k.bulk && !k.water);
+            let drop = (1..=12).take_while(|&d| is_air(pos(p.x, p.y - d, p.z))).count() as i32;
+            p.y -= drop;
+            let lands = vec3(at.x, at.y - f64::from(drop), at.z);
             let is_gone = || !self.entities.borrow().contains_key(&id);
             let miss = || {
                 self.work.lost.borrow_mut().insert(id, t + 400);
             };
-            let is_close = move |f: Pos| (f.x - p.x).abs() + (f.z - p.z).abs() <= 1 && (f.y - p.y).abs() <= 1;
-            if !is_close(self.feet()) && !self.pop_over(Goal::around(p, is_close), 1).await {
+            let is_close = move |f: Pos| picks_up(vec3(f64::from(f.x) + 0.5, f.y.into(), f64::from(f.z) + 0.5), lands);
+            if !picks_up(feet, lands) && !self.pop_over(Goal::around(p, is_close), 1).await {
                 // Up on the leaves, as logs often are: take those away and it falls.
                 let under = pos(p.x, p.y - 1, p.z);
                 if self.kind(under).is_some_and(|k| k.leaves) && self.distance_to(under) <= REACH && self.dig(under).await {
@@ -186,9 +203,11 @@ impl Bot {
                 }
                 continue;
             }
+            // Things lie about for half a second before they can be picked up.
             if until(14, is_gone).await {
                 continue;
             }
+            // Right onto it, then.
             self.pop_over(Goal::around(p, move |f| f.x == p.x && f.z == p.z && (f.y - p.y).abs() <= 1), 1).await;
             if !until(14, is_gone).await {
                 miss();
