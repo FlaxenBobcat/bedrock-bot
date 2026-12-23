@@ -709,7 +709,10 @@ impl Bot {
             let next = {
                 let world = self.world.borrow();
                 let will_do = |k: &'static Kind| mine.contains(&k.name) || also.contains(&k.name);
-                self.within(REACH + 0.3, will_do).into_iter().find(|&(p, _)| self.may_go(p) && !(is_dry && is_beside_water(&world, p)))
+                let mut all = self.within(REACH + 0.3, will_do);
+                all.retain(|&(p, _)| self.may_go(p) && !(is_dry && is_beside_water(&world, p)));
+                // What's in view first: to get at the others we have to dig our way through.
+                all.iter().find(|b| self.view(b.0).is_ok()).or(all.first()).copied()
             };
             let Some((p, k)) = next else { break };
             let f = self.feet();
