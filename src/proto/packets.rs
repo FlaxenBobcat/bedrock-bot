@@ -84,8 +84,11 @@ pub type Metadata = Vec<(u32, MetaValue)>;
 pub mod meta {
     pub const FLAGS: u32 = 0;
     pub const NAMETAG: u32 = 4;
+    pub const OWNER: u32 = 5;
+    pub const TARGET: u32 = 6;
     pub const POTION_COLOR: u32 = 8;
     pub const POTION_AUX_VALUE: u32 = 36;
+    pub const FUSE: u32 = 55;
     pub const FLAGS_EXTENDED: u32 = 92;
 
     /// Bits of `FLAGS`.
@@ -93,7 +96,9 @@ pub mod meta {
         pub const ON_FIRE: i64 = 1;
         pub const USING_ITEM: i64 = 1 << 4;
         pub const SADDLED: i64 = 1 << 8;
+        pub const IGNITED: i64 = 1 << 10;
         pub const BABY: i64 = 1 << 11;
+        pub const CHARGED: i64 = 1 << 27;
         pub const TAMED: i64 = 1 << 28;
         pub const LEASHED: i64 = 1 << 30;
         pub const SHEARED: i64 = 1 << 31;
@@ -241,6 +246,7 @@ pub enum Event<'a> {
     Latency { timestamp: u64, needs_response: bool },
     Text { kind: u8, source: String, message: String },
     Time(i32),
+    Clocks(Vec<Clock>),
     StartGame(Box<StartGame>),
     AddPlayer { unique_id: i64, id: u64, name: String, position: Vec3, yaw: f32, held: Item, metadata: Metadata },
     AddEntity { unique_id: i64, id: u64, kind: String, position: Vec3, velocity: Vec3, yaw: f32, metadata: Metadata },
@@ -279,6 +285,16 @@ pub enum Event<'a> {
     Responses(Vec<Response>),
     PlayerList(Vec<PlayerRecord>),
     PlayerLocation { unique_id: i64, position: Option<Vec3> },
+}
+
+/// One of the clocks of the world's dimensions. Games from 1.26 on tell the time with these. The name only comes with the
+/// first message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clock {
+    pub id: u64,
+    pub name: Option<String>,
+    pub time: i32,
+    pub is_paused: bool,
 }
 
 /// Reads a packet, or says `None` for one that's of no use here.
@@ -413,6 +429,7 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         }
         174 => subchunks(r)?,
         189 => Event::DeathInfo { cause: r.string()? },
+        344 => Event::Clocks(clocks(r)?),
         326 => {
             let (unique_id, hidden) = (r.zigzag64()?, r.varint()? != 0);
             r.zigzag32()?;
@@ -612,6 +629,26 @@ fn response(r: &mut Reader) -> Read<Response> {
     Ok(Response { status, request_id, containers: containers.unwrap_or_default() })
 }
 
+fn clocks(r: &mut Reader) -> Read<Vec<Clock>> {
+    const TIMES: u32 = 0;
+    const ALL: u32 = 1;
+    match r.varint()? {
+        TIMES => r.list(|r| Ok(Clock { id: r.varint64()?, name: None, time: r.zigzag32()?, is_paused: r.bool()? })),
+        ALL => r.list(|r| {
+            let clock = Clock { id: r.varint64()?, name: Some(r.string()?), time: r.zigzag32()?, is_paused: r.bool()? };
+            // Moments of the day that have a name.
+            r.list(|r| {
+                r.varint64()?;
+                r.string()?;
+                r.zigzag32()?;
+                r.option(Reader::i32)
+            })?;
+            Ok(clock)
+        }),
+        _ => Ok(Vec::new()),
+    }
+}
+
 fn level_chunk<'a>(r: &mut Reader<'a>) -> Read<Event<'a>> {
     let (x, z, dimension, count) = (r.zigzag32()?, r.zigzag32()?, r.zigzag32()?, r.varint()?);
     let highest = r.option(Reader::zigzag32)?;
@@ -764,5 +801,17 @@ mod tests {
             let Ok(Some(Event::UpdateBlock { at, block, layer })) = read(&packet) else { panic!("not a block") };
             assert_eq!((at, block, layer), (pos(1, 64, -2), 300, 0));
         }
+    }
+
+    #[test]
+    fn the_time_comes_from_the_worlds_clocks() {
+        let clocks = |packet: &[u8]| match read(packet) {
+            Ok(Some(Event::Clocks(clocks))) => clocks,
+            other => panic!("no clocks: {other:?}"),
+        };
+        // Clock 7 shows 12000, first with its name and a moment called "dusk", then without.
+        let named = [&[216, 2, 1, 1, 7, 3][..], b"day", &[192, 187, 1, 0, 1, 1, 4], b"dusk", &[192, 187, 1, 0]].concat();
+        assert_eq!(clocks(&named), [Clock { id: 7, name: Some("day".into()), time: 12000, is_paused: false }]);
+        assert_eq!(clocks(&[216, 2, 0, 1, 7, 192, 187, 1, 1]), [Clock { id: 7, name: None, time: 12000, is_paused: true }]);
     }
 }

@@ -9,6 +9,7 @@ use super::planner::{Act, Blocked, PlanStep, Token, is_log, is_planks, level_of}
 use super::script::{until, wait};
 use super::work::Outcome;
 use crate::game::kind::is_filler;
+use crate::proto::packets::Clock;
 use crate::proto::{Pos, pos};
 
 /// The ticks from when on to look into each need again.
@@ -16,6 +17,7 @@ use crate::proto::{Pos, pos};
 pub struct Next {
     dark: Cell<i64>,
     arm: Cell<i64>,
+    blocks: Cell<i64>,
     pub(super) feed: Cell<i64>,
     pub(super) larder: Cell<i64>,
     shelter: Cell<i64>,
@@ -24,7 +26,20 @@ pub struct Next {
 impl Bot {
     /// The time of day: 0 is sunrise, 12000 sunset.
     pub fn day_time(&self) -> i64 {
-        self.work.time.get().map_or(0, |(time, at)| (i64::from(time) + self.tick.get() - at).rem_euclid(24000))
+        let since = |at| if self.work.is_time_still.get() { 0 } else { self.tick.get() - at };
+        self.work.time.get().map_or(0, |(time, at)| (i64::from(time) + since(at)).rem_euclid(24000))
+    }
+
+    /// Sets our own clock by that of the Overworld, where the nights are.
+    pub(super) fn on_clocks(&self, clocks: &[Clock]) {
+        let ours = &self.work.clock;
+        if let Some(c) = clocks.iter().find(|c| c.name.as_ref().is_some_and(|n| n.contains("overworld"))) {
+            ours.set(Some(c.id));
+        }
+        if let Some(c) = clocks.iter().find(|c| ours.get() == Some(c.id)) {
+            self.work.time.set(Some((c.time, self.tick.get())));
+            self.work.is_time_still.set(c.is_paused);
+        }
     }
 
     pub fn is_night(&self) -> bool {
@@ -56,7 +71,7 @@ impl Bot {
         }
         // What's left to do at the table or the furnace is as safe as a hole.
         let goes_out = plan.iter().any(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. }));
-        if self.before_dark().await? || goes_out && self.shelter(false).await? || self.feed().await {
+        if self.before_dark().await? || goes_out && self.carry_blocks().await || goes_out && self.shelter(false).await? || self.feed().await {
             return Ok(true);
         }
         let ours = self.pick_level();
@@ -134,8 +149,24 @@ impl Bot {
 
     // ---- Nights ----
 
+    /// Some earth in the bag before dark, if there's any close by. Walls of it are the quickest way out of a fight.
+    async fn carry_blocks(self: &Rc<Self>) -> bool {
+        const ENOUGH: i32 = 12;
+        let next = &self.work.gather.next.blocks;
+        if !(10500..=22500).contains(&self.day_time()) || self.filler_count() >= 10 || next.get() > self.tick.get() {
+            return false;
+        }
+        next.set(self.tick.get() + 2400);
+        let earth = self.world.borrow().find(|k| matches!(k.name, "dirt" | "grass_block"), self.position.get(), 1);
+        if earth.first().is_none_or(|f| f.1 > 8.0) {
+            return false;
+        }
+        self.try_for("dirt", ENOUGH).await;
+        true
+    }
+
     /// Whether the block we're in has walls all around and a lid.
-    fn is_dug_in(&self) -> bool {
+    pub(super) fn is_dug_in(&self) -> bool {
         let p = self.feet();
         let is_wall = |x, z| self.is_solid(pos(p.x + x, p.y, p.z + z)) && self.is_solid(pos(p.x + x, p.y + 1, p.z + z));
         self.is_solid(pos(p.x, p.y + 2, p.z)) && is_wall(1, 0) && is_wall(-1, 0) && is_wall(0, 1) && is_wall(0, -1)
@@ -150,20 +181,11 @@ impl Bot {
         }
         next.set(self.tick.get() + 1200);
         if !self.is_dug_in() {
-            let f = self.feet();
-            let down = |d: i32| pos(f.x, f.y - d, f.z);
-            if !(1..=4).all(|d| self.is_solid(down(d)) && (d == 4 || self.may_dig(down(d)))) {
+            if !self.can_dig_in() {
                 return Ok(false);
             }
             self.now("Digging in for the night");
-            for d in 1..=3 {
-                if !self.dig(down(d)).await {
-                    return Ok(true);
-                }
-                until(20, || self.feet().y <= f.y - d && self.on_ground()).await;
-            }
-            wait(6).await;
-            if !self.put_lid_on(down(1)).await {
+            if !self.dig_in().await {
                 return Ok(true);
             }
         }
@@ -172,6 +194,28 @@ impl Bot {
             wait(400).await;
         }
         Ok(true)
+    }
+
+    /// Solid ground under us, and nothing that we mustn't dig.
+    pub(super) fn can_dig_in(&self) -> bool {
+        let f = self.feet();
+        let down = |d: i32| pos(f.x, f.y - d, f.z);
+        (1..=4).all(|d| self.is_solid(down(d)) && (d == 4 || self.may_dig(down(d))))
+    }
+
+    /// Three blocks down, and a lid on top. Returns whether we're in there.
+    pub(super) async fn dig_in(&self) -> bool {
+        let f = self.feet();
+        let down = |d: i32| pos(f.x, f.y - d, f.z);
+        for d in 1..=3 {
+            // Down there we couldn't get away from anything that comes in after us.
+            if !self.crowd(3.0).is_empty() || !self.dig(down(d)).await {
+                return false;
+            }
+            until(20, || self.feet().y <= f.y - d && self.on_ground()).await;
+        }
+        wait(6).await;
+        self.put_lid_on(down(1)).await
     }
 
     async fn put_lid_on(&self, lid: Pos) -> bool {

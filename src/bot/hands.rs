@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::bag::{EFFICIENCY, Slot, enchantment, open_place, spaced, wear};
-use super::planner::{Token, fits, tool_level};
+use super::planner::{Token, fits, is_log, is_planks, tool_level};
 use super::script::{Step, turn, until, wait};
 use super::senses::effect;
 use super::walk::middle;
@@ -39,6 +39,10 @@ fn opens(name: &str) -> bool {
         name,
         r"crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|stonecutter|loom|shulker"
     )
+}
+
+fn is_wood(name: &str) -> bool {
+    is_planks(name) || is_log(name)
 }
 
 pub fn is_axe(name: &str) -> bool {
@@ -311,10 +315,23 @@ impl Bot {
     }
 
     pub async fn hold_filler(&self) -> bool {
-        if is_filler(self.bag.held_name()) {
+        self.hold_block(is_filler).await
+    }
+
+    /// The same when it's a matter of life and death: wood will do as well, if there's nothing cheaper.
+    pub fn wall_count(&self) -> u32 {
+        self.bag.count(|n| is_filler(n) || is_wood(n))
+    }
+
+    pub async fn hold_wall(&self) -> bool {
+        self.hold_block(if self.filler_count() > 0 { is_filler } else { is_wood }).await
+    }
+
+    async fn hold_block(&self, will_do: fn(&str) -> bool) -> bool {
+        if will_do(self.bag.held_name()) {
             return true;
         }
-        match self.bag.find(is_filler) {
+        match self.bag.find(will_do) {
             Some(slot) => self.hold(slot, PLACE_SLOT).await,
             None => false,
         }

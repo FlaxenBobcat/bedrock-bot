@@ -18,6 +18,7 @@ pub mod gather;
 pub mod hands;
 pub mod life;
 mod mace;
+mod mobs;
 pub mod mover;
 pub mod moves;
 pub mod needs;
@@ -27,6 +28,7 @@ mod pearls;
 pub mod planner;
 mod potions;
 pub mod report;
+mod retreat;
 pub mod run;
 pub mod script;
 pub mod senses;
@@ -90,6 +92,8 @@ pub struct Bot {
     pub out: RefCell<Outbox>,
     /// The id the server knows us by.
     pub me: Cell<u64>,
+    /// The id that stays the same. Mobs name whom they are after by it.
+    unique: Cell<i64>,
     /// We're in the game: the server is done sending us in.
     pub is_here: Cell<bool>,
     pub tick: Cell<i64>,
@@ -138,6 +142,7 @@ impl Bot {
             life,
             out: RefCell::default(),
             me: Cell::default(),
+            unique: Cell::default(),
             is_here: Cell::default(),
             tick: Cell::default(),
             position: Cell::default(),
@@ -263,6 +268,7 @@ impl Bot {
                 self.planner.replace(Some(Planner::shared(&recipes, self.bag.names())));
             }
             Event::Time(time) => self.work.time.set(Some((time, self.tick.get()))),
+            Event::Clocks(clocks) => self.on_clocks(&clocks),
             Event::LevelChunk { x, z, dimension, count, highest, payload, .. } if dimension == self.world.borrow().dimension => {
                 let read = self.world.borrow_mut().on_chunk(x, z, count, highest, payload, &mut self.out.borrow_mut());
                 if let Err(e) = read {
@@ -314,6 +320,7 @@ impl Bot {
 
     fn on_start(&self, start: &StartGame) {
         self.me.set(start.runtime_id);
+        self.unique.set(start.unique_id);
         self.tick.set(start.tick);
         self.position.set(start.position);
         self.world.replace(World::new(start.dimension, start.hashed_blocks));
