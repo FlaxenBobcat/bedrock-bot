@@ -1,6 +1,6 @@
 # Working on this repository
 
-Helper bots for Minecraft Bedrock servers, in Rust: one program holds the console, its pages, the game's data and the bots. `README.md` is for players, this file is for whoever changes the code. Which folder holds what is in the README under "Where things are".
+Helper bots for Minecraft Bedrock servers, in Rust: one program holds the console, its pages, the game's data and the bots. `README.md` is for players, this file is for whoever changes the code.
 
 ## Commands
 
@@ -43,3 +43,18 @@ Change these only when a failing test shows a bug in them, and then change as li
 - Never open, print or commit `config.json`, `.env`, `auth-cache/`, `sign-in/` or `bots/`.
 - New actions check their input, have a time limit, and answer with a result or an error, never silence.
 - Tests never join a server.
+
+## Where things are
+
+| Folder | What's in it |
+|---|---|
+| `src/net` | The connection: signing in, the handshake, encryption |
+| `src/proto` | The game's messages |
+| `src/game` | Blocks, items and recipes, and the map as the server sends it |
+| `src/path` | Movement and finding routes |
+| `src/bot` | A bot: what it senses, decides and does |
+| `src/console` | The console: the bots and their queues |
+| `pages` | The web pages |
+| `data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item, made by `tools/gen-pictures.js` |
+
+Each bot runs on one thread and shares nothing with the others but the game's data. A job is written as a plain sequence of steps that wait for the next tick.

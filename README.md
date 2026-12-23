@@ -1,6 +1,6 @@
 # Bedrock Bot
 
-Helper bots for Minecraft **Bedrock** servers. Each bot joins as its own player, and you run them all from one web page. They find their own way around, gather and craft items, protect players and practise fighting.
+Bots that join your Minecraft Bedrock server and help out. They can gather and craft items, farm, guard you from mobs, or fight you for practice. You control them from a web page on your PC, or by typing in game chat.
 
 Works with Bedrock 1.26.70 and 1.26.71.
 
@@ -11,7 +11,7 @@ Works with Bedrock 1.26.70 and 1.26.71.
 3. Enter your server's address, press **Test connection**, then **Save**.
 4. Name a bot and press **Add bot**.
 
-The program isn't signed, so Windows may warn you the first time. `README.txt` in the zip explains this, and where your files are kept.
+Windows will probably warn you the first time you open it, because the program isn't signed. The `README.txt` in the zip has more on that.
 
 ## Joining servers
 
@@ -22,23 +22,25 @@ You can run a Bedrock Dedicated Server that you're allowed to bring bots to. In 
 - `max-players` needs room for the bots as well as you.
 - If `allow-list=true`, add each bot's name to the allow list.
 
-To keep `online-mode=true`, each bot needs its own Microsoft account, and the server has to be on the same PC as the bots. The connection to a server isn't protected, so the sign-in could otherwise be read on the way.
+If you want to keep `online-mode=true`, every bot needs its own Microsoft account, and the server has to run on the same PC as the bots. That's because the connection isn't protected, and someone could steal the sign-in on the way.
 
 ## The console
 
-- **Bots:** see each bot's health, food, position and current task. Open one to see it in its skin and armour, with its inventory, queue and log.
-- **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
-- **Map:** click a spot to send a bot there.
+The console is the page you run the bots from. It shows each bot's health, food, position and what it's doing. Click a bot to see its inventory, queue and log.
 
-The pictures of the items belong to Mojang, so they aren't part of this program. It gets each one from [Mojang's own repository](https://github.com/Mojang/bedrock-samples) when a page first shows it, and keeps it in `bots/.pictures`. Without internet access you see the items' names instead.
+To give a job, pick one or more bots, pick the job, and either start it now or add it to the queue. You can also click the map to send a bot somewhere.
 
-You can run up to 48 bots at once. When the console closes, the bots leave the server. When it starts again, they come back and go on with what they were doing.
+You can run up to 48 bots at once. If you quit the console the bots leave the server, and when you start it again they come back and carry on.
+
+Item pictures are downloaded from [Mojang's GitHub](https://github.com/Mojang/bedrock-samples) the first time you see them. If you're offline you'll see item names instead.
 
 ## Chat commands
 
-Bots ignore orders in game chat until you say who they should listen to. In the console, add players under **Who can give orders in game chat**. A change counts within a few seconds, also for bots that are already playing. The bots go by name only, and on a server with `online-mode=false` anyone can join under any name, so only use the list where you trust everyone who can join.
+Bots ignore game chat until you tell them who to listen to. Add players in the console under **Who can give orders in game chat**.
 
-Players on the list type their orders in chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
+Be careful with this if your server has `online-mode=false`. Bots only check the name, and anyone who can join could use a name on your list.
+
+Start a command with `#`, like `#come`. To talk to one bot, put its name first, like `#Rex come`. If you run a single bot without the console, use `!` instead of `#`.
 
 | Command | What it does |
 |---|---|
@@ -66,26 +68,26 @@ Players on the list type their orders in chat. Bots added in the console answer 
 
 ## Good to know
 
-- Bots look after themselves: they keep food with them and eat, wear their best gear, fight off mobs, and rejoin and go on after a disconnect.
-- They dig, bridge, climb, swim, dive and open wooden doors to get where they're going. They try not to damage anything that looks built.
+- Bots eat, put on their best gear and fight off mobs without being told. If they get disconnected they rejoin and carry on.
+- They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.
 - They only fight players who are on the list and ask for a duel.
-- In a fight to the death they use what they carry: totems, golden apples, a mace with wind charges, end crystals with obsidian, TNT minecarts with rails and a Flame bow, and ender pearls.
+- In a fight to the death they use everything they have, including totems, golden apples, maces, end crystals, TNT minecarts and ender pearls.
 - They can't fish yet.
 
 ## Run it from the code
 
-This needs [Rust](https://rustup.rs) and nothing else.
+You need [Rust](https://rustup.rs).
 
-- `cargo run --release` opens the console at http://localhost:8440. Say in its settings which server to join.
-- `cargo run --release -- bot` runs a single bot without the console, as `config.json` says. Its page is at http://localhost:8420.
-- `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` builds the Windows program. GitHub also builds it: a new release for every change to `main`, and a test build for every pull request.
-- To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
+- `cargo run --release` starts the console at http://localhost:8440.
+- `cargo run --release -- bot` starts one bot without the console, using `config.json`. Its page is at http://localhost:8420.
+- `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` builds the Windows program.
+- `cargo test` runs the tests. To test on a real server, see [the live test](docs/live-test.md).
 
-`cargo test` checks the parts that need no server. To try the bots on a real one, see [the live test](docs/live-test.md).
+To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
 
 ### Settings
 
-They're in `config.json`, in the folder the program is started from.
+Settings are in `config.json`, in the folder you start the program from.
 
 | Setting | Meaning |
 |---|---|
@@ -101,26 +103,11 @@ They're in `config.json`, in the folder the program is started from.
 | `autoFood` | `false` to stop it stocking up on food ahead of time (animals, crops, berries, its home chest). It then gets some only during a job, when it is hungry and has nothing to eat. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
-These environment variables put things elsewhere: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).
-
-### Where things are
-
-| Folder | What's in it |
-|---|---|
-| `src/net` | The connection: signing in, the handshake, encryption |
-| `src/proto` | The game's messages |
-| `src/game` | Blocks, items and recipes, and the map as the server sends it |
-| `src/path` | Movement and finding routes |
-| `src/bot` | A bot: what it senses, decides and does |
-| `src/console` | The console: the bots and their queues |
-| `pages` | The web pages |
-| `data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item, made by `tools/gen-pictures.js` |
-
-Each bot runs on one thread and shares nothing with the others but the game's data. A job is written as a plain sequence of steps that wait for the next tick.
+You can move things with these environment variables: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).
 
 ## Coming from the JavaScript version
 
-Bots used to run on Node.js. This version reads the same settings, queues and homes, so keep your `config.json`, `bots` and `auth-cache`, or the `data` folder of the Windows program. The old code is at the tag [v0.1.4](https://github.com/FlaxenBobcat/bedrock-bot/tree/v0.1.4). For a server in Docker, see [Docker](docs/docker.md#coming-from-the-javascript-version).
+The bots used to run on Node.js. Your old settings, queues and homes still work, so keep your `config.json`, `bots` and `auth-cache`. If you used the Windows program, keep its `data` folder. If you used Docker, read [this first](docs/docker.md#coming-from-the-javascript-version). The old code is still at [v0.1.4](https://github.com/FlaxenBobcat/bedrock-bot/tree/v0.1.4).
 
 ## If something goes wrong
 
@@ -129,6 +116,6 @@ Bots used to run on Node.js. This version reads the same settings, queues and ho
 
 ## Credits
 
-Began as a rewrite of a JavaScript version, which was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game's data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some fighting ideas come from the AI PvP Bot by Ash Blast.
+This started as a JavaScript bot built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
