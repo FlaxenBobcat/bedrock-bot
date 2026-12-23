@@ -22,7 +22,7 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 /// How long to think about the way for a small errand.
 const BRIEFLY: Duration = Duration::from_millis(60);
 /// How long to think about the way to a spot about a building. It's close by, or there's none.
-const NEARBY: Duration = Duration::from_millis(500);
+const NEARBY: Duration = Duration::from_millis(250);
 /// How far a builder drops if there's no other way down from a roof. It costs a few points of health.
 const OFF_A_ROOF: i32 = 7;
 

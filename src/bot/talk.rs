@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use super::build::shapes;
 use super::planner::Token;
 use crate::game::data::data;
 
@@ -24,7 +25,6 @@ const MOST: i32 = 2304;
 
 const NO_IDEA: &str = "I don't know that one. Say help to hear what I can do.";
 const NO_TELEPORT: &str = "I can't teleport. Say \"come here\" and I'll walk.";
-const NO_BUILDING: &str = "I build from plan files. Say build to hear which ones I have.";
 const NO_TRADING: &str = "I can't trade. Ask me to get things or to hand you mine.";
 const NO_ENCHANTING: &str = "I can't enchant yet. I can make gear, though: say \"gear up\".";
 const NO_ATTACKING: &str = "I only fight what comes near. Try \"guard me\".";
@@ -210,6 +210,7 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     mine dig chop cut tree trees farm keep getting mining chopping digging fish fishing catch sleep bed gear armor deposit empty bag \
     inventory take put store harvest crops plant sow surface fight duel spar guard protect defend help watch back safe kill hunt \
     teleport build trade enchant attack please thanks thank what where why how are you doing need want have can could would make craft \
+    wall floor tower bridge stairs house base long wide high tall deep \
     find with along over meet walk head travel run return remember this set drop throw toss hand pass collect gather stack stacks \
     dozen few couple bunch lots loads half all every another more enough yes something anything there going your everything stuff \
     things items good job nice well done great work bot bye goodbye see hello never mind cancel wood log logs planks plank stick \
@@ -407,6 +408,8 @@ fn clauses(words: &[String], ears: &Ears) -> Vec<Vec<String>> {
         }
         if word == "go" && next == Some("and") {
             i += 2;
+        } else if matches!(word, "," | "and") && is_size(&words[i + 1..]) {
+            i += 1;
         } else if word == "after" && next == Some("that") {
             all.push(Vec::new());
             i += 2;
@@ -420,6 +423,13 @@ fn clauses(words: &[String], ears: &Ears) -> Vec<Vec<String>> {
     }
     all.retain(|c| !c.is_empty());
     all
+}
+
+/// "5 wide", "12 blocks high": more about the thing before it.
+fn is_size(words: &[String]) -> bool {
+    let Some((Amount::Exactly(_), rest)) = amount_at(words) else { return false };
+    let rest = after(rest, "blocks").or_else(|| after(rest, "block")).unwrap_or(rest);
+    rest.first().is_some_and(|w| matches!(w.as_str(), "long" | "wide" | "high" | "tall" | "deep"))
 }
 
 // ---- Small talk and questions ----
@@ -872,6 +882,78 @@ fn order(words: &[&str]) -> Order {
     words.iter().map(|w| w.to_string()).collect()
 }
 
+/// "me a house": "house"
+fn without_article(words: &[String]) -> &[String] {
+    let small = |w: &String| matches!(w.as_str(), "me" | "us" | "yourself" | "a" | "an" | "the" | "my" | "our" | "your" | "some");
+    &words[words.iter().take_while(|w| small(w)).count()..]
+}
+
+/// "a tower 10 high and 5 wide out of oak": the order for a simple shape. None: there's more to it, or no shape.
+fn shape_in(words: &[String]) -> Option<Order> {
+    // What comes after each of the two sizes, and the sizes if nobody says any.
+    type Sizes = (&'static str, [&'static str; 2], &'static [i32]);
+    const SHAPES: [(&str, Sizes); 7] = [
+        ("wall", ("wall", ["long wide", "high tall"], &[10, 3])),
+        ("floor|platform", ("floor", ["wide", "long deep"], &[5, 5])),
+        ("tower", ("tower", ["wide", "high tall"], &[5, 8])),
+        ("bridge", ("bridge", ["long", "wide"], &[10])),
+        ("stairs|staircase", ("stairs", ["high tall long steps", "wide"], &[5])),
+        ("house|hut|cabin|shelter", ("house", ["", ""], &[])),
+        ("base|home", ("base", ["", ""], &[])),
+    ];
+    let (words, place) = match words {
+        [rest @ .., at, x, y, z] if at == "at" && [x, y, z].iter().all(|n| is_number(n)) => (rest, vec![at.clone(), x.clone(), y.clone(), z.clone()]),
+        _ => (words, Vec::new()),
+    };
+    // "10x3"
+    let words: Vec<&str> = words
+        .iter()
+        .flat_map(|w| w.split_once('x').filter(|(a, b)| is_number(a) && is_number(b)).map_or(vec![w.as_str()], |(a, b)| vec![a, b]))
+        .collect();
+    let mut shape = None;
+    let mut sizes: Vec<(i32, &str)> = Vec::new();
+    let mut material = Vec::new();
+    for word in words {
+        let found = SHAPES.iter().find(|s| s.0.split('|').any(|name| name == word)).map(|s| s.1);
+        let is_size = || SHAPES.iter().any(|s| s.1.1.iter().any(|names| names.split(' ').any(|n| n == word)));
+        match word {
+            _ if found.is_some() && shape.is_none() => shape = found,
+            "me" | "us" | "yourself" | "a" | "an" | "the" | "my" | "our" | "your" | "some" | "here" | "there" | "over" | "of" | "out" | "from"
+            | "made" | "with" | "using" | "and" | "by" | "x" | "that" | "is" | "block" | "blocks" | "simple" | "starter" => {}
+            _ if let Some((Amount::Exactly(n), [])) = amount_at(&[word.to_owned()]) => sizes.push((n, "")),
+            _ if is_size() && !sizes.is_empty() => {
+                sizes.last_mut()?.1 = word;
+            }
+            _ => material.push(word),
+        }
+    }
+    let (name, names, usual) = shape?;
+    let made_of = match material.join("_").as_str() {
+        "" => None,
+        "wooden" => Some("wood".to_owned()),
+        // Smooth stone would have to be smelted. Whoever wants that writes the command.
+        "stone" => Some("cobblestone".to_owned()),
+        other if shapes::block_of(Some(other), "oak").is_ok() => Some(other.to_owned()),
+        _ => return None,
+    };
+    let mut order = order(&[name]);
+    let mut slots = [None; 2];
+    for (n, called) in sizes {
+        let slot = match names.iter().position(|names| names.split(' ').any(|n| n == called)) {
+            Some(slot) if !called.is_empty() => slot,
+            _ => slots.iter().position(Option::is_none)?,
+        };
+        slots[slot] = Some(n);
+    }
+    let first = slots[0].or(usual.first().copied());
+    let sizes = [first, slots[1].or(usual.get(1).copied())];
+    order.insert(0, "build".into());
+    order.extend(sizes.iter().flatten().map(ToString::to_string));
+    order.extend(made_of);
+    order.extend(place);
+    Some(order)
+}
+
 enum Trouble {
     Ask { question: &'static str, template: String, slot: Slot, default: Option<&'static str> },
     Cannot(String),
@@ -972,8 +1054,12 @@ impl Plan {
             // "help me fight this creeper": whatever it is, it's us who need the help.
             Verb::Guard if phrase.starts_with("help me") => self.push(order(&["guard", "@me"])),
             Verb::Guard => self.stay_with("guard", "Guard who?", rest, ears)?,
-            Verb::Get { hand_over } => self.get(hand_over, phrase, rest, ears)?,
-            Verb::Build => self.get(false, phrase, rest, ears).or(cannot(NO_BUILDING))?,
+            Verb::Get { hand_over } => match self.get(hand_over, phrase, rest, ears) {
+                // "make me a house"
+                Err(why) if phrase.starts_with("make") => self.push(shape_in(rest).ok_or(why)?),
+                done => done?,
+            },
+            Verb::Build => self.build(rest, ears),
             Verb::GiveOwn => self.give_own(rest, ears)?,
             Verb::Take => self.take(rest, ears)?,
             Verb::Mine => self.mine(rest, ears)?,
@@ -1265,6 +1351,19 @@ impl Plan {
         Ok(())
     }
 
+    /// A shape, something that's made rather than built ("build me a chest"), or else the name of a plan.
+    fn build(&mut self, rest: &[String], ears: &Ears) {
+        if let Some(shape) = shape_in(rest) {
+            return self.push(shape);
+        }
+        let plan = without_article(rest);
+        if plan.is_empty() || is_any(plan, &["something", "anything"]) {
+            self.push(order(&["build"]));
+        } else if self.get(false, "build", rest, ears).is_err() {
+            self.push([order(&["build"]), plan.to_vec()].concat());
+        }
+    }
+
     fn plant(&mut self, rest: &[String]) -> Result<(), Trouble> {
         const WHICH: &str = "Plant what: wheat, carrots, potatoes or beetroot?";
         let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
@@ -1413,7 +1512,9 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             _ => false,
         },
         "gear" => matches!(args, [] | ["iron" | "diamond"]),
-        "build" => !matches!(args, ["me" | "us" | "a" | "an" | "the" | "some", ..]),
+        "build" => {
+            !args.iter().any(|a| matches!(*a, "me" | "us" | "a" | "an" | "the" | "some" | "by" | "of" | "long" | "high" | "wide" | "tall" | "deep"))
+        }
         "goto" => args.len() >= 2 && args.iter().all(coordinate),
         "home" => matches!(args, [] | ["new"]) || args.len() == 3 && args.iter().all(coordinate),
         "get" | "take" | "plan" | "mine" | "farm" | "plant" => counted(args),

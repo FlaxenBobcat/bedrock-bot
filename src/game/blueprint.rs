@@ -200,6 +200,13 @@ impl Blueprint {
         }
     }
 
+    /// Leaves whatever is in a cell.
+    pub fn unset(&mut self, p: Pos) {
+        if let Some(i) = self.place(p) {
+            self.cells[i] = None;
+        }
+    }
+
     /// Every cell that has something to say, from the bottom up.
     pub fn cells(&self) -> impl Iterator<Item = (Pos, u16)> {
         let (x, z) = (self.size.x as usize, self.size.z as usize);

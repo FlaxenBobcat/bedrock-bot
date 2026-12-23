@@ -70,7 +70,7 @@ impl Bot {
         Some(chest)
     }
 
-    fn set_home(&self, chest: Pos) {
+    pub(super) fn set_home(&self, chest: Pos) {
         self.life.home.set(Some(chest));
         if let Err(e) = write_home(&self.life.settings.homes_file(), &self.life.settings.username, chest) {
             self.log(format!("I can't write down where my chest is: {e}"));

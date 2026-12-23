@@ -18,6 +18,8 @@ use crate::proto::{Pos, pos, vec3};
 const BEDTIME: std::ops::Range<i64> = 12600..23400;
 /// Goes this far for a bed.
 const NEAR: f64 = 24.0;
+/// Goes this far home to sleep in a house we've built.
+const HOMEWARD: f64 = 150.0;
 /// The night is skipped once everyone has slept for 100 ticks. A bot with a job doesn't wait for the others much longer.
 const NAP: i64 = 240;
 /// The server won't let anyone sleep with a monster this close.
@@ -48,6 +50,11 @@ impl Bot {
         near.into_iter().find(|&(_, far)| far <= NEAR).map(|f| f.0)
     }
 
+    /// Our own house, if it's close enough to go back to for the night: the one with our chest in it.
+    fn home_to_sleep(&self) -> Option<Pos> {
+        self.home().filter(|&chest| self.is_in_building(chest) && apart(self.feet(), chest) <= HOMEWARD)
+    }
+
     /// Whether it's time for bed, and there is one.
     fn could_sleep(&self) -> bool {
         let tick = self.tick.get();
@@ -55,7 +62,7 @@ impl Bot {
             return false;
         }
         self.sleep.next.set(tick + SOON);
-        self.crowd(TOO_CLOSE).is_empty() && (self.count("bed") > 0 || self.bed_nearby().is_some())
+        self.crowd(TOO_CLOSE).is_empty() && (self.count("bed") > 0 || self.bed_nearby().is_some() || self.home_to_sleep().is_some())
     }
 
     /// Our own bed, if it's still standing where we slept, close by.
@@ -99,10 +106,12 @@ impl Bot {
         }
         self.sleep.next.set(self.tick.get() + LATER);
         self.start_job("sleeping", true, move |bot| async move {
-            if let Err(why) = bot.go_to_bed(ALL_NIGHT).await {
+            let night = bot.go_to_bed(ALL_NIGHT).await;
+            if let Err(why) = &night {
                 bot.log(format!("No sleep: {why}"));
             }
-            if apart(bot.feet(), from) > 4.0 {
+            // Indoors without a bed we stay: walking back would be into the night.
+            if apart(bot.feet(), from) > 4.0 && (night.is_ok() || !bot.is_in_building(bot.feet())) {
                 bot.travel(Goal::near(from, 2.0, 3), 2).await;
             }
             Ok(())
@@ -133,10 +142,20 @@ impl Bot {
         if !self.is_bedtime() {
             return GiveUp::because("one can only sleep at night. Ask me again after dark");
         }
+        if let Some(chest) = self.home_to_sleep().filter(|_| self.bed_nearby().is_none()) {
+            self.now("Going home");
+            self.travel(Goal::near(chest, 8.0, 4), 4).await;
+        }
         let bed = match self.bed_nearby() {
             Some(bed) => bed,
             None if self.count("bed") > 0 => self.make_bed().await?,
-            None => return GiveUp::because("there's no bed around here, and I have none with me. Give me one"),
+            None => {
+                // Without a bed our own four walls are still the place to be.
+                if let Some(chest) = self.home_to_sleep() {
+                    self.travel(Goal::near(chest, 1.5, 1), 4).await;
+                }
+                return GiveUp::because("there's no bed around here, and I have none with me. Give me one");
+            }
         };
         self.now("Going to bed");
         let slept = self.sleep_in(bed, stay).await;

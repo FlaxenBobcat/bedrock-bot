@@ -60,6 +60,8 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `plant <crop> [count]` | Plants wheat, carrots, potatoes or beetroot |
 | `fish [count]` | Fishes from open water nearby, for so many catches or until told to stop. It makes its own rod. |
 | `build <plan> [at x y z]` | Builds from a plan file and gets the materials itself. Without a place it takes free ground in front of you. `build` alone lists the plans. |
+| `build <shape> <size> [material] [at x y z]` | Builds `wall <length> <height>`, `floor <width> <depth>`, `tower <width> <height>`, `bridge <length> [width]`, `stairs <steps> [width]` or `house` |
+| `build base` | Builds a starter house with a bed, a crafting table, two furnaces and a chest. The chest becomes its home chest. |
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour, with a shield |
 | `give <item> [count]` or `give gear` | Gives you items, or spare gear |
 | `take <item> [count]` | Takes items from the nearest chest |
@@ -95,6 +97,10 @@ Give a bot a plan and it builds it in survival. Plans are `.schem`, `.schematic`
 - It won't build into something you built, and once a building stands no bot digs into it.
 - It leaves out blocks nobody can get in survival, and tells you which.
 - Several bots with the same plan share the work.
+
+It also builds simple shapes and houses without a file. They face the way you're looking, and a bridge or stairs starts right in front of you. You can name a material such as `cobblestone`, `planks` or a kind of wood. Sentences work too: "build me a tower 12 high and 5 wide out of oak".
+
+`build base` gives a bot a home for its first night. At night it comes back to the bed from up to 150 blocks away. The bed needs three sheep, and the bot always leaves two alive. If there are fewer than five around, it leaves the bed out, and `build base` adds it later.
 
 ## Good to know
 
