@@ -1,5 +1,5 @@
-// Tries the bot on a real Bedrock server: node test/live.js --server <folder> [--bot <folder>] [--keep]
-// See docs/live-test.md. Not part of "npm test", because it needs the server's program.
+// Tries the bot on a real Bedrock server: node tools/live-test.js --server <folder> [--bot <program>] [--keep]
+// See docs/live-test.md. Not part of "cargo test", because it needs the server's program.
 //
 // The server folder is only read. The run uses a copy with a new world and its own ports.
 
@@ -13,22 +13,20 @@ const path = require('node:path')
 const { values: opt } = parseArgs({
   options: {
     server: { type: 'string', default: process.env.BDS },
-    bot: { type: 'string', default: path.join(__dirname, '..') },
+    bot: { type: 'string', default: path.join(__dirname, '..', 'target', 'release', process.platform === 'win32' ? 'bedrock-bot.exe' : 'bedrock-bot') },
     home: { type: 'string', default: path.join(os.homedir(), 'bedrock-bot-live') },
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
-    tactics: { type: 'string', default: '{}' }, // changes to the settings for a duel to the death (when.oneDeath), for the first of each pair
-    against: { type: 'string', default: '{}' }, // and for the other
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
 
 const MARK = 'made-by-live-test.txt' // only a folder with this file in it is ever cleaned
-const RUN_LIMIT = (opt.duels ? 240000 + 300000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000
+const RUN_LIMIT = (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000
 const EXE = process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
@@ -187,15 +185,15 @@ async function stopServer (s) {
   await until('the server stopping', 30, () => s.exit !== undefined)
 }
 
-function startBot (name, folder, port, panelPort, settings, env = {}) {
+function startBot (name, folder, port, panelPort, settings) {
   const home = path.join(folder, name)
   fs.mkdirSync(home)
-  const config = { host: '127.0.0.1', port, version: '1.26.70', username: name, offline: true, autoRespawn: true, autoFood: false, commandPrefix: '!', panelPort, signInFolder: path.join(home, 'sign-in'), ...settings }
+  const config = { host: '127.0.0.1', port, username: name, offline: true, autoRespawn: true, autoFood: false, commandPrefix: '!', panelPort, signInFolder: path.join(home, 'sign-in'), ...settings }
   const configure = (more) => fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...config, ...more }))
   configure()
-  const b = start(process.execPath, [path.join(path.resolve(opt.bot), 'bot.js')], {
+  const b = start(path.resolve(opt.bot), ['bot'], {
     cwd: home,
-    env: { ...process.env, ...env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home }
+    env: { ...process.env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home }
   }, path.join(home, 'bot.log'))
   const url = `http://127.0.0.1:${panelPort}`
   b.name = name
@@ -221,33 +219,11 @@ function startBot (name, folder, port, panelPort, settings, env = {}) {
   return b
 }
 
-// Loading this holds everything up for seconds, so it's done before the clocks run.
-function library () {
-  const folder = path.resolve(opt.bot)
-  const { createClient } = require(require.resolve('bedrock-protocol', { paths: [folder] }))
-  require(require.resolve('minecraft-data', { paths: [folder] }))('bedrock_1.26.70').protocol // eslint-disable-line no-unused-expressions
-  return { createClient, useHttpSignalling: require(path.join(folder, 'http-signalling.js')).useHttpSignalling }
-}
-
-// Somebody who only joins and types, for trying out orders in chat.
-async function joinPlayer (name, port) {
-  const { createClient, useHttpSignalling } = library()
-  const client = createClient({ host: '127.0.0.1', port, username: name, offline: true, version: '1.26.70', transport: 'nethernet', skipPing: true, nethernet: { networkId: 1n }, connectTimeout: 15000 })
-  let spawned = false
-  let error = null
-  client.on('error', (e) => { error = e })
-  client.on('spawn', () => {
-    client.queue('serverbound_loading_screen', { type: 1 })
-    client.queue('serverbound_loading_screen', { type: 2 })
-    spawned = true
-  })
-  useHttpSignalling(client)
-  await until(`${name} joining`, 30, () => { if (error) throw error; return spawned })
-  return {
-    name,
-    type: (message) => client.queue('text', { needs_translation: false, category: 'authored', chat: 'chat', whisper: 'whisper', announcement: 'announcement', type: 'chat', source_name: name, message, xuid: '', platform_chat_id: '', has_filtered_message: false, filtered_message: '' }),
-    leave: () => client.disconnect()
-  }
+// Somebody who only joins and types, for trying out orders in chat: one of our bots that nobody gives orders.
+async function joinPlayer (name, folder, port) {
+  const b = startBot(name, folder, port, false, { reconnectSeconds: 0, survival: false })
+  await until(`${name} joining`, 30, () => { if (b.exit !== undefined) throw new Error(`${name} ended: ${b.log.slice(-300)}`); return b.spawns() > 0 })
+  return { name, type: (message) => b.ask(`say ${message}`, /Command from console: .*/), leave: b.leave }
 }
 
 // ---- What is tried ----
@@ -328,16 +304,15 @@ async function dying (server, bot) {
   })
 }
 
-// Bots that have a list of who may give orders in chat have to keep to it. Older ones obey everyone.
-async function chatting (food, port) {
+// Bots have to keep to the list of who may give orders in chat.
+async function chatting (food, folder, port) {
   let people = []
   await check('takes orders in chat', async () => {
-    people = await Promise.all(['TestPlayer', 'TestStranger'].map(n => joinPlayer(n, port)))
+    people = await Promise.all(['TestPlayer', 'TestStranger'].map(n => joinPlayer(n, folder, port)))
     const [player, other] = people
-    const hasList = ['orders.js', 'names.js'].map(f => path.join(path.resolve(opt.bot), f)).some(f => fs.existsSync(f) && require(f).listeners) // names.js: in older branches
     const obeys = async (from) => {
       const start = food.log.length
-      from.type('!pos')
+      await from.type('!pos')
       await until(`hearing ${from.name}`, 10, () => food.log.includes(`<${from.name}> !pos`, start))
       await sleep(1000)
       return food.log.includes(`Command from ${from.name}`, start)
@@ -345,7 +320,6 @@ async function chatting (food, port) {
     const listed = await obeys(player)
     const stranger = await obeys(other)
     if (!listed) throw new Error('ignored a player on its list')
-    if (!hasList) return `no list, so it obeys ${stranger ? 'anyone' : 'some'}`
     if (stranger) throw new Error('obeyed a player who is not on its list')
     food.configure({ listenTo: ['TestStranger'] })
     await sleep(2500)
@@ -379,10 +353,10 @@ async function stocking (server, bot) {
   })
 }
 
-// What the special ways of fighting need, and what has to have happened for one to count as used (survival.stats.used).
+// What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
-  crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'crystal', 'blast'] },
-  carts: { kit: { rail: 32, tnt_minecart: 6, arrow: 64 }, flame: true, used: ['rail', 'cart', 'cart shot', 'cart blown'] },
+  crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
+  carts: { kit: { rail: 32, tnt_minecart: 6, arrow: 64 }, flame: true, used: ['rail', 'tnt_minecart', 'cart shot'] },
   mace: { kit: { mace: 1, wind_charge: 64 }, used: ['launch', 'smash'] },
   pearls: { kit: { ender_pearl: 16, bow: 1, arrow: 32 }, used: ['pearl'] }
 }
@@ -460,7 +434,7 @@ async function duels (server, bots) {
       const logs = both.map(b => b.log.length)
       const result = k => /RESULT (\{.*\})/.exec(both[k].log.slice(logs[k]))
       await Promise.all(both.map((b, k) => b.order('duel', both[1 - k].name)))
-      await until('the end of the duel', 170, () => result(0) && result(1))
+      await until('the end of the duel', 320, () => result(0) && result(1))
       const [mine, theirs] = [0, 1].map(k => JSON.parse(result(k)[1]))
       const used = {}
       for (const r of [mine, theirs]) for (const [k, n] of Object.entries(r.used || {})) used[k] = (used[k] || 0) + n
@@ -490,7 +464,7 @@ async function main () {
   if (!opt.server || !fs.existsSync(path.join(opt.server, EXE))) throw new Error(`Say where the server is: --server <folder with ${EXE}>, or set BDS`)
   const odd = (opt.duels || '').split(',').filter(s => s && !STYLES[s])
   if (odd.length || opt.duels === '') throw new Error(`--duels takes one or more of ${Object.keys(STYLES).join(',')}`)
-  if (!fs.existsSync(path.join(opt.bot, 'bot.js'))) throw new Error(`No bot.js in ${opt.bot}`)
+  if (!fs.existsSync(opt.bot)) throw new Error(`${opt.bot} isn't there. Make it first: cargo build --release`)
   const { base, lock } = await claimPorts()
   const folder = await copyServer(base)
   const logs = path.join(path.resolve(opt.home), 'logs', `${new Date().toISOString().replace(/[:.]/g, '-')}-${base}`)
@@ -502,12 +476,9 @@ async function main () {
   say(`The server runs (${/Version:? ([\d.]+)/.exec(server.log)?.[1] ?? 'version unknown'})`)
   for (const rule of ['gamerule domobspawning false', 'gamerule dodaylightcycle false', 'gamerule doweathercycle false', 'gamerule keepinventory true', 'gamerule spawnradius 3', 'time set day']) server.tell(rule)
 
-  library()
   const door = gate(base + 6, base)
-  const settings = opt.duels && JSON.parse(fs.readFileSync(path.join(opt.bot, 'combat-settings.json'), 'utf8')).when
-  const sided = more => ({ BOT_TACTICS: JSON.stringify({ when: { ...settings, oneDeath: { ...settings.oneDeath, ...JSON.parse(more) } } }) })
   const bots = opt.duels
-    ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(`TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }, sided(i % 2 ? opt.against : opt.tactics)))
+    ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(`TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
     : (opt.food ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
@@ -526,7 +497,7 @@ async function main () {
     if (!opt.restart) await Promise.all([
       walking(server, walk),
       mining(server, mine),
-      eating(server, food).then(() => chatting(food, base)),
+      eating(server, food).then(() => chatting(food, logs, base)),
       dying(server, die)
     ])
     if (opt.keep) {
@@ -542,7 +513,7 @@ async function main () {
       const some = bots.filter((b, i) => (RETRY[i] === 10) === usual)
       await until('spawning again', 40, () => some.every(b => b.spawns() > before[bots.indexOf(b)]))
       await Promise.all(some.map(b => agree(server, b)))
-      if (!usual) return `${some.filter(b => b.log.includes('Joining timed out')).length} of ${some.length} got no answer at first`
+      if (!usual) return `${some.filter(b => b.log.includes('did not let me in in time')).length} of ${some.length} got no answer at first`
     })))
   }
   const inside = joined ? (await Promise.all(bots.map(async b => b.exit === undefined && (await b.state()).online && b))).filter(Boolean) : []
@@ -554,7 +525,7 @@ async function main () {
     await until('the server seeing them go', 10, () => inside.every(b => new RegExp(`Player disconnected: ${b.name}`).test(server.log)))
   })
   await check('no errors in the logs', async () => {
-    const bad = bots.flatMap((b, i) => b.log.split(/\r?\n/).filter(l => /Error|Kicked|Unhandled/.test(l) && !/fetch failed|ECONNREFUSED|host_disconnected/.test(l) && !(RETRY[i] !== 10 && /Joining timed out/.test(l))).map(l => `${b.name} ${l}`))
+    const bad = bots.flatMap((b, i) => b.log.split(/\r?\n/).filter(l => /Error|Kicked|Unhandled/.test(l) && !/fetch failed|ECONNREFUSED|host_disconnected/.test(l) && !(RETRY[i] !== 10 && /did not let me in in time/.test(l))).map(l => `${b.name} ${l}`))
     if (bad.length) throw new Error(`${bad.length} lines, such as:\n  ${bad.slice(0, 5).join('\n  ')}`)
   })
   await stopServer(server)

@@ -1,5 +1,7 @@
-# The image needs only these; everything else is mounted.
 *
-!package.json
-!package-lock.json
-!docker/start.js
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!src
+!pages
+!data

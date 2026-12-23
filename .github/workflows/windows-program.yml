@@ -1,4 +1,4 @@
-# Builds the Windows program (BotConsole.zip, with BotConsole.exe in it).
+# Tests the code and builds the Windows program (BotConsole.zip, with BotConsole.exe in it).
 #
 # A pull request gets a test build, on the "Checks" tab. A change to main gets
 # a new release, which the download link in README.md points to.
@@ -24,19 +24,20 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    env:
+      # One of the packages has parts in assembly. This takes the ready-made ones, so it needs no assembler.
+      AWS_LC_SYS_PREBUILT_NASM: 1
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
-      - run: node build-app.js
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+        shell: bash
+      - run: cargo clippy --locked --all-targets
+      - run: cargo test --locked
+      - run: ./tools/make-app.ps1
+        shell: powershell
       - uses: actions/upload-artifact@v7
         with:
           name: BotConsole
@@ -59,7 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: 0.1.${{ github.run_number }}
+          VERSION: 2.0.${{ github.run_number }}
         run: |
           {
             echo 'Download `BotConsole.zip` below, unpack all of it, and open `BotConsole.exe`. Windows will probably warn you, because the program is not signed: `README.txt` in the zip explains this.'

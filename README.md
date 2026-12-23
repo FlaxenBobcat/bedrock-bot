@@ -1,6 +1,6 @@
 # Bedrock Bot
 
-Helper bots for Minecraft **Bedrock** servers. Each bot joins as its own player, and you run them all from one web page. They find their own way around, gather and craft items, protect players and practise fighting.
+Bots that join your Minecraft Bedrock server and help out. They can gather and craft items, farm, guard you from mobs, or fight you for practice. You control them from a web page on your PC, or by typing in game chat.
 
 Works with Bedrock 1.26.70 and 1.26.71.
 
@@ -11,36 +11,36 @@ Works with Bedrock 1.26.70 and 1.26.71.
 3. Enter your server's address, press **Test connection**, then **Save**.
 4. Name a bot and press **Add bot**.
 
-The program isn't signed, so Windows may warn you the first time. `README.txt` in the zip explains this, and where your files are kept.
+Windows will probably warn you the first time you open it, because the program isn't signed. The `README.txt` in the zip has more on that.
 
 ## Joining servers
 
 You can run a Bedrock Dedicated Server that you're allowed to bring bots to. In its `server.properties`:
 
-- `online-mode=false` lets bots join without a Microsoft account. Reccommended to not have this publically facing.
+- `online-mode=false` lets bots join without a Microsoft account. Recommended to not have this publicly facing.
 - `player-idle-timeout=0` stops the server kicking bots that stand still.
 - `max-players` needs room for the bots as well as you.
 - If `allow-list=true`, add each bot's name to the allow list.
 
-To keep `online-mode=true`, each bot needs its own Microsoft account. On 1.26.70 and newer, this only works if the server is on the same PC as the bots.
+If you want to keep `online-mode=true`, every bot needs its own Microsoft account, and the server has to run on the same PC as the bots. That's because the connection isn't protected, and someone could steal the sign-in on the way.
 
 ## The console
 
-- **Bots:** see each bot's health, food, position and current task. Open one for its inventory (laid out as in the game, with the bot in its skin and armour), queue and log.
-- **Give a job:** choose one or more bots and a job, then start it now or add it to the queue. Jobs include farming an item, protecting or following a player, going somewhere, making gear, giving items and practice fights.
-- **Map:** click a spot to send a bot there.
+The console is the page you run the bots from. It shows each bot's health, food, position and what it's doing. Click a bot to see its inventory, queue and log.
 
-The pictures of items and armour come from [Mojang's samples on GitHub](https://github.com/Mojang/bedrock-samples). The console downloads each one the first time it's needed, keeps it, and gets it again when Mojang brings out a new version. They are subject to the [Minecraft licence](https://www.minecraft.net/en-us/eula), which you agree to by downloading them. Without internet, items are shown by name and armour as plain shapes.
+To give a job, pick one or more bots, pick the job, and either start it now or add it to the queue. You can also click the map to send a bot somewhere.
 
-You can run up to 48 bots at once. When you close the console, you can leave the bots playing.
+You can run up to 48 bots at once. If you quit the console the bots leave the server, and when you start it again they come back and carry on.
 
-The console puts up to 12 bots into one process, where they share the game data and the map. Each bot then takes about 40 MB of memory. If that process dies, its 12 bots leave together. For smaller groups, start the console with the environment variable `CONSOLE_GROUP` set to another number, for example `1` for a process per bot.
+Item pictures are downloaded from [Mojang's GitHub](https://github.com/Mojang/bedrock-samples) the first time you see them. If you're offline you'll see item names instead.
 
 ## Chat commands
 
-Bots ignore orders in game chat until you say who they should listen to. In the console, add players under **Who can give orders in game chat**. A change counts within a few seconds, also for bots that are already playing. The bots go by name only, and on a server with `online-mode=false` anyone can join under any name, so only use the list where you trust everyone who can join.
+Bots ignore game chat until you tell them who to listen to. Add players in the console under **Who can give orders in game chat**.
 
-Players on the list type their orders in chat. Bots added in the console answer to `#`, so type `#come`. A bot named HelperBot answers to `!`. To talk to just one bot, put its name first: `#Rex come`.
+Be careful with this if your server has `online-mode=false`. Bots only check the name, and anyone who can join could use a name on your list.
+
+Start a command with `#`, like `#come`. To talk to one bot, put its name first, like `#Rex come`. If you run a single bot without the console, use `!` instead of `#`.
 
 | Command | What it does |
 |---|---|
@@ -52,7 +52,7 @@ Players on the list type their orders in chat. Bots added in the console answer 
 | `stop` | Stops what it's doing |
 | `get <item> [count]` | Gets an item by mining, crafting, smelting, hunting or harvesting |
 | `plan <item> [count]` | Says what getting an item would take |
-| `mine <block> [count]` | Mines wood, stone, ore, sand or dirt |
+| `mine <block> [count]` | Mines anything that can be dug |
 | `farm <item> [count]` | Keeps collecting an item and storing it in the home chest. With a count it stops after that many. |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
 | `harvest` | Harvests ripe crops and replants them |
@@ -68,47 +68,54 @@ Players on the list type their orders in chat. Bots added in the console answer 
 
 ## Good to know
 
-- Bots look after themselves: they eat, wear their best gear, fight off mobs, get out of lava, fire, deep water and falling sand, soften a fall, and rejoin after a disconnect.
-- They dig, bridge, climb, swim and open wooden doors to get where they're going. They try not to damage anything that looks built.
+- Bots eat, put on their best gear and fight off mobs without being told. If they get disconnected they rejoin and carry on.
+- They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.
 - They only fight players who are on the list and ask for a duel.
+- In a fight to the death they use everything they have, including totems, golden apples, maces, end crystals, TNT minecarts and ender pearls.
 - They can't fish yet.
 
 ## Run it from the code
 
-This needs [Node.js](https://nodejs.org) 24 or newer.
+You need [Rust](https://rustup.rs).
 
-1. Download this repository and run `npm install` in its folder.
-2. Copy `config-local.json` to `config.json` and set your server's address. For 1.26.70 or 1.26.71, also add `"version": "1.26.70"`.
-3. Run `node console.js` and open http://localhost:8440.
+- `cargo run --release` starts the console at http://localhost:8440.
+- `cargo run --release -- bot` starts one bot without the console, using `config.json`. Its page is at http://localhost:8420.
+- `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` builds the Windows program.
+- `cargo test` runs the tests. To test on a real server, see [the live test](docs/live-test.md).
 
-To run a single bot without the console, use `node bot.js`. Its own page is at http://localhost:8420.
+To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
 
-`node build-app.js` builds the Windows program. GitHub also builds it: a new release for every change to `main`, and a test build for every pull request. To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
+### Settings
 
-### Settings in `config.json`
+Settings are in `config.json`, in the folder you start the program from.
 
 | Setting | Meaning |
 |---|---|
 | `host`, `port` | The server's address |
-| `version` | The game version, as above |
 | `username` | The bot's name, when run without the console |
 | `offline` | `false` to sign in with a Microsoft account. Keep the `auth-cache` folder this makes private. |
 | `reconnectSeconds` | How long to wait before rejoining. `0` turns it off. After failed tries in a row the wait doubles, up to 2 minutes. |
-| `joinSeconds` | How long each step of joining may take before the bot gives up and tries again, `45` unless you set it |
-| `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
+| `joinSeconds` | How long joining may take before the bot gives up and tries again, `45` unless you set it |
 | `listenTo` | The players who may give orders in game chat, such as `["Steve"]`. Nobody unless you set it. The console changes this for you. |
-| `panelPort` | The port of the bot's own page, `8420` unless you set it. `false` turns the page off. |
+| `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
+| `panelPort` | The port of the bot's own page, when run without the console. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
-| `autoFood` | `false` to stop it stocking up on food ahead of time. It then hunts only during a job, when it is hungry and has nothing to eat. |
+| `autoFood` | `false` to stop it stocking up on food ahead of time (animals, crops, berries, its home chest). It then gets some only during a job, when it is hungry and has nothing to eat. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
+
+You can move things with these environment variables: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).
+
+## Coming from the JavaScript version
+
+The bots used to run on Node.js. Your old settings, queues and homes still work, so keep your `config.json`, `bots` and `auth-cache`. If you used the Windows program, keep its `data` folder. If you used Docker, read [this first](docs/docker.md#coming-from-the-javascript-version). The old code is still at [v0.1.4](https://github.com/FlaxenBobcat/bedrock-bot/tree/v0.1.4).
 
 ## If something goes wrong
 
-- **"Connection failed":** the server, your game and the bots all need matching versions. Check for a newer release after Minecraft updates.
+- **"Can't join":** the server, your game and the bots all need matching versions. Check for a newer release after Minecraft updates.
 - **A bot can't rejoin (`server_id_conflict`):** the server still thinks it's online. Type `kick <bot name>` in the server's console.
 
 ## Credits
 
-Built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. Some fighting ideas come from the AI PvP Bot by Ash Blast.
+This started as a JavaScript bot built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

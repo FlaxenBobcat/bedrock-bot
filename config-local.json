@@ -1,9 +1,0 @@
-{
-  "host": "127.0.0.1",
-  "port": 19132,
-  "username": "HelperBot",
-  "offline": true,
-  "reconnectSeconds": 10,
-  "autoRespawn": true,
-  "commandPrefix": "!"
-}

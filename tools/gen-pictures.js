@@ -1,6 +1,6 @@
 // Works out which of Mojang's pictures shows which item, and packs that into data/pictures.json.gz. The pictures themselves
 // are Mojang's and stay out of here: the program gets those it needs from the same place, see src/pictures.rs.
-// It reads data/game.json.gz, so make that first: node rust/tools/gen-data.js && node rust/tools/gen-pictures.js
+// It reads data/game.json.gz, so make that first: node tools/gen-data.js && node tools/gen-pictures.js
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')

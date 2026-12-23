@@ -1,19 +1,20 @@
-node_modules/
-auth-cache/
-guards/
-arena/
-*.log
-config.json
-STOP
-CMD
-GUARDS_STOP
-ARENA_STOP
-homes.json
-dev/*.json
-dev/EVAL*
-bots/
-fake-swarm-data/
-dist/
+/target
+/dist
+# The bots' settings, sign-ins, logs and queues: yours alone.
+/config.json
 .env
+/auth-cache
+/sign-in
+/bots
+/homes.json
+/CMD
+/STOP
+*.log
 *.pem
 *.key
+# For tools/gen-data.js, and left behind by the older JavaScript version.
+node_modules
+/arena
+/guards
+/dev
+/tools/package-lock.json
