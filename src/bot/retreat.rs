@@ -201,6 +201,8 @@ impl Bot {
             let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
             if is_in {
                 bot.heal_up().await;
+                // The walls took blocks, and the next time there have to be enough again.
+                bot.work.gather.next.blocks.set(0);
             }
             // Also after walls that turn out not to be there: the server takes no block where something stands.
             if !is_in || !bot.is_dug_in() {
@@ -347,9 +349,9 @@ mod tests {
         assert_eq!(limit(&["skeleton"]), limit(&["zombie", "zombie"]), "one that shoots is as bad as two that don't");
         assert!(limit(&["iron_golem"]) > 20.0);
         assert!(too_little(&["trident"], false, true) > too_little(&["drowned"], false, true), "one that throws from afar");
+        assert!(too_little(&["trident"], true, true) >= 20.0, "and bare hands don't change that");
         assert!(too_little(&["zombie"], true, true) > too_little(&["zombie"], false, true), "bare hands are no use");
         assert!(too_little(&["enderman"], false, true) >= 14.0, "hits too hard to stay with");
-        assert!(too_little(&["trident"], true, true) >= 20.0, "and bare hands don't change that");
     }
 
     #[test]

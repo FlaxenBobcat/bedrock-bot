@@ -25,7 +25,7 @@ pub struct Next {
     dark: Cell<i64>,
     arm: Cell<i64>,
     tool: Cell<i64>,
-    blocks: Cell<i64>,
+    pub(super) blocks: Cell<i64>,
     pub(super) feed: Cell<i64>,
     pub(super) larder: Cell<i64>,
     shelter: Cell<i64>,
