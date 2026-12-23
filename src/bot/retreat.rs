@@ -76,6 +76,8 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
                 4.0
             }
         }
+        // Bare hands lose even to a single zombie.
+        _ if is_bare && is_unarmed => 14.0,
         _ if is_bare => 9.0,
         _ => 7.0,
     }
@@ -279,7 +281,7 @@ mod tests {
         assert!(limit(&["zombie"]) < limit(&["zombie", "zombie"]));
         assert_eq!(limit(&["skeleton"]), limit(&["zombie", "zombie"]), "one that shoots is as bad as two that don't");
         assert!(limit(&["iron_golem"]) > 20.0);
-        assert!(too_little(&["zombie"], true, true) > limit(&["zombie"]), "bare hands are no use");
+        assert!(too_little(&["zombie"], true, true) > too_little(&["zombie"], false, true), "bare hands are no use");
     }
 
     #[test]

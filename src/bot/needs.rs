@@ -117,7 +117,7 @@ impl Bot {
             return Ok(false);
         }
         let mut wanted = Vec::new();
-        if self.bag.best(weapon_score).is_none() {
+        if self.bag.find(|n| n.ends_with("_sword") || matches!(n, "mace" | "trident")).is_none() {
             wanted.extend(["stone_sword", "wooden_sword"]);
         }
         if self.pick_level() == 0 && self.count("rock") >= 3 {
