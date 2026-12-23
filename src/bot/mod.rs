@@ -4,6 +4,7 @@
 //! are scripts that pause halfway, can hold on to the bot. Nothing keeps a cell borrowed across such a pause.
 
 pub mod bag;
+mod beds;
 mod blasts;
 mod carts;
 pub mod chests;
@@ -110,6 +111,7 @@ pub struct Bot {
     pub moves: Moves,
     pub senses: Senses,
     pub survival: Survival,
+    sleep: beds::Sleep,
     pub entities: RefCell<Entities>,
     pub players: RefCell<Vec<Player>>,
     /// Everyone online: unique ids and names.
@@ -157,6 +159,7 @@ impl Bot {
             moves: Moves::default(),
             senses: Senses::default(),
             survival: Survival::default(),
+            sleep: beds::Sleep::default(),
             entities: RefCell::default(),
             players: RefCell::default(),
             roster: RefCell::default(),
@@ -309,6 +312,7 @@ impl Bot {
                 self.on_health(health);
             }
             Event::DeathInfo { cause } => {
+                self.work.cause.replace(cause.clone());
                 self.die();
                 self.log(format!("Died ({}).", if cause.is_empty() { "unknown cause" } else { &cause }));
             }

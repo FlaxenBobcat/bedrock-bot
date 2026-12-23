@@ -89,6 +89,7 @@ pub mod action {
     pub const START_BREAK: i32 = 0;
     pub const ABORT_BREAK: i32 = 1;
     pub const STOP_BREAK: i32 = 2;
+    pub const STOP_SLEEPING: i32 = 6;
     pub const RESPAWN: i32 = 7;
     pub const DIMENSION_CHANGE_ACK: i32 = 14;
     pub const CRACK_BREAK: i32 = 18;

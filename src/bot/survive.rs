@@ -141,6 +141,13 @@ impl Bot {
         if !self.life.settings.survival || self.is_dead.get() || !self.bag.ready.get() {
             return None;
         }
+        if self.sleep.is_asleep.get() {
+            // A hit would get us up too, but that's late.
+            if self.is_working() && self.crowd(4.0).is_empty() {
+                return None;
+            }
+            self.get_up();
+        }
         let survival = &self.survival;
         if let Some(step) = self.escape() {
             return Some(step);
@@ -219,6 +226,7 @@ impl Bot {
         survival.fight.stop();
         survival.escapes.stop();
         survival.retreat.is_hiding.set(false);
+        self.sleep.is_asleep.set(false);
         self.absorption.set(0.0);
         self.senses.forget_effects();
     }

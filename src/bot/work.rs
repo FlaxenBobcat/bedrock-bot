@@ -12,6 +12,7 @@ use super::Bot;
 use super::life::End;
 use super::planner::Token;
 use super::script::{Next, Script, Step, until, wait};
+use super::travel::apart;
 use super::walk::feet_of;
 use crate::mistake;
 use crate::proto::packets::Item;
@@ -70,6 +71,14 @@ struct Job {
     began: Instant,
 }
 
+/// Deaths count for this long.
+const LATELY: i64 = 12000;
+
+/// Whether we've died around there more than once.
+fn is_deadly(deaths: &[(Pos, i64)], place: Pos) -> bool {
+    deaths.iter().filter(|d| apart(d.0, place) < 32.0).count() > 1
+}
+
 /// What jobs remember.
 #[derive(Default)]
 pub struct Work {
@@ -91,6 +100,9 @@ pub struct Work {
     /// Whether it's always the same time, and which of the world's clocks we go by.
     pub(super) is_time_still: Cell<bool>,
     pub(super) clock: Cell<Option<u64>>,
+    /// Where and when we died lately, and what of.
+    deaths: RefCell<Vec<(Pos, i64)>>,
+    pub(super) cause: RefCell<String>,
     pub gather: super::gather::Memory,
 }
 
@@ -125,6 +137,7 @@ impl Bot {
 
     pub fn start_again(self: &Rc<Self>, again: Again) {
         self.end_job();
+        self.get_up();
         self.work.skip.borrow_mut().clear();
         let run = Some((again.make)(self.clone()));
         *self.work.job.borrow_mut() = Some(Job { again, run, began: Instant::now() });
@@ -155,9 +168,11 @@ impl Bot {
     /// After dying everything has changed: begins the job again from the top.
     pub fn restart_job(self: &Rc<Self>, died_at: Vec3) {
         self.work.table.set(None);
+        let place = feet_of(died_at);
+        self.work.deaths.borrow_mut().push((place, self.tick.get()));
         let Some(job) = self.work.job.take() else { return };
         let make = job.again.make.clone();
-        let lost = self.bag.items().iter().any(|i| !i.is_empty()).then(|| feet_of(died_at));
+        let lost = self.bag.items().iter().any(|i| !i.is_empty()).then_some(place);
         let bot = self.clone();
         drop(job.run);
         let run = Script::new(async move {
@@ -167,11 +182,29 @@ impl Bot {
             if let Some(place) = lost
                 && bot.bag.items().iter().all(Item::is_empty)
             {
-                bot.recover(place).await;
+                bot.go_back_for(place).await;
             }
             make(bot).await
         });
         *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });
+    }
+
+    /// Fetches what we lost when we died, but doesn't walk into the same thing again.
+    async fn go_back_for(self: &Rc<Self>, place: Pos) {
+        let cause = self.work.cause.borrow().clone();
+        // Nothing is left of what fell into lava.
+        if cause.contains("lava") {
+            return;
+        }
+        if self.is_night() {
+            self.make_sword().await;
+        }
+        let now = self.tick.get();
+        self.work.deaths.borrow_mut().retain(|d| now - d.1 < LATELY);
+        if self.is_night() && is_deadly(&self.work.deaths.borrow(), place) {
+            return self.log("Not going back for my things in the dark: I've died there twice");
+        }
+        self.recover(place).await;
     }
 
     /// The job's step for this tick. None: there's no job.
@@ -223,5 +256,19 @@ impl Bot {
             self.log(format!("Job: {status}"));
             *self.work.status.borrow_mut() = status;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::pos;
+
+    #[test]
+    fn a_place_is_deadly_the_second_time() {
+        let here = pos(100, 64, 100);
+        assert!(!is_deadly(&[(here, 0)], here));
+        assert!(!is_deadly(&[(here, 0), (pos(300, 64, 100), 900)], here), "the other one was somewhere else");
+        assert!(is_deadly(&[(here, 0), (pos(110, 70, 90), 900)], here));
     }
 }

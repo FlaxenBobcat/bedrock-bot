@@ -56,6 +56,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `farm <item> [count]` | Keeps collecting an item and storing it in the home chest. With a count it stops after that many. |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
 | `harvest` | Harvests ripe crops and replants them |
+| `sleep` | Sleeps until morning, in a bed close by or in its own |
 | `plant <crop> [count]` | Plants wheat, carrots, potatoes or beetroot |
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour |
 | `give <item> [count]` or `give gear` | Gives you items, or spare gear |
@@ -70,6 +71,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 
 - Bots eat, put on their best gear and fight off mobs without being told. If they get disconnected they rejoin and carry on.
 - A bot that's losing a fight gets away, walls itself in and heals, then goes on with its job.
+- At night they sleep if they have a bed or there's one close by. The game skips the night once everyone sleeps.
 - They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.
 - They only fight players who are on the list and ask for a duel.
 - In a fight to the death they use everything they have, including totems, golden apples, maces, end crystals, TNT minecarts and ender pearls.

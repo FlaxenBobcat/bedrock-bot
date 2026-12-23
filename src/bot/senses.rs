@@ -139,6 +139,9 @@ impl Bot {
                     self.survival.escapes.is_burning.set(flags & meta::flag::ON_FIRE != 0);
                     self.survival.escapes.is_swimming.set(flags & meta::flag::SWIMMING != 0);
                 }
+                if let Some(flags) = detail(metadata, meta::FLAGS_EXTENDED) {
+                    self.note_sleep(flags & meta::flag_extended::SLEEPING != 0);
+                }
             }
             Event::SetEntityData { id, metadata } => self.read_flags(*id, metadata),
             Event::MobEquipment { id, item, window: window::INVENTORY, .. } if *id != me => senses.note(*id, |o| o.held = self.bag.name_of(item)),
