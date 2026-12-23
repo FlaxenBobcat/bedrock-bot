@@ -81,10 +81,10 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
                 4.0
             }
         }
-        // Bare hands lose even to a single zombie.
-        _ if is_bare && is_unarmed => 14.0,
         // A thrown trident takes 9 and it throws from afar, and in the water, where they are, we're slow.
         _ if is_bare && kinds.contains(&"trident") => 20.0,
+        // Bare hands lose even to a single zombie.
+        _ if is_bare && is_unarmed => 14.0,
         _ if is_bare => 9.0,
         _ => 7.0,
     }
@@ -349,6 +349,7 @@ mod tests {
         assert!(too_little(&["trident"], false, true) > too_little(&["drowned"], false, true), "one that throws from afar");
         assert!(too_little(&["zombie"], true, true) > too_little(&["zombie"], false, true), "bare hands are no use");
         assert!(too_little(&["enderman"], false, true) >= 14.0, "hits too hard to stay with");
+        assert!(too_little(&["trident"], true, true) >= 20.0, "and bare hands don't change that");
     }
 
     #[test]
