@@ -76,6 +76,27 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
     }
 }
 
+/// The cells around the one at `at`, those of `sides` in turn, and then the lid with what holds it up. Where the ground
+/// falls away there's nothing to put a wall on, so a block goes under it first.
+fn shell_of(at: Pos, sides: [Pos; 4], is_solid: impl Fn(Pos) -> bool) -> Vec<Pos> {
+    let up = |p: Pos, n: i32| pos(p.x, p.y + n, p.z);
+    let mut all = Vec::new();
+    for p in sides {
+        if !is_solid(p) && !(0..6).any(|side| is_solid(beyond(p, side))) {
+            all.push(up(p, -1));
+        }
+        all.extend([p, up(p, 1)]);
+    }
+    let lid = up(at, 2);
+    if !is_solid(lid) {
+        if !(1..6).any(|side| is_solid(beyond(lid, side))) {
+            all.push(up(sides[3], 2));
+        }
+        all.push(lid);
+    }
+    all
+}
+
 impl Bot {
     /// Away from a fight that we're losing.
     pub(super) fn retreat(self: &Rc<Self>) -> Option<Step> {
@@ -132,22 +153,13 @@ impl Bot {
         self.crowd(WITCH_RANGE).iter().any(|f| f.kind == "witch")
     }
 
-    /// The cells around the one we're in, those towards the nearest mob first, and then the lid with what holds it up.
+    /// What it takes to wall in the cell we're in, what's towards the nearest mob first.
     fn shell(&self, at: Pos) -> Vec<Pos> {
         let mobs = self.crowd(FAR);
         let near = |p: Pos| mobs.iter().map(|m| flat(m.at, middle(p))).fold(f64::INFINITY, f64::min);
-        let mut sides: Vec<Pos> = [2, 3, 4, 5].map(|side| beyond(at, side)).to_vec();
+        let mut sides = [2, 3, 4, 5].map(|side| beyond(at, side));
         sides.sort_by(|&a, &b| near(a).total_cmp(&near(b)));
-        let up = |p: Pos, n: i32| pos(p.x, p.y + n, p.z);
-        let mut all: Vec<Pos> = sides.iter().flat_map(|&p| [p, up(p, 1)]).collect();
-        let lid = up(at, 2);
-        if !self.is_solid(lid) {
-            if ![1, 2, 3, 4, 5].iter().any(|&side| self.is_solid(beyond(lid, side))) {
-                all.push(up(*sides.last().unwrap_or(&at), 2));
-            }
-            all.push(lid);
-        }
-        all
+        shell_of(at, sides, |p| self.is_solid(p))
     }
 
     fn walls_to_build(&self, at: Pos) -> usize {
@@ -263,5 +275,19 @@ mod tests {
         assert_eq!(limit(&["skeleton"]), limit(&["zombie", "zombie"]), "one that shoots is as bad as two that don't");
         assert!(limit(&["iron_golem"]) > 20.0);
         assert!(too_little(&["zombie"], true, true) > limit(&["zombie"]), "bare hands are no use");
+    }
+
+    #[test]
+    fn walls_stand_on_something_where_the_ground_falls_away() {
+        let at = pos(0, 64, 0);
+        let sides = [2, 3, 4, 5].map(|side| beyond(at, side));
+        let flat = shell_of(at, sides, |p| p.y < 64);
+        assert_eq!(flat.len(), 10, "two on each side, the lid and what holds it up");
+        assert!(flat.iter().all(|p| p.y >= 64));
+        // Nothing at all beyond +x: the block below goes first, against the floor we stand on.
+        let ledge = shell_of(at, sides, |p| p.y < 64 && p.x <= 0);
+        let below = ledge.iter().position(|&p| p == pos(1, 63, 0)).expect("something to build on");
+        assert!(below < ledge.iter().position(|&p| p == pos(1, 64, 0)).expect("the wall itself"));
+        assert_eq!(ledge.len(), 11);
     }
 }
