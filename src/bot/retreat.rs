@@ -78,8 +78,8 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
         }
         // Bare hands lose even to a single zombie.
         _ if is_bare && is_unarmed => 14.0,
-        // A thrown trident takes 9, so two of them do for us.
-        _ if is_bare && kinds.contains(&"trident") => 13.0,
+        // A thrown trident takes 9 and it throws from afar, and in the water, where they are, we're slow.
+        _ if is_bare && kinds.contains(&"trident") => 20.0,
         _ if is_bare => 9.0,
         _ => 7.0,
     }
@@ -134,6 +134,8 @@ impl Bot {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
             let bot = self.clone();
             self.begin_escape(async move {
+        // Fit, there's nothing to wait for in a hole.
+        let hide = hide && health < RECOVERED;
                 let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
                 if is_in {
                     bot.heal_up().await;
