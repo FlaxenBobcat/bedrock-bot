@@ -97,6 +97,7 @@ pub mod meta {
         pub const TAMED: i64 = 1 << 28;
         pub const LEASHED: i64 = 1 << 30;
         pub const SHEARED: i64 = 1 << 31;
+        pub const SWIMMING: i64 = 1 << 57;
     }
 
     /// Bits of `FLAGS_EXTENDED`.
@@ -314,7 +315,8 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
             r.u8()?;
             Event::MovePlayer { id, position, pitch, yaw, head_yaw, on_ground: r.bool()? }
         }
-        21 => {
+        // The second is for sand and the like, when it starts to fall and when it lands. It goes on with which falling block it was.
+        21 | 110 => {
             let (at, block) = (r.pos()?, r.varint()?);
             r.varint()?;
             Event::UpdateBlock { at, block, layer: r.varint()? }
@@ -746,4 +748,20 @@ fn skip_look(r: &mut Reader) -> Read<()> {
     texts(r, 2)?;
     r.bytes(3 + 4)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::pos;
+
+    #[test]
+    fn sand_that_lands_is_a_block_like_any_other() {
+        // At 1, 64, -2: block 300, some flags, the first layer. When it lands the falling block's number follows.
+        let rest = [2, 128, 1, 3, 172, 2, 3, 0];
+        for packet in [[&[21][..], &rest].concat(), [&[110][..], &rest, &[9, 1]].concat()] {
+            let Ok(Some(Event::UpdateBlock { at, block, layer })) = read(&packet) else { panic!("not a block") };
+            assert_eq!((at, block, layer), (pos(1, 64, -2), 300, 0));
+        }
+    }
 }

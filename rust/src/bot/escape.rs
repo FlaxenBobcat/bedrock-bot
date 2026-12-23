@@ -1,0 +1,478 @@
+//! Getting away from what kills without a fight: sand on our head, lava, fire, a long fall, a pool with a lid on it, poison.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::f64::consts::TAU;
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+
+use super::Bot;
+use super::entities::LONG_AGO;
+use super::hands::side_facing;
+use super::script::{Look, Next, Script, Step, turn, until, wait};
+use super::senses::effect;
+use super::survive::Errand;
+use super::walk::{WALK_SPEED, middle};
+use crate::game::kind::Kind;
+use crate::game::physics::EYE;
+use crate::proto::send::UseOn;
+use crate::proto::{Pos, Vec3, pos, vec3};
+
+/// Ticks we let the server take us for swimming before we push away from what makes it think so.
+const FLAT: u32 = 5;
+
+/// The place in the hotbar for a bucket.
+const BUCKET_SLOT: usize = 6;
+
+/// Ticks we have to be inside a block before we take it for real: the server may be about to say we aren't.
+const BURIED: u32 = 3;
+/// Ticks until we try again to dig ourselves out of something that didn't give way.
+const STUCK: i64 = 60;
+/// Cells we look at for a way out of lava or fire.
+const CELLS: usize = 4000;
+
+/// Blocks we go to put out our clothes.
+const POND: f64 = 12.0;
+/// Fire goes out by itself, so with more health than this left there's no need for water.
+const SINGED: f64 = 17.0;
+
+/// Falls no longer than this don't matter: the first three blocks cost nothing. We only look into one once we're this far
+/// below where we stood, which no jump across a gap ever is.
+const SHORT_FALL: f64 = 5.0;
+const OFF_LEDGE: f64 = 0.3;
+/// No jump goes higher.
+const JUMP_TOP: f64 = 1.3;
+const FREE_FALL: f64 = 3.0;
+/// How near the ground has to be for the bucket.
+const POUR: f64 = 5.0;
+
+/// A lid is worth digging through if it's no thicker than this.
+const LID: i32 = 8;
+
+pub(super) struct Escapes {
+    /// Digging ourselves out, or fetching our water back.
+    script: RefCell<Option<Script<bool>>>,
+    buried: Cell<u32>,
+    /// Till when we leave alone what wouldn't give way.
+    stuck: Cell<i64>,
+    /// The highest our feet have been since we last stood on something.
+    top: Cell<f64>,
+    /// Where we last stood on something.
+    ledge: Cell<f64>,
+    pub(super) is_burning: Cell<bool>,
+    /// The server has us flat in the water.
+    pub(super) is_swimming: Cell<bool>,
+    flat: Cell<u32>,
+    /// When we last poured water beneath us.
+    poured: Cell<i64>,
+}
+
+impl Default for Escapes {
+    fn default() -> Self {
+        Escapes {
+            script: RefCell::default(),
+            buried: Cell::default(),
+            stuck: Cell::new(LONG_AGO),
+            top: Cell::new(f64::NEG_INFINITY),
+            ledge: Cell::new(f64::NEG_INFINITY),
+            is_burning: Cell::default(),
+            is_swimming: Cell::default(),
+            flat: Cell::default(),
+            poured: Cell::new(LONG_AGO),
+        }
+    }
+}
+
+impl Escapes {
+    pub(super) fn stop(&self) {
+        self.script.take();
+        self.is_burning.set(false);
+        self.is_swimming.set(false);
+        self.top.set(f64::NEG_INFINITY);
+    }
+}
+
+/// Where a fall ends if we push that way.
+struct Landing {
+    push: Option<(f64, f64)>,
+    /// The health it costs.
+    harm: f64,
+    /// Where our feet will be.
+    at: Vec3,
+}
+
+/// Health lost by coming down so far.
+fn fall_harm(blocks: f64, onto: Option<&Kind>) -> f64 {
+    let harm = (blocks - FREE_FALL).ceil().max(0.0);
+    match onto.map_or("", |k| k.name) {
+        "slime" | "slime_block" | "web" | "powder_snow" => 0.0,
+        "hay_block" | "honey_block" => harm * 0.2,
+        "bed" => harm * 0.5,
+        _ => harm,
+    }
+}
+
+/// Being in it hurts.
+fn is_harmful(k: &Kind) -> bool {
+    k.danger && !k.bulk
+}
+
+/// There's room for a body, never mind what it does to us.
+fn has_room(k: &Kind) -> bool {
+    k.open || k.water || is_harmful(k)
+}
+
+impl Bot {
+    /// What getting away from harm asks for in this tick, if anything.
+    pub(super) fn escape(self: &Rc<Self>) -> Option<Step> {
+        self.come_loose().or_else(|| self.go_on_escaping()).or_else(|| self.leave_harm()).or_else(|| self.soften_fall()).or_else(|| self.put_out())
+    }
+
+    fn feet_height(&self) -> f64 {
+        self.position.get().y - EYE
+    }
+
+    /// The cell we're in at so much above our feet.
+    fn cell(&self, up: f64) -> Pos {
+        let me = self.position.get();
+        pos(me.x.floor() as i32, (me.y - EYE + up).floor() as i32, me.z.floor() as i32)
+    }
+
+    /// Positions in the protocol are only so exact. The server may see us a hair inside the wall of a pool, where there's no
+    /// room to stand, so it has us swim. Whoever swims doesn't rise by itself, and drowns.
+    fn come_loose(&self) -> Option<Step> {
+        let escapes = &self.survival.escapes;
+        escapes.flat.set(if escapes.is_swimming.get() && self.in_water() { escapes.flat.get() + 1 } else { 0 });
+        let me = self.position.get();
+        let push = (me.x.floor() + 0.5 - me.x, me.z.floor() + 0.5 - me.z);
+        (escapes.flat.get() > FLAT).then(|| Step { push: Some(push), ..Default::default() })
+    }
+
+    // ---- Digging out ----
+
+    fn begin_escape(&self, run: impl Future<Output = bool> + 'static) {
+        self.survival.eating.take();
+        self.survival.fight.lower_bow();
+        self.survival.escapes.script.replace(Some(Script::new(run)));
+    }
+
+    fn go_on_escaping(self: &Rc<Self>) -> Option<Step> {
+        let (escapes, tick) = (&self.survival.escapes, self.tick.get());
+        if escapes.script.borrow().is_none() {
+            let is_buried = tick >= escapes.stuck.get() && self.buried_by().is_some();
+            escapes.buried.set(if is_buried { escapes.buried.get() + 1 } else { 0 });
+            if escapes.buried.get() < BURIED {
+                return None;
+            }
+            self.log("Buried: digging myself out");
+            let bot = self.clone();
+            self.begin_escape(async move { bot.dig_out().await });
+        }
+        let mut script = escapes.script.take()?;
+        match script.step() {
+            Next::Step(step) => {
+                escapes.script.replace(Some(script));
+                Some(step)
+            }
+            Next::Done(is_out) => {
+                escapes.buried.set(0);
+                if !is_out {
+                    escapes.stuck.set(tick + STUCK);
+                }
+                None
+            }
+        }
+    }
+
+    /// The block our head is in, or else our legs.
+    fn buried_by(&self) -> Option<Pos> {
+        let holds = |k: &Kind| k.full && k.bulk && k.natural || k.name == "powder_snow";
+        [EYE, 0.3].map(|up| self.cell(up)).into_iter().find(|&p| self.kind(p).is_some_and(holds))
+    }
+
+    async fn dig_out(self: Rc<Self>) -> bool {
+        for _ in 0..16 {
+            let Some(p) = self.buried_by() else { return true };
+            if !self.dig(p).await {
+                return false;
+            }
+            wait(2).await; // more may come down
+        }
+        false
+    }
+
+    /// Straight up through the lid of the pool we're in. None: there isn't one we could get through.
+    pub(super) fn break_lid(self: &Rc<Self>) -> Option<Step> {
+        let (escapes, tick) = (&self.survival.escapes, self.tick.get());
+        if escapes.script.borrow().is_some() || tick < escapes.stuck.get() {
+            return None;
+        }
+        let column = self.thinnest_lid()?;
+        self.log("No way up for air: digging through the ceiling");
+        let bot = self.clone();
+        self.begin_escape(async move { bot.dig_up(column).await });
+        self.go_on_escaping()
+    }
+
+    /// The cell close by from which there's the least to dig through to get to some air.
+    fn thinnest_lid(&self) -> Option<Pos> {
+        let world = self.world.borrow();
+        let head = self.cell(EYE);
+        let is_water = |p: Pos| world.at(p).is_some_and(|k| k.water);
+        let lid = |x: i32, z: i32| {
+            // Up through the water, and then through the lid.
+            let above = |y| pos(x, y, z);
+            let start = (head.y..head.y + 24).find(|&y| !is_water(above(y)))?;
+            let thick = (0..=LID).find(|&n| world.at(above(start + n)).is_some_and(|k| k.open && !k.water))?;
+            // (Digging a way through ice never leaves it dry, so it doesn't count as something to dig otherwise.)
+            let can_dig = |p: Pos| world.at(p).is_some_and(|k| k.name == "ice") || self.may_dig(p);
+            (0..thick).all(|n| can_dig(above(start + n))).then_some((pos(x, start - 1, z), thick))
+        };
+        let near = (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z)));
+        let cells = near.filter(|&(x, z)| (0..=4).all(|i| is_water(pos(head.x + x * i / 4, head.y, head.z + z * i / 4))));
+        let effort = |(x, z): (i32, i32)| lid(head.x + x, head.z + z).map(|(at, thick)| (at, thick * 4 + (x.abs() + z.abs()) * 2 + at.y - head.y));
+        cells.filter_map(effort).min_by_key(|c| c.1).map(|c| c.0)
+    }
+
+    async fn dig_up(self: Rc<Self>, from: Pos) -> bool {
+        let up = |n: i32| pos(from.x, from.y + n, from.z);
+        for n in 1..=LID + 1 {
+            // Right under it, holding on to nothing: that takes long enough, so not from further off than need be.
+            for _ in 0..200 {
+                let me = self.position.get();
+                let (dx, dz) = (f64::from(from.x) + 0.5 - me.x, f64::from(from.z) + 0.5 - me.z);
+                if dx.hypot(dz) < 0.25 && me.y > f64::from(from.y + n) - 0.6 {
+                    break;
+                }
+                let speed = WALK_SPEED / dx.hypot(dz).max(WALK_SPEED);
+                turn(Step { push: Some((dx * speed, dz * speed)), jump: true, ..Default::default() }).await;
+            }
+            if self.kind(up(n)).is_none_or(|k| k.open && !k.water) {
+                return true;
+            }
+            if !self.kind(up(n)).is_some_and(|k| k.water) && !self.dig(up(n)).await {
+                return false;
+            }
+        }
+        true
+    }
+
+    // ---- Lava, fire and the like ----
+
+    /// Out of what hurts whoever is in it or stands on it, by the shortest way.
+    fn leave_harm(&self) -> Option<Step> {
+        let feet = self.cell(0.1);
+        let is_harm = |p| self.kind(p).is_some_and(is_harmful);
+        let is_hot_floor = self.on_ground() && self.kind(pos(feet.x, feet.y - 1, feet.z)).is_some_and(|k| k.danger && k.bulk);
+        if !is_harm(feet) && !is_harm(self.cell(1.2)) && !is_hot_floor {
+            return None;
+        }
+        let me = self.position.get();
+        let next = self.way_from_harm(feet)?;
+        let (dx, dz) = (f64::from(next.x) + 0.5 - me.x, f64::from(next.z) + 0.5 - me.z);
+        let is_sunk =
+            [0.1, 0.5].iter().any(|&up| self.kind(self.cell(up)).is_some_and(|k| is_harmful(k) && k.name != "fire" && k.name != "soul_fire"));
+        let jump = is_sunk || next.y > feet.y && self.on_ground();
+        self.survival.eating.take();
+        let far = dx.hypot(dz).max(1e-6);
+        Some(Step { push: Some((dx / far, dz / far)), jump, sprint: !is_sunk, ..Step::look(self.face(middle(next))) })
+    }
+
+    /// The first cell on the shortest way to where nothing hurts. Water is best, since it puts out fire too.
+    fn way_from_harm(&self, feet: Pos) -> Option<Pos> {
+        let world = self.world.borrow();
+        let fits = |p: Pos| [0, 1].iter().all(|up| world.at(pos(p.x, p.y + up, p.z)).is_some_and(has_room));
+        let is_harm = |p: Pos| world.at(p).is_some_and(is_harmful);
+        let is_good = |p: Pos| {
+            let is_clear = !is_harm(p) && !is_harm(pos(p.x, p.y + 1, p.z));
+            is_clear && (world.stand(p.x, p.y, p.z) || world.at(p).is_some_and(|k| k.water))
+        };
+        let mut first: FxHashMap<Pos, Pos> = FxHashMap::from_iter([(feet, feet)]);
+        let mut queue = VecDeque::from([feet]);
+        while let Some(at) = queue.pop_front() {
+            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 1, 0), (-1, 1, 0), (0, 1, 1), (0, 1, -1), (0, -1, 0), (0, 1, 0)] {
+                let p = pos(at.x + dx, at.y + dy, at.z + dz);
+                // Straight up only through something to swim in.
+                let can_rise = dy <= 0 || dx + dz != 0 && fits(pos(at.x, at.y + 1, at.z)) || world.at(at).is_some_and(|k| k.lava || k.water);
+                if !can_rise || !fits(p) || first.contains_key(&p) {
+                    continue;
+                }
+                let start = if at == feet { p } else { first[&at] };
+                if is_good(p) {
+                    return Some(start);
+                }
+                if first.len() < CELLS {
+                    first.insert(p, start);
+                    queue.push_back(p);
+                }
+            }
+        }
+        None
+    }
+
+    /// Our clothes are burning: into the water, if there's some close by, or some of our own.
+    fn put_out(self: &Rc<Self>) -> Option<Step> {
+        let is_burning = self.survival.escapes.is_burning.get() && !self.has_effect(effect::FIRE_RESISTANCE);
+        if !is_burning || self.in_water() || self.health.get() > SINGED || self.survival.duel().is_some() {
+            return None;
+        }
+        if self.on_ground() && self.bag.has("water_bucket").is_some() {
+            let below = self.cell(-0.5);
+            self.log("Putting out the fire with my water");
+            let bot = self.clone();
+            self.begin_escape(async move { bot.pour_and_fetch(below).await });
+            return self.go_on_escaping();
+        }
+        let me = self.position.get();
+        let pond = self.world.borrow().find(|k| k.water, me, 1).into_iter().find(|p| p.1 <= POND && self.is_open_above(p.0))?.0;
+        self.travel_to(Errand::Water, vec3(f64::from(pond.x) + 0.5, f64::from(pond.y), f64::from(pond.z) + 0.5))
+            .map(|step| Step { sprint: true, ..step })
+    }
+
+    fn is_open_above(&self, p: Pos) -> bool {
+        self.kind(pos(p.x, p.y + 1, p.z)).is_some_and(|k| k.open)
+    }
+
+    // ---- Falls ----
+
+    /// A fall that would hurt: steers for something soft, or pours water where we come down.
+    fn soften_fall(self: &Rc<Self>) -> Option<Step> {
+        let (escapes, tick, height) = (&self.survival.escapes, self.tick.get(), self.feet_height());
+        let is_held = self.on_ground() || self.in_water() || self.kind(self.cell(0.1)).is_some_and(|k| k.climb || k.web);
+        if is_held {
+            escapes.top.set(height);
+            escapes.ledge.set(height);
+            // The water did its work, so we take it along again.
+            if tick - escapes.poured.get() < 40 && self.bag.has("bucket").is_some() {
+                escapes.poured.set(LONG_AGO);
+                let (bot, at) = (self.clone(), self.cell(0.1));
+                self.begin_escape(async move { bot.fetch_water(at).await });
+                return self.go_on_escaping();
+            }
+            return None;
+        }
+        escapes.top.set(escapes.top.get().max(height));
+        escapes.ledge.set(escapes.ledge.get().max(height - JUMP_TOP)); // something may have lifted us
+        let is_off = self.is_falling() && escapes.ledge.get() - height >= OFF_LEDGE && !self.has_effect(effect::SLOW_FALLING);
+        if !is_off || self.survival.duel().is_some() {
+            return None;
+        }
+        let Landing { push: way, harm, at } = self.softest_landing();
+        // (The server only lets us sprint the way we look.)
+        let me = self.position.get();
+        let ahead = way.map_or(self.look.get(), |(x, z)| self.face(vec3(me.x + x * 9.0, me.y, me.z + z * 9.0)));
+        let steer = Step { push: way, sprint: way.is_some(), ..Step::look(ahead) };
+        if harm <= SHORT_FALL - FREE_FALL {
+            // Nothing to fear. But if that's thanks to steering, we have to go on with it.
+            return way.map(|_| steer);
+        }
+        let Some(slot) = self.bag.has("water_bucket") else {
+            return way.map(|_| steer);
+        };
+        if self.bring_to_hand(slot, BUCKET_SLOT, || "water bucket ready to use".into()) {
+            let ground = pos(at.x.floor() as i32, at.y.floor() as i32 - 1, at.z.floor() as i32);
+            if height - at.y <= POUR && tick - escapes.poured.get() > 10 && self.is_solid(ground) {
+                self.click(ground, 1);
+                self.log("Pouring water to land in");
+                escapes.poured.set(tick);
+            }
+        }
+        Some(Step { look: Some(Look { pitch: 89.9, ..ahead }), ..steer })
+    }
+
+    /// The softest place we can still get to. No push if that makes no difference.
+    fn softest_landing(&self) -> Landing {
+        const WAYS: u32 = 24;
+        const PUSHES: [i64; 5] = [3, 8, 14, 24, 60];
+        let (me, world, body, top) = (self.position.get(), self.world.borrow(), self.body.borrow(), self.survival.escapes.top.get());
+        let ways = (0..WAYS).map(|i| (f64::from(i) * TAU / f64::from(WAYS)).sin_cos()).flat_map(|(z, x)| PUSHES.map(|n| (Some((x, z)), n)));
+        let weigh = |(push, pushes)| {
+            let (at, _) = body.landing_after(&*world, me, push, pushes, push.is_some(), f64::NEG_INFINITY);
+            let at = vec3(at.x, at.y - EYE, at.z);
+            let cell = |up: f64| world.kind(at.x.floor() as i32, (at.y + up).floor() as i32, at.z.floor() as i32);
+            let harm = match cell(0.1) {
+                Some(k) if k.water || k.climb || k.web => 0.0,
+                Some(k) if k.lava => 40.0,
+                _ => fall_harm(top - at.y, cell(-0.5)),
+            };
+            Landing { push, harm, at }
+        };
+        let straight = weigh((None, 0));
+        if straight.harm <= SHORT_FALL - FREE_FALL {
+            return straight;
+        }
+        ways.map(weigh).min_by(|a, b| a.harm.total_cmp(&b.harm)).filter(|best| best.harm + 1.0 < straight.harm).unwrap_or(straight)
+    }
+
+    // ---- Water of our own ----
+
+    /// Pours water where we stand, and takes it back once it has done its work.
+    async fn pour_and_fetch(self: Rc<Self>, ground: Pos) -> bool {
+        let Some(slot) = self.bag.has("water_bucket") else { return false };
+        if !self.hold(slot, BUCKET_SLOT).await {
+            return false;
+        }
+        turn(Step::look(self.face(middle(ground)))).await;
+        self.click(ground, 1);
+        until(10, || self.bag.has("water_bucket").is_none()).await;
+        until(20, || !self.survival.escapes.is_burning.get()).await;
+        self.fetch_water(pos(ground.x, ground.y + 1, ground.z)).await
+    }
+
+    /// Takes water back into the bucket.
+    async fn fetch_water(self: Rc<Self>, at: Pos) -> bool {
+        for _ in 0..3 {
+            let Some(slot) = self.bag.has("bucket") else { return true };
+            if !self.hold(slot, BUCKET_SLOT).await {
+                return true;
+            }
+            turn(Step::look(self.face(middle(at)))).await;
+            self.click(at, side_facing(at, self.position.get()));
+            self.use_held(UseOn::Air);
+            if until(12, || self.bag.has("water_bucket").is_some()).await {
+                return true;
+            }
+        }
+        true // nothing depends on it
+    }
+
+    // ---- Poison ----
+
+    /// Milk against poison and withering.
+    pub(super) fn cure(&self) -> Option<Step> {
+        let is_ill = [effect::POISON, effect::WITHER].iter().any(|&e| self.has_effect(e));
+        if !is_ill || self.survival.is_eating() {
+            return None;
+        }
+        let slot = self.bag.has("milk_bucket")?;
+        if self.bring_to_hand(slot, BUCKET_SLOT, || "milk ready to drink".into()) {
+            self.log("Drinking milk");
+            self.begin_drink(slot);
+            return Some(Step { using: true, ..Default::default() });
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::data::data;
+    use crate::game::kind::kind_of;
+
+    #[test]
+    fn long_falls_hurt_unless_the_ground_is_soft() {
+        let onto = |name: &str, blocks: f64| fall_harm(blocks, Some(kind_of(data().block(name).unwrap().state)));
+        assert_eq!((onto("stone", 3.0), onto("stone", 4.0), onto("stone", 23.0)), (0.0, 1.0, 20.0));
+        assert_eq!(onto("slime", 60.0), 0.0);
+        assert_eq!(onto("hay_block", 23.0), 4.0);
+    }
+
+    #[test]
+    fn lava_leaves_room_for_a_body_and_magma_does_not() {
+        let is = |name: &str| kind_of(data().block(name).unwrap().state);
+        assert!(is_harmful(is("lava")) && has_room(is("lava")) && has_room(is("fire")));
+        assert!(!is_harmful(is("magma")) && !has_room(is("magma")) && !is_harmful(is("water")));
+    }
+}

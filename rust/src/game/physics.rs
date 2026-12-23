@@ -150,11 +150,16 @@ impl Body {
     /// Where we'd come down if we pushed this way for the rest of the jump, counting only as far as feet height `y`, and in
     /// how many ticks.
     pub fn landing(&self, ground: &impl Ground, from: Vec3, push: Option<Push>, sprint: bool, y: f64) -> (Vec3, i64) {
+        self.landing_after(ground, from, push, i64::MAX, sprint, y)
+    }
+
+    /// The same if we stop pushing after so many ticks.
+    pub fn landing_after(&self, ground: &impl Ground, from: Vec3, push: Option<Push>, pushes: i64, sprint: bool, y: f64) -> (Vec3, i64) {
         let mut ghost = Body { vel: self.vel, on_ground: false };
         let (mut p, mut ticks) = (from, 0);
         while ticks < 60 {
             ticks += 1;
-            p = ghost.step(ground, p, push, Effort { sprint, ..Default::default() });
+            p = ghost.step(ground, p, push.filter(|_| ticks <= pushes), Effort { sprint, ..Default::default() });
             if ghost.on_ground || ghost.vel.y < 0.0 && p.y - EYE <= y {
                 break;
             }
@@ -173,7 +178,9 @@ impl Body {
         let (px, pz) = push.unwrap_or_default();
         let len = px.hypot(pz);
         let (ux, uz) = if len > 1e-6 { (px / len, pz / len) } else { (0.0, 0.0) };
-        let wet = ground.kind(floor(p[0]), floor(p[1] + 0.4), floor(p[2])).is_some_and(|k| k.water);
+        let within = ground.kind(floor(p[0]), floor(p[1] + 0.4), floor(p[2]));
+        let hot = within.is_some_and(|k| k.lava);
+        let wet = hot || within.is_some_and(|k| k.water);
         let grounded = self.on_ground;
 
         let slip = match grounded {
@@ -181,7 +188,13 @@ impl Body {
             true => 0.6,
             false => 1.0,
         };
-        let drag = if wet { 0.8 } else { slip * 0.91 };
+        let drag = if hot {
+            0.5
+        } else if wet {
+            0.8
+        } else {
+            slip * 0.91
+        };
         let speed = if how.sprint { SPRINT } else { WALK } * how.slow;
         let force = if wet {
             0.02
@@ -248,7 +261,13 @@ impl Body {
         if rung && (bumped_x || bumped_z || how.jump) {
             v[1] = 0.2;
         }
-        v[1] = if wet { v[1] * 0.8 - SINKING } else { (v[1] - GRAVITY) * 0.98 };
+        v[1] = if hot {
+            v[1] * 0.5 - GRAVITY / 4.0
+        } else if wet {
+            v[1] * 0.8 - SINKING
+        } else {
+            (v[1] - GRAVITY) * 0.98
+        };
         if hop {
             v[1] = 0.3;
         }

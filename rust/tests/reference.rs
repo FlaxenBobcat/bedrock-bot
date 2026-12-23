@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use bedrock_bot::game::kind::{Axis, Half, Kind, boxes_at, kind_of};
-use bedrock_bot::game::physics::{Body, Effort};
+use bedrock_bot::game::physics::{Body, EYE, Effort, Ground};
 use bedrock_bot::game::world::World;
 use bedrock_bot::path::router::{Move, Options, Own, Search, Turn, step_into};
 use bedrock_bot::path::{goal_near, guess_to};
@@ -53,7 +53,7 @@ fn worlds(r: &Value) -> Vec<World> {
 /// Outside of the made-up part the JavaScript version knew nothing, and neither may we.
 struct Edged<'a>(&'a World, i32, i32);
 
-impl bedrock_bot::game::physics::Ground for Edged<'_> {
+impl Ground for Edged<'_> {
     fn kind(&self, x: i32, y: i32, z: i32) -> Option<&'static Kind> {
         if y < self.1 || y >= self.1 + self.2 { None } else { self.0.kind(x, y, z) }
     }
@@ -99,16 +99,22 @@ fn blocks_mean_the_same() {
     }
 }
 
+/// Not in lava, though: the JavaScript version took that for water.
 #[test]
 fn bodies_move_the_same() {
     let r = reference();
     let worlds = worlds(&r);
+    let mut compared = 0;
     for (n, t) in list(&r["traces"]).iter().enumerate() {
         let ground = Edged(&worlds[int(&t["world"]) as usize], int(&r["base"]), int(&r["height"]));
         let start = list(&t["start"]);
         let mut p = vec3(num(&start[0]), num(&start[1]), num(&start[2]));
         let mut body = Body::default();
         for (tick, s) in list(&t["steps"]).iter().enumerate() {
+            if ground.kind(p.x.floor() as i32, (p.y - EYE + 0.4).floor() as i32, p.z.floor() as i32).is_some_and(|k| k.lava) {
+                break;
+            }
+            compared += 1;
             let push = s[0].as_f64().zip(s[1].as_f64());
             let on = |i: usize| s[i] == 1;
             p = body.step(&ground, p, push, Effort { jump: on(2), sprint: on(3), floating: on(4), diving: false, holding: false, slow: num(&s[5]) });
@@ -116,6 +122,7 @@ fn bodies_move_the_same() {
             assert!(same && body.on_ground == on(10), "walk {n} tick {tick}: {p:?} {body:?}, but it was {s}");
         }
     }
+    assert!(compared > 25_000);
 }
 
 #[test]

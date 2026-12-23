@@ -11,6 +11,7 @@ pub mod course;
 pub mod craft;
 pub mod duel;
 pub mod entities;
+mod escape;
 mod fight;
 mod food;
 pub mod gather;
@@ -515,6 +516,7 @@ impl Bot {
             (button::SNEAKING, sneak),
             (button::START_SNEAKING, sneak && !was_sneaking),
             (button::STOP_SNEAKING, !sneak && was_sneaking),
+            (button::STOP_SWIMMING, self.survival.escapes.is_swimming.get()),
         ];
         let buttons = held.iter().filter(|b| b.1).fold(0u128, |all, b| all | 1 << b.0);
         let (position, delta) = (self.position.get(), self.velocity());
@@ -531,6 +533,7 @@ impl Bot {
         }
         self.mover.stop();
         self.moves.stop();
+        self.survival.escapes.stop();
     }
 
     fn resume(self: &Rc<Self>) {

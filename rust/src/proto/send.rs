@@ -314,6 +314,7 @@ pub mod button {
     pub const STOP_SPRINTING: u32 = 26;
     pub const START_SNEAKING: u32 = 27;
     pub const STOP_SNEAKING: u32 = 28;
+    pub const STOP_SWIMMING: u32 = 30;
     pub const START_JUMPING: u32 = 31;
     pub const BLOCK_ACTION: u32 = 35;
     pub const START_USING_ITEM: u32 = 53;

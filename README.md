@@ -68,7 +68,7 @@ Players on the list type their orders in chat. Bots added in the console answer 
 
 ## Good to know
 
-- Bots look after themselves: they eat, wear their best gear, fight off mobs and rejoin after a disconnect.
+- Bots look after themselves: they eat, wear their best gear, fight off mobs, get out of lava, fire, deep water and falling sand, soften a fall, and rejoin after a disconnect.
 - They dig, bridge, climb, swim and open wooden doors to get where they're going. They try not to damage anything that looks built.
 - They only fight players who are on the list and ask for a duel.
 - They can't fish yet.
