@@ -21,6 +21,10 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// How long to think about the way for a small errand.
 const BRIEFLY: Duration = Duration::from_millis(60);
+/// How long to think about the way to a spot about a building. It's close by, or there's none.
+const NEARBY: Duration = Duration::from_millis(500);
+/// How far a builder drops if there's no other way down from a roof. It costs a few points of health.
+const OFF_A_ROOF: i32 = 7;
 
 /// Whether we pick up what lies at `at` with our feet here: anything within a block of us, or half a block above or below.
 fn picks_up(feet: Vec3, at: Vec3) -> bool {
@@ -63,6 +67,12 @@ impl Bot {
     /// The same for a small errand: it isn't worth thinking about for long.
     pub async fn pop_over(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
         self.travel_with(goal, tries, |o| o.longest = BRIEFLY).await
+    }
+
+    /// The same for a spot about a building, and down from high up whichever way there is.
+    pub async fn reach_spot(self: &Rc<Self>, goal: Goal) -> bool {
+        let near = |o: &mut Options| o.longest = NEARBY;
+        self.travel_with(goal.clone(), 1, near).await || self.travel_with(goal, 1, |o| (o.longest, o.max_drop) = (NEARBY, OFF_A_ROOF)).await
     }
 
     /// The same, but down into the water if need be.
@@ -123,7 +133,7 @@ impl Bot {
     async fn climb_down(self: &Rc<Self>) -> bool {
         let f = self.feet();
         let under = pos(f.x, f.y - 1, f.z);
-        if !self.kind(under).is_some_and(|k| k.leaves || k.name.ends_with("_log")) {
+        if !self.kind(under).is_some_and(|k| k.leaves || k.name.ends_with("_log")) || self.is_in_building(under) {
             return false;
         }
         let mut y = f.y - 2;
@@ -196,7 +206,11 @@ impl Bot {
             if !picks_up(feet, lands) && !self.pop_over(Goal::around(p, is_close), 1).await {
                 // Up on the leaves, as logs often are: take those away and it falls.
                 let under = pos(p.x, p.y - 1, p.z);
-                if self.kind(under).is_some_and(|k| k.leaves) && self.distance_to(under) <= REACH && self.dig(under).await {
+                if self.kind(under).is_some_and(|k| k.leaves)
+                    && !self.is_in_building(under)
+                    && self.distance_to(under) <= REACH
+                    && self.dig(under).await
+                {
                     wait(10).await;
                 } else {
                     miss();

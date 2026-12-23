@@ -60,6 +60,8 @@ pub struct Again {
     label: Rc<str>,
     /// A small errand: only its failure is worth announcing.
     quiet: bool,
+    /// A long job that says for itself how it went: quiet, but gone on with after a lost connection.
+    keeps: bool,
     make: Make,
     /// The order it carries out, by number.
     order: Option<u64>,
@@ -104,6 +106,8 @@ pub struct Work {
     deaths: RefCell<Vec<(Pos, i64)>>,
     pub(super) cause: RefCell<String>,
     pub gather: super::gather::Memory,
+    /// What building has taught about which click gives which block.
+    pub lessons: RefCell<super::build::aim::Lessons>,
 }
 
 impl Bot {
@@ -129,10 +133,25 @@ impl Bot {
     where
         F: Future<Output = Outcome> + 'static,
     {
+        self.begin(label.into(), quiet, false, make);
+    }
+
+    /// A long job that reports how it went by itself.
+    pub fn start_task<F>(self: &Rc<Self>, label: impl Into<String>, make: impl Fn(Rc<Bot>) -> F + 'static)
+    where
+        F: Future<Output = Outcome> + 'static,
+    {
+        self.begin(label.into(), true, true, make);
+    }
+
+    fn begin<F>(self: &Rc<Self>, label: String, quiet: bool, keeps: bool, make: impl Fn(Rc<Bot>) -> F + 'static)
+    where
+        F: Future<Output = Outcome> + 'static,
+    {
         let make: Make = Rc::new(move |bot| Script::new(make(bot)));
         // Getting ready to guard someone isn't all of that order.
         let order = self.ordering.get().filter(|_| self.course.ward().is_none());
-        self.start_again(Again { label: label.into().into(), quiet, make, order });
+        self.start_again(Again { label: label.into(), quiet, keeps, make, order });
     }
 
     pub fn start_again(self: &Rc<Self>, again: Again) {
@@ -145,7 +164,7 @@ impl Bot {
 
     /// Ends the job, and gives what it takes to go on with it in the next connection. Small errands aren't worth that.
     pub fn take_job(&self) -> Option<Again> {
-        let again = self.work.job.borrow().as_ref().map(|j| j.again.clone()).filter(|a| !a.quiet);
+        let again = self.work.job.borrow().as_ref().map(|j| j.again.clone()).filter(|a| !a.quiet || a.keeps);
         self.end_job();
         again
     }

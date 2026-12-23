@@ -71,8 +71,13 @@ impl World {
         None
     }
 
-    /// Looks at a block. Gives a point of it that's in view, or else the blocks in front of it, the most direct one first.
-    pub fn view(&self, eyes: Vec3, p: Pos) -> Result<View, Vec<Pos>> {
+    /// Whether a point on a block is in view: nothing else is between the eyes and it.
+    pub fn sees(&self, eyes: Vec3, block: Pos, point: Vec3) -> bool {
+        self.in_the_way(eyes, point, block).is_none()
+    }
+
+    /// The box around all of a block's shape, within its cell. The whole cell for one without a shape.
+    pub fn outline(&self, p: Pos) -> Box6 {
         let mut around: Option<Box6> = None;
         if let Some(k) = self.at(p) {
             self.boxes(k, p, |b| {
@@ -83,7 +88,12 @@ impl World {
                 }
             });
         }
-        let shape = around.unwrap_or(WHOLE);
+        around.unwrap_or(WHOLE)
+    }
+
+    /// Looks at a block. Gives a point of it that's in view, or else the blocks in front of it, the most direct one first.
+    pub fn view(&self, eyes: Vec3, p: Pos) -> Result<View, Vec<Pos>> {
+        let shape = self.outline(p);
         let corner = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
         let eye = [eyes.x, eyes.y, eyes.z];
         // The sides that face us, the one we look at the most squarely first.

@@ -24,7 +24,7 @@ const MOST: i32 = 2304;
 
 const NO_IDEA: &str = "I don't know that one. Say help to hear what I can do.";
 const NO_TELEPORT: &str = "I can't teleport. Say \"come here\" and I'll walk.";
-const NO_BUILDING: &str = "I can't build. I can get you blocks: try \"get me planks\".";
+const NO_BUILDING: &str = "I build from plan files. Say build to hear which ones I have.";
 const NO_TRADING: &str = "I can't trade. Ask me to get things or to hand you mine.";
 const NO_ENCHANTING: &str = "I can't enchant yet. I can make gear, though: say \"gear up\".";
 const NO_ATTACKING: &str = "I only fight what comes near. Try \"guard me\".";
@@ -1413,6 +1413,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             _ => false,
         },
         "gear" => matches!(args, [] | ["iron" | "diamond"]),
+        "build" => !matches!(args, ["me" | "us" | "a" | "an" | "the" | "some", ..]),
         "goto" => args.len() >= 2 && args.iter().all(coordinate),
         "home" => matches!(args, [] | ["new"]) || args.len() == 3 && args.iter().all(coordinate),
         "get" | "take" | "plan" | "mine" | "farm" | "plant" => counted(args),

@@ -25,7 +25,7 @@ async fn serve_page(port: u16, bot: Handle, pictures: Rc<Pictures>) {
                     panel::answer(&bot, &pictures, path.trim_start_matches('/'), &ask).await
                 }
             };
-            web::serve(listener, Vec::new(), panel::LONGEST_ORDER, answer).await;
+            web::serve(listener, Vec::new(), panel::LONGEST, answer).await;
         }
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => journal.log(format!("Control panel not available: port {port} is already in use")),
         Err(e) => journal.log(format!("Control panel not available: {e}")),

@@ -630,7 +630,9 @@ impl Bot {
         let world = self.world.borrow();
         let is_one = |k: &Kind| blocks.contains(&k.name);
         let is_there = |x, y, z| world.kind(x, y, z).is_some_and(is_one);
-        let near = world.find_where(|k| is_one(k) && is_ripe(k), |p| self.may_go(p), self.position.get(), limit);
+        let kept = self.kept();
+        let may_take = |p: Pos| self.may_go(p) && !kept.iter().any(|b| b.contains(p));
+        let near = world.find_where(|k| is_one(k) && is_ripe(k), may_take, self.position.get(), limit);
         let mut found: Vec<Found> = near.into_iter().map(|(at, away)| Found { at, away }).collect();
         // Those that pass, if there are any.
         let prefer = |found: &mut Vec<Found>, test: &dyn Fn(Pos) -> bool| {
@@ -727,7 +729,7 @@ impl Bot {
                 let world = self.world.borrow();
                 let will_do = |k: &'static Kind| mine.contains(&k.name) || also.contains(&k.name);
                 let mut all = self.within(REACH + 0.3, will_do);
-                all.retain(|&(p, _)| self.may_go(p) && !(is_dry && is_beside_water(&world, p)));
+                all.retain(|&(p, _)| self.may_go(p) && !self.is_in_building(p) && !(is_dry && is_beside_water(&world, p)));
                 // What's in view first: to get at the others we have to dig our way through.
                 all.iter().find(|b| self.view(b.0).is_ok()).or(all.first()).copied()
             };

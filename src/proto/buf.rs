@@ -65,7 +65,12 @@ impl<'a> Reader<'a> {
         li16 i16, from_le_bytes;
         lu32 u32, from_le_bytes;
         li32 i32, from_le_bytes;
+        u16 u16, from_be_bytes;
+        i16 i16, from_be_bytes;
         i32 i32, from_be_bytes;
+        i64 i64, from_be_bytes;
+        f32 f32, from_be_bytes;
+        f64 f64, from_be_bytes;
         lu64 u64, from_le_bytes;
         li64 i64, from_le_bytes;
         lf32 f32, from_le_bytes;

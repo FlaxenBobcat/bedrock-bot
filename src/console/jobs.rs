@@ -6,6 +6,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bot::build::plans;
 use crate::bot::report::{Place, Report, Thing};
 use crate::game::data::data;
 
@@ -73,6 +74,8 @@ pub struct Wish {
     pub count: Value,
     friendly: bool,
     item: String,
+    /// The building plan to build.
+    plan: String,
     then: String,
     tier: String,
     x: Value,
@@ -148,6 +151,22 @@ impl Wish {
                 at.push(whole(&self.z, "Z", -30_000_000, 30_000_000)?);
                 let args: Vec<String> = at.iter().map(i32::to_string).collect();
                 once(format!("Go to {}", args.join(", ")), vec![Step::Order { name: "goto".into(), args }])
+            }
+            "build" => {
+                let plan = self.plan.trim();
+                if !plans::is_plain(plan) {
+                    return Err("Choose a plan.".into());
+                }
+                let mut args = vec![plan.to_string()];
+                let is_blank = |v: &Value| v.is_null() || v == "";
+                if [&self.x, &self.y, &self.z].into_iter().all(is_blank) {
+                    return once(format!("Build {plan}"), vec![Step::Order { name: "build".into(), args }]);
+                }
+                let x = whole(&self.x, "X", -30_000_000, 30_000_000)?;
+                let y = whole(&self.y, "The height", -64, 320)?;
+                let z = whole(&self.z, "Z", -30_000_000, 30_000_000)?;
+                args.extend(["at".into(), x.to_string(), y.to_string(), z.to_string()]);
+                once(format!("Build {plan} at {x}, {y}, {z}"), vec![Step::Order { name: "build".into(), args }])
             }
             "gear" => match self.tier.as_str() {
                 tier @ ("iron" | "diamond") => once(format!("Make {tier} gear"), vec![Step::order("gear", &[tier])]),
@@ -321,6 +340,11 @@ mod tests {
         assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
         assert_eq!(steps(json!({ "type": "spar", "player": "Rex", "friendly": true })), [Step::order("duel", &["Rex", "friendly"])]);
         assert_eq!(plan(json!({ "type": "give", "item": "dirt", "count": 3, "player": " Some One " })).unwrap().label, "Give 3 Dirt to Some One");
+        assert_eq!(steps(json!({ "type": "build", "plan": "My hut.schem", "x": "", "y": "", "z": "" })), [Step::order("build", &["My hut.schem"])]);
+        assert_eq!(
+            steps(json!({ "type": "build", "plan": "hut.schem", "x": 1, "y": "64", "z": -3 })),
+            [Step::order("build", &["hut.schem", "at", "1", "64", "-3"])]
+        );
     }
 
     #[test]
@@ -335,6 +359,8 @@ mod tests {
             json!({ "type": "gear", "tier": "gold" }),
             json!({ "type": "spar", "player": "Somebody" }),
             json!({ "type": "dance" }),
+            json!({ "type": "build", "plan": "../config.json" }),
+            json!({ "type": "build", "plan": "hut.schem", "x": 1 }),
         ] {
             assert!(plan(value.clone()).is_err(), "{value}");
         }

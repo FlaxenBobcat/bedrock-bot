@@ -82,6 +82,8 @@ pub struct Report {
     pub progress: Progress,
     #[serde(skip)]
     pub skin_file: Option<PathBuf>,
+    #[serde(skip)]
+    pub plans_folder: PathBuf,
 }
 
 impl Report {
@@ -98,6 +100,7 @@ impl Report {
             progress: life.progress.borrow().clone(),
             sign_in: life.sign_in.borrow().clone(),
             skin_file: life.settings.skin_file.clone(),
+            plans_folder: life.settings.plans(),
             ..Default::default()
         }
     }

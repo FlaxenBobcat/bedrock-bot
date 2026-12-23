@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::bot::build::plans;
 use crate::bot::life::Journal;
 use crate::bot::report::Report;
 use crate::bot::run::{Answer, Order};
@@ -13,6 +14,8 @@ use crate::skin::Skin;
 use crate::web::{Ask, Reply};
 
 pub const LONGEST_ORDER: usize = 2000;
+/// The longest thing a bot's page sends is a building plan.
+pub const LONGEST: usize = plans::LONGEST_UPLOAD;
 
 /// An order as a page sends it.
 #[derive(Debug, Deserialize)]
@@ -67,8 +70,20 @@ pub async fn answer(bot: &Handle, pictures: &Pictures, path: &str, ask: &Ask) ->
             let file = bot.state().await.and_then(|report| report.skin_file);
             Reply::json(&file.and_then(|f| Skin::read(&f).ok()?).map(|s| s.for_page()))
         }
+        (Ask::Get(..), "plans") => match bot.state().await {
+            Some(report) => Reply::json(&serde_json::json!({ "names": plans::names(&report.plans_folder) })),
+            None => Reply::error(503, GONE),
+        },
         (Ask::Get(..), path) if let Some(reply) = pictures.answer(path).await => reply,
-        (Ask::Post(_, body), "command") => {
+        (Ask::Post(_, body), "plan") => {
+            let Ok(wish) = serde_json::from_slice(body) else { return Reply::error(400, "Not understood") };
+            let Some(report) = bot.state().await else { return Reply::error(503, GONE) };
+            match plans::take(&report.plans_folder, wish) {
+                Ok(told) => Reply::json(&told),
+                Err(why) => Reply::error(400, why),
+            }
+        }
+        (Ask::Post(_, body), "command") if body.len() <= LONGEST_ORDER => {
             let Ok(Command { name, args }) = serde_json::from_slice(body) else { return Reply::error(400, "Bad command") };
             let args = args
                 .into_iter()

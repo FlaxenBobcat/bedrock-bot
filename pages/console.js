@@ -164,6 +164,7 @@ const TYPES = [
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
   { id: 'come', name: 'Go to a player', fields: ['player'] },
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
+  { id: 'build', name: 'Build', fields: ['plan', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Leave the place empty and they pick free ground.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
@@ -172,7 +173,7 @@ const TYPES = [
 for (const t of TYPES) {
   const label = el('label', null, 'type'), radio = el('input')
   radio.type = 'radio'; radio.name = 'type'; radio.value = t.id; radio.checked = t.id === 'farm'
-  radio.onchange = showFields
+  radio.onchange = () => { showFields(); if (t.id === 'build') showPlans() }
   label.append(radio, el('span', t.name))
   $('types').append(label)
 }
@@ -265,6 +266,16 @@ function readJob () {
   }
   if (t.id === 'give' && $('what').value === 'gear') job.item = 'gear'
   if (t.id === 'gear') job.tier = $('tier').value
+  if (t.id === 'build') {
+    job.plan = $('plan').value
+    if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
+    if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
+      for (const k of ['x', 'y', 'z']) {
+        job[k] = $(k).value.trim()
+        if (!/^-?\d+$/.test(job[k])) return complain(k, 'Give X, height and Z as whole numbers, or leave all three empty.')
+      }
+    }
+  }
   if (t.id === 'spar') job.friendly = $('until').value === 'friendly'
   if (t.id === 'goto') {
     for (const k of ['x', 'y', 'z']) {
@@ -276,6 +287,41 @@ function readJob () {
   return job
 }
 function complain (id, text) { toast(text, true); $(id).focus(); return null }
+
+// ---- Building plans ----
+/** Fills the list of plans, keeping or setting the chosen one. */
+async function showPlans (choose) {
+  let names = []
+  try { names = (await (await fetch('/api/plans')).json()).names || [] } catch { return }
+  const was = choose || $('plan').value
+  $('plan').replaceChildren(...names.map(n => new Option(n, n)))
+  if (names.includes(was)) $('plan').value = was
+  showPlan()
+}
+
+async function showPlan (data) {
+  const name = data?.name || $('plan').value
+  if (!name) return put($('plan-text'), 'No plans yet. Choose a .schem, .schematic, .litematic or .mcstructure file.')
+  try {
+    const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(data || { name }) })
+    const j = await r.json()
+    if (j.error) return toast(j.error, true)
+    put($('plan-text'), j.text)
+    return j
+  } catch { toast('The console program is not answering. Is it still running?', true) }
+}
+
+$('plan').onchange = () => showPlan()
+$('plan-choose').onclick = () => $('plan-file').click()
+$('plan-file').onchange = async () => {
+  const file = $('plan-file').files[0]
+  $('plan-file').value = '' // so the same file can be chosen again
+  if (!file) return
+  if (file.size > 4 * 1024 * 1024) return toast('That file is too big for a plan. It may be 4 MB at most.', true)
+  const url = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(file) })
+  const told = await showPlan({ name: file.name, data: url.slice(url.indexOf(',') + 1) })
+  if (told) showPlans(told.name)
+}
 
 function submit (when) {
   const job = readJob()

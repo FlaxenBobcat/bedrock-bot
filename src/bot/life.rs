@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use super::buildings::Register;
 use super::chests::read_home;
 use super::converse;
 use super::course::Plans;
@@ -49,6 +50,10 @@ pub struct Settings {
     pub listen_file: Option<PathBuf>,
     pub sign_in_folder: Option<PathBuf>,
     pub skin_file: Option<PathBuf>,
+    /// Where the buildings are written down. Bots of one program share it.
+    pub buildings_file: Option<PathBuf>,
+    /// The folder of building plans.
+    pub plans_folder: Option<PathBuf>,
     #[serde(deserialize_with = "port_or_off")]
     pub panel_port: Option<u16>,
     pub keep_away: Vec<Area>,
@@ -74,6 +79,8 @@ impl Default for Settings {
             listen_file: None,
             sign_in_folder: None,
             skin_file: None,
+            buildings_file: None,
+            plans_folder: None,
             panel_port: Some(8420),
             keep_away: Vec::new(),
             auto_food: true,
@@ -103,7 +110,9 @@ impl Settings {
         let settings: Settings =
             serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{} can't be read: {e}", file.display()))?;
         let listen_file = settings.listen_file.clone().or_else(|| Some(file.into()));
-        Ok(Settings { folder, listen_file, ..settings })
+        // The folder "plans" beside the settings, unless they say otherwise.
+        let plans_folder = settings.plans_folder.clone().or_else(|| Some(file.with_file_name("plans")));
+        Ok(Settings { folder, listen_file, plans_folder, ..settings })
     }
 
     /// For a bot by itself: `BOT_CONFIG` names the settings, `BOT_COMMANDS` the bot's folder. Usually both are right here.
@@ -115,6 +124,15 @@ impl Settings {
 
     pub fn homes_file(&self) -> PathBuf {
         self.folder.join("homes.json")
+    }
+
+    pub fn plans(&self) -> PathBuf {
+        self.plans_folder.clone().unwrap_or_else(|| self.folder.join("plans"))
+    }
+
+    /// Which server we join, to tell places on one from places on another.
+    pub fn server(&self) -> String {
+        format!("{}:{}", self.host, self.port)
     }
 }
 
@@ -170,7 +188,7 @@ pub fn is_usual_name(name: &str) -> bool {
 
 /// What a file says that others may change while we're running. We look again every other second at most.
 #[derive(Default)]
-struct Watched<T> {
+pub(super) struct Watched<T> {
     file: Option<PathBuf>,
     content: RefCell<T>,
     looked: Cell<Option<Instant>>,
@@ -178,13 +196,20 @@ struct Watched<T> {
 }
 
 impl<T: Default> Watched<T> {
-    fn new(file: Option<PathBuf>) -> Self {
+    pub(super) fn new(file: Option<PathBuf>) -> Self {
         Watched { file, ..Default::default() }
+    }
+
+    /// Looks again at the next question, such as after writing the file ourselves.
+    pub(super) fn forget(&self) {
+        self.looked.set(None);
+        // A time no file has, so that it's read again even if it has since been deleted.
+        self.changed.set(Some(SystemTime::UNIX_EPOCH));
     }
 
     /// `read` gets the file's text, or nothing if there's no such file. When it makes nothing of that, what we knew
     /// before still counts.
-    fn look(&self, read: impl Fn(&str) -> Option<T>) -> Ref<'_, T> {
+    pub(super) fn look(&self, read: impl Fn(&str) -> Option<T>) -> Ref<'_, T> {
         if let Some(file) = &self.file
             && self.looked.get().is_none_or(|at| at.elapsed() >= Duration::from_secs(2))
         {
@@ -302,6 +327,7 @@ pub struct Life {
     pub listeners: Listeners,
     /// Blocks we've put down ourselves on the way.
     pub own: RefCell<Own>,
+    pub buildings: Register,
     /// The chest to fill.
     pub home: Cell<Option<Pos>>,
     /// Orders came from the panel: that's where the answers go too, rather than into the game's chat.
@@ -328,6 +354,7 @@ impl Life {
         let names_file = settings.names_file.clone().unwrap_or_else(|| settings.folder.join("bots").join("names.json"));
         Life {
             friends: Friends::new(Some(names_file)),
+            buildings: Register::new(settings.buildings_file.clone().unwrap_or_else(|| settings.folder.join("buildings.json"))),
             listeners: Listeners::new(settings.listen_file.clone()),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
             journal,

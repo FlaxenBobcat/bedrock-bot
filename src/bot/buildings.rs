@@ -1,0 +1,139 @@
+//! The buildings we've begun or finished, kept in a file that the bots of one program share: nobody digs into one, and a
+//! build that was broken off goes on where it was.
+
+use std::cell::Ref;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+use super::life::Watched;
+use crate::game::cuboid::Cuboid;
+use crate::proto::{Pos, pos};
+
+/// How far off a build that was broken off may be, and a finished one that's to be looked over.
+const RESUME: f64 = 150.0;
+const REPAIR: f64 = 48.0;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Building {
+    /// The file or the shape it's built from.
+    pub plan: String,
+    /// The same spot on another server is something else.
+    pub server: String,
+    pub dimension: i32,
+    /// Its lowest corner, and how far it goes each way.
+    pub at: [i32; 3],
+    pub size: [i32; 3],
+    pub done: bool,
+    /// Blocks put down only to get somewhere, to be taken away again.
+    #[serde(default)]
+    pub temps: Vec<[i32; 3]>,
+}
+
+impl Building {
+    pub fn origin(&self) -> Pos {
+        pos(self.at[0], self.at[1], self.at[2])
+    }
+
+    pub fn area(&self) -> Cuboid {
+        Cuboid::new(self.origin(), pos(self.size[0], self.size[1], self.size[2]))
+    }
+
+    fn is_the_same(&self, other: &Building) -> bool {
+        (&self.plan, &self.server, self.dimension, self.at) == (&other.plan, &other.server, other.dimension, other.at)
+    }
+}
+
+/// Puts a building on the list, in place of what was known of it.
+fn put(list: &mut Vec<Building>, new: Building) {
+    list.retain(|b| !b.is_the_same(&new));
+    list.push(new);
+}
+
+/// The one to go on with: at a given place, or else the nearest that's begun, or one that's finished close by.
+pub fn find<'a>(list: &'a [Building], plan: &str, server: &str, dimension: i32, near: Pos, at: Option<Pos>) -> Option<&'a Building> {
+    let ours = list.iter().filter(|b| b.plan == plan && b.server == server && b.dimension == dimension);
+    if let Some(at) = at {
+        return ours.into_iter().find(|b| b.origin() == at);
+    }
+    let away = |b: &Building| {
+        let m = b.area().middle();
+        f64::from(m.x - near.x).hypot(f64::from(m.z - near.z))
+    };
+    let within = |b: &&Building| away(b) <= if b.done { REPAIR } else { RESUME };
+    ours.filter(within).min_by(|a, b| a.done.cmp(&b.done).then(away(a).total_cmp(&away(b))))
+}
+
+/// One writer at a time, or one bot's news would undo another's.
+static WRITING: Mutex<()> = Mutex::new(());
+
+pub struct Register {
+    file: PathBuf,
+    watched: Watched<Vec<Building>>,
+}
+
+impl Register {
+    pub fn new(file: PathBuf) -> Register {
+        Register { watched: Watched::new(Some(file.clone())), file }
+    }
+
+    pub fn all(&self) -> Ref<'_, Vec<Building>> {
+        // No file means no buildings: whoever deletes it wants them forgotten.
+        self.watched.look(|text| if text.trim().is_empty() { Some(Vec::new()) } else { serde_json::from_str(text).ok() })
+    }
+
+    pub fn save(&self, building: Building) -> std::io::Result<()> {
+        let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+        // A file we can't make sense of isn't written over: that would forget every building in it.
+        let mut list: Vec<Building> = if text.trim().is_empty() { Vec::new() } else { serde_json::from_str(&text)? };
+        put(&mut list, building);
+        if let Some(folder) = self.file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        crate::replace_file(&self.file, serde_json::to_string(&list)?)?;
+        self.watched.forget();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hut(at: [i32; 3], done: bool) -> Building {
+        Building { plan: "hut.schem".into(), server: "127.0.0.1:19132".into(), dimension: 0, at, size: [4, 3, 5], done, temps: Vec::new() }
+    }
+
+    #[test]
+    fn goes_on_with_the_one_that_was_begun() {
+        let list = [hut([0, 64, 0], true), hut([100, 64, 0], false), hut([400, 64, 0], false)];
+        let find = |near, at| find(&list, "hut.schem", "127.0.0.1:19132", 0, near, at).map(|b| b.at[0]);
+        assert_eq!(find(pos(0, 64, 0), None), Some(100), "begun comes before finished");
+        assert_eq!(find(pos(-60, 64, 0), None), None, "too far for either");
+        assert_eq!(find(pos(-30, 64, 0), None), Some(100), "still the begun one");
+        assert_eq!(find(pos(0, 64, 0), Some(pos(400, 64, 0))), Some(400), "asked for by place");
+        assert_eq!(find(pos(0, 64, 0), Some(pos(1, 64, 0))), None);
+        assert_eq!(super::find(&list, "hut.schem", "127.0.0.1:19132", 1, pos(0, 64, 0), None), None, "another dimension");
+        let finished = super::find(&list[..1], "hut.schem", "127.0.0.1:19132", 0, pos(-30, 64, 0), None);
+        assert_eq!(finished.map(|b| b.at[0]), Some(0), "one that's finished close by is looked over");
+    }
+
+    #[test]
+    fn is_kept_in_a_file_that_others_share() {
+        let file = std::env::temp_dir().join(format!("bedrock-bot-buildings-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let (one, other) = (Register::new(file.clone()), Register::new(file.clone()));
+        assert!(one.all().is_empty());
+        one.save(hut([0, 64, 0], false)).unwrap();
+        other.save(hut([20, 64, 0], false)).unwrap();
+        one.save(hut([0, 64, 0], true)).unwrap();
+        let all = one.all().clone();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().any(|b| b.at[0] == 0 && b.done) && all[0].area().contains(pos(20, 66, 4)));
+        std::fs::write(&file, "nonsense").unwrap();
+        assert!(one.save(hut([0, 64, 0], true)).is_err(), "not written over");
+        std::fs::remove_file(&file).unwrap();
+    }
+}

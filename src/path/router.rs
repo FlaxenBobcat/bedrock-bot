@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::game::cuboid::Cuboid;
 use crate::game::kind::{Axis, Half, Kind};
 use crate::game::world::World;
 use crate::proto::{Pos, pos};
@@ -148,6 +149,8 @@ pub struct Options {
     pub bad: FxHashMap<Pos, f64>,
     /// The ends of earlier routes that led nowhere.
     pub avoid: Vec<Pos>,
+    /// Buildings: nothing in them is ever dug.
+    pub keep: Rc<[Cuboid]>,
 }
 
 impl Default for Options {
@@ -164,6 +167,7 @@ impl Default for Options {
             section: NEVER,
             bad: FxHashMap::default(),
             avoid: Vec::new(),
+            keep: Rc::default(),
         }
     }
 }
@@ -254,7 +258,9 @@ impl Digging<'_> {
             return 0.0;
         }
         let o = self.options;
-        if !o.dig || !k.natural || k.water || k.danger || k.web {
+        // In a building only what we put up ourselves to stand on may go.
+        let kept = !self.own.contains(&pos(x, y, z)) && o.keep.iter().any(|b| b.contains(pos(x, y, z)));
+        if !o.dig || !k.natural || k.water || k.danger || k.web || kept {
             return NEVER;
         }
         if o.careful && k.maybe_built && !self.own.contains(&pos(x, y, z)) {
@@ -798,7 +804,7 @@ impl Search {
 
 /// Whether a cell could be dug on the way, by these rules.
 pub fn can_dig(world: &World, own: &Own, options: &Options, dig_ticks: &DigTicks, p: Pos) -> bool {
-    let options = Options { dig: true, bad: FxHashMap::default(), avoid: Vec::new(), ..*options };
+    let options = Options { dig: true, bad: FxHashMap::default(), avoid: Vec::new(), ..options.clone() };
     Digging { world, own, options: &options, ticks: &**dig_ticks, times: &RefCell::default(), slower: Cell::new(1.0) }.clear_at(p) < NEVER
 }
 

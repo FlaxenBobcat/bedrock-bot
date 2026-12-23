@@ -201,7 +201,8 @@ impl Bot {
 
     /// Whether we'd dig here on a job.
     pub fn may_dig(&self, p: Pos) -> bool {
-        can_dig(&self.world.borrow(), &self.life.own.borrow(), &Options::default(), &self.dig_table(), p)
+        let options = Options { keep: self.kept(), ..Default::default() };
+        can_dig(&self.world.borrow(), &self.life.own.borrow(), &options, &self.dig_table(), p)
     }
 
     /// Where we see a block from here, or what's in front of it.
@@ -239,8 +240,8 @@ impl Bot {
         self.view(p).is_ok() && self.dig_one(p).await
     }
 
-    /// Breaks one block that's in view.
-    async fn dig_one(&self, p: Pos) -> bool {
+    /// Breaks one block that's in view, whatever it is.
+    pub(super) async fn dig_one(&self, p: Pos) -> bool {
         let Some(kind) = self.kind(p).filter(|k| k.name != "air") else { return true };
         let is_gone = || self.kind(p).is_none_or(|k| k.name != kind.name);
         for attempt in 0..4 {
@@ -375,10 +376,12 @@ impl Bot {
     }
 
     async fn hold_block(&self, will_do: fn(&str) -> bool) -> bool {
-        if will_do(self.bag.held_name()) {
+        // Dirt first: the rest may be wanted for something.
+        let dirt = self.bag.has("dirt").filter(|_| will_do("dirt") && self.bag.held_name() != "dirt");
+        if dirt.is_none() && will_do(self.bag.held_name()) {
             return true;
         }
-        match self.bag.find(will_do) {
+        match dirt.or_else(|| self.bag.find(will_do)) {
             Some(slot) => self.hold(slot, PLACE_SLOT).await,
             None => false,
         }
