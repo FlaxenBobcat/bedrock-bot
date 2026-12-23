@@ -134,6 +134,7 @@ impl Bot {
                 todo.place.retain(|c| share::strip(c.0, area, parts) == part);
                 if todo.dig.is_empty() && todo.place.is_empty() {
                     self.now(format!("Waiting for the others to finish {name}"));
+                    let _patient = self.work.watch.patiently();
                     wait(100).await;
                     continue;
                 }
@@ -653,6 +654,7 @@ impl Bot {
             if !self.hold_item(item).await {
                 return Put::Failed;
             }
+            self.work.watch.changed(p, kind_of(found).name, self.tick.get());
             self.click_aim(aim, wanted).await;
             until(12, || self.state_at(p) != Some(found)).await;
             self.refresh_bag(); // the stack we placed from has changed

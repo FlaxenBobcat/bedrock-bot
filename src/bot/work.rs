@@ -108,6 +108,7 @@ pub struct Work {
     pub gather: super::gather::Memory,
     /// What building has taught about which click gives which block.
     pub lessons: RefCell<super::build::aim::Lessons>,
+    pub(super) watch: super::watch::Watch,
 }
 
 impl Bot {
@@ -170,6 +171,7 @@ impl Bot {
     }
 
     fn end_job(&self) {
+        self.work.watch.reset();
         // The script tidies up after itself when it goes, so it has to be out of its cell by then.
         let job = self.work.job.take();
         drop(job);
@@ -182,6 +184,17 @@ impl Bot {
         self.end_job();
         self.work.status.borrow_mut().clear();
         self.close_screen();
+    }
+
+    /// Begins the job again from the top, keeping what it has learned about what to leave alone.
+    pub(super) fn start_over(self: &Rc<Self>) {
+        let Some(job) = self.work.job.take() else { return };
+        let make = job.again.make.clone();
+        drop(job.run);
+        self.close_screen();
+        self.mover.stop();
+        let run = make(self.clone());
+        *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });
     }
 
     /// After dying everything has changed: begins the job again from the top.
@@ -231,6 +244,11 @@ impl Bot {
         if !self.is_working() {
             self.look_after_needs();
         }
+        if self.is_working()
+            && let Some(step) = self.watch_job()
+        {
+            return Some(step);
+        }
         let mut run = self.work.job.borrow_mut().as_mut()?.run.take()?;
         let result = mistake::catch(|| run.step());
         let (Again { label, quiet, order, .. }, began) = self.work.job.borrow().as_ref().map(|j| (j.again.clone(), j.began))?;
@@ -251,12 +269,7 @@ impl Bot {
                 End::Done(self.life.last_reply.borrow().clone())
             }
             Ok(Next::Done(Err(GiveUp::Told))) => End::Failed(self.life.last_reply.borrow().clone()),
-            Ok(Next::Done(Err(why))) => {
-                let text = why.to_string();
-                let stop = if text.ends_with(['.', '!', '?']) { "" } else { "." };
-                self.say(format!("I had to give up on {label}: {text}{stop}"));
-                End::Failed(why.to_string())
-            }
+            Ok(Next::Done(Err(why))) => return Some(self.give_up_job(why)),
             Err(why) => {
                 self.log(format!("In {label}: {why}"));
                 self.say(format!("I had to give up on {label}: a mistake in my program. Ask me again."));
@@ -264,6 +277,10 @@ impl Bot {
             }
         };
         let is_news = !quiet || matches!(end, End::Failed(_));
+        Some(self.finish_job(order, end, is_news))
+    }
+
+    fn finish_job(&self, order: Option<u64>, end: End, is_news: bool) -> Step {
         if let Some(order) = order {
             self.life.conclude(order, end);
         }
@@ -271,7 +288,16 @@ impl Bot {
             self.life.talk.stopped.replace(self.life.last_reply.borrow().clone());
         }
         self.stop_job();
-        Some(Step::default())
+        Step::default()
+    }
+
+    /// Ends the job that couldn't be done, and says why.
+    pub(super) fn give_up_job(&self, why: GiveUp) -> Step {
+        let Some((label, order)) = self.work.job.borrow().as_ref().map(|j| (j.again.label.clone(), j.again.order)) else { return Step::default() };
+        let why = why.to_string();
+        let stop = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+        self.say(format!("I had to give up on {label}: {why}{stop}"));
+        self.finish_job(order, End::Failed(why), true)
     }
 
     /// Says what the job is doing now, in the log and on the panel.

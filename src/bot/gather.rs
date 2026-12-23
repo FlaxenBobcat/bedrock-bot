@@ -77,6 +77,16 @@ impl Memory {
         self.progress.set(self.progress.get() + 1);
     }
 
+    /// Leaves an animal alone for a while.
+    pub(super) fn skip_mob(&self, id: u64, until: i64) {
+        self.skip_mobs.borrow_mut().insert(id, until);
+    }
+
+    /// The next look around starts over.
+    pub(super) fn forget_census(&self) {
+        self.census.take();
+    }
+
     /// Whether we've given up on something for now.
     pub(super) fn has_failed(&self, token: Token) -> bool {
         self.trouble.borrow().get(token).is_some_and(|&n| n > MOST_WASTED)
@@ -685,6 +695,7 @@ impl Bot {
         if first.away > 6.0 {
             self.pack_up().await; // quicker than making another
         }
+        self.work.watch.aim_at(vein.iter().map(|f| f.at));
         let wanted: Vec<Token> = jobs.iter().map(|j| j.token).collect();
         self.make_room(&wanted).await?;
         let had = self.count(job.token);
@@ -745,6 +756,7 @@ impl Bot {
             if pick > 0 && self.uses_left("pickaxe", pick) < 2 {
                 break; // sort out a new one first
             }
+            self.work.watch.aim_at([p]);
             let is_done = if has_berries(k.name) { self.pick(p).await } else { self.dig(p).await };
             if !is_done {
                 if self.distance_to(p) > REACH + 1.0 {
@@ -828,6 +840,7 @@ impl Bot {
         let only_crops = jobs.iter().all(|j| blocks_of(j).first().is_some_and(|b| crop(b).is_some()));
         if only_crops && !self.world.borrow().find(|k| crops.contains(&k.name), self.position.get(), 1).is_empty() {
             self.now(format!("Waiting for {names} to grow"));
+            let _patient = self.work.watch.patiently();
             wait(200).await;
             memory.census.take();
             memory.note_progress(); // (patience isn't a stall)
@@ -903,6 +916,7 @@ impl Bot {
 
     async fn hunt(self: &Rc<Self>, token: Token, quarry: Quarry) -> Outcome {
         let id = quarry.id;
+        self.work.watch.aim_at_mob(id);
         let had = self.count(token);
         if quarry.away > 14.0 {
             self.pack_up().await;
@@ -1041,6 +1055,7 @@ impl Bot {
             return false;
         }
         turn(Step::look(self.face(vec3(f64::from(p.x) + 0.5, p.y.into(), f64::from(p.z) + 0.5)))).await;
+        self.work.watch.changed(p, self.block_name(p), self.tick.get());
         self.click(below, 1);
         let ok = until(10, || crop(self.block_name(p)).is_some()).await;
         self.refresh_bag();

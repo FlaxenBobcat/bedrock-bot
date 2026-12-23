@@ -42,6 +42,7 @@ pub mod tactics;
 pub mod talk;
 pub mod travel;
 pub mod walk;
+mod watch;
 pub mod work;
 
 use std::cell::{Cell, RefCell};
@@ -518,6 +519,9 @@ impl Bot {
         }
         if self.is_dead.get() {
             return None;
+        }
+        if let Some(step) = self.detour_step() {
+            return Some(step);
         }
         if let Some(step) = self.move_step().or_else(|| self.work_step()) {
             return Some(step);

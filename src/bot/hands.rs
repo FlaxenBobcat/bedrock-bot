@@ -308,6 +308,7 @@ impl Bot {
                 self.world.borrow_mut().dig(p, self.tick.get());
                 turn(act(action::STOP_BREAK)).await;
             }
+            self.work.watch.changed(p, kind.name, self.tick.get());
             self.work.gather.note_progress();
             for _ in 0..attempt * 8 {
                 turn(still.clone()).await;
@@ -501,6 +502,7 @@ impl Bot {
             return GiveUp::because(format!("I couldn't get the {} into my hand. Ask me again", spaced(name)));
         }
         turn(Step::look(self.face(vec3(f64::from(p.x) + 0.5, p.y.into(), f64::from(p.z) + 0.5)))).await;
+        self.work.watch.changed(p, self.block_name(p), self.tick.get());
         self.click(below, 1);
         if until(12, || self.block_name(p) == name).await {
             self.refresh_bag(); // the stack we placed from has changed
@@ -523,6 +525,7 @@ impl Bot {
             }
             let (a, b) = (middle(n), middle(p));
             turn(Step::look(self.face(vec3(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y), f64::midpoint(a.z, b.z))))).await;
+            self.work.watch.changed(p, self.block_name(p), self.tick.get());
             self.click(n, side);
             if until(10, || self.is_solid(p)).await {
                 self.refresh_bag();

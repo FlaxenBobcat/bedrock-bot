@@ -256,7 +256,9 @@ impl Bot {
             if !self.block_name(p).contains("furnace") {
                 continue;
             }
+            let patient = self.work.watch.patiently();
             until((i64::from(load.count) * SMELT_TICKS) as u32 + 100, || self.tick.get() >= ready).await;
+            drop(patient);
             if self.distance_to(p) > REACH {
                 let goal = Goal::around(p, move |f| apart(f, p).hypot(f64::from(f.y + 1 - p.y)) <= 2.5);
                 self.travel(goal, 2).await;

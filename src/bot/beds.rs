@@ -175,6 +175,7 @@ impl Bot {
             return GiveUp::because("I can't sleep now. Get the monsters away and ask again");
         }
         self.now("Sleeping");
+        let _patient = self.work.watch.patiently();
         let end = self.tick.get() + stay;
         while self.sleep.is_asleep.get() && self.tick.get() < end && self.is_bedtime() {
             turn(Step::default()).await;

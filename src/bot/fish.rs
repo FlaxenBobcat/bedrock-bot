@@ -441,6 +441,7 @@ impl Bot {
             return Cast::Bad;
         }
         let mut waited = 0;
+        let _patient = self.work.watch.patiently();
         loop {
             // Another thing in the hand takes the line in.
             if self.line.hook.get().is_none() || self.bag.held_name() != "fishing_rod" {
