@@ -335,7 +335,8 @@ impl Bot {
         let (survival, tick) = (&self.survival, self.tick.get());
         let (health, hunger) = (self.health.get(), self.hunger.get());
         let Some(meal) = survival.eating.borrow().clone() else {
-            let is_ordered = |n: &str| self.work.gather.ordered.borrow().iter().any(|t| fits(t, n));
+            // What we've been told to bring, or hold for someone who died.
+            let is_ordered = |n: &str| self.owed.holds(n) || self.work.gather.ordered.borrow().iter().any(|t| fits(t, n));
             let food = what.or_else(|| if urgent { self.bag.healing_food() } else { self.bag.food(hunger, health, is_ordered) });
             let Some(food) = food else {
                 survival.next_meal.set(tick + 100);

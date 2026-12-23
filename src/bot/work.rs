@@ -167,6 +167,27 @@ impl Bot {
         *self.work.job.borrow_mut() = Some(Job { again, run, began: Instant::now() });
     }
 
+    /// Does an errand, and then goes on with whatever job there was, from the top.
+    pub fn first<F>(self: &Rc<Self>, label: impl Into<String>, errand: impl Fn(Rc<Bot>) -> F + 'static)
+    where
+        F: Future<Output = Outcome> + 'static,
+    {
+        let Some(job) = self.work.job.take() else { return self.start_job(label, false, errand) };
+        let make = job.again.make.clone();
+        // The script tidies up after itself when it goes, so it has to be out of its cell by then.
+        drop(job.run);
+        self.mover.stop();
+        self.moves.stop();
+        self.close_screen();
+        let bot = self.clone();
+        let run = Script::new(async move {
+            // The errand says how it went itself.
+            let _ = errand(bot.clone()).await;
+            make(bot).await
+        });
+        *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });
+    }
+
     /// Ends the job, and gives what it takes to go on with it in the next connection. Small errands aren't worth that.
     pub fn take_job(&self) -> Option<Again> {
         let again = self.work.job.borrow().as_ref().map(|j| j.again.clone()).filter(|a| !a.quiet || a.keeps);

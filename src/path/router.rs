@@ -151,6 +151,8 @@ pub struct Options {
     pub avoid: Vec<Pos>,
     /// Buildings: nothing in them is ever dug.
     pub keep: Rc<[Cuboid]>,
+    /// What players stand on: digging it away would drop them.
+    pub underfoot: FxHashSet<Pos>,
 }
 
 impl Default for Options {
@@ -168,6 +170,7 @@ impl Default for Options {
             bad: FxHashMap::default(),
             avoid: Vec::new(),
             keep: Rc::default(),
+            underfoot: FxHashSet::default(),
         }
     }
 }
@@ -259,7 +262,7 @@ impl Digging<'_> {
         }
         let o = self.options;
         // In a building only what we put up ourselves to stand on may go.
-        let kept = !self.own.contains(&pos(x, y, z)) && o.keep.iter().any(|b| b.contains(pos(x, y, z)));
+        let kept = o.underfoot.contains(&pos(x, y, z)) || !self.own.contains(&pos(x, y, z)) && o.keep.iter().any(|b| b.contains(pos(x, y, z)));
         if !o.dig || !k.natural || k.water || k.danger || k.web || kept {
             return NEVER;
         }

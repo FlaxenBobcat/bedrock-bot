@@ -90,7 +90,7 @@ fn worth_wearing(name: &str, item: &Item) -> Option<(usize, f64)> {
 }
 
 /// A few more hits and it breaks.
-fn is_spent(name: &str, item: &Item) -> bool {
+pub(super) fn is_spent(name: &str, item: &Item) -> bool {
     const LAST_HITS: i32 = 12;
     let (uses, damage) = wear(name, item);
     uses > 0 && uses - damage <= LAST_HITS
@@ -691,7 +691,8 @@ impl Bot {
             let better = {
                 let items = self.bag.items();
                 let worth = |(slot, item)| Some((slot, worth_wearing(self.bag.name_of(item), item).filter(|w| w.0 == i)?.1));
-                items.iter().enumerate().filter_map(worth).filter(|b| b.1 > worn).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+                let ours = |b: &(usize, f64)| !self.owed.holds(self.bag.name_of(&items[b.0]));
+                items.iter().enumerate().filter_map(worth).filter(|b| b.1 > worn).filter(ours).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
             };
             better.is_some_and(|(slot, _)| {
                 let what = format!("put on {}", self.bag.name_in(Slot::Bag(slot)));
@@ -708,6 +709,7 @@ impl Bot {
     /// Puts a shield in the off hand.
     pub fn ready_shield(&self) -> bool {
         self.bag.name_in(Slot::Offhand).is_empty()
+            && !self.owed.holds("shield")
             && self.bag.has("shield").is_some_and(|slot| self.move_item(Slot::Bag(slot), Slot::Offhand, "shield in the off hand".into()))
     }
 

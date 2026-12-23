@@ -5,8 +5,10 @@ use std::cell::{Cell, Ref, RefCell};
 use rustc_hash::FxHashMap;
 
 use super::Bot;
+use super::bag::is_spent;
 use super::blasts::Armour;
 use super::entities::{LONG_AGO, detail};
+use super::handover::kind_of;
 use super::walk::flat;
 use crate::proto::packets::{Attribute, Event, Metadata, animate, entity_event, meta, window};
 
@@ -35,6 +37,11 @@ type Effects = FxHashMap<i32, (i32, i64)>;
 #[derive(Clone, Debug)]
 pub struct Other {
     pub held: &'static str,
+    pub offhand: &'static str,
+    /// The kind of tool in their hand, if it's about to break.
+    pub worn_out: Option<&'static str>,
+    /// The server tells this about others only when it changes.
+    pub hunger: f64,
     /// Using what's in their hand, such as drawing a bow, since this tick.
     pub using: Option<i64>,
     /// Their shield is up, and since when it last was.
@@ -59,6 +66,9 @@ impl Default for Other {
     fn default() -> Self {
         Other {
             held: "",
+            offhand: "",
+            worn_out: None,
+            hunger: 20.0,
             using: None,
             blocking: false,
             raised: LONG_AGO,
@@ -144,7 +154,15 @@ impl Bot {
                 }
             }
             Event::SetEntityData { id, metadata } => self.read_flags(*id, metadata),
-            Event::MobEquipment { id, item, window: window::INVENTORY, .. } if *id != me => senses.note(*id, |o| o.held = self.bag.name_of(item)),
+            Event::MobEquipment { id, item, window: window::INVENTORY, .. } if *id != me => {
+                let name = self.bag.name_of(item);
+                let kind = name.rsplit_once('_').and_then(|(_, last)| kind_of(last));
+                senses.note(*id, |o| {
+                    o.held = name;
+                    o.worn_out = kind.filter(|_| is_spent(name, item));
+                })
+            }
+            Event::MobEquipment { id, item, window: window::OFFHAND, .. } if *id != me => senses.note(*id, |o| o.offhand = self.bag.name_of(item)),
             Event::MobArmour { id, worn } if *id != me => senses.note(*id, |o| o.armour = Armour::of(worn.iter().map(|i| (self.bag.name_of(i), i)))),
             Event::MobEffect { id, event, effect, amplifier, duration } => {
                 const REMOVE: u8 = 3;
@@ -159,10 +177,11 @@ impl Bot {
                 }
             }
             Event::Attributes { id, attributes } if *id == me => self.read_own(attributes),
-            Event::Attributes { id, attributes } if senses.others.borrow().contains_key(id) => senses.note(*id, |o| {
+            Event::Attributes { id, attributes } if self.players.borrow().iter().any(|p| p.id == Some(*id)) => senses.note(*id, |o| {
                 for a in attributes {
                     match a.name.as_str() {
                         "minecraft:health" => o.health = a.value.into(),
+                        "minecraft:player.hunger" => o.hunger = a.value.into(),
                         "minecraft:absorption" => o.absorption = a.value.into(),
                         _ => {}
                     }

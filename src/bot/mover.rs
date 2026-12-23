@@ -231,6 +231,7 @@ impl Mover {
         let mut options = trip.options.clone();
         options.bad = self.bad.borrow().clone();
         options.avoid = self.avoid.borrow().clone();
+        options.underfoot = bot.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect();
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
         self.planning.replace(Some(Planning { search, joint, start }));
@@ -1019,5 +1020,25 @@ impl Bot {
         self.work.watch.changed(place.at, self.block_name(place.at), self.tick.get());
         self.click_beside(place.on, place.side);
         self.life.own.borrow_mut().insert(place.at);
+    }
+}
+
+/// The blocks someone with their eyes here stands on: taking one of those away drops them.
+fn underfoot(eyes: Vec3) -> impl Iterator<Item = Pos> {
+    const HALF: f64 = 0.3;
+    let y = (eyes.y - EYE - 0.1).floor() as i32;
+    let across = |at: f64| (at - HALF).floor() as i32..=(at + HALF).floor() as i32;
+    across(eyes.x).flat_map(move |x| across(eyes.z).map(move |z| pos(x, y, z)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_blocks_under_a_player_are_the_ones_their_body_is_over() {
+        let at = |x, z| underfoot(vec3(x, 65.0 + EYE, z)).collect::<Vec<_>>();
+        assert_eq!(at(1.5, 1.5), [pos(1, 64, 1)]);
+        assert_eq!(at(2.1, 1.5), [pos(1, 64, 1), pos(2, 64, 1)]);
     }
 }

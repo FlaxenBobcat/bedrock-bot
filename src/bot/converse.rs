@@ -15,6 +15,10 @@ const ANSWER_WITHIN: i64 = 1200;
 /// What fits in a line of chat and can still be read at a glance.
 const MOST_SAID: usize = 240;
 const WHO: &str = "I don't know who you are in the game. Use a player's name instead of \"me\" or \"here\".";
+const KEEP_IT: &str = "I don't know your player name, so I'll keep it.";
+const SKIP_IT: &str = "I don't know your player name, so I'll leave you out of it.";
+const KEEP_HERE: &str = "I don't know your player name or where home is, so I'll keep it here.";
+const SKIP_HOME: &str = "I don't know where home is, so I'll leave that out.";
 
 /// What talking leaves behind, also for another connection.
 #[derive(Default)]
@@ -47,6 +51,8 @@ struct Open {
 enum Todo {
     /// The words of an order, and whom it's for.
     Order(Vec<String>, String),
+    /// A question that came with the orders.
+    Answer(Question),
     /// We have it already.
     Nothing,
 }
@@ -66,18 +72,34 @@ fn todo(step: &[String], by: &str, has: impl Fn(&str) -> i32) -> Todo {
             let missing = count.parse::<i32>().unwrap_or_default() - has(token);
             if missing > 0 { Todo::Order(vec!["get".into(), token.clone(), missing.to_string()], by.into()) } else { Todo::Nothing }
         }
+        ("ask", [what]) => Question::named(what).map_or(Todo::Nothing, Todo::Answer),
         // `come` is for whoever gives it, so it has to come from the one we're to go to.
         ("come", [who]) => Todo::Order(vec!["come".into()], who.clone()),
         _ => Todo::Order(std::iter::once(name.clone()).chain(args).collect(), by.into()),
     }
 }
 
+/// For an order from a page when we don't know which player wrote it: what's left once we drop everything that needs
+/// to know, or a home we don't have. Also the sentence that says so.
+fn without_me(orders: Vec<Order>, has_home: bool) -> (Vec<Order>, Option<&'static str>) {
+    let sets_home = |o: &Order| o.first().is_some_and(|name| name == "home");
+    let has_home = has_home || orders.iter().any(sets_home);
+    let needs_home = |o: &Order| !has_home && o.iter().any(|a| a == "@home");
+    let (dropped, left): (Vec<Order>, Vec<Order>) = orders.into_iter().partition(|o| needs_home(o) || o.iter().any(|a| a == "@me"));
+    let kept = dropped.iter().any(|o| o[0] == "give");
+    let note = match (dropped.iter().any(needs_home), kept) {
+        _ if dropped.is_empty() => None,
+        (true, true) => Some(KEEP_HERE),
+        (true, false) => Some(SKIP_HOME),
+        (false, true) if dropped.iter().all(|o| o[0] == "give") => Some(KEEP_IT),
+        (false, _) => Some(SKIP_IT),
+    };
+    (left, note)
+}
+
 /// Why a sentence can't be done, so that we say so before we begin and not halfway.
-fn trouble(orders: &[Order], by: &str, mut has_home: bool) -> Option<&'static str> {
+fn trouble(orders: &[Order], mut has_home: bool) -> Option<&'static str> {
     for order in orders {
-        if by.is_empty() && order.iter().any(|a| a == "@me") {
-            return Some(WHO);
-        }
         if !has_home && order.iter().any(|a| a == "@home") {
             return Some(NO_HOME);
         }
@@ -162,7 +184,7 @@ impl Bot {
             return false;
         }
         // All of them stop, whoever was meant.
-        let is_stop = matches!(&heard, Heard::Do(orders) if orders.iter().all(|o| o[..] == ["stop"]));
+        let is_stop = matches!(&heard, Heard::Do(orders) if orders.iter().filter(|o| !talk::is_question(o)).all(|o| o[..] == ["stop"]));
         if address == Address::Nobody && !quiet && !is_stop && !self.answers_first(sender) {
             return true;
         }
@@ -182,6 +204,17 @@ impl Bot {
         Some(open.remove(at))
     }
 
+    /// Asks someone whether we should do something for them, unless we're waiting for an answer from them already.
+    pub fn offer(&self, to: &str, doubt: Doubt) -> bool {
+        let tick = self.tick.get();
+        if self.life.talk.open.borrow().iter().any(|q| q.until > tick && q.by.eq_ignore_ascii_case(to)) {
+            return false;
+        }
+        self.say(doubt.question);
+        self.life.talk.open.borrow_mut().push(Open { by: to.into(), doubt, until: tick + ANSWER_WITHIN });
+        true
+    }
+
     /// Forgets what we've asked someone, who has moved on.
     pub(super) fn drop_question(&self, by: &str) {
         self.take_question(by);
@@ -192,14 +225,23 @@ impl Bot {
         self.life.quiet.set(quiet);
         match heard {
             Heard::Do(orders) => {
-                if let Some(why) = trouble(&orders, by, self.home().is_some()) {
+                let (orders, note) = if by.is_empty() { without_me(orders, self.home().is_some()) } else { (orders, None) };
+                if orders.is_empty() {
+                    return self.say(if note == Some(SKIP_HOME) { NO_HOME } else { WHO });
+                }
+                if let Some(why) = trouble(&orders, self.home().is_some()) {
                     return self.say(why);
                 }
                 *self.life.talk.agenda.borrow_mut() = Agenda { rest: arranged(orders), by: by.into(), quiet, order: 0 };
                 self.next_step();
+                if let Some(note) = note {
+                    // Ahead of what's being done: a page only shows the last thing said.
+                    let said = self.life.last_reply.take();
+                    self.life.last_reply.replace(format!("{note} {said}").trim_end().to_owned());
+                    self.log(note);
+                }
             }
-            Heard::Ask(Question::Help) => self.say_help(),
-            Heard::Ask(question) => self.say(self.answer_to(question, by)),
+            Heard::Ask(question) => self.reply_to(question, by),
             Heard::Chat(reply) => self.say(reply),
             Heard::Unclear(doubt) => {
                 self.say(doubt.question);
@@ -221,6 +263,7 @@ impl Bot {
             self.life.quiet.set(quiet);
             match todo(&step, &by, |token| self.count(token)) {
                 Todo::Nothing => {}
+                Todo::Answer(question) => self.reply_to(question, &by),
                 Todo::Order(words, whom) => {
                     let Some((name, args)) = words.split_first() else { continue };
                     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -243,7 +286,7 @@ impl Bot {
         if self.is_dead.get() || !self.is_here.get() || self.resume_at.get().is_some() {
             return;
         }
-        let (end, quiet) = {
+        let end = {
             let agenda = self.life.talk.agenda.borrow();
             if agenda.rest.is_empty() {
                 return;
@@ -252,16 +295,34 @@ impl Bot {
             // None: we've been told something else since.
             let end = if progress.order == agenda.order { progress.end.clone().map(Some) } else { Some(None) };
             let Some(end) = end else { return };
-            (end, agenda.quiet)
+            end
         };
         match end {
             Some(End::Done(_)) => self.next_step(),
-            Some(_) => {
-                self.life.talk.agenda.take();
-                self.life.quiet.set(quiet);
-                self.say("So I'll leave the rest.");
-            }
+            Some(_) => self.leave_the_rest(),
             None => drop(self.life.talk.agenda.take()),
+        }
+    }
+
+    /// A step failed. What was only asked is still answered.
+    fn leave_the_rest(&self) {
+        let Agenda { rest, by, quiet, .. } = self.life.talk.agenda.take();
+        self.life.quiet.set(quiet);
+        let (questions, orders): (Vec<Order>, Vec<Order>) = rest.into_iter().partition(|o| talk::is_question(o));
+        if !orders.is_empty() {
+            self.say("So I'll leave the rest.");
+        }
+        for step in &questions {
+            if let Todo::Answer(question) = todo(step, &by, |token| self.count(token)) {
+                self.reply_to(question, &by);
+            }
+        }
+    }
+
+    fn reply_to(&self, question: Question, by: &str) {
+        match question {
+            Question::Help => self.say_help(),
+            question => self.say(self.answer_to(question, by)),
         }
     }
 
@@ -343,12 +404,31 @@ mod tests {
 
     #[test]
     fn what_cannot_be_done_is_said_at_once() {
-        let said = |text: &str, by: &str, has_home: bool| trouble(&text.split("; ").map(step).collect::<Vec<_>>(), by, has_home);
-        assert_eq!(said("fetch log 16; goto @home; give log 16 @me", "Alex", false), Some(NO_HOME));
-        assert_eq!(said("fetch log 16; goto @home; give log 16 @me", "Alex", true), None);
-        assert_eq!(said("home; goto @home", "Alex", false), None);
-        assert_eq!(said("get log 4; come @me", "", true), Some(WHO));
-        assert_eq!(said("get log 4; give log 4 Alex", "", true), None);
+        let said = |text: &str, has_home: bool| trouble(&text.split("; ").map(step).collect::<Vec<_>>(), has_home);
+        assert_eq!(said("fetch log 16; goto @home; give log 16 @me", false), Some(NO_HOME));
+        assert_eq!(said("fetch log 16; goto @home; give log 16 @me", true), None);
+        assert_eq!(said("home; goto @home", false), None);
+    }
+
+    #[test]
+    fn with_nobody_to_mean_by_me_things_are_kept() {
+        let left = |text: &str| {
+            let (orders, note) = without_me(text.split("; ").map(step).collect(), false);
+            (orders.iter().map(|o| o.join(" ")).collect::<Vec<_>>().join("; "), note)
+        };
+        assert_eq!(left("fetch log 16; give log 16 @me"), ("fetch log 16".into(), Some(KEEP_IT)));
+        assert_eq!(left("fetch log 16; goto @home; give log 16 @me"), ("fetch log 16".into(), Some(KEEP_HERE)));
+        assert_eq!(left("get log 4; goto @home"), ("get log 4".into(), Some(SKIP_HOME)));
+        assert_eq!(left("home; goto @home"), ("home; goto @home".into(), None), "home is set first");
+        assert_eq!(left("get log 4; come @me"), ("get log 4".into(), Some(SKIP_IT)));
+        assert_eq!(left("come @me"), (String::new(), Some(SKIP_IT)), "nothing left to do");
+        assert_eq!(left("get log 4; give log 4 Alex"), ("get log 4; give log 4 Alex".into(), None));
+    }
+
+    #[test]
+    fn a_question_waits_for_its_turn() {
+        assert_eq!(todo(&step("ask where"), "Alex", |_| 0), Todo::Answer(Question::Where));
+        assert_eq!(todo(&step("ask nonsense"), "Alex", |_| 0), Todo::Nothing);
     }
 
     #[test]
