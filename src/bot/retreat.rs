@@ -69,6 +69,8 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
     match weight {
         0 => 0.0,
         // One bottle of hers can take 6.
+        // It takes 7 with a blow and can stand 40. Without armour it's only to be kept out, and walls do that.
+        _ if is_bare && kinds.contains(&"enderman") => 14.0,
         1 if !is_unarmed => {
             if kinds.contains(&"witch") {
                 6.5
@@ -316,6 +318,7 @@ mod tests {
         assert_eq!(flat.len(), 10, "two on each side, the lid and what holds it up");
         assert!(flat.iter().all(|p| p.y >= 64));
         // Nothing at all beyond +x: the block below goes first, against the floor we stand on.
+        assert!(too_little(&["enderman"], false, true) >= 14.0, "hits too hard to stay with");
         let ledge = shell_of(at, sides, |p| p.y < 64 && p.x <= 0);
         let below = ledge.iter().position(|&p| p == pos(1, 63, 0)).expect("something to build on");
         assert!(below < ledge.iter().position(|&p| p == pos(1, 64, 0)).expect("the wall itself"));
