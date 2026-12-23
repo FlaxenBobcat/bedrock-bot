@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn every_kind_of_fight_has_its_settings() {
         let of = |several, strong, open| tactics_for(Kind { several, strong, open });
-        assert_eq!(of(false, false, true).patience, 107);
+        assert_eq!(of(false, false, true).patience, 400);
         assert!(!of(true, false, true).skip_shield);
         assert!(of(true, true, true).outrun_all);
         assert_eq!(usual().patience, 40);

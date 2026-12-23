@@ -9,9 +9,14 @@ use serde_json::json;
 
 use super::Bot;
 use super::bag::Slot;
+use super::blasts::{Blasts, TOTEM, glance};
+use super::carts::Carts;
 use super::entities::LONG_AGO;
 use super::fight::{ARROW_SPEED, Foe, SKILLED_REACH, SNEAK_SLOW, SWING_TICKS, behind_shield};
+use super::food::meal_points;
 use super::life::End;
+use super::mace::Mace;
+use super::pearls::Pearls;
 use super::script::{Look, Step};
 use super::senses::Tally;
 use super::survive::{Errand, HURT_START};
@@ -22,14 +27,24 @@ use crate::proto::{Vec3, vec3};
 
 /// Ticks to get ready before a duel with a person starts.
 const COUNTDOWN: i64 = 100;
-/// The most a duel lasts.
+/// The most a duel lasts, and one to the death.
 const LENGTH: i64 = 2400;
+const LONG_LENGTH: i64 = 6000;
 /// Gives in at this health, so that nobody dies sparring.
 const YIELD: f64 = 7.0;
 /// Out of sight in a fight to the death: they have thirty seconds to turn up again.
 const MISSING: i64 = 600;
+/// With so little life left, the totem stays in our hand: it does nothing in the bag.
+const FRAIL: f64 = 8.0;
 /// A shield broken with an axe stays down for so many ticks.
 const BROKEN_TICKS: i64 = 90;
+/// A swing lowers a shield for so many ticks. An answer to one of theirs comes within so many.
+const SHIELD_DOWN: i64 = 6;
+const ANSWER: i64 = 4;
+/// How long it takes someone to eat something.
+const MEAL: i64 = 32;
+/// Someone near us with their shield down is about to swing. How long we wait for that.
+const LURE: i64 = 20;
 /// The game takes them out for good if they're still down after so many ticks. A totem brings them back at once.
 const DOWN_TICKS: i64 = 4;
 
@@ -86,6 +101,8 @@ pub struct Duel {
     /// Since when we've been waiting behind the shield, and when we last were.
     pub(super) waiting: Cell<Option<i64>>,
     countered: Cell<i64>,
+    /// Since when they've been in reach with their shield down.
+    lured: Cell<Option<i64>>,
     /// When we last hit their raised shield, or they had it down.
     tapped: Cell<Option<i64>>,
     /// Ticks they've been hiding behind theirs.
@@ -107,6 +124,10 @@ pub struct Duel {
     pub(super) way_out: Cell<Option<(f64, f64)>>,
     /// When we last threw what.
     pub(super) thrown: RefCell<FxHashMap<&'static str, i64>>,
+    pub(super) blasts: Blasts,
+    pub(super) mace: Mace,
+    pub(super) carts: Carts,
+    pub(super) pearls: Pearls,
 }
 
 impl Duel {
@@ -125,6 +146,7 @@ impl Duel {
             is_open: Cell::default(),
             waiting: Cell::default(),
             countered: Cell::new(LONG_AGO),
+            lured: Cell::default(),
             tapped: Cell::default(),
             hiding: Cell::default(),
             baited: Cell::default(),
@@ -139,6 +161,10 @@ impl Duel {
             began: Cell::default(),
             way_out: Cell::default(),
             thrown: RefCell::default(),
+            blasts: Blasts::default(),
+            mace: Mace::default(),
+            carts: Carts::default(),
+            pearls: Pearls::default(),
         }
     }
 
@@ -303,6 +329,7 @@ impl Bot {
                     blocking: o.blocking,
                     swung: o.swung,
                     broken: o.broken,
+                    popped: o.popped,
                     left,
                     turned,
                 };
@@ -329,7 +356,7 @@ impl Bot {
             let health = self.health.get();
             self.announce(if health < HURT_START { format!("Fight! (I'm starting with {} health.)", health.ceil()) } else { "Fight!".into() });
         }
-        if tick > duel.starts + LENGTH {
+        if tick > duel.starts + if duel.to_death { LONG_LENGTH } else { LENGTH } {
             self.end_duel("time is up");
             return None;
         }
@@ -413,14 +440,51 @@ impl Bot {
         let Some(duel) = self.survival.duel() else { return Step::default() };
         self.read_manner(&duel);
         self.begin_fight(&foe);
-        if duel.to_death
-            && self.bag.name_in(Slot::Offhand) == "totem_of_undying"
-            && let Some(shield) = self.bag.has("shield")
-        {
-            self.move_item(Slot::Bag(shield), Slot::Offhand, "shield in the off hand".into());
+        if duel.to_death {
+            self.ready_off_hand(&duel);
+            // The totems at hand are used up: more from the bag.
+            if self.tick.get() % 10 == 0 && self.bag.has(TOTEM).is_some_and(|slot| slot >= 9) {
+                self.ready_kit();
+            }
         }
-        let step = self.duel_step(&duel, foe);
-        self.spanned(&duel, step)
+        let is_busy = self.survival.is_eating() || self.survival.throwing.get().is_some() || self.survival.fight.drawing_since().is_some();
+        let is_free = duel.is_all_out() && !is_busy;
+        let is_down = is_free && !duel.mace.is_in_air();
+        let glimpse = if is_down { self.mind_crystals(&duel.blasts, &foe).or_else(|| self.place_cart(&duel.carts, &foe)) } else { None };
+        let own = self.pearl_back(&duel.pearls).or_else(|| if is_free { self.special_way(&duel, &foe) } else { None });
+        let step = own.unwrap_or_else(|| self.duel_step(&duel, foe));
+        let stays_low = duel.is_all_out() && foe.far < 4.5 && self.bag.has("end_crystal").is_some();
+        glance(self.spanned(&duel, step), glimpse, stays_low)
+    }
+
+    /// The ways to fight that need something special, for whoever has it. None: the usual way.
+    fn special_way(&self, duel: &Duel, foe: &Foe) -> Option<Step> {
+        self.mace_step(duel, foe)
+            .or_else(|| self.brace(duel, foe))
+            .or_else(|| self.shoot_cart(&duel.carts, foe))
+            .or_else(|| self.pearl_after(&duel.pearls, duel, foe))
+    }
+
+    /// Whether the next blow might be the last, with our only totem in the hand we fight with.
+    pub(super) fn is_frail(&self) -> bool {
+        self.health.get() + self.absorption.get() <= FRAIL && self.bag.name_in(Slot::Offhand) != TOTEM && self.bag.has(TOTEM).is_some()
+    }
+
+    /// One smash of a mace can take all our health, whatever the other hand is busy with, and no shield stops it. So then a
+    /// totem goes in the off hand, and a new one as soon as it's used. The same once we've no shield left, and while we eat:
+    /// that keeps the other hand busy, and a shield down.
+    fn ready_off_hand(&self, duel: &Duel) {
+        let last = |what| self.bag.items().iter().rposition(|i| self.bag.name_of(i) == what);
+        let there = self.bag.name_in(Slot::Offhand);
+        let has_mace = self.bag.has("mace").is_some() || duel.mace.is_feared();
+        let has_shield = there == "shield" || last("shield").is_some();
+        let wanted =
+            if (has_mace || !has_shield || self.survival.is_eating()) && (there == TOTEM || last(TOTEM).is_some()) { TOTEM } else { "shield" };
+        if there != wanted
+            && let Some(slot) = last(wanted)
+        {
+            self.move_item(Slot::Bag(slot), Slot::Offhand, format!("{wanted} in the off hand"));
+        }
     }
 
     fn duel_step(self: &Rc<Self>, duel: &Duel, foe: Foe) -> Step {
@@ -512,10 +576,84 @@ impl Bot {
         swing_risk(foes.iter().map(|f| (tick - f.swung, f.far, f.blocking))) > s.dare * if is_falling { s.dare_fall } else { 1.0 }
     }
 
+    /// One against one, a raised shield stops everything, and each swing opens our own for a moment. So whoever swings first
+    /// gets hurt: lets them, answers while theirs is down, and is out of reach by the time they can swing again.
+    fn riposte(self: &Rc<Self>, duel: &Duel, foe: &Foe, look: Look) -> Option<Step> {
+        let (fight, tick, s) = (&self.survival.fight, self.tick.get(), duel.tactics());
+        if duel.has_several() || foe.far > s.counter_gap {
+            duel.lured.set(None);
+            return None;
+        }
+        let is_eating = self.is_eating_up(foe);
+        if is_eating && foe.far > s.near {
+            if foe.far <= SKILLED_REACH && foe.can_be_hurt(tick) && self.can_see(foe.at) {
+                self.attack(foe, Some(duel));
+            }
+            if let Some(step) = self.charge(foe.at, look, true) {
+                return Some(step);
+            }
+        }
+        if tick - fight.last_attack.get() < SHIELD_DOWN && !is_eating {
+            return Some(self.draw_back(foe, look));
+        }
+        let is_in_reach = foe.far <= SKILLED_REACH && foe.can_be_hurt(tick) && self.can_see(foe.at);
+        let is_shut = self.is_shielded(foe) && self.axe_for(duel, foe).is_none();
+        // Their shield is down, but they've yet to swing: any moment now.
+        let lured = duel.lured.get().filter(|_| is_in_reach && !is_shut).unwrap_or(tick);
+        duel.lured.set((is_in_reach && !is_shut).then_some(lured));
+        let is_harmless = !self.bag.has_shield() || foe.using.is_some() || foe.turned || self.is_broken(foe) || tick - lured >= LURE;
+        if is_in_reach && !is_shut && (is_harmless || foe.has_swung_within(ANSWER, tick)) && !self.is_climbing(&s) {
+            duel.lured.set(None);
+            duel.waiting.set(Some(tick));
+            self.attack(foe, Some(duel));
+            return Some(self.draw_back(foe, look));
+        }
+        let waiting = duel.waiting.get().filter(|_| tick - duel.countered.get() <= 20).unwrap_or(tick);
+        duel.waiting.set(Some(waiting));
+        duel.countered.set(tick);
+        if tick - waiting > s.patience {
+            return None;
+        }
+        let me = self.position.get();
+        // With our shield worn out, out of reach is the only place to wait.
+        let near = if self.bag.has_shield() { s.near } else { SKILLED_REACH + 0.4 };
+        let push = ((foe.far - near) * 1.5).clamp(-1.0, 1.0) / foe.far.max(0.1);
+        let push = self.safe_push((foe.at.x - me.x) * push, (foe.at.z - me.z) * push);
+        // Down in a hole, or up on something.
+        if push.is_none()
+            && foe.far > SKILLED_REACH
+            && let Some(step) = self.travel_to(Errand::Mob(foe.id), foe.at)
+        {
+            return Some(Step { look: Some(look), ..step });
+        }
+        if !self.bag.has_shield() {
+            return Some(Step { push, ..Step::look(look) });
+        }
+        let jump = foe.far < s.hop2 && self.on_ground() && !self.has_low_ceiling();
+        Some(Step { jump, ..behind_shield(look, push) })
+    }
+
+    /// They can't block or strike while they eat, nor for a moment after.
+    pub(super) fn is_eating_up(&self, foe: &Foe) -> bool {
+        let has_begun = foe.using.is_some_and(|since| self.tick.get() - since < MEAL);
+        has_begun && (foe.held.contains("apple") || meal_points(foe.held) > 0.0)
+    }
+
+    /// The shield is down after a swing: away from them for that long.
+    fn draw_back(&self, foe: &Foe, look: Look) -> Step {
+        let me = self.position.get();
+        let to = vec3(2.0 * me.x - foe.at.x, me.y, 2.0 * me.z - foe.at.z);
+        self.charge(to, look, true)
+            .map_or_else(|| behind_shield(look, None), |way| Step { look: way.push.map(|(x, z)| Look { yaw: heading(x, z), pitch: 0.0 }), ..way })
+    }
+
     /// Behind the shield: lets them hit it, then strikes before they can swing again. A swing lowers it for 6 ticks, and
     /// they need 10.
-    pub(super) fn counter(&self, duel: &Duel, foe: &Foe, target: Option<&Foe>, look: Look) -> Option<Step> {
+    pub(super) fn counter(self: &Rc<Self>, duel: &Duel, foe: &Foe, target: Option<&Foe>, look: Look) -> Option<Step> {
         let (fight, tick, s) = (&self.survival.fight, self.tick.get(), duel.tactics());
+        if !duel.has_several() {
+            return self.riposte(duel, foe, look);
+        }
         if !self.bag.has_shield() || foe.far > s.counter_gap {
             duel.waiting.set(None);
             return None;

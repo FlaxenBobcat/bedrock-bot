@@ -7,7 +7,8 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 
 use super::Bot;
-use super::bag::spaced;
+use super::bag::{WEAPON_SLOT, spaced};
+use super::blasts::TOTEM;
 use super::duel::Duel;
 use super::entities::{Entity, LONG_AGO};
 use super::script::{Look, Step};
@@ -56,6 +57,7 @@ const DRAW_LIMIT: i64 = 16;
 const BOW_REST: i64 = 60;
 /// Blocks per tick at full draw.
 pub(super) const ARROW_SPEED: f64 = 3.0;
+pub(super) const ARROW_DROP: f64 = 0.05;
 
 fn is_hostile(kind: &str) -> bool {
     matches!(
@@ -102,6 +104,36 @@ fn shoots(kind: &str) -> bool {
     matches!(kind, "skeleton" | "stray" | "bogged" | "parched" | "pillager" | "witch" | "blaze")
 }
 
+/// How high something thrown this fast gets by the time it's so far off, and the ticks that takes.
+fn flight(angle: f64, far: f64, speed: f64, drop: f64) -> (f64, f64) {
+    let (mut x, mut y, mut ticks) = (0.0, 0.0, 0.0);
+    let (mut vx, mut vy) = (angle.cos() * speed, angle.sin() * speed);
+    while x < far && ticks < 60.0 {
+        let part = ((far - x) / vx).min(1.0);
+        x += vx * part;
+        y += vy * part;
+        vx *= 0.99;
+        vy = vy * 0.99 - drop;
+        ticks += 1.0;
+    }
+    (y, ticks)
+}
+
+/// The angle to throw at so as to hit something so far off and so far up, and the ticks it takes.
+fn throw_angle(far: f64, up: f64, speed: f64, drop: f64) -> (f64, f64) {
+    let (mut low, mut high) = (-1.2f64, 0.8f64);
+    for _ in 0..14 {
+        let angle = f64::midpoint(low, high);
+        if flight(angle, far, speed, drop).0 < up {
+            low = angle;
+        } else {
+            high = angle;
+        }
+    }
+    let angle = f64::midpoint(low, high);
+    (angle, flight(angle, far, speed, drop).1)
+}
+
 /// Behind the raised shield, moving slowly.
 pub(super) fn behind_shield(look: Look, push: Option<(f64, f64)>) -> Step {
     Step { sneak: true, slow: SNEAK_SLOW, push, ..Step::look(look) }
@@ -126,6 +158,7 @@ pub(super) struct Foe {
     pub swung: i64,
     /// The tick we last broke their shield's guard.
     pub broken: i64,
+    pub popped: i64,
     /// Health and absorption.
     pub left: f64,
     /// Facing someone else: their shield covers nothing on our side.
@@ -299,6 +332,7 @@ impl Bot {
             blocking: false,
             swung: LONG_AGO,
             broken: LONG_AGO,
+            popped: LONG_AGO,
             left: 20.0,
             turned: false,
         }
@@ -631,28 +665,26 @@ impl Bot {
 
     /// Strikes someone. A shield that's up is broken with an axe, if we have one in the hotbar.
     pub(super) fn attack(&self, foe: &Foe, duel: Option<&Duel>) {
+        let Some(axe) = duel.and_then(|d| self.axe_for(d, foe)) else { return self.blow(foe, WEAPON_SLOT, duel) };
+        self.blow(foe, axe, duel);
+        self.used("axe");
+        // A blocked hit leaves no time they can't be hurt: the sword follows at once.
+        let tick = self.tick.get();
+        self.senses.note(foe.id, |o| (o.hit, o.broken) = (tick - ATTACK_TICKS + 4, tick));
+    }
+
+    /// One blow with what's in that slot of the hotbar, and back to what we hold between blows.
+    pub(super) fn blow(&self, foe: &Foe, slot: usize, duel: Option<&Duel>) {
         let (fight, tick) = (&self.survival.fight, self.tick.get());
         self.senses.tally.borrow_mut().hits += 1;
         fight.last_attack.set(tick);
         fight.last_target.set(foe.id);
-        let axe = duel.and_then(|d| self.axe_for(d, foe));
-        // A blocked hit leaves no time they can't be hurt: the sword follows at once.
-        let hit = if axe.is_some() { tick - ATTACK_TICKS + 4 } else { tick };
         match self.entities.borrow_mut().get_mut(&foe.id) {
-            Some(e) => e.hit = hit,
-            None => self.senses.note(foe.id, |o| {
-                o.hit = hit;
-                if axe.is_some() {
-                    o.broken = tick;
-                }
-            }),
+            Some(e) => e.hit = tick,
+            None => self.senses.note(foe.id, |o| o.hit = tick),
         }
-        match axe {
-            Some(slot) => {
-                self.hold_slot(slot);
-                self.used("axe");
-            }
-            None => self.hold_weapon(),
+        if self.bag.held.get() != slot {
+            self.hold_slot(slot);
         }
         self.strike(foe.id);
         self.hold_ready(duel);
@@ -661,7 +693,7 @@ impl Bot {
     /// Between swings we hold a totem if we have one and it's to the death: it works from either hand, and changing to the
     /// sword for just the tick we swing costs nothing. That leaves the other hand for the shield.
     pub(super) fn hold_ready(&self, duel: Option<&Duel>) {
-        let totem = duel.filter(|d| d.to_death).and_then(|_| self.bag.has("totem_of_undying")).filter(|&slot| slot < 9);
+        let totem = duel.filter(|d| d.to_death).and_then(|_| self.bag.has(TOTEM)).filter(|&slot| slot < 9);
         match totem {
             Some(slot) if self.bag.held.get() != slot => self.hold_slot(slot),
             Some(_) => {}
@@ -687,7 +719,8 @@ impl Bot {
         } else {
             s.bow_from
         };
-        let is_time = foe.far >= nearest && foe.far <= BOW_RANGE && tick >= fight.no_bow_until.get() && self.has_bow();
+        let is_risky = duel.is_some_and(|d| d.to_death) && self.is_frail();
+        let is_time = !is_risky && foe.far >= nearest && foe.far <= BOW_RANGE && tick >= fight.no_bow_until.get() && self.has_bow();
         let aim = if is_time && !(is_hostile(foe.kind) && !self.crowd(4.0).is_empty()) {
             if self.can_see(foe.at) {
                 fight.sighted.set(tick);
@@ -745,34 +778,22 @@ impl Bot {
 
     /// Which way to look so that an arrow lands on them. Allows for its drop, and for where they'll have moved to.
     fn aim(&self, foe: &Foe) -> Look {
-        let (me, m) = (self.position.get(), self.survival.fight.motion_of(foe.id));
-        let (mut flight, mut angle, mut at) = (5.0, 0.0, foe.at);
+        let m = self.survival.fight.motion_of(foe.id);
+        let (mut flight, mut look) = (5.0, Look::default());
         for _ in 0..3 {
-            at = vec3(foe.at.x + m.0 * (flight + 2.0), foe.at.y + 1.1, foe.at.z + m.1 * (flight + 2.0));
-            let far = flat(at, me);
-            let up = at.y - me.y + 0.1; // arrows leave just below the eyes
-            let (mut low, mut high) = (-1.2f64, 0.8f64);
-            for _ in 0..14 {
-                angle = f64::midpoint(low, high);
-                let (mut x, mut y) = (0.0, 0.0);
-                let (mut vx, mut vy) = (angle.cos() * ARROW_SPEED, angle.sin() * ARROW_SPEED);
-                flight = 0.0;
-                while x < far && flight < 60.0 {
-                    let part = ((far - x) / vx).min(1.0);
-                    x += vx * part;
-                    y += vy * part;
-                    vx *= 0.99;
-                    vy = vy * 0.99 - 0.05;
-                    flight += 1.0;
-                }
-                if y < up {
-                    low = angle;
-                } else {
-                    high = angle;
-                }
-            }
+            let at = vec3(foe.at.x + m.0 * (flight + 2.0), foe.at.y + 1.1, foe.at.z + m.1 * (flight + 2.0));
+            (look, flight) = self.arc(at, ARROW_SPEED, ARROW_DROP);
         }
-        Look { yaw: heading(at.x - me.x, at.z - me.z), pitch: -angle.to_degrees() }
+        look
+    }
+
+    /// Which way to look so that something this fast comes down there, and how many ticks it flies. It loses `drop` to gravity
+    /// each tick.
+    pub(super) fn arc(&self, at: Vec3, speed: f64, drop: f64) -> (Look, f64) {
+        let me = self.position.get();
+        // Arrows leave just below the eyes.
+        let (angle, flight) = throw_angle(flat(at, me), at.y - me.y + 0.1, speed, drop);
+        (Look { yaw: heading(at.x - me.x, at.z - me.z), pitch: -angle.to_degrees() }, flight)
     }
 
     /// Where everyone is that we don't fight.
@@ -792,5 +813,21 @@ impl Bot {
             // They may run into its way while it flies.
             (-1.0..=len + 12.0).contains(&along) && beside < 1.6 + along * 0.15
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn throws_land_where_they_are_meant_to() {
+        for (speed, drop) in [(ARROW_SPEED, ARROW_DROP), (1.5, 0.025)] {
+            for (far, up) in [(3.0, 0.0), (10.0, -1.6), (25.0, 4.0), (28.0, -12.0)] {
+                let (angle, ticks) = throw_angle(far, up, speed, drop);
+                assert!((flight(angle, far, speed, drop).0 - up).abs() < 0.1, "{far} off and {up} up at {speed}");
+                assert!((far / speed..far / speed * 2.0 + 1.0).contains(&ticks));
+            }
+        }
     }
 }

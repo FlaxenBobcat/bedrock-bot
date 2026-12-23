@@ -5,6 +5,7 @@ use std::cell::{Cell, Ref, RefCell};
 use rustc_hash::FxHashMap;
 
 use super::Bot;
+use super::blasts::Armour;
 use super::entities::{LONG_AGO, detail};
 use super::walk::flat;
 use crate::proto::packets::{Attribute, Event, Metadata, animate, entity_event, meta, window};
@@ -33,8 +34,10 @@ pub struct Other {
     pub held: &'static str,
     /// Using what's in their hand, such as drawing a bow, since this tick.
     pub using: Option<i64>,
-    /// Their shield is up.
+    /// Their shield is up, and since when it last was.
     pub blocking: bool,
+    pub raised: i64,
+    pub armour: Armour,
     pub health: f64,
     pub absorption: f64,
     /// The tick they last swung at something.
@@ -42,6 +45,8 @@ pub struct Other {
     /// The tick we last hit them, and last broke their shield's guard with an axe.
     pub hit: i64,
     pub broken: i64,
+    /// When a totem last brought them back.
+    pub popped: i64,
     /// Down to nothing since this tick. A totem brings them back at once.
     pub down: Option<i64>,
     effects: Effects,
@@ -53,11 +58,14 @@ impl Default for Other {
             held: "",
             using: None,
             blocking: false,
+            raised: LONG_AGO,
+            armour: Armour::default(),
             health: 20.0,
             absorption: 0.0,
             swung: LONG_AGO,
             hit: LONG_AGO,
             broken: LONG_AGO,
+            popped: LONG_AGO,
             down: None,
             effects: Effects::default(),
         }
@@ -125,6 +133,7 @@ impl Bot {
             }
             Event::SetEntityData { id, metadata } => self.read_flags(*id, metadata),
             Event::MobEquipment { id, item, window: window::INVENTORY, .. } if *id != me => senses.note(*id, |o| o.held = self.bag.name_of(item)),
+            Event::MobArmour { id, worn } if *id != me => senses.note(*id, |o| o.armour = Armour::of(worn.iter().map(|i| (self.bag.name_of(i), i)))),
             Event::MobEffect { id, event, effect, amplifier, duration } => {
                 const REMOVE: u8 = 3;
                 let apply = |effects: &mut Effects| match *event {
@@ -155,6 +164,7 @@ impl Bot {
                 senses.tally.borrow_mut().blocks += 1;
             }
             Event::EntityEvent { id, event: entity_event::TOTEM, .. } if *id == me => self.used("totem"),
+            Event::EntityEvent { id, event: entity_event::TOTEM, .. } => senses.note(*id, |o| o.popped = tick),
             Event::EntityEvent { id, event: entity_event::DEATH, .. }
                 if self.entities.borrow_mut().remove(id).is_some_and(|e| tick - e.hit < KILL_TICKS) =>
             {
@@ -175,7 +185,11 @@ impl Bot {
                 o.using = (flags & meta::flag::USING_ITEM != 0).then(|| o.using.unwrap_or(self.tick.get()));
             }
             if let Some(more) = more {
+                let was = o.blocking;
                 o.blocking = more & (meta::flag_extended::BLOCKING | meta::flag_extended::TRANSITION_BLOCKING) != 0;
+                if o.blocking && !was {
+                    o.raised = self.tick.get();
+                }
             }
         });
     }

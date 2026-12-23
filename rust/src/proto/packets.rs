@@ -253,6 +253,7 @@ pub enum Event<'a> {
     MobEffect { id: u64, event: u8, effect: i32, amplifier: i32, duration: i32 },
     Attributes { id: u64, attributes: Vec<Attribute> },
     MobEquipment { id: u64, item: Item, slot: u8, window: i32 },
+    MobArmour { id: u64, worn: [Item; 4] },
     Animate { id: u64, action: u8 },
     Respawn { position: Vec3, state: u8, id: u64 },
     Health(i32),
@@ -344,6 +345,7 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
             r.u8()?;
             Event::MobEquipment { id, item, slot, window: r.i8()?.into() }
         }
+        32 => Event::MobArmour { id: r.varint64()?, worn: [Item::read(r)?, Item::read(r)?, Item::read(r)?, Item::read(r)?] },
         39 => Event::SetEntityData { id: r.varint64()?, metadata: metadata(r)? },
         40 => Event::SetEntityMotion { id: r.varint64()?, velocity: r.vec3()? },
         42 => Event::Health(r.zigzag32()?),

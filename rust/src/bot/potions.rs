@@ -2,6 +2,7 @@
 
 use super::Bot;
 use super::bag::Slot;
+use super::blasts::TOTEM;
 use super::duel::Duel;
 use super::entities::LONG_AGO;
 use super::fight::{Foe, USE_SLOW};
@@ -17,7 +18,6 @@ const SPLASH_SPEED: f64 = 0.5;
 const SPLASH_LIFT: f64 = 20.0;
 const SPLASH_RADIUS: f64 = 4.0;
 
-const TOTEM: &str = "totem_of_undying";
 const BEST_APPLE: &str = "enchanted_golden_apple";
 
 /// What a potion does, from its number.
