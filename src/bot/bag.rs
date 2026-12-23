@@ -222,6 +222,8 @@ pub struct Bag {
     /// A shield, if we have one.
     offhand: RefCell<Item>,
     pub held: Cell<usize>,
+    /// When we last chose that ourselves.
+    held_at: Cell<Option<i64>>,
     /// The server has told us what's in it.
     pub ready: Cell<bool>,
     pub screen: Cell<Option<Screen>>,
@@ -234,6 +236,14 @@ pub struct Bag {
     failed: RefCell<FxHashMap<MoveKey, i64>>,
     refreshed: Cell<i64>,
     refresh_wanted: Cell<bool>,
+}
+
+/// What we hold once the server has named a slot, and whether to tell it ours again. It names one along with every change
+/// to our bag, so just after a switch that may still be the old one. Believing it, we'd dig with a sword and think it's an
+/// axe.
+fn settle_held(ours: usize, chosen_ago: Option<i64>, named: usize) -> (usize, bool) {
+    const CROSSING: i64 = 40;
+    if named != ours && chosen_ago.is_some_and(|t| t < CROSSING) { (ours, true) } else { (named, false) }
 }
 
 impl Bag {
@@ -649,7 +659,22 @@ impl Bot {
 
     pub fn hold_slot(&self, slot: usize) {
         self.bag.held.set(slot);
+        self.bag.held_at.set(Some(self.tick.get()));
+        self.tell_held();
+    }
+
+    fn tell_held(&self) {
+        let slot = self.bag.held.get();
         self.send(send::equip(self.me.get(), &self.bag.item(Slot::Bag(slot)), slot));
+    }
+
+    pub fn on_held(&self, named: usize) {
+        let chosen_ago = self.bag.held_at.get().map(|at| self.tick.get() - at);
+        let (held, tell_again) = settle_held(self.bag.held.get(), chosen_ago, named.min(8));
+        self.bag.held.set(held);
+        if tell_again {
+            self.tell_held();
+        }
     }
 
     // ---- Choices ----
@@ -783,6 +808,14 @@ mod tests {
         assert_eq!(weapon_score("strange_axe"), 0.0);
         assert_eq!(weapon_score("stone_pickaxe"), 0.0);
         assert!(is_useful("bread") && !is_useful("dirt"));
+    }
+
+    #[test]
+    fn old_news_about_the_held_slot_changes_nothing() {
+        assert_eq!(settle_held(0, Some(3), 1), (0, true), "from before our switch");
+        assert_eq!(settle_held(0, Some(3), 0), (0, false));
+        assert_eq!(settle_held(0, Some(400), 1), (1, false), "the server's own choice");
+        assert_eq!(settle_held(0, None, 8), (8, false), "on joining");
     }
 
     #[test]

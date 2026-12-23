@@ -298,7 +298,7 @@ impl Bot {
             Event::InventoryContent { window, items } => self.bag.on_content(window, items),
             Event::InventorySlot { window, slot, item } => self.bag.on_slot(window, slot as usize, item),
             Event::InventoryChanged => self.refresh_bag(),
-            Event::Hotbar { slot, select: true } => self.bag.held.set((slot as usize).min(8)),
+            Event::Hotbar { slot, select: true } => self.on_held(slot as usize),
             Event::ContainerOpen { window, kind, .. } => self.on_screen(Screen { window, kind }),
             Event::ContainerClose { .. } => self.bag.screen.set(None),
             Event::Responses(all) => all.iter().for_each(|r| self.on_response(r)),
