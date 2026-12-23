@@ -190,7 +190,8 @@ impl Bot {
     pub(super) fn lie_low(self: &Rc<Self>) -> Option<Step> {
         let health = self.health.get() + self.absorption.get();
         let can_heal = self.hunger.get() >= 18.0 || self.bag.any_food().is_some();
-        let is_busy = self.is_working() && self.course.ward().is_none();
+        // What a witch throws comes through walls.
+        let is_busy = self.is_working() && self.course.ward().is_none() && !self.is_witch_near();
         if !is_busy || !had_better_lie_low(health, self.is_night(), self.is_poorly_equipped(), can_heal) {
             return None;
         }
@@ -213,13 +214,10 @@ impl Bot {
                 // The walls took blocks, and the next time there have to be enough again.
                 bot.work.gather.next.blocks.set(0);
             }
-            // Also after walls that turn out not to be there: the server takes no block where something stands.
-            if !is_in || !bot.is_dug_in() {
-                bot.survival.retreat.no_hiding.set(bot.tick.get() + STAND);
-            } else if bot.hunger.get() < 18.0 && bot.bag.any_food().is_none() {
-                // Nor straight back in: something to eat won't come to us here.
-                bot.survival.retreat.no_hiding.set(bot.tick.get() + HOPELESS);
-            }
+            // Never straight back in, whatever ended it: walls that turn out not to be there (the server takes no block
+            // where something stands), a witch's poison, or nothing to eat, which won't come to us here.
+            let is_hopeless = bot.hunger.get() < 18.0 && bot.bag.any_food().is_none();
+            bot.survival.retreat.no_hiding.set(bot.tick.get() + if is_hopeless { HOPELESS } else { STAND });
             is_in
         });
         self.go_on_escaping()
