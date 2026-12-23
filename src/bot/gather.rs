@@ -13,6 +13,7 @@ use super::entities::{Entity, LONG_AGO};
 use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
 use super::hands::{PLACE_SLOT, REACH, side_facing};
+use super::light::is_underground;
 use super::planner::{self, Act, Blocked, CROPS, Means, PlanStep, Sight, Token, Way, crop, fits, is_animal, tries_for};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
@@ -364,7 +365,9 @@ impl Bot {
         let houses = self.houses();
         let world = self.world.borrow();
         let is_ours = |p: Pos| ours.contains(&Some(p)) || houses.iter().any(|h| h.contains(p));
-        let is_built = |p: Pos| world.at(p).is_some_and(looks_man_made) && !is_ours(p);
+        // A torch in a mine or cave is how one is lit, by us or anybody: only one under the open sky marks a home.
+        let is_mine_light = |p: Pos| world.at(p).is_some_and(|k| k.name == "torch") && is_underground(p, |p| world.at(p));
+        let is_built = |p: Pos| world.at(p).is_some_and(looks_man_made) && !is_ours(p) && !is_mine_light(p);
         heights.into_iter().any(|y| (-r..=r).any(|x| (-r..=r).any(|z| is_built(pos(c.x + x, c.y + y, c.z + z)))))
     }
 
@@ -775,6 +778,7 @@ impl Bot {
             vein.iter().for_each(|&p| self.skip(p, 600));
             return self.wasted(job.token);
         }
+        self.light_up(&[]).await; // a vein may have opened into a dark corner
         if let Some(s) = spot
             && self.distance_to(s) > 5.0
         {

@@ -109,6 +109,8 @@ pub struct Work {
     /// What building has taught about which click gives which block.
     pub lessons: RefCell<super::build::aim::Lessons>,
     pub(super) watch: super::watch::Watch,
+    /// The last spot whose light we have seen to.
+    pub(super) light_seen: Cell<Option<Pos>>,
 }
 
 impl Bot {
