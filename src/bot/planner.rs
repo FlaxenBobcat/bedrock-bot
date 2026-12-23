@@ -346,6 +346,37 @@ pub fn furnaces_for(count: i32) -> i32 {
     ((f64::from(count) * SMELT_TICKS / 140.0).sqrt().round() as i32).clamp(1, 8)
 }
 
+// ---- The order of the steps ----
+
+/// What has to be there before a step can be done.
+fn takes(step: &PlanStep) -> Vec<Token> {
+    let (way, more): (&Way, &[Token]) = match &step.act {
+        Act::Craft(way) => (way, if way.size > 2 { &["crafting_table"] } else { &[] }),
+        Act::Smelt(way) => (way, &["furnace", "fuel", "coal", "planks"]),
+        Act::Gather { pick, blocks } => {
+            let blade = blocks.contains(&"web").then_some("wooden_sword");
+            return std::iter::once(pickaxe_for(*pick)).chain(blade).collect();
+        }
+        Act::Hunt { .. } => return Vec::new(),
+        Act::Fish => return vec!["fishing_rod"],
+        Act::Fill(_) => return vec!["bucket"],
+        Act::Obsidian => return vec![pickaxe_for(4), "water_bucket"],
+    };
+    way.needs.iter().map(|n| n.0).chain(more.iter().copied()).collect()
+}
+
+/// Each step after those that make what it takes. More of something may have been added to a step that sits before what
+/// was planned for the addition: then half of it would be done, and the rest with another round of everything.
+fn in_order(mut left: Vec<PlanStep>) -> Vec<PlanStep> {
+    let mut done = Vec::with_capacity(left.len());
+    while !left.is_empty() {
+        let waits = |i: usize| takes(&left[i]).iter().any(|&want| left.iter().enumerate().any(|(j, other)| j != i && other.token == want));
+        let next = (0..left.len()).find(|&i| !waits(i)).unwrap_or(0);
+        done.push(left.remove(next));
+    }
+    done
+}
+
 // ---- What leads to what ----
 
 #[derive(Clone, Debug)]
@@ -797,7 +828,7 @@ impl Planner {
             }
         }
         planning.add_fuel()?;
-        Ok(planning.draft.steps)
+        Ok(in_order(planning.draft.steps))
     }
 
     /// Says why something can't be had, naming the part that's the trouble.
@@ -1131,11 +1162,12 @@ impl Planning<'_> {
 
     /// Something to burn. Planks will do for a few, coal is better for many.
     fn add_fuel(&mut self) -> Result<(), String> {
-        let is_smelt = |s: &PlanStep| matches!(s.act, Act::Smelt(_));
-        let total: i32 = self.draft.steps.iter().filter(|s| is_smelt(s)).map(|s| s.count).sum();
-        let Some(at) = self.draft.steps.iter().position(is_smelt).filter(|_| total > 0) else { return Ok(()) };
-        let kinds = self.draft.steps.iter().filter(|s| is_smelt(s)).count() as i32;
-        let before = self.draft.steps.len();
+        let is_smelt = |s: &&PlanStep| matches!(s.act, Act::Smelt(_));
+        let total: i32 = self.draft.steps.iter().filter(is_smelt).map(|s| s.count).sum();
+        if total == 0 {
+            return Ok(());
+        }
+        let kinds = self.draft.steps.iter().filter(is_smelt).count() as i32;
         self.missing = None;
         // Each furnace needs its own share, rounded up.
         let wanted = furnaces_for(total);
@@ -1159,9 +1191,6 @@ impl Planning<'_> {
             let what = self.missing.map_or("fuel".into(), worded);
             return Err(format!("smelting takes {what}, and {}", self.planner.why(part, self.means)));
         }
-        // These come before the first smelting.
-        let added = self.draft.steps.len() - before;
-        self.draft.steps[at..].rotate_right(added);
         Ok(())
     }
 }
@@ -1263,5 +1292,67 @@ mod tests {
         assert_eq!(planned("obsidian", 10, &kit, 4), Ok("make 10 obsidian".into()));
         let bucket_first = [("bucket", 1), ("diamond_pickaxe", 1)];
         assert_eq!(planned("obsidian", 4, &bucket_first, 4), Ok("fill 1 water bucket; make 4 obsidian".into()));
+    }
+
+    /// A way of making something: what, whether in a furnace, from what, and how many of it that makes.
+    type Known = (Token, bool, &'static [(Token, i32)], i32);
+
+    /// A planner that knows only what it's told.
+    fn knows(ways: &[Known]) -> Planner {
+        let mut planner = Planner { names: Arc::default(), crafts: FxHashMap::default(), order: Vec::new(), usable: Vec::new() };
+        for &(token, smelt, needs, count) in ways {
+            planner.add(Way { token, smelt, recipe: None, needs: needs.to_vec(), count, size: if smelt { 0 } else { 2 } });
+        }
+        planner
+    }
+
+    fn assert_all_before_the_fire(plan: &[PlanStep], token: Token) {
+        let lit = plan.iter().position(|s| matches!(s.act, Act::Smelt(_))).expect("smelting");
+        assert!(plan[..lit].iter().any(|s| s.token == token), "{plan:?}");
+        assert!(plan[lit..].iter().all(|s| s.token != token), "{plan:?}");
+    }
+
+    #[test]
+    fn everything_the_fire_takes_is_made_before_it_is_lit() {
+        let planner = knows(&[
+            ("planks", false, &[("log", 1)], 4),
+            ("iron_ingot", true, &[("raw_iron", 1)], 1),
+            ("furnace", false, &[("cobblestone", 8)], 1),
+            ("shield", false, &[("planks", 6), ("iron_ingot", 1)], 1),
+        ]);
+        let means = Means { have: vec![("raw_iron", 31), ("cobblestone", 56)], ..Default::default() };
+        let plan = planner.plan(&[("iron_ingot", 30), ("shield", 1)], &means).expect("a plan");
+        assert_all_before_the_fire(&plan, "planks");
+    }
+
+    #[test]
+    fn nothing_is_mined_before_the_pickaxe_it_takes() {
+        let made = |token, needs: &[(Token, i32)], smelt| {
+            let way = Arc::new(Way { token, smelt, recipe: None, needs: needs.to_vec(), count: 1, size: 0 });
+            PlanStep { token, count: 1, act: if smelt { Act::Smelt(way) } else { Act::Craft(way) } }
+        };
+        let diamond = PlanStep { token: "diamond", count: 3, act: Act::Gather { pick: 3, blocks: vec!["diamond_ore"] } };
+        // The planks to burn came last, so the smelting and the pickaxe have to wait. The diamonds too.
+        let steps = vec![
+            made("iron_ingot", &[("raw_iron", 1)], true),
+            made("iron_pickaxe", &[("iron_ingot", 3)], false),
+            diamond,
+            made("planks", &[("log", 1)], false),
+        ];
+        let order: Vec<Token> = in_order(steps).iter().map(|s| s.token).collect();
+        assert_eq!(order, ["planks", "iron_ingot", "iron_pickaxe", "diamond"]);
+    }
+
+    #[test]
+    fn ore_that_comes_in_blocks_is_taken_apart_before_it_is_smelted() {
+        let planner = knows(&[
+            ("raw_iron", false, &[("raw_iron_block", 1)], 9),
+            ("iron_ingot", true, &[("raw_iron", 1)], 1),
+            ("iron_pickaxe", false, &[("iron_ingot", 3)], 1),
+            ("iron_chestplate", false, &[("iron_ingot", 8)], 1),
+        ]);
+        let have = vec![("raw_iron", 3), ("raw_iron_block", 1), ("coal", 4), ("furnace", 4)];
+        let plan = planner.plan(&[("iron_pickaxe", 1), ("iron_chestplate", 1)], &Means { have, ..Default::default() }).expect("a plan");
+        assert_all_before_the_fire(&plan, "raw_iron");
     }
 }
