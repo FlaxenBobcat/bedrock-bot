@@ -137,7 +137,9 @@ impl Bot {
                 let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
                 if is_in {
                     bot.heal_up().await;
-                } else {
+                }
+                // Also after walls that turn out not to be there: the server takes no block where something stands.
+                if !is_in || !bot.is_dug_in() {
                     bot.survival.retreat.no_hiding.set(bot.tick.get() + STAND);
                 }
                 is_in
