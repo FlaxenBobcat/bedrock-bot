@@ -69,9 +69,9 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
     let weight: u32 = kinds.iter().map(|&k| if (shoots(k) || k == "trident") && k != "witch" { 2 } else { 1 }).sum();
     match weight {
         0 => 0.0,
-        // One bottle of hers can take 6.
         // It takes 7 with a blow and can stand 40. Without armour it's only to be kept out, and walls do that.
         _ if is_bare && kinds.contains(&"enderman") => 14.0,
+        // One bottle of hers can take 6.
         1 if !is_unarmed => {
             if kinds.contains(&"witch") {
                 6.5
@@ -113,13 +113,18 @@ impl Bot {
     /// Away from a fight that we're losing.
     pub(super) fn retreat(self: &Rc<Self>) -> Option<Step> {
         let (retreat, tick) = (&self.survival.retreat, self.tick.get());
-        if tick < retreat.stand.get() || self.course.ward().is_some() {
+        if self.course.ward().is_some() {
             return None;
         }
         // (Some of the drowned have a trident to throw.)
         let as_foe = |f: &Foe| if f.held == "trident" { "trident" } else { f.kind };
         let mut foes = self.crowd(FAR);
         foes.retain(|f| f.far < NEAR || is_too_strong(f.kind) || (shoots(f.kind) || as_foe(f) == "trident") && self.can_see(f.at));
+        // Standing is for when we're cornered. With nothing close, going at what shoots from afar is the worst we could do.
+        let is_cornered = foes.iter().any(|f| f.far < NEAR);
+        if tick < retreat.stand.get() && is_cornered {
+            return None;
+        }
         let health = self.health.get() + self.absorption.get();
         let kinds: Vec<&str> = foes.iter().map(as_foe).collect();
         let has_run = tick - retreat.last.get() < BREATHER;
@@ -160,7 +165,7 @@ impl Bot {
         if tick - retreat.last.get() > STAND {
             retreat.ran.set(tick);
         }
-        if tick - retreat.ran.get() > RUN {
+        if tick - retreat.ran.get() > RUN && is_cornered {
             retreat.stand.set(tick + STAND);
             return None;
         }
@@ -313,6 +318,7 @@ mod tests {
         assert!(limit(&["iron_golem"]) > 20.0);
         assert!(too_little(&["trident"], false, true) > too_little(&["drowned"], false, true), "one that throws from afar");
         assert!(too_little(&["zombie"], true, true) > too_little(&["zombie"], false, true), "bare hands are no use");
+        assert!(too_little(&["enderman"], false, true) >= 14.0, "hits too hard to stay with");
     }
 
     #[test]
@@ -323,7 +329,6 @@ mod tests {
         assert_eq!(flat.len(), 10, "two on each side, the lid and what holds it up");
         assert!(flat.iter().all(|p| p.y >= 64));
         // Nothing at all beyond +x: the block below goes first, against the floor we stand on.
-        assert!(too_little(&["enderman"], false, true) >= 14.0, "hits too hard to stay with");
         let ledge = shell_of(at, sides, |p| p.y < 64 && p.x <= 0);
         let below = ledge.iter().position(|&p| p == pos(1, 63, 0)).expect("something to build on");
         assert!(below < ledge.iter().position(|&p| p == pos(1, 64, 0)).expect("the wall itself"));
