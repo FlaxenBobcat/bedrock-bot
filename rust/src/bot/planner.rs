@@ -465,6 +465,8 @@ pub struct Means {
     pub pick: u8,
     /// A crafting table is close by.
     pub table: bool,
+    /// So many furnaces are, with nothing in them as far as we know.
+    pub furnaces: i32,
     pub blocked: Blocked,
 }
 
@@ -994,7 +996,8 @@ impl Planning<'_> {
                 fuel = ("planks", wood);
             }
         }
-        if !self.need(fuel.0, fuel.1) || self.held("furnace") < wanted && !self.need("furnace", wanted) {
+        let furnaces = wanted - self.means.furnaces;
+        if !self.need(fuel.0, fuel.1) || self.held("furnace") < furnaces && !self.need("furnace", furnaces) {
             let part = self.missing.unwrap_or("planks");
             let what = self.missing.map_or("fuel".into(), worded);
             return Err(format!("smelting takes {what}, and {}", self.planner.why(part, self.means)));

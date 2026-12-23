@@ -10,6 +10,7 @@ pub mod craft;
 pub mod duel;
 pub mod entities;
 mod fight;
+mod food;
 pub mod gather;
 pub mod hands;
 pub mod life;

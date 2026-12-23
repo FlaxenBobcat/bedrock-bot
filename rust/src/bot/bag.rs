@@ -10,6 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use rustc_hash::FxHashMap;
 
 use super::Bot;
+use super::food::meal_points;
 use super::script::until;
 use crate::game::data::data;
 use crate::proto::nbt::Tag;
@@ -102,7 +103,7 @@ pub fn weapon_score(name: &str) -> f64 {
 }
 
 /// Hunger points restored by what's safe to eat.
-fn food_points(name: &str) -> f64 {
+pub(super) fn food_points(name: &str) -> f64 {
     match name {
         "rabbit_stew" => 10.0,
         "golden_carrot" => 9.0,
@@ -117,7 +118,8 @@ fn food_points(name: &str) -> f64 {
     }
 }
 
-fn is_raw(name: &str) -> bool {
+/// Whether it's worth far more cooked. We eat it only when we're starving.
+pub(super) fn is_raw(name: &str) -> bool {
     matches!(name, "beef" | "porkchop" | "rabbit" | "mutton" | "cod" | "salmon" | "potato")
 }
 
@@ -349,9 +351,9 @@ impl Bag {
         self.name_in(Slot::Offhand) == "shield"
     }
 
-    /// The hunger that all we could eat would make up for.
+    /// The hunger that all we have ready to eat would make up for.
     pub fn meals(&self) -> f64 {
-        self.items.borrow().iter().map(|i| food_points(self.name_of(i)) * f64::from(i.count)).sum()
+        self.items.borrow().iter().map(|i| meal_points(self.name_of(i)) * f64::from(i.count)).sum()
     }
 
     pub fn meal(&self) -> Option<Best> {
@@ -372,7 +374,7 @@ impl Bag {
         }
         let hungry = hunger <= 6.0;
         // Raw meat is worth far more cooked, and may be what we're out collecting.
-        self.best(|n| if is_raw(n) || keep(n) { 0.0 } else { food_points(n) })
+        self.best(|n| if keep(n) { 0.0 } else { meal_points(n) })
             .or_else(|| hungry.then(|| self.best(food_points)).flatten())
             .or_else(healing)
             .or_else(|| hungry.then(|| self.best(risky_food)).flatten())

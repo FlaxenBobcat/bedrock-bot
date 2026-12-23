@@ -1,4 +1,4 @@
-//! Looking after itself: a weapon before dark, something to eat, and a hole in the ground for a bad night.
+//! Looking after itself: a weapon before dark, and a hole in the ground for a bad night.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,16 +11,13 @@ use super::work::Outcome;
 use crate::game::kind::is_filler;
 use crate::proto::{Pos, pos};
 
-/// Peaceful animals that are food.
-const GAME: [&str; 6] = ["cow", "pig", "sheep", "chicken", "mooshroom", "rabbit"];
-
 /// The ticks from when on to look into each need again.
 #[derive(Default)]
 pub struct Next {
     dark: Cell<i64>,
     arm: Cell<i64>,
-    feed: Cell<i64>,
-    larder: Cell<i64>,
+    pub(super) feed: Cell<i64>,
+    pub(super) larder: Cell<i64>,
     shelter: Cell<i64>,
 }
 
@@ -128,52 +125,6 @@ impl Bot {
         self.log("Making a sword before anything else: it is getting dark");
         self.try_for(if self.count("rock") >= 2 && self.pick_level() > 0 { "stone_sword" } else { "wooden_sword" }, 1).await;
         Ok(true)
-    }
-
-    // ---- Food ----
-
-    fn has_game_within(&self, range: f64) -> bool {
-        self.prey(Some(&GAME), false).iter().any(|q| q.away < range)
-    }
-
-    /// Nothing to eat and getting hungry: sees to that first, if there's any game about.
-    async fn feed(self: &Rc<Self>) -> bool {
-        let next = &self.work.gather.next.feed;
-        let hunger = self.hunger.get();
-        if hunger > 10.0 || self.bag.meals() > 0.0 || next.get() > self.tick.get() || hunger > 6.0 && !self.has_game_within(20.0) {
-            return false;
-        }
-        next.set(self.tick.get() + 2400);
-        self.stock_up(4).await
-    }
-
-    async fn stock_up(self: &Rc<Self>, count: i32) -> bool {
-        if self.prey(Some(&GAME), false).is_empty() {
-            return false;
-        }
-        self.log("Seeing to some food first");
-        self.try_for("cooked_meat", self.count("cooked_meat") + count).await;
-        true
-    }
-
-    /// With nothing to do, keeps the larder stocked. Called every tick that there's no job.
-    pub fn look_after_needs(self: &Rc<Self>) {
-        let next = &self.work.gather.next.larder;
-        let t = self.tick.get();
-        if !self.life.settings.auto_food || t < next.get() {
-            return;
-        }
-        next.set(t + 200);
-        let is_starving = self.hunger.get() <= 6.0 && self.bag.meals() == 0.0;
-        if !(is_starving || self.is_free() && self.bag.meals() < 16.0) || !self.has_game_within(60.0) {
-            return;
-        }
-        next.set(t + 6000); // not again for five minutes
-        let count = if is_starving { 4 } else { 8 };
-        self.start_job("stocking up on food", true, move |bot| async move {
-            bot.stock_up(count).await;
-            Ok(())
-        });
     }
 
     // ---- Nights ----

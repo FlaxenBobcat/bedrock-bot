@@ -67,7 +67,7 @@ Players on the list type their orders in chat. Bots added in the console answer 
 
 ## Good to know
 
-- Bots look after themselves: they eat, wear their best gear, fight off mobs, and rejoin and go on after a disconnect.
+- Bots look after themselves: they keep food with them and eat, wear their best gear, fight off mobs, and rejoin and go on after a disconnect.
 - They dig, bridge, climb, swim, dive and open wooden doors to get where they're going. They try not to damage anything that looks built.
 - They only fight players who are on the list and ask for a duel.
 - They can't fish yet.
@@ -98,7 +98,7 @@ They're in `config.json`, in the folder the program is started from.
 | `commandPrefix` | What orders in game chat start with. `!` unless you set it. |
 | `panelPort` | The port of the bot's own page, when run without the console. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
-| `autoFood` | `false` to stop it hunting for food when it has nothing to do |
+| `autoFood` | `false` to stop it stocking up on food ahead of time (animals, crops, berries, its home chest). It then gets some only during a job, when it is hungry and has nothing to eat. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 These environment variables put things elsewhere: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).
