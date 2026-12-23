@@ -283,6 +283,16 @@ function submit (when) {
   const names = chosen().map(b => b.name)
   order('job', { bots: names, job, when }, when === 'now' ? `${both(names)}: job given.` : `Added to the queue of ${both(names)}.`)
 }
+$('tell').onsubmit = async (e) => {
+  e.preventDefault()
+  const bots = chosen().map(b => b.name)
+  if (!bots.length) return toast('Tick one or more bots above first.', true)
+  const r = await ask('tell', { bots, text: $('tell-text').value })
+  if (r.error) return toast(r.error, true)
+  put($('tell-reply'), r.replies.join('\n'))
+  $('tell-text').value = ''
+  refresh()
+}
 $('job').onsubmit = (e) => { e.preventDefault(); if (!$('now').disabled) submit('now') }
 $('later').onclick = () => submit('queue')
 $('stop').onclick = () => { const bots = chosen().filter(b => b.current || b.otherwise).map(b => b.name); order('stop', { bots }, `Stopped ${both(bots)}.`) }

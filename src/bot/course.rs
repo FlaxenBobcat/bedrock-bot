@@ -42,6 +42,11 @@ impl Target {
         Target { x, y, z, label: label.into(), is_someone: false, stepping_in: false }
     }
 
+    /// A block to stand next to.
+    pub fn next_to(at: Pos, label: impl Into<String>) -> Target {
+        Target { is_someone: true, ..Target::place(f64::from(at.x) + 0.5, Some(at.y), f64::from(at.z) + 0.5, label) }
+    }
+
     pub fn beside(p: &Player) -> Target {
         let f = feet_of(p.pos);
         Target { is_someone: true, ..Target::place(f64::from(f.x) + 0.5, Some(f.y), f64::from(f.z) + 0.5, p.name.clone()) }
@@ -120,7 +125,10 @@ impl Bot {
         let deaths = self.course.deaths.get() + 1;
         self.course.deaths.set(deaths);
         if deaths > MOST_DEATHS && self.course.following().is_none() && self.course.target().is_some() {
-            self.life.conclude(self.course.order.get(), End::Failed(format!("I died {deaths} times on the way.")));
+            self.life.conclude(
+                self.course.order.get(),
+                End::Failed(format!("I died {deaths} times on the way. Clear the monsters, or take me another way.")),
+            );
             self.stop_walking("I keep dying on the way");
         }
     }
@@ -255,6 +263,7 @@ impl Bot {
 
     fn arrive(&self, t: &Target) {
         self.say(format!("Arrived at {}.", t.label));
+        self.life.talk.stopped.replace(format!("I arrived at {}.", t.label));
         self.life.conclude(self.course.order.get(), End::Done("Arrived.".into()));
         self.stop_walking("arrived");
     }
@@ -283,7 +292,7 @@ impl Bot {
                 self.course.misses.set(self.course.misses.get() + 1);
                 if self.course.misses.get() == 3 {
                     self.course.stuck.set(Some(self.tick.get()));
-                    self.say(format!("I can't find a way to you, {}. I'll keep trying.", t.label));
+                    self.say(format!("I can't find a way to you, {}. Come closer or clear a way, and I'll keep trying.", t.label));
                 }
             }
             self.mover.stop();
@@ -295,7 +304,10 @@ impl Bot {
         } else if state == State::Failed {
             let p = self.position.get();
             self.course.stuck.set(Some(self.tick.get()));
-            self.say(format!("I'm stuck at {:.1}, {:.1}, {:.1} and can't find a way to {}.", p.x, p.y, p.z, t.label));
+            self.say(format!(
+                "I'm stuck at {:.1}, {:.1}, {:.1} and can't find a way to {}. Clear one, or send me somewhere else.",
+                p.x, p.y, p.z, t.label
+            ));
             self.life.conclude(self.course.order.get(), End::Failed(self.life.last_reply.borrow().clone()));
             self.stop_walking("stuck");
         }

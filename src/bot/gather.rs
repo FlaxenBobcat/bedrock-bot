@@ -486,7 +486,7 @@ impl Bot {
             stalls = if now == last { stalls + 1 } else { 0 };
             last = now;
             if stalls > 12 {
-                return GiveUp::because(format!("I'm getting nowhere with {}", spaced(plan[0].token)));
+                return GiveUp::because(format!("I'm getting nowhere with {}. Take me somewhere else and ask again", spaced(plan[0].token)));
             }
             let result = match self.look_after(&plan).await {
                 Ok(true) => continue,
@@ -515,7 +515,7 @@ impl Bot {
             self.refresh_bag();
             wait(22).await;
         }
-        GiveUp::because("it is taking forever")
+        GiveUp::because("it is taking forever. Take me where there is more of it")
     }
 
     fn holds_for(&self, way: &Way) -> bool {
@@ -652,7 +652,11 @@ impl Bot {
         let n = trouble.entry(token).or_default();
         *n += 1;
         if *n > MOST_WASTED {
-            return Err(GiveUp::OutOf { why: format!("I keep failing to get {}", spaced(token)), gather: vec![token], hunt: vec![token] });
+            return Err(GiveUp::OutOf {
+                why: format!("I keep failing to get {}. Take me somewhere else", spaced(token)),
+                gather: vec![token],
+                hunt: vec![token],
+            });
         }
         Ok(())
     }
@@ -813,7 +817,7 @@ impl Bot {
         let tokens = |hunt: bool| jobs.iter().filter(|j| matches!(j.act, Act::Hunt { .. }) == hunt).map(|j| j.token).collect();
         if shopping.is_some_and(|t| !t.far) {
             // Topping up isn't worth a long walk.
-            return Err(GiveUp::OutOf { why: format!("there is no {names} close by"), gather: tokens(false), hunt: tokens(true) });
+            return Err(GiveUp::OutOf { why: format!("there is no {names} close by. Show me some"), gather: tokens(false), hunt: tokens(true) });
         }
         // A field that's still growing is worth waiting for.
         let crops: Vec<&'static str> = jobs.iter().flat_map(blocks_of).copied().filter(|b| crop(b).is_some()).collect();
@@ -859,7 +863,7 @@ impl Bot {
                 }
             }
         }
-        Err(GiveUp::OutOf { why: format!("I explored and found no {names}"), gather: tokens(false), hunt: tokens(true) })
+        Err(GiveUp::OutOf { why: format!("I explored and found no {names}. Take me somewhere else"), gather: tokens(false), hunt: tokens(true) })
     }
 
     fn best_heading(&self, is_lost: bool) -> f64 {
@@ -1051,14 +1055,18 @@ impl Bot {
             self.fetch(vec![job]).await?;
             total += (self.count(token) - before).max(0);
         }
-        self.say(if total > 0 { format!("Harvested {total} and planted again.") } else { "I see no ripe crops.".into() });
+        self.say(if total > 0 {
+            format!("Harvested {total} and planted again.")
+        } else {
+            "I see no ripe crops. Take me to a field, or ask me to plant one.".into()
+        });
         Ok(())
     }
 
     /// Makes a field beside water: tills the soil and plants it.
     pub async fn plant(self: &Rc<Self>, seed: Token, count: i32) -> Outcome {
         if !CROPS.iter().any(|c| c.seed == seed) {
-            return GiveUp::because(format!("I can't plant {}", spaced(seed)));
+            return GiveUp::because(format!("I can't plant {}. I plant wheat, carrots, potatoes and beetroot", spaced(seed)));
         }
         let hoe = || self.bag.find(|n| n.ends_with("_hoe"));
         let mut wanted = vec![(seed, count)];
@@ -1076,7 +1084,7 @@ impl Bot {
                 if sown > 0 {
                     break;
                 }
-                return GiveUp::because("I see no soil beside water to plant in");
+                return GiveUp::because("I see no soil beside water to plant in. Take me to dirt by water");
             };
             tried.insert(plot);
             self.now(format!("Planting {} ({sown} of {count})", spaced(seed)));
@@ -1093,7 +1101,7 @@ impl Bot {
                     None => false,
                 };
                 if !is_held {
-                    return GiveUp::because("I have no hoe");
+                    return GiveUp::because("I have no hoe. Give me one");
                 }
                 turn(Step::look(self.face(vec3(f64::from(plot.x) + 0.5, above.y.into(), f64::from(plot.z) + 0.5)))).await;
                 self.click(plot, 1);

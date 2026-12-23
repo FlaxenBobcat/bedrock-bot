@@ -113,7 +113,7 @@ impl Bot {
         Some(Thing { name: data().item(id).map_or_else(|| spaced(id), |i| i.label.clone()), id, count: item.count, max, damage })
     }
 
-    fn describe_task(&self) -> String {
+    pub(super) fn describe_task(&self) -> String {
         if self.is_dead.get() {
             return "Dead, waiting to respawn".into();
         }

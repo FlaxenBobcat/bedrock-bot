@@ -85,11 +85,11 @@ impl Bot {
     /// Walks up to a chest and opens it. Returns what requests call its slots.
     async fn open_chest(self: &Rc<Self>, chest: Pos) -> Outcome<u8> {
         if !self.travel(Goal::beside(chest), 12).await {
-            return GiveUp::because("I can't get to the chest");
+            return GiveUp::because("I can't get to the chest. Clear the way, or show me another one");
         }
         let name = self.block_name(chest);
         if !is_chest(name) {
-            return GiveUp::because("the chest is gone");
+            return GiveUp::because("the chest is gone. Show me another and say this is home");
         }
         self.open(chest, screen::CONTAINER).await?;
         until(20, || !self.bag.container().is_empty()).await;
@@ -132,7 +132,9 @@ impl Bot {
 
     /// Gets things out of the chest nearest to someone, or else our own. Returns how many.
     pub async fn take(self: &Rc<Self>, token: Token, count: i32, near: Vec3) -> Outcome<i32> {
-        let Some(chest) = self.find_chest(near).or(self.home()) else { return GiveUp::because("I can't see a chest near you") };
+        let Some(chest) = self.find_chest(near).or(self.home()) else {
+            return GiveUp::because("I can't see a chest near you. Stand by one and ask again");
+        };
         let kind = self.open_chest(chest).await?;
         let mut got = 0;
         let slots = self.bag.container().len();
@@ -198,7 +200,7 @@ impl Bot {
 
     /// Puts everything except our armour and best sword into the chest nearest to a player, or to us.
     pub async fn deposit(self: &Rc<Self>, near: Vec3) -> Outcome {
-        let Some(chest) = self.find_chest(near) else { return GiveUp::because("I can't see a chest near you") };
+        let Some(chest) = self.find_chest(near) else { return GiveUp::because("I can't see a chest near you. Stand by one and ask again") };
         let kind = self.open_chest(chest).await?;
         let sword = self.best_tool_of("sword");
         let Stored { stacks, left } = self.store(kind, |slot| Some(slot) == sword).await;
@@ -260,7 +262,7 @@ impl Bot {
             if !has_room {
                 self.say(format!("The chest is full. I brought {} {} in {} trips.", farm.items.get(), spaced(token), farm.trips.get()));
             } else if self.bag.free_slots() <= 2 {
-                self.say("My bag is full of things I need, and emptying it into the chest made no room.");
+                self.say("My bag is full of things I need, and emptying it into the chest made no room. Take some off me.");
                 return Ok(false);
             }
             return Ok(has_room);
@@ -351,7 +353,7 @@ impl Bot {
             let far = out.clone();
             let goal = Goal { reached: Rc::new(move |p| out(p) == 0.0), guess: Rc::new(move |p| far(p) * STEP) };
             if !self.travel(goal, 6).await {
-                return GiveUp::because("I can't get away from here to put a chest down");
+                return GiveUp::because("I can't get away from here to put a chest down. Take me to open ground");
             }
         }
         if self.feet().y < 60 {

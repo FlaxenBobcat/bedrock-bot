@@ -442,7 +442,7 @@ impl Bot {
                 return Ok(());
             }
         }
-        GiveUp::because(format!("the {} wouldn't open", spaced(self.block_name(p))))
+        GiveUp::because(format!("the {} wouldn't open. Clear the space above it", spaced(self.block_name(p))))
     }
 
     // ---- Placing ----
@@ -451,7 +451,7 @@ impl Bot {
     pub async fn place(self: &Rc<Self>, name: Token) -> Outcome<Pos> {
         const SIDES: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
         if self.slot_of(name).is_none() {
-            return GiveUp::because(format!("I have no {} to place", spaced(name)));
+            return GiveUp::because(format!("I have no {} to place. Give me one", spaced(name)));
         }
         for round in 0..3 {
             for cut in [false, true] {
@@ -473,7 +473,7 @@ impl Bot {
                 self.step_aside().await;
             }
         }
-        GiveUp::because(format!("I couldn't find a spot for the {}", spaced(name)))
+        GiveUp::because(format!("I couldn't find a spot for the {}. Take me to open ground", spaced(name)))
     }
 
     /// `cut`: dig away what's there first, rather than using an empty spot. `wet`: one under water will do.
@@ -495,7 +495,7 @@ impl Bot {
             None => false,
         };
         if !held {
-            return GiveUp::because(format!("I couldn't get the {} into my hand", spaced(name)));
+            return GiveUp::because(format!("I couldn't get the {} into my hand. Ask me again", spaced(name)));
         }
         turn(Step::look(self.face(vec3(f64::from(p.x) + 0.5, p.y.into(), f64::from(p.z) + 0.5)))).await;
         self.click(below, 1);

@@ -233,17 +233,23 @@ impl Bot {
             }
             Ok(Next::Done(Err(GiveUp::Told))) => End::Failed(self.life.last_reply.borrow().clone()),
             Ok(Next::Done(Err(why))) => {
-                self.say(format!("I had to give up on {label}: {why}"));
+                let text = why.to_string();
+                let stop = if text.ends_with(['.', '!', '?']) { "" } else { "." };
+                self.say(format!("I had to give up on {label}: {text}{stop}"));
                 End::Failed(why.to_string())
             }
             Err(why) => {
                 self.log(format!("In {label}: {why}"));
-                self.say(format!("I had to give up on {label}: a mistake in my program"));
+                self.say(format!("I had to give up on {label}: a mistake in my program. Ask me again."));
                 End::Failed("a mistake in the bot's program".into())
             }
         };
+        let is_news = !quiet || matches!(end, End::Failed(_));
         if let Some(order) = order {
             self.life.conclude(order, end);
+        }
+        if is_news {
+            self.life.talk.stopped.replace(self.life.last_reply.borrow().clone());
         }
         self.stop_job();
         Some(Step::default())

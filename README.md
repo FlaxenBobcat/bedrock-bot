@@ -68,6 +68,23 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `status`, `pos` | Says how it is, or where it is |
 | `say <text>` | Says something in chat |
 
+## Talking to them
+
+You don't have to use the commands. Say it the way you'd say it to a friend, with the bot's name or a `#` in front:
+
+- `Rex, get me some wood and meet me at the house`
+- `#could you grab a stack of cobble`
+- `Rex what are you doing?`
+
+The box under **Give a job** in the console takes the same sentences for the bots you've ticked.
+
+- They know the things the commands above do, small typing mistakes, and two or three things in a row, which they do one after the other.
+- "Get me wood" brings it to you. "Get wood" keeps it.
+- "The house" and "home" mean the chest you set with `home`. Stand by it and say "this is home".
+- If something isn't clear they ask one short question. Just answer it, for example "oak" or "yes".
+- Only the bot you name answers. Without a name one of them does.
+- Ask "why did you stop?", "where are you?" or "what do you have?" and they'll tell you.
+
 ## Good to know
 
 - Bots eat, put on their best gear and fight off mobs without being told. If they get disconnected they rejoin and carry on.

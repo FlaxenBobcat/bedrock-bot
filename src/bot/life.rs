@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use super::chests::read_home;
+use super::converse;
 use super::course::Plans;
 use super::work::Again;
 use crate::net::identity::Passport;
@@ -319,6 +320,7 @@ pub struct Life {
     /// Our own skin as we last wore it, and one that the server didn't take.
     pub worn_skin: RefCell<Option<Skin>>,
     pub refused_skin: RefCell<Option<Skin>>,
+    pub talk: converse::Memory,
 }
 
 impl Life {
@@ -341,6 +343,7 @@ impl Life {
             settings,
             worn_skin: RefCell::default(),
             refused_skin: RefCell::default(),
+            talk: converse::Memory::default(),
         }
     }
 
@@ -371,6 +374,9 @@ impl Life {
     pub fn conclude(&self, order: u64, end: End) {
         let mut progress = self.progress.borrow_mut();
         if progress.order == order && progress.end.is_none() {
+            if let End::Failed(why) | End::NotYet(why) = &end {
+                self.talk.stopped.replace(why.clone());
+            }
             progress.end = Some(end);
         }
     }

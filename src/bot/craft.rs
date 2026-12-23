@@ -77,7 +77,7 @@ impl Bot {
             let planks = most.and_then(|(log, have)| Some((self.planner()?.planks_from(log)?.clone(), have)));
             let Some((planks, have)) = planks else {
                 // What we have by now is worth a new plan.
-                return if is_any { Ok(()) } else { GiveUp::because("I have no logs for planks") };
+                return if is_any { Ok(()) } else { GiveUp::because("I have no logs for planks. Give me some, or say get wood") };
             };
             is_any = true;
             let n = times.min(have);
@@ -89,7 +89,9 @@ impl Bot {
 
     /// Crafts something so many times, from ingredients that we hold.
     async fn craft(self: &Rc<Self>, way: &Way, mut times: i32) -> Outcome {
-        let Some(recipe) = &way.recipe else { return GiveUp::because(format!("I have no recipe for {}", spaced(way.token))) };
+        let Some(recipe) = &way.recipe else {
+            return GiveUp::because(format!("I have no recipe for {}. Give me one if you need it", spaced(way.token)));
+        };
         if self.bag.free_slots() == 0 {
             let needs: Vec<Token> = way.needs.iter().map(|n| n.0).collect();
             self.drop_junk(&needs).await?;
@@ -104,7 +106,7 @@ impl Bot {
             let made = self.craft_batch(recipe, times).await;
             if made == 0 {
                 self.close_screen();
-                return GiveUp::because(format!("crafting {} didn't work", spaced(way.token)));
+                return GiveUp::because(format!("crafting {} didn't work. Ask me again", spaced(way.token)));
             }
             times -= made;
         }
@@ -186,7 +188,7 @@ impl Bot {
             self.skip(t, 2400);
         }
         if self.count(name) == 0 {
-            return GiveUp::because(format!("I have no {}", spaced(name)));
+            return GiveUp::because(format!("I have no {}. Give me one", spaced(name)));
         }
         let p = self.place(name).await?;
         self.work.table.set(Some(p));
@@ -212,12 +214,12 @@ impl Bot {
         }
         let names = inputs.iter().map(|i| spaced(i.0)).collect::<Vec<_>>().join(" and ");
         if loads.is_empty() {
-            return GiveUp::because(format!("I have no {names} to smelt"));
+            return GiveUp::because(format!("I have no {names} to smelt. Give me some"));
         }
         let mut standing = self.near_furnaces();
         let have = self.count("furnace") + standing.len() as i32;
         if have == 0 {
-            return GiveUp::because("I have no furnace");
+            return GiveUp::because("I have no furnace. Give me one, or 8 cobblestone");
         }
         let total: i32 = loads.iter().map(|l| l.count).sum();
         let furnaces = have.min(furnaces_for(total).max(loads.len() as i32)) as usize;
@@ -228,7 +230,7 @@ impl Bot {
         for mut load in loads {
             let Some(fuel) = self.fuel_for(load.count) else {
                 if running.is_empty() {
-                    return GiveUp::because("I have nothing to burn");
+                    return GiveUp::because("I have nothing to burn. Give me coal or wood");
                 }
                 break;
             };
@@ -317,7 +319,7 @@ impl Bot {
             let stack_id = self.bag.container().get(usize::from(slot)).and_then(|i| i.stack_id).unwrap_or(0);
             let change = Change::Put { count: n as u8, from: open_place(&self.bag, from), to: Place { kind, slot, stack_id } };
             if !self.ask(vec![change], format!("{n} {name} into the furnace"), Some(item)).await {
-                return GiveUp::because("the furnace would not take it");
+                return GiveUp::because("the furnace would not take it. Ask me again");
             }
             count -= n;
         }
