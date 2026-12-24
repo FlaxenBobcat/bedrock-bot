@@ -7,6 +7,7 @@ pub mod area;
 pub mod bag;
 mod beds;
 mod blasts;
+pub mod brew;
 mod buckets;
 pub mod build;
 pub mod buildings;
@@ -351,6 +352,7 @@ impl Bot {
             Event::ContainerOpen { window, kind, .. } => self.on_screen(Screen { window, kind }),
             Event::Trades { window, level, who, title, offers } => self.on_trades(window, level, who, &title, &offers),
             Event::ContainerClose { .. } => self.bag.screen.set(None),
+            Event::ContainerData { property, value } => self.bag.on_dial(property, value),
             Event::Offers(offers) => self.bag.on_offers(offers),
             Event::Responses(all) => all.iter().for_each(|r| self.on_response(r)),
             Event::MovePlayer { id, position, .. } if id == self.me.get() => self.put_at(position),

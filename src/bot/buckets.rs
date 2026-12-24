@@ -66,7 +66,7 @@ impl Bot {
     }
 
     /// The nearest source that will do: open to the air, and one we haven't given up on.
-    fn source_of(&self, liquid: Liquid, will_do: impl Fn(Pos) -> bool) -> Option<Pos> {
+    pub(super) fn source_of(&self, liquid: Liquid, will_do: impl Fn(Pos) -> bool) -> Option<Pos> {
         let is_lava = liquid == Liquid::Lava;
         let near = {
             let world = self.world.borrow();

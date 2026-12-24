@@ -147,6 +147,7 @@ pub mod screen {
     pub const WORKBENCH: i32 = 1;
     pub const FURNACE: i32 = 2;
     pub const ENCHANTING: i32 = 3;
+    pub const BREWING: i32 = 4;
     pub const TRADING: i32 = 15;
     pub const BLAST_FURNACE: i32 = 27;
     pub const SMOKER: i32 = 28;
@@ -306,6 +307,8 @@ pub enum Event<'a> {
     InventoryContent { window: i32, items: Vec<Item> },
     InventorySlot { window: i32, slot: u32, item: Item },
     InventoryChanged,
+    /// How far along something in an open screen is: which of its numbers, and what it is now.
+    ContainerData { property: i32, value: i32 },
     ItemRegistry(Vec<(String, i32)>),
     Crafting(Vec<Recipe>),
     Offers(Vec<Offer>),
@@ -417,6 +420,10 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
             r.option(container_name)?;
             r.option(Item::read)?;
             Event::InventorySlot { window, slot, item: Item::read(r)? }
+        }
+        51 => {
+            r.i8()?;
+            Event::ContainerData { property: r.zigzag32()?, value: r.zigzag32()? }
         }
         52 => Event::Crafting(crafting(r)?),
         58 => level_chunk(r)?,

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bot::area;
+use crate::bot::brew;
 use crate::bot::build::plans;
 use crate::bot::lighting::MOST_RADIUS;
 use crate::bot::report::{Place, Report, Thing};
@@ -84,6 +85,10 @@ pub struct Wish {
     tier: String,
     /// Which offer of the enchanting table to take.
     offer: String,
+    /// What to brew, "long", "strong" or neither, and whether it's for throwing.
+    potion: String,
+    form: String,
+    splash: bool,
     /// How far to light up.
     radius: Value,
     x: Value,
@@ -288,6 +293,12 @@ impl Wish {
                     _ => Err("Choose the best or the cheapest.".into()),
                 }
             }
+            "brew" => {
+                let count = whole(&self.count, "The amount", 1, brew::MOST)?.to_string();
+                let words = [self.potion.as_str(), &self.form, if self.splash { "splash" } else { "" }, &count];
+                let words: Vec<&str> = words.into_iter().filter(|w| !w.is_empty()).collect();
+                once(format!("Brew {}", brew::read(&words)?), vec![Step::order("brew", &words)])
+            }
             "surface" => once("Dig up to the surface".into(), vec![Step::order("surface", &[])]),
             "spar" => {
                 let foe = self.player()?;
@@ -443,6 +454,12 @@ mod tests {
         assert_eq!(steps(json!({ "type": "goto", "x": "-12", "y": "", "z": "7" })), [Step::order("goto", &["-12", "7"])]);
         assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
         assert_eq!(steps(json!({ "type": "enchant", "item": "dirt", "offer": "cheap" })), [Step::order("enchant", &["dirt", "cheap"])]);
+        let brew = plan(json!({ "type": "brew", "potion": "swiftness", "form": "long", "splash": true, "count": 6 })).unwrap();
+        assert_eq!(
+            (brew.label.as_str(), brew.steps),
+            ("Brew 6 long splash potions of swiftness", vec![Step::order("brew", &["swiftness", "long", "splash", "6"])])
+        );
+        assert!(plan(json!({ "type": "brew", "potion": "night vision", "form": "strong", "count": 3 })).is_err());
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
         assert_eq!(steps(json!({ "type": "sell", "item": "wheat", "count": 40 })), [Step::order("sell", &["wheat", "40"])]);

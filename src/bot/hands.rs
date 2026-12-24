@@ -42,7 +42,7 @@ fn tool_slot(name: &str) -> usize {
 pub(super) fn opens(name: &str) -> bool {
     name_is!(
         name,
-        r"crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|stonecutter|loom|shulker"
+        r"crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|brewing_stand|stonecutter|loom|shulker"
     )
 }
 

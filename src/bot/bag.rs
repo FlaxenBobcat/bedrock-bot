@@ -245,6 +245,10 @@ pub struct Bag {
     container: RefCell<Vec<Item>>,
     /// What the enchanting table that's open offers.
     offers: RefCell<Vec<Offer>>,
+    /// The numbers of the open screen: for a brewing stand the ticks left, and how many more times its fuel will do.
+    dials: Cell<[i32; 2]>,
+    /// What's in the brewing stand that's open is ours, so it comes back when we're told to stop.
+    pub(super) is_brewing: Cell<bool>,
     /// Close the screen as soon as the server has answered: something is on its way into it.
     closing: Cell<bool>,
     /// Sent as soon as the screen is open.
@@ -439,12 +443,28 @@ impl Bag {
         self.offers.borrow().clone()
     }
 
+    pub(super) fn dials(&self) -> [i32; 2] {
+        self.dials.get()
+    }
+
+    fn is_open(&self, kind: i32) -> bool {
+        self.screen.get().is_some_and(|s| s.kind == kind)
+    }
+
     /// Whether the open screen is one that loses, or leaves behind, what we don't take out again.
     fn is_table_open(&self) -> bool {
-        self.screen.get().is_some_and(|s| s.kind == screen::ENCHANTING)
+        self.is_open(screen::ENCHANTING) || self.is_brewing.get() && self.is_open(screen::BREWING)
     }
 
     // ---- What the server tells us ----
+
+    pub fn on_dial(&self, property: i32, value: i32) {
+        let mut dials = self.dials.get();
+        if let Some(dial) = usize::try_from(property).ok().and_then(|i| dials.get_mut(i)) {
+            *dial = value;
+        }
+        self.dials.set(dials);
+    }
 
     pub fn on_offers(&self, offers: Vec<Offer>) {
         *self.offers.borrow_mut() = offers;
@@ -547,11 +567,13 @@ pub fn open_place(bag: &Bag, slot: usize) -> send::Place {
     send::Place { kind: container::HOTBAR_AND_INVENTORY, slot: slot as u8, stack_id: bag.items.borrow()[slot].stack_id.unwrap_or(0) }
 }
 
-/// What a request calls a slot of the enchanting table.
-pub(super) fn table_place(slot: usize, stack_id: i32) -> Option<send::Place> {
-    let (kind, slot) = match slot {
-        0 => (container::ENCHANTING_INPUT, 14),
-        1 => (container::ENCHANTING_LAPIS, 15),
+/// What a request calls a slot of an enchanting table, or of a brewing stand but for its fuel.
+pub(super) fn table_place(kind: i32, slot: usize, stack_id: i32) -> Option<send::Place> {
+    let (kind, slot) = match (kind, slot) {
+        (screen::ENCHANTING, 0) => (container::ENCHANTING_INPUT, 14),
+        (screen::ENCHANTING, 1) => (container::ENCHANTING_LAPIS, 15),
+        (screen::BREWING, 0) => (container::BREWING_INPUT, 0),
+        (screen::BREWING, 1..=3) => (container::BREWING_RESULT, slot as u8),
         _ => return None,
     };
     Some(send::Place { kind, slot, stack_id })
@@ -611,6 +633,13 @@ impl Bot {
         let key = (from, to, source.stack_id, there.stack_id);
         let tick = self.tick.get();
         // Things only move about once nothing is left on a table, as moving ends with closing the screen.
+        // A brewing stand keeps what's in it, and goes on meanwhile.
+        if bag.is_open(screen::BREWING) {
+            if !bag.is_waiting() {
+                self.leave_screen();
+            }
+            return false;
+        }
         if bag.is_table_open() {
             self.close_screen();
             return false;
@@ -660,7 +689,8 @@ impl Bot {
         }
     }
 
-    /// Closes whatever screen is open. What's still on an enchanting table then would be lost, so that comes back first.
+    /// Closes whatever screen is open. What's still on an enchanting table then would be lost, so that comes back first, and
+    /// so do our bottles from a brewing stand.
     pub fn close_screen(&self) {
         let is_table = self.bag.is_table_open();
         // Something may be on its way there: then it's closed once the server has answered.
@@ -671,6 +701,13 @@ impl Bot {
         if is_table {
             self.clear_table();
         }
+        self.bag.is_brewing.set(false);
+        self.leave_screen();
+    }
+
+    /// Closes the screen and leaves everything as it is.
+    pub(super) fn leave_screen(&self) {
+        self.bag.dials.set([0; 2]);
         if let Some(screen) = self.bag.screen.take() {
             self.send(send::close_container(screen.window, screen.kind));
         }
@@ -678,10 +715,11 @@ impl Bot {
 
     /// Takes back what's on the table that's open.
     fn clear_table(&self) {
+        let kind = self.bag.screen.get().map_or(screen::ENCHANTING, |s| s.kind);
         let mut taken = Vec::new();
         let mut changes = Vec::new();
         for (slot, item) in self.bag.container().iter().enumerate().filter(|s| !s.1.is_empty()) {
-            let Some(from) = table_place(slot, item.stack_id.unwrap_or(0)) else { continue };
+            let Some(from) = table_place(kind, slot, item.stack_id.unwrap_or(0)) else { continue };
             let count = item.count as u8;
             let most = stack_size(self.bag.name_of(item));
             let fits =
@@ -890,7 +928,10 @@ impl Bag {
                     | container::FURNACE_INGREDIENT
                     | container::FURNACE_OUTPUT
                     | container::ENCHANTING_INPUT
-                    | container::ENCHANTING_LAPIS => {
+                    | container::ENCHANTING_LAPIS
+                    | container::BREWING_INPUT
+                    | container::BREWING_RESULT
+                    | container::BREWING_FUEL => {
                         if i >= container.len() {
                             container.resize(i + 1, Item::default());
                         }

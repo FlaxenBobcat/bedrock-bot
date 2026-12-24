@@ -117,6 +117,14 @@
           <label for="tier">Made of</label>
           <select id="tier"><option value="iron">Iron</option><option value="diamond">Diamond</option></select>
         </div>
+        <div class="field" data-for="potion">
+          <label for="potion">Potion of</label>
+          <select id="potion"><option>healing</option><option>regeneration</option><option>strength</option><option>swiftness</option><option>fire resistance</option><option>night vision</option><option>water breathing</option><option>slow falling</option><option>leaping</option><option>invisibility</option><option>poison</option><option>weakness</option><option>harming</option><option>slowness</option></select>
+        </div>
+        <div class="field" data-for="form">
+          <label for="form">Kind</label>
+          <select id="form"><option value="">Normal</option><option value="long">Lasts longer</option><option value="strong">Stronger</option></select>
+        </div>
         <div class="field" data-for="offer">
           <label for="offer">Which offer</label>
           <select id="offer"><option value="best">The best it has levels for</option><option value="cheap">The cheapest</option></select>
@@ -125,6 +133,7 @@
           <label for="until">Fight until</label>
           <select id="until"><option value="friendly">One is down to 7 health</option><option value="death">One of them dies</option></select>
         </div>
+        <label class="tick wide" data-for="splash"><input type="checkbox" id="splash"> Splash potions, for throwing</label>
         <label class="tick wide" data-for="split"><input type="checkbox" id="split"> Share the amount between them</label>
         <label class="tick wide" data-for="endless"><input type="checkbox" id="endless"> Keep going until I stop it, filling the chest nearest the bot</label>
       </div>
