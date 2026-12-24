@@ -184,6 +184,11 @@ impl Wish {
                 Some(near) => once(format!("Empty the bag into a chest near {near}"), vec![Step::order("deposit", &[near])]),
                 None => once("Empty the bag into a chest nearby".into(), vec![Step::order("deposit", &[])]),
             },
+            "store" => once("Put things away in the chests at home".into(), vec![Step::order("store", &[])]),
+            "bring" => {
+                let (to, (id, label), count) = (self.player()?, self.item(items)?, whole(&self.count, "The amount", 1, 2304)?);
+                once(format!("Bring {to} {count} {label} from the chests"), vec![Step::order("bring", &[id, &count.to_string(), to])])
+            }
             "surface" => once("Dig up to the surface".into(), vec![Step::order("surface", &[])]),
             "spar" => {
                 let foe = self.player()?;
@@ -338,6 +343,8 @@ mod tests {
         );
         assert_eq!(steps(json!({ "type": "goto", "x": "-12", "y": "", "z": "7" })), [Step::order("goto", &["-12", "7"])]);
         assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
+        assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
+        assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
         assert_eq!(steps(json!({ "type": "spar", "player": "Rex", "friendly": true })), [Step::order("duel", &["Rex", "friendly"])]);
         assert_eq!(plan(json!({ "type": "give", "item": "dirt", "count": 3, "player": " Some One " })).unwrap().label, "Give 3 Dirt to Some One");
         assert_eq!(steps(json!({ "type": "build", "plan": "My hut.schem", "x": "", "y": "", "z": "" })), [Step::order("build", &["My hut.schem"])]);
@@ -359,6 +366,7 @@ mod tests {
             json!({ "type": "gear", "tier": "gold" }),
             json!({ "type": "spar", "player": "Somebody" }),
             json!({ "type": "dance" }),
+            json!({ "type": "bring", "item": "torch", "count": 5 }),
             json!({ "type": "build", "plan": "../config.json" }),
             json!({ "type": "build", "plan": "hut.schem", "x": 1 }),
         ] {
