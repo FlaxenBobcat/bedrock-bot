@@ -555,14 +555,16 @@ let shown = false
 function showButtons () {
   shown = true
   $('app-buttons').hidden = false
-  if (state.fixed) return // set and stopped from outside
-  $('quit').hidden = false
-  new EventSource('/api/window') // open as long as this page is
+  if (!state.outside) {
+    $('quit').hidden = false
+    new EventSource('/api/window') // open as long as this page is
+  }
   if (!state.ready) openSetup()
 }
 
 async function openSetup () {
   $('setup-form').hidden = state.fixed
+  if (state.outside) put($('setup-same'), 'Use the server’s address on your network, not 127.0.0.1, even if it runs on the same machine as the bots.')
   $('chat').hidden = !state.ready // there's nowhere to keep the names yet
   const s = await (await fetch('/api/settings')).json()
   $('setup-host').value = s.host

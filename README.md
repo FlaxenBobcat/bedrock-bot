@@ -209,7 +209,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `onlyOreInSight` | `true` to only mine ore it has seen, as a player has to. This is slower. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
-These environment variables move things: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).
+These environment variables move things: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`). `CONSOLE_OUTSIDE=1`, which the Docker image sets, lets other computers on your network open the page.
 
 ## If something goes wrong
 

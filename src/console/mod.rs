@@ -118,10 +118,10 @@ pub struct Setup {
     pub paths: Paths,
     /// For its page: the first of these that's free.
     pub ports: RangeInclusive<u16>,
-    /// In a container: which server to join.
+    /// Which server to join, if that's not for the page to say.
     pub fixed: Option<Map<String, Value>>,
-    /// In a container: the names its page is opened under.
-    pub hosts: Vec<String>,
+    /// In a container, where other computers open the page: names it has besides those of a home network.
+    pub outside: Option<Vec<String>>,
 }
 
 impl Setup {
@@ -134,19 +134,20 @@ impl Setup {
             Some(host) => Some(Map::from_iter([("host".into(), json!(host.trim())), ("port".into(), json!(port("MC_PORT", 19132)?))])),
             None => None,
         };
-        let hosts = text("PANEL_HOSTS").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect();
+        let names = || text("PANEL_HOSTS").unwrap_or_default().split(',').map(|h| h.trim().to_owned()).filter(|h| !h.is_empty()).collect();
+        let outside = (fixed.is_some() || text("CONSOLE_OUTSIDE").is_some()).then(names);
         let paths = Paths {
             config: path("CONSOLE_CONFIG", "config.json"),
             bots: path("CONSOLE_DATA", "bots"),
             sign_in: path("CONSOLE_SIGN_IN", "auth-cache"),
         };
         let port = port("CONSOLE_PORT", USUAL_PORT)?;
-        Ok(Setup { paths, ports: port..=port, fixed, hosts })
+        Ok(Setup { paths, ports: port..=port, fixed, outside })
     }
 
     async fn listen(&self) -> Result<(TcpListener, u16), String> {
         // From inside a container, only the outside is of use.
-        let from = if self.fixed.is_some() { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
+        let from = if self.outside.is_some() { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
         let mut last = String::from("There's no port for the console's page.");
         for port in self.ports.clone() {
             match TcpListener::bind((from, port)).await {
@@ -167,9 +168,9 @@ pub fn run(setup: Setup, begun: impl FnOnce(&Rc<Console>, u16)) -> Result<(), St
     LocalSet::new().block_on(&runtime, async {
         let (listener, port) = setup.listen().await?;
         setup.paths.check()?;
-        let console = Console::new(setup.paths, setup.fixed);
+        let console = Console::new(setup.paths, setup.fixed, setup.outside.is_some());
         console.log(format!("Console: http://localhost:{port}"));
-        tokio::task::spawn_local(server::serve(console.clone(), listener, setup.hosts));
+        tokio::task::spawn_local(server::serve(console.clone(), listener, setup.outside));
         tokio::task::spawn_local(console.clone().keep_map());
         console.bring_back();
         begun(&console, port);
@@ -189,6 +190,8 @@ pub struct Console {
     paths: Paths,
     /// The settings are given from outside, so the page can't change them.
     fixed: Option<Map<String, Value>>,
+    /// Started and stopped from outside, as in a container.
+    is_outside: bool,
     fleet: Fleet,
     items: Items,
     pictures: Pictures,
@@ -251,12 +254,13 @@ struct Person {
 }
 
 impl Console {
-    pub fn new(paths: Paths, fixed: Option<Map<String, Value>>) -> Rc<Console> {
+    pub fn new(paths: Paths, fixed: Option<Map<String, Value>>, is_outside: bool) -> Rc<Console> {
         let console = Rc::new(Console {
             pictures: Pictures::new(&paths.bots),
             atlas: Atlas::new(&paths.bots),
             paths,
             fixed,
+            is_outside,
             fleet: Fleet::default(),
             items: jobs::items(),
             members: RefCell::default(),
@@ -987,6 +991,7 @@ impl Console {
             "maxBots": MOST_BOTS,
             "ready": settings.is_ok(),
             "fixed": self.fixed.is_some(),
+            "outside": self.is_outside,
         })
     }
 

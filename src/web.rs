@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::future::Future;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
@@ -139,8 +140,23 @@ async fn understand(request: Request<Incoming>, names: &Names, most: usize) -> R
 /// The names a page may be opened under.
 pub struct Names {
     port: u16,
-    /// Names or addresses besides this PC's own. Through a container's port mapping they come with any port.
-    others: Vec<String>,
+    /// When other computers may open it too, as in a container: the names it has besides those of a home network.
+    /// Through a container's port mapping they come with any port.
+    outside: Option<Vec<String>>,
+}
+
+/// If only a home network can have this name. A website can point a name of its own at any address, but not one of these.
+fn is_at_home(name: &str) -> bool {
+    if let Ok(ip) = name.parse::<Ipv4Addr>() {
+        // The last are those of VPNs such as Tailscale.
+        return ip.is_private() || ip.is_loopback() || ip.is_link_local() || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64);
+    }
+    if let Some(ip) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+        return ip.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local());
+    }
+    let name = name.to_ascii_lowercase();
+    let first = [".local", ".lan", ".internal", ".home.arpa"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name);
+    !first.is_empty() && first.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 impl Names {
@@ -150,16 +166,16 @@ impl Names {
             _ => (host, ""),
         };
         let is_this_pc = matches!(name, "localhost" | "127.0.0.1") && port == self.port.to_string();
-        is_this_pc || self.others.iter().any(|n| n.eq_ignore_ascii_case(name))
+        is_this_pc || self.outside.as_ref().is_some_and(|names| is_at_home(name) || names.iter().any(|n| n.eq_ignore_ascii_case(name)))
     }
 }
 
-/// Answers pages for good. `others`: names it may be reached under, besides this PC's own. Needs a `LocalSet` around it.
-pub async fn serve<F>(listener: TcpListener, others: Vec<String>, most: usize, answer: impl Fn(Ask) -> F + Clone + 'static)
+/// Answers pages for good. `outside`: see `Names`; without it only this PC can open them. Needs a `LocalSet` around it.
+pub async fn serve<F>(listener: TcpListener, outside: Option<Vec<String>>, most: usize, answer: impl Fn(Ask) -> F + Clone + 'static)
 where
     F: Future<Output = Reply> + 'static,
 {
-    let names = Rc::new(Names { port: listener.local_addr().map_or(0, |a| a.port()), others });
+    let names = Rc::new(Names { port: listener.local_addr().map_or(0, |a| a.port()), outside });
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -194,11 +210,25 @@ mod tests {
 
     #[test]
     fn pages_only_open_under_our_own_names() {
-        let names = Names { port: 8440, others: vec!["tower.local".into()] };
-        for good in ["localhost:8440", "127.0.0.1:8440", "tower.local", "Tower.local:9000"] {
+        let names = Names { port: 8440, outside: None };
+        for good in ["localhost:8440", "127.0.0.1:8440"] {
             assert!(names.include(good), "{good}");
         }
-        for bad in ["", "localhost", "localhost:8441", "evil.example:8440", "tower.local.evil.example:8440", "tower.local:80x"] {
+        for bad in ["", "localhost", "localhost:8441", "evil.example:8440", "tower.local:8440", "192.168.1.5:8440"] {
+            assert!(!names.include(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_container_can_be_reached_from_the_home_network() {
+        let names = Names { port: 8440, outside: Some(vec!["bots.example".into()]) };
+        let home =
+            ["192.168.1.5:8440", "10.0.0.2", "172.16.3.4:9000", "100.100.1.2:8440", "[fd00::5]:8440", "tower:8440", "Tower.local:9000", "tower.lan"];
+        for good in home.into_iter().chain(["localhost:9000", "Bots.example:8440"]) {
+            assert!(names.include(good), "{good}");
+        }
+        let far = ["", ":8440", ".local", "evil.example:8440", "tower.local.evil.example:8440", "evil.example.local", "tower.", "tower.local:80x"];
+        for bad in far.into_iter().chain(["8.8.8.8:8440", "100.128.0.1", "172.32.0.1", "[2001:db8::1]:8440"]) {
             assert!(!names.include(bad), "{bad}");
         }
     }

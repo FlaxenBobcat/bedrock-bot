@@ -13,7 +13,7 @@ services:
     user: "${PUID:-99}:${PGID:-100}" # nobody:users, as Unraid's own containers use
     network_mode: bridge
     environment:
-      MC_HOST: ${MC_HOST:?Put the Minecraft server's address in .env}
+      MC_HOST: ${MC_HOST:-}
       MC_PORT: ${MC_PORT:-19132}
       PANEL_HOSTS: ${PANEL_HOSTS:-}
       TZ: ${TZ:-Etc/UTC}
