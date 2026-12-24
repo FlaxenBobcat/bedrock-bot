@@ -171,13 +171,14 @@ const TYPES = [
   { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
   { id: 'bring', name: 'Bring from the chests', fields: ['item', 'count', 'player'], hint: 'Takes it out of the chests at home and hands it over.' },
   { id: 'enchant', name: 'Enchant', fields: ['item', 'offer'], hint: 'Uses an enchanting table nearby or at home. The item and the lapis lazuli come out of its bag or the chests at home, and the levels are its own.' },
+  { id: 'brew', name: 'Brew potions', fields: ['potion', 'form', 'count', 'splash'], hint: 'Uses a brewing stand nearby or at home. The ingredients, glass bottles and blaze powder come out of its bag or the chests at home, and it fills the bottles at water nearby.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }
 ]
 for (const t of TYPES) {
   const label = el('label', null, 'type'), radio = el('input')
   radio.type = 'radio'; radio.name = 'type'; radio.value = t.id; radio.checked = t.id === 'farm'
-  radio.onchange = () => { showFields(); if (t.id === 'build') showPlans() }
+  radio.onchange = () => { showFields(); if (t.id === 'build') showPlans(); if (t.id === 'brew' && $('count').value > 12) $('count').value = 3 }
   label.append(radio, el('span', t.name))
   $('types').append(label)
 }
@@ -208,7 +209,7 @@ function showFields () {
   if (t.id === 'chest' && $('near').value === 'player') on.add('player')
   if (on.has('player') && $('player').value === '') on.add('other')
   for (const f of document.querySelectorAll('[data-for]')) f.hidden = !on.has(f.dataset.for)
-  $('count').max = t.id === 'give' || t.id === 'bring' ? 2304 : 640
+  $('count').max = t.id === 'brew' ? 12 : t.id === 'give' || t.id === 'bring' ? 2304 : 640
 
   let hint = t.hint || ''
   if (t.id === 'farm') {
@@ -271,6 +272,7 @@ function readJob () {
   if (t.id === 'give' && $('what').value === 'gear') job.item = 'gear'
   if (t.id === 'gear') job.tier = $('tier').value
   if (t.id === 'enchant') job.offer = $('offer').value
+  if (t.id === 'brew') { job.potion = $('potion').value; job.form = $('form').value; job.splash = $('splash').checked }
   if (t.id === 'light') {
     job.radius = Number($('radius').value)
     if (!Number.isInteger(job.radius) || job.radius < 1 || job.radius > 48) return complain('radius', 'It has to be from 1 to 48 blocks.')

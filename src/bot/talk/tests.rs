@@ -142,6 +142,9 @@ const SENTENCES: &[(&str, &str)] = &[
     ("enchant your pickaxe", "enchant your pickaxe"),
     ("can you enchant my sword with fire aspect please", "enchant my sword with fire aspect"),
     ("enchant the diamond pickaxe with silk touch and come here", "enchant the diamond pickaxe with silk touch; come @me"),
+    ("brew 3 healing potions", "brew 3 healing potions"),
+    ("can you brew me some strong swiftness potions please", "brew some strong swiftness potions"),
+    ("make me a fire resistance potion", "brew a fire resistance potion"),
     ("enchant", "unknown Enchant what? Say something like \"enchant your pickaxe with fortune\"."),
     // The chests at home.
     ("bring me 20 iron from the chests", "bring iron_ingot 20 @me"),

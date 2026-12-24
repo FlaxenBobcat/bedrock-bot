@@ -219,26 +219,32 @@ impl Bot {
         slots.filter(will_do).max_by(|a, b| worth(self.bag.name_in(*a)).total_cmp(&worth(self.bag.name_in(*b))))
     }
 
-    /// The nearest enchanting table in sight of our map.
-    fn table_near(&self) -> Option<Pos> {
-        let found = self.world.borrow().find(|k| k.name == "enchanting_table", self.position.get(), 8);
-        found.into_iter().find(|&(p, away)| away <= FAR && self.may_go(p)).map(|f| f.0)
+    /// The nearest block of a kind that we use, such as an enchanting table: around here, or else around home.
+    pub(super) async fn find_table(self: &Rc<Self>, name: &'static str) -> Outcome<Pos> {
+        let near = || {
+            let found = self.world.borrow().find(|k| k.name == name, self.position.get(), 8);
+            found.into_iter().find(|&(p, away)| away <= FAR && self.may_go(p)).map(|f| f.0)
+        };
+        if near().is_none() && self.home().is_some() {
+            self.go_to_chests().await?;
+        }
+        near().map_or_else(|| GiveUp::because(format!("I see no {} within {FAR} blocks. Take me to one", spaced(name))), Ok)
+    }
+
+    /// Walks up to a block that we use. It's in somebody's house, so nothing gets dug on the way.
+    pub(super) async fn walk_up_to(self: &Rc<Self>, p: Pos) -> Outcome {
+        if self.stroll_into_view(p).await || self.tread(Goal::beside(p)).await {
+            return Ok(());
+        }
+        GiveUp::because(format!("I can't get to the {} without digging. Clear the way", spaced(self.block_name(p))))
     }
 
     async fn enchant(self: &Rc<Self>, Request { what, wish }: Request) -> Outcome {
         self.fetch_supplies(what).await?;
-        if self.table_near().is_none() && self.home().is_some() {
-            self.go_to_chests().await?;
-        }
-        let Some(table) = self.table_near() else {
-            return GiveUp::because(format!("I see no enchanting table within {FAR} blocks. Take me to one"));
-        };
+        let table = self.find_table("enchanting_table").await?;
         self.make_room(&[what, "lapis_lazuli"]).await?;
         self.now("Going to the enchanting table");
-        // It's in somebody's house, so nothing gets dug on the way.
-        if !self.stroll_into_view(table).await && !self.tread(Goal::beside(table)).await {
-            return GiveUp::because("I can't get to the enchanting table without digging. Clear the way");
-        }
+        self.walk_up_to(table).await?;
         self.now("Enchanting");
         let mut result = GiveUp::because("something kept getting in the way at the enchanting table. Ask me again");
         for _ in 0..TRIES {
@@ -333,7 +339,7 @@ impl Bot {
         };
         let (item, stone) = (Item { count: 1, ..self.bag.item(Slot::Bag(slot)) }, self.bag.item(Slot::Bag(lapis)));
         let name = self.bag.name_of(&item);
-        let on = |slot| table_place(slot, 0).expect("a table has these two");
+        let on = |slot| table_place(screen::ENCHANTING, slot, 0).expect("a table has these two");
         if !self
             .ask(vec![Change::Put { count: 1, from: open_place(&self.bag, slot), to: on(0) }], format!("{name} on the table"), Some(item.clone()))
             .await
@@ -358,7 +364,7 @@ impl Bot {
         let Some(to) = self.bag.free_slot() else { return Err(GiveUp::Full) };
         let on_table = |slot: usize| {
             let stack_id = self.bag.container().get(slot).and_then(|i| i.stack_id).unwrap_or(0);
-            table_place(slot, stack_id).expect("a table has these two")
+            table_place(screen::ENCHANTING, slot, stack_id).expect("a table has these two")
         };
         let result = Place { kind: container::CREATED, slot: 50, stack_id: self.bag.next_id() };
         let changes = vec![

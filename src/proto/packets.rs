@@ -141,6 +141,7 @@ pub mod screen {
     pub const WORKBENCH: i32 = 1;
     pub const FURNACE: i32 = 2;
     pub const ENCHANTING: i32 = 3;
+    pub const BREWING: i32 = 4;
     pub const BLAST_FURNACE: i32 = 27;
     pub const SMOKER: i32 = 28;
 }
@@ -255,53 +256,203 @@ pub enum Event<'a> {
     NetworkSettings,
     PlayStatus(i32),
     Handshake,
-    Disconnect { reason: i32, message: String },
+    Disconnect {
+        reason: i32,
+        message: String,
+    },
     ResourcePacksInfo,
     ResourcePackStack,
-    Latency { timestamp: u64, needs_response: bool },
-    Text { kind: u8, source: String, message: String },
+    Latency {
+        timestamp: u64,
+        needs_response: bool,
+    },
+    Text {
+        kind: u8,
+        source: String,
+        message: String,
+    },
     Time(i32),
     Clocks(Vec<Clock>),
     StartGame(Box<StartGame>),
-    AddPlayer { unique_id: i64, id: u64, name: String, position: Vec3, yaw: f32, held: Item, metadata: Metadata },
-    AddEntity { unique_id: i64, id: u64, kind: String, position: Vec3, velocity: Vec3, yaw: f32, metadata: Metadata },
-    AddItem { unique_id: i64, id: u64, item: Item, position: Vec3 },
-    RemoveEntity { unique_id: i64 },
-    TakeItem { item: u64, taker: u64 },
-    MoveEntity { id: u64, position: Vec3, yaw: f32 },
-    MoveEntityDelta { id: u64, x: Option<f32>, y: Option<f32>, z: Option<f32>, yaw: Option<f32>, on_ground: bool },
-    MovePlayer { id: u64, position: Vec3, pitch: f32, yaw: f32, head_yaw: f32, on_ground: bool },
-    SetEntityMotion { id: u64, velocity: Vec3 },
-    SetEntityData { id: u64, metadata: Metadata },
-    EntityEvent { id: u64, event: u8, data: i32 },
-    MobEffect { id: u64, event: u8, effect: i32, amplifier: i32, duration: i32 },
-    Attributes { id: u64, attributes: Vec<Attribute> },
-    MobEquipment { id: u64, item: Item, slot: u8, window: i32 },
-    MobArmour { id: u64, worn: [Item; 4] },
-    Animate { id: u64, action: u8 },
-    Respawn { position: Vec3, state: u8, id: u64 },
+    AddPlayer {
+        unique_id: i64,
+        id: u64,
+        name: String,
+        position: Vec3,
+        yaw: f32,
+        held: Item,
+        metadata: Metadata,
+    },
+    AddEntity {
+        unique_id: i64,
+        id: u64,
+        kind: String,
+        position: Vec3,
+        velocity: Vec3,
+        yaw: f32,
+        metadata: Metadata,
+    },
+    AddItem {
+        unique_id: i64,
+        id: u64,
+        item: Item,
+        position: Vec3,
+    },
+    RemoveEntity {
+        unique_id: i64,
+    },
+    TakeItem {
+        item: u64,
+        taker: u64,
+    },
+    MoveEntity {
+        id: u64,
+        position: Vec3,
+        yaw: f32,
+    },
+    MoveEntityDelta {
+        id: u64,
+        x: Option<f32>,
+        y: Option<f32>,
+        z: Option<f32>,
+        yaw: Option<f32>,
+        on_ground: bool,
+    },
+    MovePlayer {
+        id: u64,
+        position: Vec3,
+        pitch: f32,
+        yaw: f32,
+        head_yaw: f32,
+        on_ground: bool,
+    },
+    SetEntityMotion {
+        id: u64,
+        velocity: Vec3,
+    },
+    SetEntityData {
+        id: u64,
+        metadata: Metadata,
+    },
+    EntityEvent {
+        id: u64,
+        event: u8,
+        data: i32,
+    },
+    MobEffect {
+        id: u64,
+        event: u8,
+        effect: i32,
+        amplifier: i32,
+        duration: i32,
+    },
+    Attributes {
+        id: u64,
+        attributes: Vec<Attribute>,
+    },
+    MobEquipment {
+        id: u64,
+        item: Item,
+        slot: u8,
+        window: i32,
+    },
+    MobArmour {
+        id: u64,
+        worn: [Item; 4],
+    },
+    Animate {
+        id: u64,
+        action: u8,
+    },
+    Respawn {
+        position: Vec3,
+        state: u8,
+        id: u64,
+    },
     Health(i32),
-    DeathInfo { cause: String },
-    ChangeDimension { dimension: i32, position: Vec3, respawn: bool, loading_screen: Option<u32> },
-    Corrected { vehicle: bool, position: Vec3, delta: Vec3, on_ground: bool, tick: u64 },
-    UpdateBlock { at: Pos, block: u32, layer: u32 },
+    DeathInfo {
+        cause: String,
+    },
+    ChangeDimension {
+        dimension: i32,
+        position: Vec3,
+        respawn: bool,
+        loading_screen: Option<u32>,
+    },
+    Corrected {
+        vehicle: bool,
+        position: Vec3,
+        delta: Vec3,
+        on_ground: bool,
+        tick: u64,
+    },
+    UpdateBlock {
+        at: Pos,
+        block: u32,
+        layer: u32,
+    },
     UpdateBlocks(Vec<(Pos, u32)>),
-    LevelChunk { x: i32, z: i32, dimension: i32, count: u32, highest: Option<i32>, cached: bool, payload: &'a [u8] },
-    Subchunks { dimension: i32, origin: Pos, entries: Vec<SectionReply<'a>> },
-    LevelEvent { event: i32, position: Vec3, data: i32 },
-    Sound { sound: String, position: Vec3, data: i32, kind: String },
-    ContainerOpen { window: i32, kind: i32, at: Pos },
-    ContainerClose { window: i32 },
-    Hotbar { slot: u32, select: bool },
-    InventoryContent { window: i32, items: Vec<Item> },
-    InventorySlot { window: i32, slot: u32, item: Item },
+    LevelChunk {
+        x: i32,
+        z: i32,
+        dimension: i32,
+        count: u32,
+        highest: Option<i32>,
+        cached: bool,
+        payload: &'a [u8],
+    },
+    Subchunks {
+        dimension: i32,
+        origin: Pos,
+        entries: Vec<SectionReply<'a>>,
+    },
+    LevelEvent {
+        event: i32,
+        position: Vec3,
+        data: i32,
+    },
+    Sound {
+        sound: String,
+        position: Vec3,
+        data: i32,
+        kind: String,
+    },
+    ContainerOpen {
+        window: i32,
+        kind: i32,
+        at: Pos,
+    },
+    ContainerClose {
+        window: i32,
+    },
+    Hotbar {
+        slot: u32,
+        select: bool,
+    },
+    InventoryContent {
+        window: i32,
+        items: Vec<Item>,
+    },
+    InventorySlot {
+        window: i32,
+        slot: u32,
+        item: Item,
+    },
     InventoryChanged,
+    /// How far along something in an open screen is: which of its numbers, and what it is now.
+    ContainerData {
+        property: i32,
+        value: i32,
+    },
     ItemRegistry(Vec<(String, i32)>),
     Crafting(Vec<Recipe>),
     Offers(Vec<Offer>),
     Responses(Vec<Response>),
     PlayerList(Vec<PlayerRecord>),
-    PlayerLocation { unique_id: i64, position: Option<Vec3> },
+    PlayerLocation {
+        unique_id: i64,
+        position: Option<Vec3>,
+    },
 }
 
 /// One of the clocks of the world's dimensions. Games from 1.26 on tell the time with these. The name only comes with the
@@ -405,6 +556,10 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
             r.option(container_name)?;
             r.option(Item::read)?;
             Event::InventorySlot { window, slot, item: Item::read(r)? }
+        }
+        51 => {
+            r.i8()?;
+            Event::ContainerData { property: r.zigzag32()?, value: r.zigzag32()? }
         }
         52 => Event::Crafting(crafting(r)?),
         58 => level_chunk(r)?,

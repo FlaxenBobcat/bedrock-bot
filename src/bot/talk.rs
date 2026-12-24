@@ -29,6 +29,7 @@ const MOST: i32 = 2304;
 const NO_IDEA: &str = "I don't know that one. Say help to hear what I can do.";
 const NO_TELEPORT: &str = "I can't teleport. Say \"come here\" and I'll walk.";
 const NO_TRADING: &str = "I can't trade. Ask me to get things or to hand you mine.";
+const BREW_WHAT: &str = "Brew what? Say something like \"brew 3 healing potions\".";
 const ENCHANT_WHAT: &str = "Enchant what? Say something like \"enchant your pickaxe with fortune\".";
 const NO_ATTACKING: &str = "I only fight what comes near. Try \"guard me\".";
 const TOO_MUCH: &str = "That's a lot at once. Give me two or three things.";
@@ -263,7 +264,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
     show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around \
-    efficiency unbreaking fortune silk touch protection sharpness smite power mending looting knockback thorns";
+    efficiency unbreaking fortune silk touch protection sharpness smite power mending looting knockback thorns \
+    brew potion potions splash strong healing regeneration swiftness strength poison weakness leaping harming invisibility";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -722,6 +724,7 @@ enum Verb {
     Build,
     Trade,
     Enchant,
+    Brew,
     Attack,
     Shear,
     Light,
@@ -735,7 +738,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 40] = [
+const VERBS: [(Verb, &str); 41] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -807,6 +810,7 @@ const VERBS: [(Verb, &str); 40] = [
     (Verb::Build, "build|build me"),
     (Verb::Trade, "trade|sell|buy"),
     (Verb::Enchant, "enchant"),
+    (Verb::Brew, "brew|brew up|brew me|brew us"),
     (Verb::Attack, "attack"),
     (Verb::Shear, "shear"),
     (
@@ -1259,6 +1263,8 @@ impl Plan {
             // "help me fight this creeper": whatever it is, it's us who need the help.
             Verb::Guard if phrase.starts_with("help me") => self.push(order(&["guard", "@me"])),
             Verb::Guard => self.stay_with("guard", "Guard who?", rest, ears)?,
+            // "make me a healing potion"
+            Verb::Get { .. } if phrase.starts_with("make") && super::brew::is_potion(rest) => self.push([order(&["brew"]), rest.to_vec()].concat()),
             Verb::Get { hand_over } => match self.get(hand_over, phrase, rest, ears) {
                 // "make me a house"
                 Err(why) if phrase.starts_with("make") => self.push(shape_in(rest).ok_or(why)?),
@@ -1287,6 +1293,8 @@ impl Plan {
             }
             Verb::Teleport => return cannot(NO_TELEPORT),
             Verb::Trade => return cannot(NO_TRADING),
+            Verb::Brew if without_article(rest).is_empty() => return cannot(BREW_WHAT),
+            Verb::Brew => self.push([order(&["brew"]), rest.to_vec()].concat()),
             Verb::Enchant if without_article(rest).is_empty() => return cannot(ENCHANT_WHAT),
             Verb::Enchant => self.push([order(&["enchant"]), rest.to_vec()].concat()),
             Verb::Attack => return cannot(NO_ATTACKING),
@@ -1844,7 +1852,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
     match name.to_lowercase().as_str() {
         "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" => args.is_empty(),
         "say" | "move" | "area" => true,
-        "enchant" => !args.is_empty(),
+        "enchant" | "brew" => !args.is_empty(),
         "skill" => matches!(args, [] | ["on" | "off"]),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,

@@ -212,6 +212,9 @@ pub fn close_container(window: i32, kind: i32) -> Writer {
 pub mod container {
     pub const ARMOUR: u8 = 6;
     pub const CONTAINER: u8 = 7;
+    pub const BREWING_INPUT: u8 = 9;
+    pub const BREWING_RESULT: u8 = 10;
+    pub const BREWING_FUEL: u8 = 11;
     pub const HOTBAR_AND_INVENTORY: u8 = 12;
     pub const ENCHANTING_INPUT: u8 = 22;
     pub const ENCHANTING_LAPIS: u8 = 23;

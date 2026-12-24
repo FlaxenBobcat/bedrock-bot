@@ -24,12 +24,13 @@ const { values: opt } = parseArgs({
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
     chests: { type: 'boolean', default: false }, // only what's in the chests at home
     enchant: { type: 'boolean', default: false }, // only an enchanting table
+    brew: { type: 'boolean', default: false }, // only a brewing stand
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -473,6 +474,89 @@ async function enchanting (server, bot) {
   })
 }
 
+// A brewing stand and a pool, and a chest with some of what it takes.
+async function brewing (server, bot) {
+  const at = [1000, 150, 1000]
+  const [x, y, z] = at
+  const [stand, chest] = [`${x} ${y} ${z - 5}`, `${x + 6} ${y} ${z}`]
+  const fill = async (item) => { await server.ask(`replaceitem block ${chest} slot.container ${item}`, /Replaced/i) }
+  // The server's word for how many of a potion it has, by the potion's number.
+  const has = (item, number, n) => until(`${n} of ${item} ${number}`, 10, async () => {
+    const from = server.log.length
+    server.tell(`testfor @a[name=${bot.name},hasitem={item=${item},data=${number},quantity=${n}}]`)
+    await sleep(300)
+    return /Found/.test(server.log.slice(from))
+  })
+  const ready = await check('a room with a brewing stand', async () => {
+    await room(server, bot, at)
+    server.tell(`fill ${x - 7} ${y - 2} ${z - 1} ${x - 5} ${y - 2} ${z + 1} glass`)
+    server.tell(`fill ${x - 6} ${y - 1} ${z} ${x - 6} ${y - 1} ${z} water`)
+    await server.ask(`setblock ${stand} brewing_stand`, /Block placed/i)
+    await server.ask(`setblock ${chest} barrel`, /Block placed/i)
+    await until('seeing the barrel', 20, async () => /I'll use/.test(await bot.order('home', ...chest.split(' ')).catch(() => '')))
+  })
+  if (!ready) return
+  await check('says what is missing', async () => {
+    await fill('0 nether_wart 5')
+    await fill('1 glass_bottle 6')
+    await bot.order('chests')
+    await until('knowing the chest', 20, () => /I know what's in 1 chest/.test(bot.log))
+    return report(bot, 20, /I'm missing 1 sugar\./, 'brew', 'swiftness')
+  })
+  await check('brews three potions, with a meal in between', async () => {
+    await fill('2 sugar 3')
+    await fill('3 blaze_powder 2')
+    await sleep(1500) // it doesn't look again in the same second
+    const start = bot.log.length
+    await bot.order('chests')
+    await until('knowing the chest', 20, () => /I know what's in 1 chest/.test(bot.log.slice(start)))
+    server.tell(`replaceitem entity ${bot.name} slot.inventory 20 cooked_beef 20`)
+    server.tell(`effect ${bot.name} clear`)
+    const from = bot.log.length
+    const done = report(bot, 90, /I brewed 3 potions of swiftness/, 'brew', 'swiftness')
+    await until('the first step', 40, () => /Brewing: nether wart/.test(bot.log.slice(from)))
+    await sleep(4000)
+    server.tell(`effect ${bot.name} hunger 60 255 true`)
+    await Promise.race([done, until('a meal', 60, () => /Ate cooked_beef/.test(bot.log.slice(from)))])
+    server.tell(`effect ${bot.name} clear`)
+    const said = await done
+    if (!/Ate cooked_beef/.test(bot.log.slice(from))) throw new Error('it never ate')
+    await has('potion', 14, 3)
+    return said
+  })
+  await check('takes its bottles back when told to stop', async () => {
+    server.tell(`clear ${bot.name} potion`)
+    const from = bot.log.length
+    await bot.order('brew', 'swiftness')
+    await until('the first step', 40, () => /nether_wart into the brewing stand/.test(bot.log.slice(from)))
+    await sleep(3000)
+    await bot.order('stop')
+    await has('potion', 0, 3)
+    await until('its nether wart', 10, async () => await bot.has(/^nether_wart$/) > 0)
+  })
+  await check('starts from what it carries, for more than one round', async () => {
+    server.tell(`clear ${bot.name}`)
+    await sleep(1000)
+    for (let i = 0; i < 4; i++) server.tell(`give ${bot.name} potion 1 4`)
+    server.tell(`give ${bot.name} sugar 2`)
+    await until('its things', 15, async () => await bot.has(/^sugar$/) === 2 && await bot.has(/^potion$/) === 4)
+    const said = await report(bot, 90, /I brewed 4 potions of swiftness/, 'brew', '4', 'swiftness')
+    await has('potion', 14, 4)
+    return said
+  })
+  await check('leaves a stand alone that is in use', async () => {
+    server.tell(`clear ${bot.name}`)
+    server.tell(`give ${bot.name} potion 1 4`)
+    server.tell(`give ${bot.name} sugar 1`)
+    await until('its things', 15, async () => await bot.has(/^sugar$/) === 1 && await bot.has(/^potion$/) === 1)
+    await server.ask(`replaceitem block ${stand} slot.container 1 potion 1 5`, /Replaced/i)
+    const said = await report(bot, 30, /something in the brewing stand/, 'brew', '1', 'swiftness')
+    await has('potion', 4, 1)
+    await has('potion', 5, 0)
+    return said
+  })
+}
+
 // A pen in the air, where there's nothing else to eat: the bot has to breed what's in it, take what's to spare, and leave
 // two grown ones of each kind. The server counts.
 async function keeping (server, bot) {
@@ -707,7 +791,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens || opt.enchant ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.enchant || opt.brew ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -723,6 +807,7 @@ async function main () {
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.pens) await keeping(server, bots[0])
   else if (joined && opt.enchant) await enchanting(server, bots[0])
+  else if (joined && opt.brew) await brewing(server, bots[0])
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots
