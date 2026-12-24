@@ -88,7 +88,7 @@ impl Bot {
     }
 
     /// Crafts something so many times, from ingredients that we hold.
-    async fn craft(self: &Rc<Self>, way: &Way, mut times: i32) -> Outcome {
+    pub(super) async fn craft(self: &Rc<Self>, way: &Way, mut times: i32) -> Outcome {
         let Some(recipe) = &way.recipe else {
             return GiveUp::because(format!("I have no recipe for {}. Give me one if you need it", spaced(way.token)));
         };

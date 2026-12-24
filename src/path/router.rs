@@ -269,7 +269,8 @@ impl Digging<'_> {
         // Never open the side of a lake or a lava pool, nor touch a building.
         for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
             match w.kind(x + dx, y + dy, z + dz) {
-                Some(n) if !(dy >= 0 && n.water || n.lava || o.careful && n.built) => {}
+                // A torch on its own is how a mine is lit, not a building.
+                Some(n) if !(dy >= 0 && n.water || n.lava || o.careful && n.built && n.name != "torch") => {}
                 _ => return NEVER,
             }
         }

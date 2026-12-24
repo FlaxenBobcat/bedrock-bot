@@ -448,6 +448,13 @@ impl Mover {
             let (ground, wet) = (bot.on_ground(), bot.in_water());
             self.shut_behind(&bot, me);
 
+            if ground && !wet && !self.leaping.get() && bot.wants_light() {
+                let ahead: Vec<Pos> = self.path.borrow().iter().skip(index).take(6).flat_map(|s| s.need.iter()).collect();
+                bot.light_up(&ahead).await;
+                (since, idle) = (1, 0);
+                continue;
+            }
+
             if self.is_done(&bot, &n, from, f) {
                 self.index.set(index + 1);
                 self.leaping.set(false);

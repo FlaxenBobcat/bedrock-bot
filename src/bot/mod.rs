@@ -22,6 +22,7 @@ mod food;
 pub mod gather;
 pub mod hands;
 pub mod life;
+mod light;
 mod mace;
 mod mobs;
 pub mod mover;
