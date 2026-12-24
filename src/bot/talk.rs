@@ -1773,7 +1773,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
     };
     match name.to_lowercase().as_str() {
         "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" => args.is_empty(),
-        "say" | "move" => true,
+        "say" | "move" | "area" => true,
         "skill" => matches!(args, [] | ["on" | "off"]),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,

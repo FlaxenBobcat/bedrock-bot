@@ -3,6 +3,7 @@
 //! Everything about one bot happens on one thread. Methods take `&self` and what changes is in cells, so that jobs, which
 //! are scripts that pause halfway, can hold on to the bot. Nothing keeps a cell borrowed across such a pause.
 
+pub mod area;
 pub mod bag;
 mod beds;
 mod blasts;
@@ -47,6 +48,7 @@ pub mod script;
 mod seek;
 pub mod senses;
 pub mod stores;
+pub mod survey;
 pub mod survive;
 pub mod tactics;
 pub mod talk;
@@ -72,6 +74,7 @@ use planner::Planner;
 use returning::Owed;
 use script::{Look, Step};
 use senses::Senses;
+use survey::Survey;
 use survive::Survival;
 use walk::feet_of;
 use work::Work;
@@ -130,6 +133,7 @@ pub struct Bot {
     pub moves: Moves,
     pub senses: Senses,
     pub survival: Survival,
+    survey: Survey,
     sleep: beds::Sleep,
     line: fish::Line,
     pub entities: RefCell<Entities>,
@@ -182,6 +186,7 @@ impl Bot {
             moves: Moves::default(),
             senses: Senses::default(),
             survival: Survival::default(),
+            survey: Survey::default(),
             sleep: beds::Sleep::default(),
             line: fish::Line::default(),
             entities: RefCell::default(),
@@ -307,6 +312,7 @@ impl Bot {
                 if let Err(e) = read {
                     self.log(format!("Chunk {x}, {z}: {e}"));
                 }
+                self.note_chunk(x, z);
             }
             Event::Subchunks { dimension, entries, .. } if dimension == self.world.borrow().dimension => {
                 let read = self.world.borrow_mut().on_sections(&entries);
@@ -319,11 +325,18 @@ impl Bot {
                     }
                     Err(e) => self.log(format!("Chunk sections: {e}")),
                 }
+                entries.iter().for_each(|e| self.note_chunk(e.at.x, e.at.z));
             }
-            Event::UpdateBlock { at, block, layer: 0 } => self.world.borrow_mut().on_block(at, block),
+            Event::UpdateBlock { at, block, layer: 0 } => {
+                self.world.borrow_mut().on_block(at, block);
+                self.note_chunk(at.x >> 4, at.z >> 4);
+            }
             Event::UpdateBlocks(changes) => {
                 let mut world = self.world.borrow_mut();
-                changes.iter().for_each(|&(at, block)| world.on_block(at, block));
+                changes.iter().for_each(|&(at, block)| {
+                    world.on_block(at, block);
+                    self.note_chunk(at.x >> 4, at.z >> 4);
+                });
             }
             Event::InventoryContent { window, items } => self.bag.on_content(window, items),
             Event::InventorySlot { window, slot, item } => self.bag.on_slot(window, slot as usize, item),
@@ -432,6 +445,7 @@ impl Bot {
     /// arrived.
     fn on_dimension(&self, dimension: i32, position: Vec3, screen: Option<u32>) {
         self.world.borrow_mut().enter(dimension);
+        self.survey.forget();
         self.entities.borrow_mut().clear();
         self.players.borrow_mut().iter_mut().for_each(|p| p.gone = true);
         // After a death the respawn messages give our place, and the server kicks a player who shows a loading screen.
@@ -513,6 +527,7 @@ impl Bot {
         self.mind_respawn();
         self.resume();
         self.mind_agenda();
+        self.survey_land();
         self.offer_help();
         let step = self.choose_step().unwrap_or_default();
         let floating = !self.is_dead.get() && !step.dive && self.in_water();

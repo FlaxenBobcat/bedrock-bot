@@ -20,6 +20,7 @@ use super::script::{Step, turn, until, wait};
 use super::travel::apart;
 use super::walk::{distance, flat, middle};
 use super::work::{GiveUp, Outcome};
+use crate::game::cuboid::Cuboid;
 use crate::game::data::data;
 use crate::game::kind::{Kind, is_natural};
 use crate::game::physics::EYE;
@@ -61,6 +62,8 @@ pub struct Memory {
     sparing: Cell<bool>,
     /// Working for a chest, which is where a full bag is emptied.
     pub farming: Cell<bool>,
+    /// The land we keep to, whatever its height.
+    field: Cell<Option<Cuboid>>,
     /// The armour we make is our own, to be put on at once.
     pub dressing: Cell<bool>,
     /// How good a pickaxe we set out with. Without it we'd rather make another than go on digging by hand.
@@ -108,9 +111,29 @@ impl Memory {
         self.sparing.get()
     }
 
+    /// Gathers only on this land, until the result is dropped.
+    pub(super) fn keep_to(&self, land: Cuboid) -> Field<'_> {
+        self.field.set(Some(land));
+        Field(&self.field)
+    }
+
+    /// Whether a block is on the land we keep to, if any. An errand of our own may lead anywhere.
+    fn is_in_field(&self, p: Pos) -> bool {
+        self.is_sparing() || self.field.get().is_none_or(|f| f.contains(pos(p.x, f.min.y, p.z)))
+    }
+
     /// Off on an errand of our own, until the result is dropped.
     pub fn spare(&self) -> Errand<'_> {
         Errand { sparing: &self.sparing, before: self.sparing.replace(true) }
+    }
+}
+
+/// We keep to a piece of land for as long as this is around.
+pub struct Field<'a>(&'a Cell<Option<Cuboid>>);
+
+impl Drop for Field<'_> {
+    fn drop(&mut self) {
+        self.0.set(None);
     }
 }
 
@@ -677,7 +700,7 @@ impl Bot {
         let is_one = |k: &Kind| blocks.contains(&k.name);
         let is_there = |x, y, z| world.kind(x, y, z).is_some_and(is_one);
         let kept = self.kept();
-        let may_take = |p: Pos| self.may_go(p) && !kept.iter().any(|b| b.contains(p));
+        let may_take = |p: Pos| self.may_go(p) && self.work.gather.is_in_field(p) && !kept.iter().any(|b| b.contains(p));
         let near = world.find_where(|k| is_one(k) && is_ripe(k), may_take, self.position.get(), limit);
         let mut found: Vec<Found> = near.into_iter().map(|(at, away)| Found { at, away }).collect();
         // Those that pass, if there are any.
@@ -779,6 +802,7 @@ impl Bot {
                 let is_fair = self.life.settings.only_ore_in_sight;
                 all.retain(|&(p, k)| {
                     self.may_go(p)
+                        && self.work.gather.is_in_field(p)
                         && !self.is_in_building(p)
                         && !(is_dry && is_beside_water(&world, p))
                         && (!is_fair || !is_buried(k.name) || self.is_known(p))
@@ -1122,21 +1146,36 @@ impl Bot {
 
     /// Harvests every ripe crop in view and plants it again.
     pub async fn harvest(self: &Rc<Self>) -> Outcome {
-        let job = |c: &planner::Crop| PlanStep { token: c.yields, count: 40, act: Act::Gather { pick: 0, blocks: vec![c.block] } };
-        let jobs: Vec<PlanStep> = CROPS.iter().map(job).collect();
-        let mut total = 0;
-        for _ in 0..200 {
-            let Some(Choice::Dig { job, .. }) = self.choose(&jobs) else { break };
-            let token = job.token;
-            let before = self.count(token);
-            self.fetch(vec![job]).await?;
-            total += (self.count(token) - before).max(0);
-        }
-        self.say(if total > 0 {
-            format!("Harvested {total} and planted again.")
+        let total = Cell::new(0);
+        self.harvest_all(&total).await?;
+        self.say(if total.get() > 0 {
+            format!("Harvested {} and planted again.", total.get())
         } else {
             "I see no ripe crops. Take me to a field, or ask me to plant one.".into()
         });
+        Ok(())
+    }
+
+    /// Harvests until there's nothing ripe in view, and adds up how much it gave.
+    pub(super) async fn harvest_all(self: &Rc<Self>, total: &Cell<i32>) -> Outcome {
+        let job = |c: &planner::Crop| PlanStep { token: c.yields, count: 40, act: Act::Gather { pick: 0, blocks: vec![c.block] } };
+        self.gather_all(&CROPS.iter().map(job).collect::<Vec<_>>(), total).await
+    }
+
+    /// Chops every tree in view that nobody built with, and adds up the logs.
+    pub(super) async fn chop_trees(self: &Rc<Self>, total: &Cell<i32>) -> Outcome {
+        let blocks = data().blocks.iter().map(|b| b.name.as_str()).filter(|n| n.ends_with("_log") && planner::is_log(n)).collect();
+        self.gather_all(&[PlanStep { token: "log", count: 64, act: Act::Gather { pick: 0, blocks } }], total).await
+    }
+
+    async fn gather_all(self: &Rc<Self>, jobs: &[PlanStep], total: &Cell<i32>) -> Outcome {
+        for _ in 0..200 {
+            let Some(Choice::Dig { job, .. }) = self.choose(jobs) else { break };
+            let token = job.token;
+            let before = self.count(token);
+            self.fetch(vec![job]).await?;
+            total.set(total.get() + (self.count(token) - before).max(0));
+        }
         Ok(())
     }
 

@@ -15,6 +15,7 @@ use super::chests::read_home;
 use super::converse;
 use super::course::Plans;
 use super::stores::Stores;
+use super::survey::Scout;
 use super::work::Again;
 use crate::net::identity::Passport;
 use crate::path::router::Own;
@@ -67,6 +68,9 @@ pub struct Settings {
     /// Where the bot's own files go.
     #[serde(skip)]
     pub folder: PathBuf,
+    /// Where to tell what the land looks like, if anyone wants to know.
+    #[serde(skip)]
+    pub scout: Option<Scout>,
 }
 
 impl Default for Settings {
@@ -93,6 +97,7 @@ impl Default for Settings {
             auto_store: true,
             only_ore_in_sight: false,
             folder: PathBuf::from("."),
+            scout: None,
         }
     }
 }

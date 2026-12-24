@@ -32,6 +32,15 @@ To give a job, tick one or more bots, pick the job, then start it or add it to t
 
 If you quit the console the bots leave the server. When you start it again they come back and carry on.
 
+### The map
+
+The map shows the land the bots have seen, from above, with the bots and players on it. It fills in as they get about, and it's kept in the `bots` folder for the next time. Drag to move it and scroll to zoom.
+
+- **Send bots somewhere:** tick them, then click a spot on the map.
+- **Give them work on some land:** tick them, press **Mark out land** and drag over it. They can look it over, chop the trees, harvest the crops or clear it between two heights. Several bots share the land between them. They won't clear land with something built on it.
+
+If you start a new world at the same address, press **Wipe map**.
+
 ## Talking to the bots
 
 Bots ignore game chat until you add players in the console under **Who can give orders in game chat**. They only check the name.
@@ -57,6 +66,8 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `mine <block> [count]` | Mines a block |
 | `farm <item> [count]` | Keeps collecting an item and storing it in the home chest |
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour |
+| `area look <x> <z> <x> <z>` | Goes round the land between two corners until it has seen all of it. `area chop` chops the trees there and `area harvest` harvests the crops. |
+| `area clear <x> <z> <x> <z> <y> <y>` | Digs out the land between two corners and two heights |
 | `harvest`, `plant <crop> [count]` | Harvests ripe crops and replants them, or plants new ones |
 | `fish [count]` | Fishes nearby |
 | `sleep` | Sleeps until morning |
@@ -101,6 +112,8 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | Signs in with a Microsoft account | Yes | |
 | Up to 48 bots at once | Yes | |
 | Control from the console | Yes | |
+| Draws a map of the land the bots have seen | Yes | |
+| Sends bots to a spot clicked on the map | Yes | |
 | Only takes chat orders from players you choose | Yes | |
 | Understands ordinary sentences | Yes | |
 | Runs in Docker | Yes | |
@@ -137,6 +150,7 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | Puts its loot away by itself | Yes | |
 | Brings you things from the chests | Yes | |
 | Sorts items into different chests | Yes | |
+| Chops, harvests or clears land marked out on the map | Yes | |
 | Replants trees | No | |
 | Breeds or tames animals | No | |
 | **Building** | | |

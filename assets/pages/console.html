@@ -7,7 +7,9 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/console.css">
 <link rel="stylesheet" href="/bag.css">
+<link rel="stylesheet" href="/map.css">
 <script src="/bag.js" defer></script>
+<script src="/map.js" defer></script>
 <script src="/console.js" defer></script>
 </head>
 <body>
@@ -142,11 +144,41 @@
       <span class="buttons">
         <button type="button" id="closer">Zoom in</button>
         <button type="button" id="wider">Zoom out</button>
-        <button type="button" id="fit">Show everyone</button>
+        <button type="button" id="fit" aria-pressed="true">Show everyone</button>
+        <button type="button" id="follow" aria-pressed="false">Follow</button>
+        <button type="button" id="mark" aria-pressed="false">Mark out land</button>
+        <label for="map-dimension" class="hidden">Dimension</label>
+        <select id="map-dimension"><option value="0">Overworld</option><option value="1">Nether</option><option value="2">The End</option></select>
       </span>
     </div>
-    <div id="map"></div>
-    <p class="dim" id="map-note"></p>
+    <div id="map" tabindex="0" aria-label="Map. Arrow keys move it, plus and minus zoom.">
+      <div id="land"></div>
+      <div id="marks"></div>
+      <form id="spot" aria-labelledby="spot-title" hidden>
+        <div id="spot-top"><h3 id="spot-title"></h3><button type="button" id="spot-close">Close</button></div>
+        <fieldset id="spot-work">
+          <legend class="hidden">What to do with this land</legend>
+          <label class="type"><input type="radio" name="work" value="look" checked><span>Look over</span></label>
+          <label class="type"><input type="radio" name="work" value="chop"><span>Chop trees</span></label>
+          <label class="type"><input type="radio" name="work" value="harvest"><span>Harvest</span></label>
+          <label class="type"><input type="radio" name="work" value="clear"><span>Clear</span></label>
+        </fieldset>
+        <div id="spot-heights">
+          <div class="field"><label for="spot-low">From height</label><input id="spot-low" inputmode="numeric" autocomplete="off"></div>
+          <div class="field"><label for="spot-high">Up to</label><input id="spot-high" inputmode="numeric" autocomplete="off"></div>
+        </div>
+        <p id="spot-hint" class="dim"></p>
+        <p id="spot-who"></p>
+        <div class="buttons">
+          <button class="main" id="spot-now">Go here</button>
+          <button type="button" id="spot-later">Add to queue</button>
+        </div>
+      </form>
+    </div>
+    <div id="map-foot">
+      <p class="dim" id="map-note"></p>
+      <button type="button" id="map-wipe">Wipe map</button>
+    </div>
   </section>
 </main>
 
