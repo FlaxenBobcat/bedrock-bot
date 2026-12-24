@@ -6,6 +6,7 @@ pub mod aim;
 mod order;
 pub mod parts;
 pub mod plans;
+pub mod rooms;
 pub mod shapes;
 mod share;
 pub mod site;
@@ -168,8 +169,8 @@ impl Bot {
     // ---- The job ----
 
     /// Builds a plan with its lowest corner at `origin`. It's written down as `record`, which for a shape goes on after
-    /// a "|" with what it's made of. A big plan is built a piece at a time.
-    pub async fn build(self: &Rc<Self>, plan: Arc<Blueprint>, record: String, origin: Pos, turn: u8) -> Outcome {
+    /// a "|" with what it's made of. A big plan is built a piece at a time. `ground`: see `Building`.
+    pub async fn build(self: &Rc<Self>, plan: Arc<Blueprint>, record: String, origin: Pos, turn: u8, ground: Option<i32>) -> Outcome {
         let name = record.split('|').next().unwrap_or(&record).to_string();
         let area = self.building_at(&plan, &record, origin, turn).0.area();
         let pieces = parts::split(plan.size);
@@ -184,6 +185,7 @@ impl Bot {
                 self.check_built(&plan, origin, area)?;
             }
         }
+        site.ground = ground.or(site.ground);
         self.begin_building(&site)?;
         let share = share::join(format!("{} {} {origin:?} {record}", site.server, site.dimension), &self.life.settings.username);
         if !until(200, || self.planner().is_some()).await {
@@ -381,7 +383,8 @@ impl Bot {
         let size = [plan.size.x, plan.size.y, plan.size.z];
         let at = [origin.x, origin.y, origin.z];
         let is_new = known.is_none();
-        let new = || Building { plan: name.into(), server, dimension, at, size, done: false, turn, temps: Vec::new(), checked: Vec::new() };
+        let new =
+            || Building { plan: name.into(), server, dimension, at, size, done: false, turn, ground: None, temps: Vec::new(), checked: Vec::new() };
         let mut site = known.unwrap_or_else(new);
         (site.size, site.done) = (size, false);
         (site, is_new)
@@ -402,7 +405,9 @@ impl Bot {
             let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
             plan.at(cell).zip(world.state(p.x, p.y, p.z)).is_some_and(|(wanted, is)| todo::is_done(wanted, is))
         };
-        match site::built_in(&world, area, |p| planned(p) || self.life.own.borrow().contains(&p)) {
+        // What the plan has nothing to say about is left alone anyway.
+        let is_left = |p: Pos| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_none();
+        match site::built_in(&world, area, |p| planned(p) || is_left(p) || self.life.own.borrow().contains(&p)) {
             Some((p, name)) => {
                 GiveUp::because(format!("I can't build there: something is built, such as {} at {}, {}, {}", spaced(name), p.x, p.y, p.z))
             }

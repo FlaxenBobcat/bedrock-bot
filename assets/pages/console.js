@@ -164,7 +164,7 @@ const TYPES = [
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
   { id: 'come', name: 'Go to a player', fields: ['player'] },
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
-  { id: 'build', name: 'Build', fields: ['plan', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Leave the place empty and they pick free ground.' },
+  { id: 'build', name: 'Build', fields: ['plan', 'around', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground. X, height and Z are its lowest corner.' },
   { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
@@ -276,6 +276,7 @@ function readJob () {
   if (t.id === 'build') {
     job.plan = $('plan').value
     if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
+    job.clear_all = $('around').value === 'all'
   }
   if (t.id === 'build' || t.id === 'light') {
     if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
@@ -298,6 +299,7 @@ function readJob () {
 function complain (id, text) { toast(text, true); $(id).focus(); return null }
 
 // ---- Building plans ----
+let planShown = null // { name } of the plan the page has read, for the map. Another one each time, as a file can change.
 /** Fills the list of plans, keeping or setting the chosen one. */
 async function showPlans (choose) {
   let names = []
@@ -310,6 +312,7 @@ async function showPlans (choose) {
 
 async function showPlan (file) {
   const name = file?.name || $('plan').value
+  planShown = null
   if (!name) return put($('plan-text'), 'No plans yet. Choose a .schem, .schematic, .litematic or .mcstructure file.')
   put($('plan-text'), `Reading ${name}. A big one takes a while.`)
   // A new file goes along as it is, on the line after its name.
@@ -321,6 +324,8 @@ async function showPlan (file) {
     if (!file && $('plan').value !== name) return
     put($('plan-text'), j.error || j.text)
     if (j.error) return toast(j.error, true)
+    planShown = { name: j.name }
+    showMap()
     return j
   } catch { put($('plan-text'), ''); toast('The console program is not answering. Is it still running?', true) }
 }
@@ -410,7 +415,7 @@ $('item').onkeydown = (e) => {
 }
 
 // ---- Map ----
-const showMap = liveMap({ $, el, put, both, toast, order, openBot: (name) => openBot(name), get state () { return state }, get picked () { return picked } })
+const showMap = liveMap({ $, el, put, both, toast, order, ask, openBot: (name) => openBot(name), get plan () { return type().id === 'build' ? planShown : null }, get state () { return state }, get picked () { return picked } })
 
 // ---- One bot, opened ----
 let opened = null

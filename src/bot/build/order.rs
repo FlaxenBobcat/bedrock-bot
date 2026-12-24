@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, TryRecvError};
 
 use super::shapes::{self, Shape};
-use super::{PER_TICK, plans, site};
+use super::{PER_TICK, column, parts, plans, site};
 use crate::bot::Bot;
 use crate::bot::buildings::{self, Building};
 use crate::bot::orders::coordinate;
@@ -36,6 +36,9 @@ fn split_off_place<'a, 'b>(args: &'a [&'b str]) -> (&'a [&'b str], Option<&'a [&
     }
 }
 
+/// Said after the place: everything in the plan's box goes, also the rock around its rooms.
+const CLEAR_ALL: &str = "clear-all";
+
 /// The heading a yaw is closest to.
 fn heading_of(yaw: f64) -> u8 {
     ((yaw / 90.0).round() as i32).rem_euclid(4) as u8
@@ -46,6 +49,7 @@ fn heading_of(yaw: f64) -> u8 {
 struct FromFile {
     name: String,
     at: Option<Pos>,
+    clear_all: bool,
     /// The eyes of whoever asked, and the way they looked.
     anchor: Vec3,
     yaw: Option<f64>,
@@ -66,7 +70,8 @@ struct Project {
 
 impl Bot {
     pub(in crate::bot) fn order_build(self: &Rc<Self>, args: &[&str], sender: &str) {
-        let (words, place) = split_off_place(args);
+        let clear_all = args.last().is_some_and(|w| w.eq_ignore_ascii_case(CLEAR_ALL));
+        let (words, place) = split_off_place(&args[..args.len() - usize::from(clear_all)]);
         if words.is_empty() {
             return self.say_plans();
         }
@@ -84,7 +89,7 @@ impl Bot {
         // A file of that name comes before a shape.
         let name = words.join(" ");
         if let Some((file, _)) = plans::find(&self.life.settings.plans(), &name) {
-            return self.build_from_file(file, at, sender);
+            return self.build_from_file(file, at, clear_all, sender);
         }
         let project = match shapes::parse(words) {
             Some(Ok((shape, material))) => self.shape_project(shape, material.as_deref(), at, sender),
@@ -122,9 +127,9 @@ impl Bot {
         found.map_err(|why| format!("I can't build that here: {why}. Say where with at x y z."))
     }
 
-    fn build_from_file(self: &Rc<Self>, name: String, at: Option<Pos>, sender: &str) {
+    fn build_from_file(self: &Rc<Self>, name: String, at: Option<Pos>, clear_all: bool, sender: &str) {
         let (anchor, yaw) = self.asker(sender);
-        let order = FromFile { name: name.clone(), at, anchor, yaw, origin: Rc::default() };
+        let order = FromFile { name: name.clone(), at, clear_all, anchor, yaw, origin: Rc::default() };
         self.stand_down("starting a job");
         self.say(format!("Reading the plan {name}."));
         self.start_task(format!("building {name}"), move |bot| {
@@ -155,7 +160,44 @@ impl Bot {
         }
         let what = if was_known.is_some() { "Going on with" } else { "Building" };
         self.say(format!("{what} {name} at {}, {}, {}.", origin.x, origin.y, origin.z));
-        self.build(plan, name, origin, 0).await
+        let ground = if order.clear_all { origin.y } else { self.ground_of(&plan, &name, origin).await? };
+        let deep = ground - origin.y;
+        if deep <= 0 {
+            return self.build(plan, name, origin, 0, Some(ground)).await;
+        }
+        drop(plan);
+        let patient = self.work.watch.patiently();
+        let folder = self.life.settings.plans();
+        let read = away({
+            let name = name.clone();
+            move || {
+                let plan = plans::read_for(&folder, &name, Some(deep))?.1;
+                plan.tally();
+                Ok(plan)
+            }
+        });
+        let plan = read.await.map_err(|why| GiveUp::Because(format!("I can't build that: {why}")))?;
+        drop(patient);
+        self.say(format!("It goes {deep} blocks into the ground, so I dig out its rooms and leave the rock around them and behind their walls."));
+        self.build(plan, name, origin, 0, Some(ground)).await
+    }
+
+    /// The first height above the ground around a building: as it's written down, or as we find it.
+    async fn ground_of(self: &Rc<Self>, plan: &Blueprint, name: &str, origin: Pos) -> Outcome<i32> {
+        let written = |bot: &Bot| bot.building_at(plan, name, origin, 0).0.ground;
+        if let Some(ground) = written(self) {
+            return Ok(ground);
+        }
+        self.go_to_site(column(origin, plan.size, parts::split(plan.size)[0])).await?;
+        // Another bot may have been there before us.
+        if let Some(ground) = written(self) {
+            return Ok(ground);
+        }
+        let site = self.building_at(plan, name, origin, 0).0;
+        let Some(ground) = site::ground_around(&self.world.borrow(), site.area()) else {
+            return GiveUp::because("I can't see the ground around the building site");
+        };
+        self.life.buildings.settle_ground(&site, ground).map_err(|e| GiveUp::Because(format!("I can't write down where I build: {e}")))
     }
 
     /// Looks for a place over as many ticks as it takes.
@@ -245,27 +287,32 @@ impl Bot {
         self.say(format!("{what} {name} at {}, {}, {}.", origin.x, origin.y, origin.z));
         self.start_task(format!("building {name}"), move |bot| {
             let (plan, record) = (plan.clone(), record.clone());
-            async move { bot.build(plan, record, origin, turn).await }
+            async move { bot.build(plan, record, origin, turn, None).await }
         });
     }
 }
 
-/// Reads a plan on a thread of its own: a big file takes far longer than a tick. Also gives how many of its layers go into
-/// the ground.
+/// Reads a plan. Also gives how many of its layers go into the ground.
 async fn read_plan(folder: PathBuf, name: String) -> Result<(String, Arc<Blueprint>, i32), String> {
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
-        _ = send.send(plans::read(&folder, &name).map(|(name, plan)| {
+    away(move || {
+        plans::read(&folder, &name).map(|(name, plan)| {
             let sunk = site::sunk_layers(&plan);
             // Counted here, so that no tick has to.
             plan.tally();
             (name, plan, sunk)
-        }));
-    });
+        })
+    })
+    .await
+}
+
+/// Works on a plan on a thread of its own: a big one takes far longer than a tick.
+async fn away<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || _ = send.send(work()));
     let mut answer = None;
     until(READ_TIME, || match receive.try_recv() {
-        Ok(read) => {
-            answer = Some(read);
+        Ok(done) => {
+            answer = Some(done);
             true
         }
         Err(e) => e == TryRecvError::Disconnected,

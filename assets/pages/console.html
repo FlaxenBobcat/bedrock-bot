@@ -62,6 +62,13 @@
           <input type="file" id="plan-file" accept=".schem,.schematic,.litematic,.mcstructure" hidden>
         </div>
         <p class="wide dim" data-for="plan" id="plan-text"></p>
+        <div class="field grow" data-for="around">
+          <label for="around">Underground</label>
+          <select id="around">
+            <option value="">Dig out only the rooms</option>
+            <option value="all">Clear everything, also around the rooms</option>
+          </select>
+        </div>
         <div class="field grow" data-for="item">
           <label for="item">Item</label>
           <div class="combo">
@@ -141,8 +148,23 @@
         <select id="map-dimension"><option value="0">Overworld</option><option value="1">Nether</option><option value="2">The End</option></select>
       </span>
     </div>
+    <div id="ghost" role="group" aria-labelledby="ghost-title" hidden>
+      <h3 id="ghost-title"></h3>
+      <p id="ghost-text" class="dim"></p>
+      <div id="ghost-height">
+        <label for="ghost-layer">Show</label>
+        <input type="range" id="ghost-layer" min="0" max="1" value="1">
+        <output id="ghost-shown" for="ghost-layer"></output>
+      </div>
+      <div class="buttons">
+        <button type="button" id="ghost-find">Find it on the map</button>
+        <button type="button" id="ghost-level" title="Choose a layer with the slider first">Put this layer at ground level</button>
+        <button type="button" id="ghost-clear">Clear the place</button>
+      </div>
+    </div>
     <div id="map" tabindex="0" aria-label="Map. Arrow keys move it, plus and minus zoom.">
       <div id="land"></div>
+      <img id="ghost-picture" alt="" draggable="false" hidden>
       <div id="marks"></div>
       <form id="spot" aria-labelledby="spot-title" hidden>
         <div id="spot-top"><h3 id="spot-title"></h3><button type="button" id="spot-close">Close</button></div>

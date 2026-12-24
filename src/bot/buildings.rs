@@ -29,6 +29,10 @@ pub struct Building {
     /// For a shape, the way whoever ordered it looked: 0 south, 1 west, 2 north, 3 east.
     #[serde(default)]
     pub turn: u8,
+    /// The first height above the ground around it, as it was at the start. Below it only the rooms are dug out. None: it
+    /// hasn't been looked at, or it's a shape.
+    #[serde(default)]
+    pub ground: Option<i32>,
     /// Blocks put down only to get somewhere, to be taken away again.
     #[serde(default)]
     pub temps: Vec<[i32; 3]>,
@@ -101,6 +105,17 @@ impl Register {
         self.change(|list| put(list, building))
     }
 
+    /// Writes down how high the ground is around a building, unless another bot already has. Returns what's written.
+    pub fn settle_ground(&self, building: &Building, ground: i32) -> std::io::Result<i32> {
+        let mut settled = ground;
+        self.change(|list| {
+            if let Some(known) = list.iter_mut().find(|b| b.is_the_same(building)) {
+                settled = *known.ground.get_or_insert(ground);
+            }
+        })?;
+        Ok(settled)
+    }
+
     /// Takes a building off the list again, such as one that turned out to be on somebody's land before any of it stood.
     pub fn forget(&self, building: &Building) -> std::io::Result<()> {
         self.change(|list| list.retain(|b| !b.is_the_same(building)))
@@ -127,7 +142,7 @@ mod tests {
 
     fn hut(at: [i32; 3], done: bool) -> Building {
         let (plan, server) = ("hut.schem".into(), "127.0.0.1:19132".into());
-        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, temps: Vec::new(), checked: Vec::new() }
+        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new() }
     }
 
     #[test]
@@ -156,6 +171,8 @@ mod tests {
         one.save(hut([0, 64, 0], true)).unwrap();
         let all = one.all().clone();
         assert_eq!(all.len(), 2);
+        let first = hut([0, 64, 0], true);
+        assert_eq!((one.settle_ground(&first, 70).unwrap(), other.settle_ground(&first, 65).unwrap()), (70, 70), "the first one counts");
         other.forget(&hut([20, 64, 0], false)).unwrap();
         assert_eq!(other.all().len(), 1);
         assert!(all.iter().any(|b| b.at[0] == 0 && b.done) && all[0].area().contains(pos(20, 66, 4)));
