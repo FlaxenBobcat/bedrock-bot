@@ -202,6 +202,13 @@ pub fn open_inventory(me: u64) -> Writer {
     w
 }
 
+/// Gets off what we're riding.
+pub fn get_off(vehicle: u64) -> Writer {
+    let mut w = Writer::packet(33);
+    w.u8(3).varint64(vehicle).bool(false);
+    w
+}
+
 pub fn close_container(window: i32, kind: i32) -> Writer {
     let mut w = Writer::packet(47);
     w.u8(window as u8).u8(kind as u8).bool(false);

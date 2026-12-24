@@ -82,6 +82,8 @@ pub struct Wish {
     clear_all: bool,
     then: String,
     tier: String,
+    /// What to ride.
+    vehicle: String,
     /// How far to light up.
     radius: Value,
     x: Value,
@@ -187,14 +189,22 @@ impl Wish {
             "protect" => endless(format!("Protect {}", self.player()?), Step::order("guard", &[self.player()?])),
             "follow" => endless(format!("Follow {}", self.player()?), Step::order("follow", &[self.player()?])),
             "come" => once(format!("Go to {}", self.player()?), vec![Step::order("come", &[self.player()?])]),
-            "goto" => {
+            "goto" | "ride" => {
                 let mut at = vec![whole(&self.x, "X", -30_000_000, 30_000_000)?];
                 if !self.y.is_null() && self.y != "" {
                     at.push(whole(&self.y, "The height", -64, 320)?);
                 }
                 at.push(whole(&self.z, "Z", -30_000_000, 30_000_000)?);
-                let args: Vec<String> = at.iter().map(i32::to_string).collect();
-                once(format!("Go to {}", args.join(", ")), vec![Step::Order { name: "goto".into(), args }])
+                let mut args: Vec<String> = at.iter().map(i32::to_string).collect();
+                let mut label = format!("Go to {}", args.join(", "));
+                if self.kind == "ride" {
+                    if !matches!(&*self.vehicle, "boat" | "horse" | "minecart") {
+                        return Err("Choose a boat, a horse or a minecart.".into());
+                    }
+                    label += &format!(" by {}", self.vehicle);
+                    args.insert(0, self.vehicle.clone());
+                }
+                once(label, vec![Step::Order { name: self.kind.clone(), args }])
             }
             "build" => {
                 let plan = self.plan.trim();
@@ -417,6 +427,7 @@ mod tests {
         );
         assert_eq!(steps(json!({ "type": "goto", "x": "-12", "y": "", "z": "7" })), [Step::order("goto", &["-12", "7"])]);
         assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
+        assert_eq!(steps(json!({ "type": "ride", "vehicle": "boat", "x": "-12", "z": 7 })), [Step::order("ride", &["boat", "-12", "7"])]);
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
         assert_eq!(steps(json!({ "type": "spar", "player": "Rex", "friendly": true })), [Step::order("duel", &["Rex", "friendly"])]);
@@ -466,6 +477,7 @@ mod tests {
             json!({ "type": "farm", "item": "dirt", "count": 1.5 }),
             json!({ "type": "follow", "player": " " }),
             json!({ "type": "goto", "x": "a", "z": 1 }),
+            json!({ "type": "ride", "vehicle": "pig", "x": 1, "z": 1 }),
             json!({ "type": "goto", "x": 1, "y": 999, "z": 1 }),
             json!({ "type": "gear", "tier": "gold" }),
             json!({ "type": "spar", "player": "Somebody" }),

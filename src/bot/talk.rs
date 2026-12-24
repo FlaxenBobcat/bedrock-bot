@@ -14,7 +14,9 @@ use super::handover::{any_of, kind_of};
 use super::pens::animal_named;
 use super::places::tidy_name;
 use super::planner::Token;
+use super::ride::vehicle_named;
 use crate::game::data::data;
+use crate::path::vehicle::Vehicle;
 
 #[cfg(test)]
 mod tests;
@@ -262,7 +264,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
-    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around";
+    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around \
+    ride horse minecart";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -724,6 +727,9 @@ enum Verb {
     Attack,
     Shear,
     Light,
+    /// On a boat, a horse or a minecart.
+    Ride,
+    GetOff,
     /// Put away what it doesn't need, in the chests at home.
     Store,
     /// Look in the chests at home again.
@@ -734,7 +740,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 40] = [
+const VERBS: [(Verb, &str); 42] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -811,6 +817,14 @@ const VERBS: [(Verb, &str); 40] = [
     (
         Verb::Light,
         "light|light up|lighten up|put torches|put up torches|put down torches|put some torches|place torches|place some torches|put torches down",
+    ),
+    (
+        Verb::Ride,
+        "ride|go for a ride|get in the|get into the|get on the|get in a|get on a|get in my|get on my|get in your|get on your|hop in|hop on|jump in|jump on|sit in|sit on|take the boat|take a boat|take your boat|take my boat|take the horse|take a horse|take your horse|take my horse|take the minecart|take a minecart|go by boat|go by horse|go by minecart|sail",
+    ),
+    (
+        Verb::GetOff,
+        "get off|get out|get out of the boat|get out of the minecart|get out of the cart|get off the horse|get off the boat|get down from the horse|hop off|hop out|dismount|leave the boat",
     ),
     (
         Verb::Store,
@@ -1252,7 +1266,13 @@ impl Plan {
             Verb::LookInChests => self.push(order(&["chests"])),
             Verb::Sleep => self.push(order(&["sleep"])),
             Verb::Surface => self.push(order(&["surface"])),
-            Verb::Home => self.push(order(&["goto", "@home"])),
+            Verb::Home => match rest {
+                // "go home by horse"
+                [how, vehicle] if matches!(how.as_str(), "by" | "on" | "in") && vehicle_named(vehicle).is_some() => {
+                    self.ride("ride", &[vehicle.clone(), "to".into(), "home".into()], ears)?;
+                }
+                _ => self.push(order(&["goto", "@home"])),
+            },
             Verb::Come | Verb::Goto => self.go(verb, phrase, rest, ears)?,
             Verb::Follow => self.stay_with("follow", "Follow who?", rest, ears)?,
             // "help me fight this creeper": whatever it is, it's us who need the help.
@@ -1265,6 +1285,8 @@ impl Plan {
             },
             Verb::Build => self.build(rest, ears),
             Verb::Light => self.light(rest, ears)?,
+            Verb::Ride => self.ride(phrase, rest, ears)?,
+            Verb::GetOff => self.push(order(&["ride", "off"])),
             Verb::GiveOwn => self.give_own(rest, "@me", ears)?,
             Verb::Take => self.take(rest, ears)?,
             Verb::Mine => self.mine(rest, ears)?,
@@ -1303,6 +1325,15 @@ impl Plan {
             self.get(true, "bring", &rest[at + 1..], ears)?;
             rest = &rest[..at];
         }
+        // "go to the village by boat"
+        if let [to @ .., how, vehicle] = rest
+            && matches!(how.as_str(), "by" | "on" | "in")
+            && let Some(vehicle) = vehicle_named(vehicle)
+        {
+            let there = to.iter().skip_while(|w| *w == "to").cloned();
+            let words: Vec<String> = [vehicle.name().to_owned(), "to".into()].into_iter().chain(there).collect();
+            return self.ride("ride", &words, ears);
+        }
         let place = place_of(rest, ears);
         let come = |who: &str| order(&["come", who]);
         let order = match place {
@@ -1319,6 +1350,34 @@ impl Plan {
             None => return cannot(unknown_place(rest)),
         };
         self.push(order);
+        Ok(())
+    }
+
+    /// "ride the horse to the village", "take the boat to 100 -200", "get in the boat"
+    fn ride(&mut self, phrase: &str, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        const SMALL: [&str; 9] = ["in", "on", "with", "me", "us", "here", "there", "now", "that"];
+        let at = rest.iter().position(|w| w == "to").unwrap_or(rest.len());
+        let (what, place) = rest.split_at(at);
+        let mut words = phrase.split(' ').chain(what.iter().map(String::as_str));
+        let vehicle = words.find_map(vehicle_named).or_else(|| (phrase == "sail").then_some(Vehicle::Boat));
+        let Some(vehicle) = vehicle else {
+            return cannot("I can ride a boat, a horse or a minecart. Say something like \"ride the horse to the village\".");
+        };
+        // "ride the boat 100 -200"
+        let after = what.iter().position(|w| vehicle_named(w).is_some()).map_or(what, |i| &what[i + 1..]);
+        let place = if place.is_empty() { after } else { place };
+        let place: &[String] = if place.iter().all(|w| SMALL.contains(&w.as_str())) { &[] } else { place };
+        let mut ride = order(&["ride", vehicle.name()]);
+        match place_of(place, ears) {
+            Some(Place::Home) => ride.push("@home".into()),
+            Some(Place::Me) => ride.push("@me".into()),
+            Some(Place::Coordinates(at)) => ride.extend(at),
+            Some(Place::Player(name) | Place::Named(name)) => ride.push(name),
+            Some(Place::There) => return ask(WHERE_TO, format!("ride {} to {{}}", vehicle.name()), Slot::Place, None),
+            None if place.is_empty() => {}
+            _ => return cannot(unknown_place(place)),
+        }
+        self.push(ride);
         Ok(())
     }
 
@@ -1860,6 +1919,17 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             !args.iter().any(|a| matches!(*a, "me" | "us" | "a" | "an" | "the" | "some" | "by" | "of" | "long" | "high" | "wide" | "tall" | "deep"))
         }
         "light" => super::lighting::is_order(args),
+        "ride" => match args {
+            [vehicle, to @ ..] if vehicle_named(vehicle).is_some() => {
+                let there = to.join(" ");
+                to.is_empty()
+                    || (2..=3).contains(&to.len()) && to.iter().all(coordinate)
+                    || there == "home"
+                    || player(&there)
+                    || tidy_name(&there).is_ok_and(|name| ears.places.contains(&name))
+            }
+            _ => matches!(args, ["off"]),
+        },
         "goto" => args.len() >= 2 && args.iter().all(coordinate),
         "home" => matches!(args, [] | ["new"]) || args.len() == 3 && args.iter().all(coordinate),
         "place" => matches!(args, [] | ["list"] | ["add" | "go" | "forget", _, ..]),
