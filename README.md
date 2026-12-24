@@ -108,6 +108,7 @@ It also builds simple shapes and houses without a file. They face the way you're
 - A bot that's losing a fight gets away, walls itself in and heals, then goes on with its job.
 - At night they sleep if they have a bed or there's one close by. The game skips the night once everyone sleeps.
 - They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.
+- A bot that gets nowhere for 30 seconds tries another way. If nothing helps, it gives up and says why.
 - They only fight players who are on the list and ask for a duel.
 - In a fight to the death they use everything they have, including totems, golden apples, maces, end crystals, TNT minecarts and ender pearls.
 - A rod takes sticks and 2 string. They get the string from spiders or cobwebs close by, so give it to them where there are none.

@@ -264,6 +264,7 @@ impl Bot {
         if let Some(p) = whereabouts() {
             self.travel(Goal::off(feet_of(p), 6.0), 1).await;
         }
+        let _patient = self.work.watch.patiently();
         while self.tick.get() < end {
             turn(Step::default()).await;
         }

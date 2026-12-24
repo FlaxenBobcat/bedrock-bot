@@ -112,6 +112,7 @@ impl Bot {
 
     pub fn go_to(&self, target: Target) {
         self.stop_job();
+        self.work.watch.reset();
         self.log(format!("Walking to {} ({:.1}, {}, {:.1})", target.label, target.x, target.y.map_or("?".into(), |y| y.to_string()), target.z));
         *self.course.plans.borrow_mut() = Plans { target: Some(target), ..Default::default() };
         self.course.misses.set(0);
@@ -278,6 +279,12 @@ impl Bot {
             }
             return None;
         }
+        if !is_following
+            && !self.is_working()
+            && let Some(step) = self.watch_walk()
+        {
+            return Some(step);
+        }
         if self.mover.state() == State::Idle {
             self.set_out();
         }
@@ -302,16 +309,23 @@ impl Bot {
                 self.arrive(&t);
             }
         } else if state == State::Failed {
-            let p = self.position.get();
-            self.course.stuck.set(Some(self.tick.get()));
-            self.say(format!(
-                "I'm stuck at {:.1}, {:.1}, {:.1} and can't find a way to {}. Clear one, or send me somewhere else.",
-                p.x, p.y, p.z, t.label
-            ));
-            self.life.conclude(self.course.order.get(), End::Failed(self.life.last_reply.borrow().clone()));
-            self.stop_walking("stuck");
+            self.give_up_walk(None);
         }
         None
+    }
+
+    /// Stops trying to get where we were told to go, and says where we are. `why`: more than that there's no way.
+    pub(super) fn give_up_walk(&self, why: Option<&str>) {
+        let Some(t) = self.course.target() else { return };
+        let p = self.position.get();
+        self.course.stuck.set(Some(self.tick.get()));
+        let why = why.map_or_else(
+            || format!("and can't find a way to {}. Clear one, or send me somewhere else.", t.label),
+            |why| format!("on the way to {}: {why}.", t.label),
+        );
+        self.say(format!("I'm stuck at {:.1}, {:.1}, {:.1} {why}", p.x, p.y, p.z));
+        self.life.conclude(self.course.order.get(), End::Failed(self.life.last_reply.borrow().clone()));
+        self.stop_walking("stuck");
     }
 
     // ---- Staying with someone ----

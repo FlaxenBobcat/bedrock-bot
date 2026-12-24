@@ -239,6 +239,7 @@ impl Bot {
                     }
                     self.log(format!("Farm setback {setbacks}: {why}"));
                     self.close_screen();
+                    let _patient = self.work.watch.patiently();
                     wait(100 * setbacks).await;
                 }
             }

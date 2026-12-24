@@ -1009,6 +1009,7 @@ impl Bot {
 
     /// Puts a block down, and remembers that it's ours.
     pub fn put_down(&self, place: Place) {
+        self.work.watch.changed(place.at, self.block_name(place.at), self.tick.get());
         self.click_beside(place.on, place.side);
         self.life.own.borrow_mut().insert(place.at);
     }

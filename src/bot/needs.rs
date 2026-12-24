@@ -242,6 +242,7 @@ impl Bot {
         }
         self.now("Sheltering until it is safe");
         let heals = || self.hunger.get() >= 18.0 || self.bag.any_food().is_some();
+        let _patient = self.work.watch.patiently();
         while self.is_night() && self.health.get() < 14.0 && heals() {
             wait(40).await;
         }

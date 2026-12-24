@@ -193,8 +193,10 @@ impl Bot {
         {
             return Some(step);
         }
-        // Sorts out the gear twice a second. A job looks after its own hands.
-        if self.tick.get() % 10 == 0 && !self.is_working() && !(self.wear_best() || self.ready_weapon() || self.ready_shield() || self.ready_kit()) {
+        // Sorts out the gear twice a second. A job looks after its own hands, and so does a trip that may dig: swapping
+        // the pickaxe for a sword in the middle of a block would leave the block standing.
+        let is_busy = self.is_working() || self.mover.is_going();
+        if self.tick.get() % 10 == 0 && !is_busy && !(self.wear_best() || self.ready_weapon() || self.ready_shield() || self.ready_kit()) {
             self.hold_weapon();
         }
         self.pick_up_step()
