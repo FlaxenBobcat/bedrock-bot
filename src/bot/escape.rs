@@ -326,7 +326,7 @@ impl Bot {
         if !is_burning || self.in_water() || self.health.get() > SINGED || self.survival.duel().is_some() {
             return None;
         }
-        if self.on_ground() && self.bag.has("water_bucket").is_some() {
+        if self.on_ground() && !self.is_in_nether() && self.bag.has("water_bucket").is_some() {
             let below = self.cell(-0.5);
             self.log("Putting out the fire with my water");
             let bot = self.clone();
@@ -376,7 +376,7 @@ impl Bot {
             // Nothing to fear. But if that's thanks to steering, we have to go on with it.
             return way.map(|_| steer);
         }
-        let Some(slot) = self.bag.has("water_bucket") else {
+        let Some(slot) = self.bag.has("water_bucket").filter(|_| !self.is_in_nether()) else {
             return way.map(|_| steer);
         };
         // We may come to rest on the edge of a block, with nothing under our middle.

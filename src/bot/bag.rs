@@ -699,11 +699,17 @@ impl Bot {
 
     /// Puts on anything better than what's worn. Returns whether it has started a move, as do the next few.
     pub fn wear_best(&self) -> bool {
+        // Piglins leave whoever wears gold alone.
+        let is_gold = |name: &str| name.starts_with("golden_");
+        let is_calming = self.is_in_nether() && (0..4).any(|i| is_gold(self.bag.name_in(Slot::Armour(i))));
+        if self.is_in_nether() && !is_calming && self.wear_gold() {
+            return true;
+        }
         (0..4).any(|i| {
             let name = self.bag.name_in(Slot::Armour(i));
             let worn = worth_wearing(name, &self.bag.armour.borrow()[i]).map_or(0.0, |w| w.1);
             // An elytra stays on, but a pumpkin or a head is no use.
-            if name == "elytra" {
+            if name == "elytra" || is_calming && is_gold(name) {
                 return false;
             }
             let better = {
@@ -717,6 +723,21 @@ impl Bot {
                 self.move_item(Slot::Bag(slot), Slot::Armour(i), what)
             })
         })
+    }
+
+    /// Puts on the piece of golden armour that costs us the least protection.
+    fn wear_gold(&self) -> bool {
+        let best = {
+            let (items, armour) = (self.bag.items(), self.bag.armour.borrow());
+            let loss = |(slot, item): (usize, &Item)| {
+                let name = self.bag.name_of(item);
+                let (i, points) = worth_wearing(name, item).filter(|_| name.starts_with("golden_") && !is_spent(name, item) && !self.owed.holds(name))?;
+                let worn = self.bag.name_of(&armour[i]);
+                (worn != "elytra").then(|| (slot, i, worth_wearing(worn, &armour[i]).map_or(0.0, |w| w.1) - points))
+            };
+            items.iter().enumerate().filter_map(loss).min_by(|a, b| a.2.total_cmp(&b.2))
+        };
+        best.is_some_and(|(slot, i, _)| self.move_item(Slot::Bag(slot), Slot::Armour(i), format!("put on {}", self.bag.name_in(Slot::Bag(slot)))))
     }
 
     /// Whether something we wear is about to break.

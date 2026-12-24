@@ -53,7 +53,7 @@ impl Bot {
     }
 
     pub fn is_night(&self) -> bool {
-        (13001..23000).contains(&self.day_time())
+        self.world.borrow().dimension == 0 && (13001..23000).contains(&self.day_time())
     }
 
     pub fn is_poorly_equipped(&self) -> bool {

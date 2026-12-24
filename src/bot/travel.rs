@@ -271,6 +271,9 @@ impl Bot {
 
     /// Digs a staircase up to open sky, one that a player can walk up behind us.
     pub async fn surface(self: &Rc<Self>) -> Outcome {
+        if self.is_in_nether() {
+            return GiveUp::because("the Nether has a roof of bedrock and no surface. Tell me to go back to the Overworld");
+        }
         let tops: std::cell::RefCell<FxHashMap<(i32, i32), Option<i32>>> = Default::default();
         let bot = self.clone();
         // The height of the ground in a column. None: it's under water.

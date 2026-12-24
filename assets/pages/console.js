@@ -166,6 +166,9 @@ const TYPES = [
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
   { id: 'build', name: 'Build', fields: ['plan', 'around', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground. X, height and Z are its lowest corner.' },
   { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
+  { id: 'nether', name: 'Go to the Nether', fields: [], hint: 'Walks through the nearest portal it knows or sees.' },
+  { id: 'overworld', name: 'Back to the Overworld', fields: [], hint: 'Walks through the nearest portal in the Nether.' },
+  { id: 'portal', name: 'Build a portal', fields: ['xyz'], hint: 'Builds a Nether portal and lights it. It gets the obsidian itself if it has none, which takes a while. Leave the place empty to build it near the bot.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
@@ -278,7 +281,7 @@ function readJob () {
     if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
     job.clear_all = $('around').value === 'all'
   }
-  if (t.id === 'build' || t.id === 'light') {
+  if (t.id === 'build' || t.id === 'light' || t.id === 'portal') {
     if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
       for (const k of ['x', 'y', 'z']) {
         job[k] = $(k).value.trim()

@@ -258,6 +258,15 @@ impl Wish {
                     }
                 }
             }
+            "nether" => once("Go to the Nether".into(), vec![Step::order("nether", &[])]),
+            "overworld" => once("Go back to the Overworld".into(), vec![Step::order("overworld", &[])]),
+            "portal" => match self.place()? {
+                None => once("Build a portal nearby".into(), vec![Step::order("portal", &[])]),
+                Some([x, y, z]) => {
+                    let args = ["at".into(), x.to_string(), y.to_string(), z.to_string()].to_vec();
+                    once(format!("Build a portal near {x}, {y}, {z}"), vec![Step::Order { name: "portal".into(), args }])
+                }
+            },
             "store" => once("Put things away in the chests at home".into(), vec![Step::order("store", &[])]),
             "bring" => {
                 let (to, (id, label), count) = (self.player()?, self.item(items)?, whole(&self.count, "The amount", 1, 2304)?);

@@ -92,6 +92,8 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `build <shape> <size> [material] [at x y z]` | Builds a `wall`, `floor`, `tower`, `bridge`, `stairs` or `house`, such as `build wall 10 3` |
 | `build base` | Builds a starter house with a bed, a crafting table, furnaces and a home chest |
 | `light [blocks] [home]` | Puts torches wherever mobs could spawn, up to 16 blocks away or as far as you say (48 at most). Add `at x y z` for another place. |
+| `nether`, `overworld` | Goes through a portal to the Nether, or back |
+| `portal [at x y z]` | Builds a Nether portal near you, or near a place, and lights it. `portal go` goes through the nearest one, and `portal list` says which it knows. |
 | `guard [player]` | Protects a player from mobs |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
@@ -114,6 +116,14 @@ Stand in a pen that has a fence and a gate all the way round, and say `Rex, this
 - It waits until no animal is by the gate before it opens it, and shuts it again.
 
 Animals in any other pen are left alone.
+
+### Going to the Nether
+
+Say `Rex, go to the Nether`, and the bot walks to the nearest portal it knows or can see and goes through. `Rex, go back to the Overworld` brings it home the same way. It remembers where each portal comes out, and bots run from the same console share that.
+
+`Rex, build a portal` makes one near you: 10 obsidian, lit with flint and steel or a fire charge. What it doesn't have it takes from the chests at home or gets itself, and for obsidian that means a diamond pickaxe, so it's a lot quicker if you hand it some.
+
+In the Nether it keeps away from lava and fire where there's room, doesn't jump over lava, and wears a piece of golden armour if it carries one, so piglins leave it alone. It doesn't gather anything there by itself yet.
 
 ### Building from a plan
 
@@ -158,7 +168,8 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Leads you to a place | Yes | |
 | Tries another way when it's stuck | Yes | |
 | Uses boats, horses or minecarts | No | |
-| Goes to the Nether by itself | No | |
+| Goes to the Nether and back by itself | Yes | |
+| Builds and lights a Nether portal | Yes | |
 | **Gathering and crafting** | | |
 | Gets and crafts items from nothing | Yes | |
 | Makes a full set of iron gear | Yes | |
