@@ -1,4 +1,4 @@
-# Tests the code and builds the Windows program (BotConsole.zip, with BotConsole.exe in it)
+# Tests the code and builds the Windows program (BotConsole-<version>.zip, with BotConsole-<version>.exe in it)
 # and the Docker image (ghcr.io/flaxenbobcat/bedrock-bot, which Unraid installs).
 # The number of the run is the version, so this file can't be renamed: that starts counting again.
 #
@@ -19,6 +19,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  BOT_VERSION: 2.0.${{ github.run_number }}${{ github.ref != 'refs/heads/main' && (github.ref == 'refs/heads/dev' && '-beta' || '-test') || '' }}
 
 # A newer change to a pull request replaces the build that's running. Builds of
 # main take turns, and so do those of dev, so that the last one is always the newest code.
@@ -46,7 +49,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: BotConsole
-          path: dist/BotConsole.zip
+          path: dist/BotConsole-*.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -65,13 +68,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: 2.0.${{ github.run_number }}${{ github.ref == 'refs/heads/dev' && '-beta' || '' }}
         run: |
+          name="BotConsole-$BOT_VERSION"
           if [ "$GITHUB_REF" = refs/heads/dev ]; then
-            title="Bot Console $VERSION (test version)"
+            title="Bot Console $BOT_VERSION (test version)"
             kind=(--prerelease --latest=false)
           else
-            title="Bot Console $VERSION"
+            title="Bot Console $BOT_VERSION"
             kind=(--latest)
           fi
           # Both list what's new since the last proper release.
@@ -81,11 +84,11 @@ jobs:
               echo "**This is a test version.** It has changes that may not have been tried in the game yet. For everyday use, take the [latest release](https://github.com/$GITHUB_REPOSITORY/releases/latest)."
               echo
             fi
-            echo 'Download `BotConsole.zip` below, unpack all of it, and open `BotConsole.exe`. Windows will probably warn you, because the program is not signed: `README.txt` in the zip explains this.'
+            echo "Download \`$name.zip\` below, unpack all of it, and open \`$name.exe\`. Windows will probably warn you, because the program is not signed: \`README.txt\` in the zip explains this."
             echo
-            echo "Made automatically from $GITHUB_SHA. SHA-256 of the zip: \`$(sha256sum BotConsole.zip | cut -d' ' -f1)\`"
+            echo "Made automatically from $GITHUB_SHA. SHA-256 of the zip: \`$(sha256sum "$name.zip" | cut -d' ' -f1)\`"
           } > notes.md
-          gh release create "v$VERSION" BotConsole.zip --target "$GITHUB_SHA" --title "$title" --notes-file notes.md --generate-notes --notes-start-tag "$since" "${kind[@]}"
+          gh release create "v$BOT_VERSION" "$name.zip" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md --generate-notes --notes-start-tag "$since" "${kind[@]}"
 
   image:
     needs: build
@@ -94,8 +97,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    env:
-      VERSION: 2.0.${{ github.run_number }}${{ github.ref == 'refs/heads/dev' && '-beta' || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -105,7 +106,7 @@ jobs:
           docker build -f docker/Dockerfile -t bedrock-bot \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$VERSION" .
+            --label "org.opencontainers.image.version=$BOT_VERSION" .
       - name: Publish the image
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
         env:
@@ -114,7 +115,7 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           if [ "$GITHUB_REF" = refs/heads/dev ]; then tag=dev; else tag=latest; fi
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for t in "$VERSION" "$tag"; do
+          for t in "$BOT_VERSION" "$tag"; do
             docker tag bedrock-bot "$image:$t"
             docker push "$image:$t"
           done
