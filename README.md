@@ -190,6 +190,10 @@ Anyone can send changes. Start from the `dev` branch and open your pull request 
 
 Every change to `dev` makes a test version, marked **Pre-release** on the [releases page](https://github.com/FlaxenBobcat/bedrock-bot/releases). Once it has been tried in the game, it goes into `main` and becomes a normal release.
 
+## Licence
+
+Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of the [GNU General Public License](LICENSE): you may use, change and share it, and if you pass on your own version, its code has to be open under the same terms.
+
 ## Credits
 
 The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
