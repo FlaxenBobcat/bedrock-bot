@@ -1,0 +1,39 @@
+#map { position: relative; margin-top: 12px; height: 480px; background: var(--bg); border-radius: 6px; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+#map.marking { cursor: crosshair; }
+#land, #marks { position: absolute; inset: 0; }
+#land img { position: absolute; image-rendering: pixelated; pointer-events: none; }
+#marks svg { display: block; width: 100%; height: 100%; }
+#map .grid { stroke: var(--text); stroke-width: 1; opacity: .14; }
+#map .scale { font-size: 11px; }
+#map text { fill: var(--text); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+#map .bot rect { fill: var(--accent); }
+#map .bot.trouble rect { fill: var(--bad); }
+#map .person circle { fill: var(--person); }
+/* A rim keeps them apart from the land under them. */
+#map .bot rect, #map .person circle { stroke: var(--bg); stroke-width: 2; }
+#map .bot { cursor: pointer; }
+#map .stranger rect { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
+#map .person text { fill: var(--person); }
+#map .faded { opacity: .55; }
+#map .lead { stroke: var(--text); stroke-width: 1; }
+#map .marked { fill: light-dark(rgb(255 255 255 / .3), rgb(255 255 255 / .18)); stroke: var(--bg); stroke-width: 4; paint-order: stroke; }
+#map rect.marked, #map circle.marked { outline: 2px solid var(--accent); }
+#map circle.marked { outline: 0; stroke: var(--accent); stroke-width: 3; }
+#map-foot { display: flex; gap: 12px; align-items: start; margin-top: 8px; font-size: 13px; }
+#map-note { flex: 1; }
+#map-foot button { flex: none; padding: 3px 9px; font-size: 13px; }
+button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+/* What to do with the spot or the land that was picked */
+#spot { position: absolute; top: 10px; right: 10px; width: 290px; max-width: calc(100% - 20px); max-height: calc(100% - 20px); overflow-y: auto; display: grid; gap: 8px; padding: 12px; cursor: default; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgb(0 0 0 / .3); }
+#spot.left { right: auto; left: 10px; }
+#spot-top { display: flex; gap: 8px; justify-content: space-between; align-items: start; }
+#spot-top h3 { margin: 0; overflow-wrap: anywhere; }
+#spot-close { flex: none; padding: 2px 8px; font-size: 13px; }
+#map-dimension { width: auto; }
+#spot-hint:empty, #spot-who:empty { display: none; }
+#spot-hint, #spot-who { font-size: 14px; }
+#spot-heights { display: flex; gap: 10px; }
+@media (max-width: 600px) {
+  #map { height: 400px; }
+}

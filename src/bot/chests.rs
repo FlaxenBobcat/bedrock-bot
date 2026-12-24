@@ -292,6 +292,19 @@ impl Bot {
         Ok(stored.left == 0)
     }
 
+    /// Puts what we've gathered into a chest, and keeps what we need.
+    pub(super) async fn empty_into(self: &Rc<Self>, chest: Pos) -> Outcome {
+        self.now("Emptying my bag into the chest");
+        self.pack_up().await;
+        let kind = self.open_chest(chest).await?;
+        let keep = self.slots_to_keep();
+        self.store(kind, |slot| keep.contains(&slot)).await;
+        self.leave_chest(chest);
+        self.refresh_bag();
+        wait(22).await;
+        Ok(())
+    }
+
     /// An axe for a lot of wood, or a shovel for a lot of sand: it pays for itself. (The planner sees to pickaxes.)
     async fn tool_up(self: &Rc<Self>, token: Token, count: i32) {
         // Wool without killing the sheep, and they grow it again.
