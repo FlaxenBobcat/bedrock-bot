@@ -16,7 +16,7 @@ use std::fs;
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -309,6 +309,7 @@ impl Console {
             }
             self.members.borrow_mut().insert(bot.name, Rc::new(member));
         }
+        self.all().iter().for_each(|m| self.dress(&m.name));
     }
 
     fn save(self: &Rc<Self>) {
@@ -453,6 +454,7 @@ impl Console {
         if known.is_none() {
             self.share_names();
         }
+        self.dress(name);
         member.state.borrow_mut().is_starting = true;
         tokio::task::spawn_local(self.clone().launch(member, false));
         Ok(())
@@ -930,10 +932,27 @@ impl Console {
         self.paths.bots.join(name).join("skin.json")
     }
 
+    /// Gives a bot without a skin one of the program's, so that they don't all look the same.
+    fn dress(&self, name: &str) {
+        let file = self.skin_file(name);
+        if file.exists() {
+            return;
+        }
+        let others: Vec<Skin> = self.all().iter().filter_map(|m| Skin::read(&self.skin_file(&m.name)).ok()?).collect();
+        if let Err(why) = Self::keep_skin(Skin::least_worn(&others), &file) {
+            self.log(format!("Can't give {name} a skin of its own: {why}"));
+        }
+    }
+
+    fn keep_skin(skin: &Skin, file: &Path) -> std::io::Result<()> {
+        file.parent().map_or(Ok(()), fs::create_dir_all)?;
+        skin.save(file)
+    }
+
     /// The picture for the page.
     fn skin_of(&self, name: &str) -> Reply {
         let skin = Skin::read(&self.skin_file(&self.member(name)?.name)).or_else(|why| refuse(400, why))?;
-        Ok(skin.map_or(json!({ "arms": null }), |s| s.for_page()))
+        Ok(skin.as_ref().unwrap_or(&Skin::all_built_in()[0]).for_page())
     }
 
     /// The id changes with every new skin. "waiting": the bot joined before this one was chosen.
@@ -944,29 +963,26 @@ impl Console {
         json!({ "id": id, "waiting": joined.is_some_and(|j| at > j.1) })
     }
 
-    /// A new picture, other arms, or back to the default. Others see it when the bot joins the next time.
+    /// One of the built-in skins, a new picture, or other arms for it. Others see it when the bot joins the next time.
     fn set_skin(&self, wish: SkinWish) -> Reply {
         let file = self.skin_file(&self.member(&wish.bot)?.name);
-        if wish.reset {
-            return match fs::remove_file(&file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => refuse(500, e.to_string()),
-                _ => Ok(json!({ "done": 1 })),
-            };
-        }
         let skin = match (wish.png, Skin::read(&file)) {
+            _ if let Some(name) = &wish.built_in => match Skin::built_in(name) {
+                Some(skin) => skin.clone(),
+                None => return refuse(400, "There's no such skin."),
+            },
             (Some(png), _) => {
                 let png = base64::engine::general_purpose::STANDARD.decode(png).unwrap_or_default();
                 Skin::from_png(&png, wish.arms).or_else(|why| refuse(400, why))?
             }
-            (None, Ok(Some(mut skin))) => {
+            (None, Ok(Some(mut skin))) if skin.built_in.is_none() => {
                 skin.arms = wish.arms.unwrap_or(skin.arms);
                 skin
             }
-            (None, Ok(None)) => return refuse(409, format!("{} has the default skin. Choose a picture first.", wish.bot)),
+            (None, Ok(_)) => return refuse(409, format!("{} wears a built-in skin. Choose a picture first.", wish.bot)),
             (None, Err(why)) => return refuse(400, why),
         };
-        let saved = file.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| skin.save(&file));
-        saved.or_else(|e| refuse(500, e.to_string()))?;
+        Self::keep_skin(&skin, &file).or_else(|e| refuse(500, e.to_string()))?;
         Ok(json!({ "done": 1, "arms": skin.arms }))
     }
 
@@ -1158,7 +1174,7 @@ struct SkinWish {
     bot: String,
     arms: Option<Arms>,
     png: Option<String>,
-    reset: bool,
+    built_in: Option<String>,
 }
 
 #[cfg(test)]

@@ -94,7 +94,6 @@ const showBag = (() => {
 
   // ---- The bot ----
   const LAYERS = { leather: 'leather', chainmail: 'chain', iron: 'iron', golden: 'gold', diamond: 'diamond', netherite: 'netherite', copper: 'copper', turtle: 'turtle' }
-  const BARE = 'entity/steve'
 
   /**
    * The parts, each a box with its place on the sheets: x and y from the middle of the feet. They're in the order the game
@@ -153,8 +152,7 @@ const showBag = (() => {
 
   async function figure (c, skin, armour) {
     const slim = skin?.arms === 'slim'
-    const bare = skin?.rgba ? null : await image(BARE)
-    const sheet = skin?.rgba ? new ImageData(Uint8ClampedArray.from(atob(skin.rgba), b => b.charCodeAt(0)), 64, 64) : bare && pixelsOf(bare)
+    const sheet = skin?.rgba && new ImageData(Uint8ClampedArray.from(atob(skin.rgba), b => b.charCodeAt(0)), 64, 64)
     // What it wears: [sheet, how far it stands out, which parts of the body]
     const layers = []
     for (const [slot, on, sheetOf, out] of [[2, ['body', 'leg'], 2, 0.5], [3, ['leg'], 1, 1], [1, ['body', 'arm'], 1, 1], [0, ['head'], 1, 1]]) {
@@ -240,7 +238,7 @@ const showBag = (() => {
     return s
   }
 
-  /** Fills \`root\` with the bag. What's already in \`root\` goes beside the figure. Each call brings what is new; the figure waits for \`skin\`, which is null for the default one. */
+  /** Fills \`root\` with the bag. What's already in \`root\` goes beside the figure. Each call brings what is new; the figure waits for \`skin\`, which is null if there is none to show. */
   return (root) => {
     const beside = make('div', 'beside'), upper = make('div', 'upper'), worn = make('div', 'worn'), off = make('div', 'off'), body = canvas(400, 520)
     body.className = 'figure'

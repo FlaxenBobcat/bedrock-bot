@@ -30,6 +30,8 @@ The console shows each bot's health, food, position and what it's doing.
 Click a bot to see its inventory, queue and log. 
 To give a job, tick one or more bots, pick the job, then start it or add it to the queue.
 
+Ten skins come with the bots: robot, miner, lumberjack, farmer, beekeeper, wizard, diver, fox, frog and astronaut. Each new bot gets one that few others wear. To change it, click the bot and pick another under **Skin**, or use a picture of your own. The bot wears it from the next time it joins.
+
 If you quit the console the bots leave the server. When you start it again they come back and carry on.
 
 ### The map
@@ -125,6 +127,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Joining and control** | | |
 | Joins, and rejoins after a restart | Yes | |
 | Signs in with a Microsoft account | Yes | |
+| Comes with ten skins, so bots don't look the same | Yes | |
 | Up to 48 bots at once | Yes | |
 | Control from the console | Yes | |
 | Draws a map of the land the bots have seen | Yes | |
@@ -244,6 +247,6 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of t
 
 ## Credits
 
-The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory and for breeding animals come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory and for breeding animals come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The ten skins were drawn for this project and have the same licence as the code.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
