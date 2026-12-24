@@ -183,7 +183,6 @@ These environment variables move things: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG`
 
 - **"Can't join":** the server, your game and the bots all need matching versions. Check for a newer release after Minecraft updates.
 - **A bot can't rejoin (`server_id_conflict`):** the server still thinks it's online. Type `kick <bot name>` in the server's console.
-- **Coming from the old JavaScript version:** keep your `config.json`, `bots` and `auth-cache`, or the `data` folder of the Windows program. For Docker, read [this first](docs/docker.md#coming-from-the-javascript-version).
 
 ## Helping out
 
@@ -193,6 +192,6 @@ Every change to `dev` makes a test version, marked **Pre-release** on the [relea
 
 ## Credits
 
-This started as a JavaScript bot built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

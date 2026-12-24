@@ -42,8 +42,6 @@ whoever has it can play as that account. Don't pass on a copy of the program
 with your "data" folder in it.
 (Edge keeps the window's size and which bots you ticked in its own profile.)
 
-A "data" folder from the first version of Bot Console works here too.
-
 To remove the program, quit it and delete the folder.
 
 PICTURES OF ITEMS
