@@ -139,9 +139,11 @@ a { color: var(--accent); }
 /* The portable program's settings */
 #setup { width: min(560px, calc(100vw - 24px)); }
 #setup h3 { margin: 0; }
-#setup #chat { padding: 14px 0 18px; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
-#setup #chat:has(+ [hidden]) { border-bottom: 0; padding-bottom: 4px; }
+#setup section { padding: 14px 0 18px; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+#setup section:has(+ form[hidden]) { border-bottom: 0; padding-bottom: 4px; }
 #chat-note { margin-top: 4px; }
+#mining .tick { margin-top: 8px; }
+#ore-note { margin: 4px 0 0 26px; }
 #listen { margin-top: 10px; display: flex; gap: 8px; }
 #listen input { flex: 1; }
 #setup-form { margin-top: 14px; display: grid; gap: 12px; }

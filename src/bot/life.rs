@@ -96,7 +96,7 @@ impl Default for Settings {
             keep_away: Vec::new(),
             auto_food: true,
             auto_store: true,
-            only_ore_in_sight: false,
+            only_ore_in_sight: true,
             folder: PathBuf::from("."),
             scout: None,
         }
@@ -462,6 +462,7 @@ mod tests {
         assert_eq!(s.keep_away[0].r, 50.0);
         assert_eq!(read(r#"{ "panelPort": 8431 }"#).panel_port, Some(8431));
         assert_eq!(read("{}").panel_port, Some(8420));
+        assert!(read("{}").only_ore_in_sight && !read(r#"{ "onlyOreInSight": false }"#).only_ore_in_sight);
     }
 
     #[test]
