@@ -189,8 +189,8 @@ fn aim(world: &World, eye: Vec3, water: Pos) -> Option<Look> {
         return None;
     }
     let off = |pitch: f64| (flight(height, pitch).1 - far).abs();
-    let pitch = (-5..=STEEPEST).map(f64::from).min_by(|&a, &b| off(a).total_cmp(&off(b))).filter(|&p| off(p) < 0.75)?;
-    let (path, end) = flight(height, pitch);
+    let mut pitches: Vec<(f64, f64)> = (-5..=STEEPEST).map(f64::from).map(|p| (off(p), p)).filter(|p| p.0 < 2.0).collect();
+    pitches.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     // So far along the line of the cast, so far to the side of it, and so high above the water.
     let cell = |d: f64, side: f64, h: f64| {
         let (x, z) = (eye.x + (dx * d - dz * side) / far, eye.z + (dz * d + dx * side) / far);
@@ -199,10 +199,16 @@ fn aim(world: &World, eye: Vec3, water: Pos) -> Option<Look> {
     let is_water = |p: Pos| world.at(p).is_some_and(|k| k.water);
     let is_free = |p: Pos| is_air(world, p) || p.y == water.y && is_water(p);
     // The hook has some width: what's just beside its path stops it too.
-    let is_clear = path.windows(2).flat_map(|w| along(w[0], w[1])).all(|(d, h)| [-0.2, 0.2].into_iter().all(|side| is_free(cell(d, side, h))));
-    let entry = path.last()?.0;
-    let stays_wet = along((entry, -0.01), (end + 0.5, -0.01)).all(|(d, h)| is_water(cell(d, 0.0, h)));
-    (is_clear && stays_wet).then(|| Look { yaw: heading(dx, dz), pitch })
+    let gets_there = |pitch: f64| {
+        let (path, end) = flight(height, pitch);
+        let is_clear = path.windows(2).flat_map(|w| along(w[0], w[1])).all(|(d, h)| [-0.2, 0.2].into_iter().all(|side| is_free(cell(d, side, h))));
+        let stays_wet = |entry: f64| along((entry, -0.01), (end + 0.5, -0.01)).all(|(d, h)| is_water(cell(d, 0.0, h)));
+        // A little off is fine, as long as the hook still has room there.
+        let is_there = (end - far).abs() < 0.75 || is_open_water(world, cell(end, 0.0, -0.01));
+        is_there && is_clear && path.last().is_some_and(|p| stays_wet(p.0))
+    };
+    // The best angle may just graze the bank where the next one doesn't.
+    pitches.into_iter().map(|p| p.1).find(|&p| gets_there(p)).map(|pitch| Look { yaw: heading(dx, dz), pitch })
 }
 
 fn eye_at(s: Pos) -> Vec3 {
@@ -335,7 +341,11 @@ impl Bot {
             let Some(at) = spot else {
                 self.now("Looking for a place to fish");
                 spot = self.find_spot(&tried).await;
-                if spot.is_none() {
+                if spot.is_none() && !tried.is_empty() {
+                    // It's a small pond. What didn't work a while ago may work now.
+                    tried.clear();
+                    wait(100).await;
+                } else if spot.is_none() {
                     return GiveUp::because("I found no open water with firm ground to cast from. Take me to a lake or the sea.");
                 }
                 continue;
@@ -393,11 +403,20 @@ impl Bot {
     }
 
     async fn stand_at(self: &Rc<Self>, stand: Pos) -> bool {
-        if self.feet() == stand {
-            return true;
+        if self.feet() != stand {
+            self.now("Going to the water");
+            if !self.stand_firm(Goal::around(stand, move |p| p == stand), false).await {
+                return false;
+            }
         }
-        self.now("Going to the water");
-        self.stand_firm(Goal::around(stand, move |p| p == stand), false).await
+        // The cast was worked out from the middle of the block. Picking up a catch may have led us to its edge.
+        for _ in 0..20 {
+            if flat(self.position.get(), middle(stand)) < 0.1 {
+                break;
+            }
+            turn(self.walk_to(stand, stand, None)).await;
+        }
+        self.feet() == stand
     }
 
     fn is_hook_in_water(&self) -> bool {
@@ -419,7 +438,11 @@ impl Bot {
         if !self.hold(slot, ROD_SLOT).await {
             return Cast::Cut;
         }
-        let Some(look) = aim(&self.world.borrow(), self.position.get(), water) else { return Cast::Bad };
+        let Some(look) = aim(&self.world.borrow(), self.position.get(), water) else {
+            let p = self.position.get();
+            self.log(format!("Can't cast at {}, {}, {} from {:.2}, {:.2}, {:.2}", water.x, water.y, water.z, p.x, p.y, p.z));
+            return Cast::Bad;
+        };
         // The server casts the way we looked last.
         for _ in 0..4 {
             turn(Step::look(look)).await;
@@ -430,6 +453,7 @@ impl Bot {
         self.now(if tally.catches() == 0 { "Fishing".into() } else { format!("Fishing ({} caught)", tally.catches()) });
         self.use_held(UseOn::Air);
         if !until(20, || self.line.hook.get().is_some()).await {
+            self.log("The line didn't go out");
             return Cast::Bad;
         }
         for _ in 0..SETTLE {
@@ -551,6 +575,15 @@ mod tests {
             world.set_named(pos(0, y, 0), "stone");
         }
         assert_eq!(aim(&world, eye, pos(4, 63, 0)), None, "a wall in the way");
+    }
+
+    #[test]
+    fn a_small_step_does_not_spoil_the_aim() {
+        let world = pond();
+        // From three blocks back, a step of a twentieth of a block at a time.
+        let from = |x: f64| aim(&world, vec3(x, 64.0 + EYE, 0.5), pos(4, 63, 0));
+        let missed: Vec<f64> = (0..20).map(|i| -4.0 + f64::from(i) * 0.05).filter(|&x| from(x).is_none()).collect();
+        assert!(missed.is_empty(), "no way to cast from {missed:?}");
     }
 
     #[test]
