@@ -72,6 +72,10 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `fish [count]` | Fishes nearby |
 | `sleep` | Sleeps until morning |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
+| `stock [item]` | Says what's in the chests at home, or how much of one thing and where |
+| `bring <item> [count] [player]` | Takes something out of the chests at home and hands it over |
+| `store` | Puts away what it doesn't need, in the chests at home |
+| `chests` | Looks in all the chests at home again |
 | `take <item> [count]`, `deposit` | Takes items from the nearest chest, or empties its bag into it |
 | `give <item> [count] [player]` | Hands over items. `give gear` gives spare gear, `give all` nearly everything. |
 | `return [player]` | Hands back what it picked up when you died |
@@ -84,6 +88,14 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
 | `say <text>` | Says something in chat |
+
+### Chests at home
+
+Once a bot has a home chest, it keeps track of every chest and barrel within 16 blocks of it. When it's nearby with nothing to do, it looks in the ones it hasn't seen in the last hour. After two minutes with nothing to do, or sooner if its bag is filling up, it puts its loot away: with more of the same, with similar things, or in an empty chest.
+
+It keeps its tools, weapons, armour, some food, torches, a stack of building blocks and anything it's holding for a player. It leaves trapped chests alone, puts nothing in a chest that touches a hopper, and never digs or builds to reach a chest. Your home chest is the exception: it uses that one whatever kind it is.
+
+Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
 
 ### Building from a plan
 
@@ -134,8 +146,11 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | **Farming and storage** | | |
 | Harvests and plants crops | Yes | |
 | Collects an item and stores it in its chest | Yes | |
+| Remembers what's in the chests at home | Yes | |
+| Puts its loot away by itself | Yes | |
+| Brings you things from the chests | Yes | |
+| Sorts items into different chests | Yes | |
 | Chops, harvests or clears land marked out on the map | Yes | |
-| Sorts items into different chests | No | |
 | Replants trees | No | |
 | Breeds or tames animals | No | |
 | **Building** | | |
@@ -187,6 +202,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `panelPort` | The port of a single bot's page. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
+| `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `true` to only mine ore it has seen, as a player has to. This is slower. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
@@ -210,6 +226,6 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of t
 
 ## Credits
 
-The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The idea for the chest memory comes from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

@@ -71,8 +71,6 @@ pub struct Memory {
     pub next: super::needs::Next,
     /// Set while seeing to food.
     pub(super) shopping: Cell<Option<Trip>>,
-    /// What was in our own chest: where that is, when we looked, and what we saw.
-    pub(super) stock: RefCell<Option<Stock>>,
     /// Ore we've had in view.
     pub(super) seen: RefCell<FxHashSet<Pos>>,
     /// Parts of caves and mines we've been to, in squares of 8 blocks.
@@ -84,8 +82,6 @@ pub struct Memory {
     /// Steps of mining that haven't shown what we're after.
     pub(super) fruitless: Cell<u32>,
 }
-
-type Stock = (Pos, i64, Vec<(&'static str, i32)>);
 
 impl Memory {
     pub fn note_progress(&self) {

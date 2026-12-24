@@ -70,7 +70,7 @@ fn todo(step: &[String], by: &str, has: impl Fn(&str) -> i32) -> Todo {
     match (name.as_str(), args.as_slice()) {
         ("fetch", [token, count]) => {
             let missing = count.parse::<i32>().unwrap_or_default() - has(token);
-            if missing > 0 { Todo::Order(vec!["get".into(), token.clone(), missing.to_string()], by.into()) } else { Todo::Nothing }
+            if missing > 0 { Todo::Order(vec!["fetch".into(), token.clone(), missing.to_string()], by.into()) } else { Todo::Nothing }
         }
         ("ask", [what]) => Question::named(what).map_or(Todo::Nothing, Todo::Answer),
         // `come` is for whoever gives it, so it has to come from the one we're to go to.
@@ -407,7 +407,7 @@ mod tests {
     #[test]
     fn a_step_becomes_an_order() {
         let has = |token: &str| if token == "log" { 6 } else { 0 };
-        assert_eq!(todo(&step("fetch log 16"), "Alex", has), order("get log 10", "Alex"));
+        assert_eq!(todo(&step("fetch log 16"), "Alex", has), order("fetch log 10", "Alex"));
         assert_eq!(todo(&step("fetch log 4"), "Alex", has), Todo::Nothing);
         assert_eq!(todo(&step("give log 4 @me"), "Alex", has), order("give log 4 Alex", "Alex"));
         assert_eq!(todo(&step("come @me"), "Alex", has), order("come", "Alex"));
