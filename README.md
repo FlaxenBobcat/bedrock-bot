@@ -171,6 +171,12 @@ The bots used to run on Node.js. Your old settings, queues and homes still work,
 - **"Can't join":** the server, your game and the bots all need matching versions. Check for a newer release after Minecraft updates.
 - **A bot can't rejoin (`server_id_conflict`):** the server still thinks it's online. Type `kick <bot name>` in the server's console.
 
+## Helping out
+
+Anyone can send changes. Start from the `dev` branch and open your pull request into `dev`, not `main`. [AGENTS.md](AGENTS.md) explains how the code is laid out.
+
+Every change to `dev` makes a test version, marked **Pre-release** on the [releases page](https://github.com/FlaxenBobcat/bedrock-bot/releases). Once it has been tried in the game, it goes into `main` and becomes a normal release.
+
 ## Credits
 
 This started as a JavaScript bot built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
