@@ -132,6 +132,7 @@ impl Bot {
                 self.entities.borrow_mut().retain(|_, e| e.unique != *unique_id);
                 self.players.borrow_mut().iter_mut().filter(|p| p.unique == *unique_id).for_each(|p| p.gone = true);
             }
+            Event::TakeItem { item, taker } => self.pickups.note(*item, *taker),
             Event::MoveEntity { id, position, .. } => {
                 if let Some(e) = self.entities.borrow_mut().get_mut(id) {
                     e.pos = *position;

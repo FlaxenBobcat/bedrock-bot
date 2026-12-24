@@ -116,6 +116,8 @@ pub mod meta {
 /// What `Event::EntityEvent` can be about.
 pub mod entity_event {
     pub const DEATH: u8 = 3;
+    /// Alive again after dying.
+    pub const RESPAWN: u8 = 18;
     pub const TOTEM: u8 = 65;
 }
 
@@ -253,6 +255,7 @@ pub enum Event<'a> {
     AddEntity { unique_id: i64, id: u64, kind: String, position: Vec3, velocity: Vec3, yaw: f32, metadata: Metadata },
     AddItem { unique_id: i64, id: u64, item: Item, position: Vec3 },
     RemoveEntity { unique_id: i64 },
+    TakeItem { item: u64, taker: u64 },
     MoveEntity { id: u64, position: Vec3, yaw: f32 },
     MoveEntityDelta { id: u64, x: Option<f32>, y: Option<f32>, z: Option<f32>, yaw: Option<f32>, on_ground: bool },
     MovePlayer { id: u64, position: Vec3, pitch: f32, yaw: f32, head_yaw: f32, on_ground: bool },
@@ -320,6 +323,8 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         13 => add_entity(r)?,
         14 => Event::RemoveEntity { unique_id: r.zigzag64()? },
         15 => Event::AddItem { unique_id: r.zigzag64()?, id: r.varint64()?, item: Item::read(r)?, position: r.vec3()? },
+        // Someone has picked up an item.
+        17 => Event::TakeItem { item: r.varint64()?, taker: r.varint64()? },
         18 => {
             let id = r.varint64()?;
             r.u8()?;

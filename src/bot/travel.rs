@@ -6,7 +6,6 @@ use std::time::Duration;
 use rustc_hash::FxHashMap;
 
 use super::Bot;
-use super::bag::Slot;
 use super::hands::REACH;
 use super::mover::{State, Trip};
 use super::script::{Step, turn, until, wait};
@@ -16,7 +15,6 @@ use crate::game::physics::EYE;
 use crate::game::world::{MIN_Y, World};
 use crate::path::guess_to;
 use crate::path::router::{Goal, Options, STEP};
-use crate::proto::packets::Item;
 use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// How long to think about the way for a small errand.
@@ -27,7 +25,7 @@ const NEARBY: Duration = Duration::from_millis(250);
 const OFF_A_ROOF: i32 = 7;
 
 /// Whether we pick up what lies at `at` with our feet here: anything within a block of us, or half a block above or below.
-fn picks_up(feet: Vec3, at: Vec3) -> bool {
+pub(super) fn picks_up(feet: Vec3, at: Vec3) -> bool {
     (at.x - feet.x).abs() <= 1.3 && (at.z - feet.z).abs() <= 1.3 && (-0.6..=2.2).contains(&(at.y - feet.y))
 }
 
@@ -73,6 +71,16 @@ impl Bot {
     pub async fn reach_spot(self: &Rc<Self>, goal: Goal) -> bool {
         let near = |o: &mut Options| o.longest = NEARBY;
         self.travel_with(goal.clone(), 1, near).await || self.travel_with(goal, 1, |o| (o.longest, o.max_drop) = (NEARBY, OFF_A_ROOF)).await
+    }
+
+    /// A few steps on foot: no digging and no building, for where the ground is someone else's.
+    pub async fn stroll(self: &Rc<Self>, goal: Goal) -> bool {
+        let gently = |o: &mut Options| {
+            o.longest = BRIEFLY;
+            o.dig = false;
+            o.place_penalty = 1000.0;
+        };
+        self.travel_with(goal, 1, gently).await
     }
 
     /// The same, but down into the water if need be.
@@ -180,15 +188,20 @@ impl Bot {
 
     /// Walks over nearby drops whose name will do.
     pub async fn collect(self: &Rc<Self>, wanted: &dyn Fn(&'static str) -> bool, range: f64) {
+        self.collect_where(&|_, name| wanted(name), range).await;
+    }
+
+    /// The same, choosing by which entity it is as well.
+    pub async fn collect_where(self: &Rc<Self>, wanted: &dyn Fn(u64, &'static str) -> bool, range: f64) {
         let t = self.tick.get();
         for _ in 0..12 {
             let me = self.position.get();
             let feet = vec3(me.x, me.y - EYE, me.z);
             let nearest = {
                 let (entities, lost) = (self.entities.borrow(), self.work.lost.borrow());
-                let around = entities
-                    .iter()
-                    .filter(|(id, e)| e.item.as_ref().is_some_and(|i| wanted(self.bag.name_of(i))) && lost.get(id).is_none_or(|&until| until <= t));
+                let around = entities.iter().filter(|(id, e)| {
+                    e.item.as_ref().is_some_and(|i| wanted(**id, self.bag.name_of(i))) && lost.get(id).is_none_or(|&until| until <= t)
+                });
                 around.map(|(&id, e)| (id, e.pos, distance(e.pos, feet))).filter(|d| d.2 <= range).min_by(|a, b| a.2.total_cmp(&b.2))
             };
             let Some((id, at, _)) = nearest else { return };
@@ -203,7 +216,9 @@ impl Bot {
                 self.work.lost.borrow_mut().insert(id, t + 400);
             };
             let is_close = move |f: Pos| picks_up(vec3(f64::from(f.x) + 0.5, f.y.into(), f64::from(f.z) + 0.5), lands);
-            if !picks_up(feet, lands) && !self.pop_over(Goal::around(p, is_close), 1).await {
+            let close_to = Goal::around(p, is_close);
+            let is_there = picks_up(feet, lands) || if self.is_water(p) { self.dive(close_to).await } else { self.pop_over(close_to, 1).await };
+            if !is_there {
                 // Up on the leaves, as logs often are: take those away and it falls.
                 let under = pos(p.x, p.y - 1, p.z);
                 if self.kind(under).is_some_and(|k| k.leaves)
@@ -268,83 +283,6 @@ impl Bot {
         while self.tick.get() < end {
             turn(Step::default()).await;
         }
-    }
-
-    // ---- Handing things over ----
-
-    /// Slots holding gear we don't need: any armour in the bag, and swords and pickaxes (iron or better) that aren't
-    /// our best.
-    fn spare_gear(&self) -> Vec<usize> {
-        let names = self.bag.slot_names();
-        let mut slots = Vec::new();
-        for kind in ["sword", "pickaxe"] {
-            let mut all: Vec<(u8, usize)> =
-                names.iter().enumerate().map(|(i, n)| (super::planner::tool_level(n, kind), i)).filter(|l| l.0 > 0).collect();
-            all.sort_by_key(|&(level, slot)| (std::cmp::Reverse(level), slot));
-            slots.extend(all.iter().skip(1).filter(|l| l.0 >= 3).map(|l| l.1));
-        }
-        slots.extend((0..names.len()).filter(|&i| ["_helmet", "_chestplate", "_leggings", "_boots"].iter().any(|p| names[i].ends_with(p))));
-        slots
-    }
-
-    /// Throws things to a player. `what` is a token, or "gear" for armour and tools we don't need.
-    pub async fn give(self: &Rc<Self>, what: &str, mut count: i32, whereabouts: &dyn Fn() -> Option<Vec3>) -> Outcome {
-        let is_gear = what == "gear";
-        let token = if is_gear || self.count(what) > 0 { what } else { self.planner().and_then(|p| p.token_for(what)).unwrap_or(what) };
-        let slots = if is_gear { self.spare_gear() } else { self.slots_with(token) };
-        if slots.is_empty() {
-            self.say(if is_gear {
-                "I have no spare gear. Say gear up and I'll make some.".into()
-            } else {
-                format!("I have no {0}. Say get {0} first.", super::bag::spaced(token))
-            });
-            return Err(GiveUp::Told);
-        }
-        if whereabouts().is_none() {
-            self.say("I can't find you. Come where I can see you.");
-            return Err(GiveUp::Told);
-        }
-        self.catch_up(whereabouts).await; // they may be a long way off, and moving
-        let Some(at) = whereabouts().filter(|&at| distance(at, self.position.get()) <= 10.0) else {
-            self.say("I couldn't get to you. Come closer and ask again.");
-            return Err(GiveUp::Told);
-        };
-        let p = feet_of(at);
-        self.travel(Goal::around(p, move |f| (1.4..=3.0).contains(&apart(f, p)) && (f.y - p.y).abs() <= 1), 2).await;
-        // Other bots hear this and make room, or they'd catch it instead.
-        self.announce(format!("{} {}", super::STAND_BACK, self.job_label().as_deref().unwrap_or("giving something away")));
-        wait(50).await;
-        let mut given = Vec::new();
-        for slot in slots {
-            let item: Item = self.bag.item(Slot::Bag(slot));
-            let n = if is_gear { i32::from(item.count) } else { count.min(item.count.into()) };
-            if n <= 0 {
-                break;
-            }
-            let name = super::bag::spaced(self.bag.name_of(&item));
-            // Face them for a moment first: things fly the way we look.
-            for _ in 0..4 {
-                turn(Step::look(self.face(whereabouts().unwrap_or(at)))).await;
-            }
-            self.leave_items.set(self.tick.get() + 400);
-            if self.drop_from(slot, n as u16, format!("gave {name}")).await {
-                given.push(if n > 1 { format!("{n} {name}") } else { name });
-                count -= n;
-            }
-        }
-        self.close_screen();
-        if given.is_empty() {
-            self.say("I couldn't throw it to you. Come closer and ask again.");
-            return Err(GiveUp::Told);
-        }
-        self.say(format!("Here you go: {}.", given.join(", ")));
-        self.stand_back(whereabouts, 160).await;
-        Ok(())
-    }
-
-    pub fn slots_with(&self, token: &str) -> Vec<usize> {
-        let names = self.bag.slot_names();
-        (0..names.len()).filter(|&i| !names[i].is_empty() && super::planner::fits(token, names[i])).collect()
     }
 }
 

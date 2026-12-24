@@ -93,7 +93,16 @@ const SENTENCES: &[(&str, &str)] = &[
     ("go to bed", "sleep"),
     ("gear up", "gear iron"),
     ("make yourself diamond armor", "gear diamond"),
-    ("give me your gear", "give gear @me"),
+    ("give me your gear", "give gear 1 @me"),
+    ("give me your sword", "give any_sword 1 @me"),
+    ("give Alex your sword", "give any_sword 1 Alex"),
+    ("give your iron pickaxe to Alex", "give iron_pickaxe 1 Alex"),
+    ("give me your bread", "give bread 2304 @me"),
+    ("give me 3 of your bread", "give bread 3 @me"),
+    ("drop your stuff", "give all 1 @me"),
+    ("drop everything", "give all 1 @me"),
+    ("give Alex everything", "give all 1 Alex"),
+    ("give me my stuff back", "return @me"),
     ("give me all your dirt", "give dirt 2304 @me"),
     ("empty your bag", "deposit"),
     ("put your stuff in the chest", "deposit"),
@@ -166,7 +175,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ("keep farming wheat until i say stop", "farm wheat"),
     ("mine some coal for me", "fetch coal 16; give coal 16 @me"),
     ("dig me some dirt", "fetch dirt 32; give dirt 32 @me"),
-    ("get me full iron armor", "give gear @me"),
+    ("get me full iron armor", "give gear 1 @me"),
     // More ways of saying it.
     ("could you pick up some seeds for me", "fetch wheat_seeds 8; give wheat_seeds 8 @me"),
     ("we need more torches", "fetch torch 16; give torch 16 @me"),
@@ -174,7 +183,12 @@ const SENTENCES: &[(&str, &str)] = &[
     ("feed me", "fetch cooked_meat 8; give cooked_meat 8 @me"),
     ("get me something to eat", "fetch cooked_meat 8; give cooked_meat 8 @me"),
     ("make us a boat please", "fetch oak_boat 1; give oak_boat 1 @me"),
-    ("give me everything you have", "unknown Say which thing, or \"deposit\" and I'll put everything in a chest."),
+    ("give me everything you have", "give all 1 @me"),
+    // A question among other things waits for its turn.
+    ("get 4 dirt and then tell me where you are", "get dirt 4; ask where"),
+    ("tell me where you are", "?where"),
+    ("what do you have and where are you?", "?bag"),
+    ("bring me wood, then tell me what you have", "fetch log 16; give log 16 @me; ask bag"),
     ("bring me all your iron", "give iron_ingot 2304 @me"),
     ("dig down to diamonds", "mine diamond 16"),
     ("where'd you go", "?where"),
@@ -267,6 +281,20 @@ fn an_answer_finishes_the_question() {
     reads("come here and get me some ore", "copper", "come @me; fetch raw_copper 8; give raw_copper 8 @me");
     reads("follow him", "nvm", "chat Okay.");
     assert_eq!(answer_to("follow him", "lol what"), None, "not an answer");
+}
+
+#[test]
+fn an_offer_is_taken_or_turned_down() {
+    let planner = planner();
+    let item = |words: &str| planner.token_for(words);
+    let ears = Ears { item: &item, players: &[] };
+    let give: Order = ["give", "bread", "8", "Alex"].map(String::from).to_vec();
+    let offer = Doubt::offer("Want some food?", give.clone());
+    for yes in ["yes", "yes please", "sure", "ok", "please"] {
+        assert_eq!(answer(&offer, yes, &ears), Some(Heard::Do(vec![give.clone()])), "{yes}");
+    }
+    assert_eq!(answer(&offer, "no thanks", &ears), Some(Heard::Chat("Okay.")));
+    assert_eq!(answer(&offer, "get me some wood", &ears), None, "something else altogether");
 }
 
 #[test]

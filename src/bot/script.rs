@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 use std::future::{Future, poll_fn};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
 
 use crate::game::physics::Push;
@@ -80,6 +80,21 @@ pub async fn until(ticks: u32, mut test: impl FnMut() -> bool) -> bool {
     test()
 }
 
+/// Runs something for so many ticks at most. None: it wasn't done by then, and has been dropped.
+pub async fn within<T>(ticks: u32, run: impl Future<Output = T>) -> Option<T> {
+    let mut run = pin!(run);
+    let mut left = ticks;
+    poll_fn(|context| match run.as_mut().poll(context) {
+        Poll::Ready(done) => Poll::Ready(Some(done)),
+        Poll::Pending if left == 0 => Poll::Ready(None),
+        Poll::Pending => {
+            left -= 1;
+            Poll::Pending
+        }
+    })
+    .await
+}
+
 pub struct Script<T>(Pin<Box<dyn Future<Output = T>>>);
 
 pub enum Next<T> {
@@ -112,6 +127,24 @@ impl<T> Future for Script<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_takes_too_long_is_given_up() {
+        let mut script = Script::new(async {
+            let quick = within(5, wait(2)).await;
+            let slow = within(3, wait(100)).await;
+            (quick, slow)
+        });
+        let mut ticks = 0;
+        let done = loop {
+            match script.step() {
+                Next::Step(_) => ticks += 1,
+                Next::Done(done) => break done,
+            }
+        };
+        assert_eq!(done, (Some(()), None));
+        assert!(ticks <= 7, "{ticks}");
+    }
 
     #[test]
     fn a_script_inside_a_script_keeps_its_steps_apart() {

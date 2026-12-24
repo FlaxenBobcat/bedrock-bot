@@ -63,7 +63,8 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `build <shape> <size> [material] [at x y z]` | Builds `wall <length> <height>`, `floor <width> <depth>`, `tower <width> <height>`, `bridge <length> [width]`, `stairs <steps> [width]` or `house` |
 | `build base` | Builds a starter house with a bed, a crafting table, two furnaces and a chest. The chest becomes its home chest. |
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour, with a shield |
-| `give <item> [count]` or `give gear` | Gives you items, or spare gear |
+| `give <item> [count] [player]` | Gives you items. `give gear` gives spare gear, `give all` everything but one weapon and what it wears. |
+| `return [player]` | Hands back what it picked up when you died |
 | `take <item> [count]` | Takes items from the nearest chest |
 | `deposit` | Empties its bag into the nearest chest |
 | `guard [player]` | Protects a player from mobs |
@@ -86,7 +87,9 @@ The box under **Give a job** in the console takes the same sentences for the bot
 - "The house" and "home" mean the chest you set with `home`. Stand by it and say "this is home".
 - If something isn't clear they ask one short question. Just answer it, for example "oak" or "yes".
 - Only the bot you name answers. Without a name one of them does.
-- Ask "why did you stop?", "where are you?" or "what do you have?" and they'll tell you.
+- Ask "why did you stop?", "where are you?" or "what do you have?" and they'll tell you. "Get 4 dirt and then tell me where you are" works too.
+- "Give me your sword" hands over the one they have. "Drop your stuff" gives everything but the armour they wear and one weapon.
+- From the console's box they can't tell who you are in the game, so "get me wood" then means get it and keep it.
 
 ## Building
 
@@ -105,6 +108,9 @@ It also builds simple shapes and houses without a file. They face the way you're
 ## Good to know
 
 - Bots eat, put on their best gear and fight off mobs without being told. If they get disconnected they rejoin and carry on.
+- When a bot hands you something it looks whether you picked it up. If you didn't, it takes it back, tries once from closer, and tells you.
+- A bot offers food, a totem or a spare tool to a player it's with who runs low, if it can spare it. Say yes or no.
+- If a player it follows, guards or listens to dies close by, it picks up their things and gives them back.
 - A bot that's losing a fight gets away, walls itself in and heals, then goes on with its job.
 - At night they sleep if they have a bed or there's one close by. The game skips the night once everyone sleeps.
 - They'll dig, bridge, climb and swim to get somewhere, but try not to break anything that looks built.

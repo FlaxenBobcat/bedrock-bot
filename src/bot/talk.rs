@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use super::build::shapes;
+use super::handover::{any_of, kind_of};
 use super::planner::Token;
 use crate::game::data::data;
 
@@ -52,6 +53,31 @@ pub enum Question {
     Help,
 }
 
+impl Question {
+    const WORDS: [(Question, &'static str); 6] = [
+        (Question::Doing, "doing"),
+        (Question::How, "how"),
+        (Question::Bag, "bag"),
+        (Question::Why, "why"),
+        (Question::Where, "where"),
+        (Question::Help, "help"),
+    ];
+
+    /// How it's written in an order: "ask where".
+    fn word(self) -> &'static str {
+        Self::WORDS.iter().find(|w| w.0 == self).map_or("", |w| w.1)
+    }
+
+    pub fn named(word: &str) -> Option<Question> {
+        Self::WORDS.iter().find(|w| w.1 == word).map(|w| w.0)
+    }
+}
+
+/// Whether an order only asks something.
+pub fn is_question(order: &[String]) -> bool {
+    order.first().is_some_and(|name| name == "ask")
+}
+
 /// What kind of answer a question of ours is after.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Slot {
@@ -59,6 +85,8 @@ pub enum Slot {
     Place,
     Item,
     Crop,
+    /// Yes or no to something we offered.
+    Yes,
 }
 
 /// Something unclear, to ask about.
@@ -447,6 +475,9 @@ fn small_talk(words: &[String]) -> Option<&'static str> {
 
 fn question(words: &[String]) -> Option<Question> {
     use Question::{Bag, Doing, Help, How, Where, Why};
+    // "tell me where you are"
+    const ASKING: [&str; 4] = ["tell me", "let me know", "say", "report"];
+    let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
     // Anything that starts so. What we carry answers the last three.
     if after(words, "why").is_some() {
         return Some(Why);
@@ -472,6 +503,8 @@ fn question(words: &[String]) -> Option<Question> {
                 "what are you doing right now",
                 "doing",
                 "what are you up too",
+                "what you are doing",
+                "what you are up to",
             ],
         ),
         (
@@ -493,6 +526,10 @@ fn question(words: &[String]) -> Option<Question> {
                 "what is your health",
                 "you alive",
                 "are you alive",
+                "how you are",
+                "how you are doing",
+                "your status",
+                "your health",
             ],
         ),
         (
@@ -507,6 +544,10 @@ fn question(words: &[String]) -> Option<Question> {
                 "show me your bag",
                 "inventory",
                 "bag",
+                "what you have",
+                "what you got",
+                "what you are carrying",
+                "what you are holding",
             ],
         ),
         (Why, &["what happened", "what is wrong", "what went wrong", "what did you do", "did you die", "are you stuck"]),
@@ -526,6 +567,10 @@ fn question(words: &[String]) -> Option<Question> {
                 "position",
                 "location",
                 "pos",
+                "where you are",
+                "your position",
+                "your location",
+                "your coordinates",
             ],
         ),
         (
@@ -1060,7 +1105,7 @@ impl Plan {
                 done => done?,
             },
             Verb::Build => self.build(rest, ears),
-            Verb::GiveOwn => self.give_own(rest, ears)?,
+            Verb::GiveOwn => self.give_own(rest, "@me", ears)?,
             Verb::Take => self.take(rest, ears)?,
             Verb::Mine => self.mine(rest, ears)?,
             Verb::Farm => self.farm(rest, ears)?,
@@ -1152,6 +1197,20 @@ impl Plan {
         const AT_HOME: [&str; 9] = ["at the house", "at home", "to the house", "to home", "at base", "to base", "to the base", "at the base", "home"];
         let at_home = AT_HOME.iter().find_map(|p| before(rest, p));
         rest = at_home.unwrap_or(rest);
+        if let Some(name) = to.as_deref() {
+            // "give me my things": what we picked up for them.
+            const THEIRS: [&str; 7] = ["my stuff", "my things", "my items", "my loot", "my gear", "my drops", "my belongings"];
+            if is_any(rest, &THEIRS) {
+                self.push(order(&["return", name]));
+                return Ok(());
+            }
+            // "give Alex your sword", "give me everything": what we have, rather than what we'd fetch.
+            const ALL: [&str; 6] = ["everything", "everything you have", "all you have", "all", "all of it", "your stuff"];
+            let is_ours = rest.iter().take(4).any(|w| w == "your");
+            if is_ours || is_any(rest, &ALL) {
+                return self.give_own(rest, name, ears);
+            }
+        }
         if is_any(rest, &["it", "them", "that", "it all", "them all", "those"]) {
             let to = to.unwrap_or_else(|| "@me".into());
             return if self.owe_what_we_got(&to) { Ok(()) } else { ask("Get what?", "get me {}", Slot::Item, None) };
@@ -1186,7 +1245,7 @@ impl Plan {
         if is_gear && rest.iter().all(|w| ["full", "set", "of", "suit", "a", "iron", "diamond", "gear", "armor", "some"].contains(&w.as_str())) {
             let tier = if rest.iter().any(|w| w == "diamond") { "diamond" } else { "iron" };
             self.push(match to {
-                Some(name) => order(&["give", "gear", &name]),
+                Some(name) => order(&["give", "gear", "1", &name]),
                 None => order(&["gear", tier]),
             });
             return Ok(());
@@ -1248,27 +1307,40 @@ impl Plan {
         Ok(())
     }
 
-    /// "give me your wood": what it has, no more.
-    fn give_own(&mut self, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
-        let (amount, rest) = amount_at(rest).unwrap_or((Amount::All, rest));
+    /// "give me your wood", "drop your stuff": what it has, no more.
+    fn give_own(&mut self, rest: &[String], to: &str, ears: &Ears) -> Result<(), Trouble> {
+        // "some of your bread", "all of your iron", "your spare sword"
+        let (amount, rest) = match rest.iter().position(|w| w == "your") {
+            Some(at) => (amount_at(&rest[..at]).map(|a| a.0), &rest[at + 1..]),
+            None => amount_at(rest).map_or((None, rest), |a| (Some(a.0), a.1)),
+        };
+        let rest = match rest.first().map(String::as_str) {
+            Some("spare" | "extra" | "old") if rest.len() > 1 && rest[1] != "gear" => &rest[1..],
+            _ => rest,
+        };
         let what = rest.join(" ");
+        let kind = match rest {
+            [word] => kind_of(word),
+            _ => None,
+        };
         let token = match what.as_str() {
             "it" | "that" | "them" => return ask("Drop what?", "drop {}", Slot::Item, None),
-            "gear" | "armor" | "spare gear" => "gear",
-            "" | "everything" | "stuff" | "things" | "items" => {
-                return cannot("Say which thing, or \"deposit\" and I'll put everything in a chest.");
-            }
-            _ => match item_of(rest, ears) {
+            "gear" | "armor" | "spare gear" => "gear".to_owned(),
+            "" | "everything" | "everything you have" | "all you have" | "all" | "all of it" | "stuff" | "things" | "items" => "all".to_owned(),
+            _ => match kind.map(any_of).or_else(|| item_of(rest, ears).map(str::to_owned)) {
                 Some(token) => token,
                 None => return cannot(format!("I don't know what \"{what}\" is. Use its name in the game.")),
             },
         };
-        if token == "gear" {
-            self.push(order(&["give", "gear", "@me"]));
-        } else {
-            let count = if let Amount::Exactly(n) = amount { n } else { MOST };
-            self.push(order(&["give", token, &count.to_string(), "@me"]));
-        }
+        // "your sword" and "your iron pickaxe" are one of them, "your bread" is all of it.
+        let is_single = token.rsplit('_').next().is_some_and(|last| kind_of(last).is_some()) && !what.ends_with("swords");
+        let count = match amount {
+            _ if token == "gear" || token == "all" => 1,
+            Some(Amount::Exactly(n)) => n,
+            None if is_single => 1,
+            _ => MOST,
+        };
+        self.push(order(&["give", &token, &count.to_string(), to]));
         Ok(())
     }
 
@@ -1440,6 +1512,8 @@ pub fn understand(text: &str, ears: &Ears) -> Heard {
         let plain = without_politeness(clause);
         if let Some(asked) = question(clause).or_else(|| question(plain)) {
             talk.get_or_insert(Heard::Ask(asked));
+            // Among other things it's answered when its turn comes.
+            plan.push(order(&["ask", asked.word()]));
             continue;
         }
         if plain.is_empty() {
@@ -1457,7 +1531,14 @@ pub fn understand(text: &str, ears: &Ears) -> Heard {
         }
     }
     let orders = plan.finish();
-    if orders.is_empty() { talk.unwrap_or_else(|| Heard::Unknown(NO_IDEA.into())) } else { Heard::Do(orders) }
+    if orders.iter().all(|o| is_question(o)) { talk.unwrap_or_else(|| Heard::Unknown(NO_IDEA.into())) } else { Heard::Do(orders) }
+}
+
+impl Doubt {
+    /// Asks whether to do something: "yes" means these orders.
+    pub fn offer(question: &'static str, order: Order) -> Doubt {
+        Doubt { question, before: vec![order], template: String::new(), slot: Slot::Yes, default: None }
+    }
 }
 
 /// What a reply to our question asks for. None: it isn't an answer to it.
@@ -1467,7 +1548,10 @@ pub fn answer(doubt: &Doubt, reply: &str, ears: &Ears) -> Option<Heard> {
     if is_any(&all, &["no", "never mind", "nevermind", "cancel", "no thanks", "forget it", "stop", "nothing"]) {
         return Some(Heard::Chat("Okay."));
     }
-    let is_yes = is_any(&all, &["yes", "yeah", "yep", "yes please", "sure", "ok", "okay", "y"]);
+    let is_yes = is_any(&all, &["yes", "yeah", "yep", "yes please", "sure", "ok", "okay", "y", "please"]);
+    if doubt.slot == Slot::Yes {
+        return is_yes.then(|| Heard::Do(doubt.before.clone()));
+    }
     let mut said = if is_yes { vec![doubt.default?.to_owned()] } else { without_politeness(&all).to_vec() };
     if doubt.template.contains("{} ore") && said.last().is_some_and(|w| w == "ore") {
         said.pop();
@@ -1477,6 +1561,7 @@ pub fn answer(doubt: &Doubt, reply: &str, ears: &Ears) -> Option<Heard> {
         Slot::Place => place_of(&said, ears).is_some_and(|p| !matches!(p, Place::There)),
         Slot::Item => item_of(amount_at(&said).map_or(&said[..], |a| a.1), ears).is_some(),
         Slot::Crop => crop_of(amount_at(&said).map_or(&said[..], |a| a.1)).is_some(),
+        Slot::Yes => false,
     };
     if !fits {
         return None;

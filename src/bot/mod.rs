@@ -21,7 +21,9 @@ mod fight;
 pub mod fish;
 mod food;
 pub mod gather;
+pub mod handover;
 pub mod hands;
+pub mod helping;
 pub mod life;
 mod light;
 mod mace;
@@ -37,6 +39,7 @@ pub mod planner;
 mod potions;
 pub mod report;
 mod retreat;
+pub mod returning;
 pub mod run;
 pub mod script;
 pub mod senses;
@@ -56,10 +59,13 @@ use std::sync::Arc;
 use bag::{Bag, Screen};
 use course::Course;
 use entities::{Entities, Player};
+use handover::Pickups;
+use helping::Offers;
 use life::{Life, Unfinished};
 use mover::Mover;
 use moves::Moves;
 use planner::Planner;
+use returning::Owed;
 use script::{Look, Step};
 use senses::Senses;
 use survive::Survival;
@@ -68,7 +74,7 @@ use work::Work;
 
 use crate::game::physics::{Body, EYE, Effort, Push};
 use crate::game::world::World;
-use crate::proto::packets::{Event, StartGame, text_kind};
+use crate::proto::packets::{Event, StartGame, entity_event, text_kind};
 use crate::proto::send::{self, Input, action, button};
 use crate::proto::{Outbox, Pos, Vec3, Writer, pos, vec3};
 
@@ -137,6 +143,9 @@ pub struct Bot {
     pub server_times_digging: Cell<bool>,
     /// Don't pick things up before this tick: we've just given some away.
     pub leave_items: Cell<i64>,
+    pickups: Pickups,
+    pub owed: Owed,
+    offers: Offers,
     moved: RefCell<VecDeque<Moved>>,
     corrections: Cell<u32>,
     /// Where the server last put us, when, and how often in a row that was the same place.
@@ -182,6 +191,9 @@ impl Bot {
             is_skilled: Cell::new(true),
             server_times_digging: Cell::new(true),
             leave_items: Cell::default(),
+            pickups: Pickups::default(),
+            owed: Owed::default(),
+            offers: Offers::default(),
             moved: RefCell::default(),
             corrections: Cell::default(),
             held_up: Cell::default(),
@@ -278,6 +290,8 @@ impl Bot {
         self.watch_line(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
+            Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
+            Event::EntityEvent { id, event: entity_event::RESPAWN, .. } => self.owed.came_back(id, self.tick.get()),
             Event::ItemRegistry(items) => self.bag.learn_names(&items),
             Event::Crafting(recipes) => {
                 self.planner.replace(Some(Planner::shared(&recipes, self.bag.names())));
@@ -494,6 +508,7 @@ impl Bot {
         self.mind_respawn();
         self.resume();
         self.mind_agenda();
+        self.offer_help();
         let step = self.choose_step().unwrap_or_default();
         let floating = !self.is_dead.get() && !step.dive && self.in_water();
         let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, holding: step.sneak, slow: step.slow * self.pace() };

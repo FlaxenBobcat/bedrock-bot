@@ -8,6 +8,7 @@ use super::chests::Farm;
 use super::course::Target;
 use super::entities::Player;
 use super::fish::{NO_ROD, Tally};
+use super::handover::kind_in;
 use super::hands::REACH;
 use super::life::End;
 use super::planner::{Token, first_source};
@@ -15,9 +16,9 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 23] = [
-    "duel", "skill", "deposit", "give", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan", "farm", "home",
-    "take", "harvest", "plant", "sleep", "fish", "build",
+pub const FROM_PANEL: [&str; 24] = [
+    "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
+    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -231,6 +232,7 @@ impl Bot {
                 self.start_job("digging to the surface", true, |bot| async move { bot.surface().await });
             }
             "give" => self.order_give(args, sender),
+            "return" => self.order_return(args, sender),
             "deposit" => {
                 let who = [args.first().copied(), Some(sender)]
                     .into_iter()
@@ -283,7 +285,8 @@ impl Bot {
             "guard [player]",
             "duel [bot]",
             "surface",
-            "give gear (or <item> [count])",
+            "give gear|all (or <item> [count])",
+            "return [player]",
             "deposit",
             "stop",
             "status",
@@ -518,7 +521,9 @@ impl Bot {
     }
 
     fn order_give(self: &Rc<Self>, args: &[&str], sender: &str) {
-        let is_known = |n: &str| n == "gear" || self.count(n) > 0 || self.planner().is_some_and(|p| p.token_for(n).is_some());
+        let is_known = |n: &str| {
+            matches!(n, "gear" | "all") || kind_in(n).is_some() || self.count(n) > 0 || self.planner().is_some_and(|p| p.token_for(n).is_some())
+        };
         let Gift { what, count, to } = read_gift(args, is_known);
         let is_found = |n: &str| self.find_player(n).is_some();
         let asked_for = to.clone().unwrap_or_else(|| sender.to_owned());
@@ -531,9 +536,19 @@ impl Bot {
                 if asked_for.is_empty() { "Who should I give it to?".into() } else { format!("I can't see {asked_for}. Come closer and ask again.") };
             return self.refuse_for_now(who);
         };
-        self.start_job(format!("giving {what} to {to}"), true, move |bot| {
-            let (what, to) = (what.clone(), to.clone());
-            async move { bot.give(&what, count, &|| bot.find_player(&to).map(|p| p.pos)).await }
+        let wanted = super::handover::Wanted::read(&what, count);
+        self.start_job(format!("giving {} to {to}", wanted.told()), true, move |bot| {
+            let (wanted, to) = (wanted.clone(), to.clone());
+            async move { bot.give(wanted, &to).await.map(drop) }
+        });
+    }
+
+    /// Hands over what we picked up when they died.
+    fn order_return(self: &Rc<Self>, args: &[&str], sender: &str) {
+        let to = args.first().map_or_else(|| sender.to_owned(), |a| (*a).to_owned());
+        self.start_job(format!("giving {to} their things back"), true, move |bot| {
+            let to = to.clone();
+            async move { bot.give_back(&to).await }
         });
     }
 
