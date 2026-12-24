@@ -45,6 +45,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 - `--duels crystals,carts,mace,pearls` only fights: pairs of bots to the death, in the styles you name. It passes if the server let them use those things, whoever wins.
   - `--rounds 10 --pairs 6` is ten rounds with six pairs at a time, the styles shared out among the pairs. It counts who won.
   - After each round it says how many of its 20 ticks a second the server managed. Below about 19, use fewer pairs, or lag decides the fights.
+- `--chests` sends one bot into a storeroom for a minute or two. It has to look in the chests by itself, put its loot away, bring things to a player, and notice a chest that has gone.
 - `--restart` only tries the restart of the server, in under a minute.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.

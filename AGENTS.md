@@ -57,9 +57,9 @@ Change these only when a failing test shows a bug in them, and then change as li
 | `src/game` | Blocks, items and recipes, and the map as the server sends it |
 | `src/path` | Movement and finding routes |
 | `src/bot` | A bot: what it senses, decides and does |
-| `src/console` | The console: the bots and their queues |
+| `src/console` | The console: the bots, their queues and the map |
 | `assets/pages` | The web pages |
-| `assets/data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item, made by `tools/gen-pictures.js` |
+| `assets/data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item and each block's colour on the map, made by `tools/gen-pictures.js` |
 | `assets/windows` | The Windows program's icon, and the readme that goes in its zip |
 | `tests` | Tests that need more than one part of the code, and their example files |
 | `tools` | Scripts for packing the Windows program, making the game's data and trying the bots on a real server |

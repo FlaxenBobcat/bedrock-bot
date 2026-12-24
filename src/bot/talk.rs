@@ -83,9 +83,12 @@ pub fn is_question(order: &[String]) -> bool {
     order.first().is_some_and(|name| name == "ask")
 }
 
-/// Whether an order is over at once and leaves alone whatever we're doing: a question, or a note about a place.
+/// Whether an order is over at once and leaves alone whatever we're doing: a question, also about the chests, or a note
+/// about a place.
 pub fn is_passing(order: &[String]) -> bool {
-    is_question(order) || order.first().is_some_and(|name| name == "place") && order.get(1).is_none_or(|what| what != "go")
+    is_question(order)
+        || order.first().is_some_and(|name| name == "stock")
+        || order.first().is_some_and(|name| name == "place") && order.get(1).is_none_or(|what| what != "go")
 }
 
 /// What kind of answer a question of ours is after.
@@ -258,7 +261,7 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
-    show way forget places village";
+    show way forget places village chests storage stock loot";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -487,10 +490,66 @@ fn small_talk(words: &[String]) -> Option<&'static str> {
     TALK.iter().find(|t| is_any(words, t.0)).map(|t| t.1)
 }
 
+/// "tell me where you are"
+const ASKING: [&str; 4] = ["tell me", "let me know", "say", "report"];
+
+/// A question about what's in the chests at home: "what's in the chests", "how much iron do we have". The order for it.
+fn stock_question(words: &[String], ears: &Ears) -> Option<Order> {
+    const THERE: [&str; 17] = [
+        "in the chest",
+        "in the chests",
+        "in your chest",
+        "in your chests",
+        "in our chest",
+        "in our chests",
+        "in my chest",
+        "in my chests",
+        "in all the chests",
+        "in the storage",
+        "in storage",
+        "in our storage",
+        "in stock",
+        "at home",
+        "in the house",
+        "stored",
+        "in the base",
+    ];
+    const ALL: [&str; 11] = [
+        "what is",
+        "what have we got",
+        "what do we have",
+        "what do you have",
+        "what have you got",
+        "what is there",
+        "what there is",
+        "what we have",
+        "what",
+        "show me what is",
+        "list what is",
+    ];
+    const HOW_MUCH: [&str; 11] =
+        ["how much", "how many", "do we have", "have we got", "is there", "are there", "do you have", "have you got", "got", "any", "is any"];
+    const ENDS: [&str; 10] = ["do we have", "have we got", "do you have", "have you got", "is there", "are there", "we have", "is", "are", "left"];
+    let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
+    let there = THERE.iter().find_map(|p| before(words, p));
+    let about = there.unwrap_or(words);
+    if is_any(words, &["what have we got", "what do we have", "stock", "check the stock"]) || there.is_some() && is_any(about, &ALL) {
+        return Some(order(&["stock"]));
+    }
+    let (start, mut thing) =
+        HOW_MUCH.iter().find_map(|p| after(about, p).map(|rest| (*p, rest))).or_else(|| Some(("stock", after(about, "stock")?)))?;
+    // What "you" have is in the bag, unless they say where.
+    let mut is_ours = there.is_some() || start.contains("we") || start == "stock";
+    while let Some((end, rest)) = ENDS.iter().find_map(|p| before(thing, p).map(|rest| (*p, rest))) {
+        is_ours |= end.contains("we");
+        thing = rest;
+    }
+    let thing = after(thing, "any").or_else(|| after(thing, "more")).unwrap_or(thing);
+    item_of(starts_with_article(thing), ears).filter(|_| is_ours).map(|token| order(&["stock", token]))
+}
+
 fn question(words: &[String]) -> Option<Question> {
     use Question::{Bag, Doing, Help, How, Places, Where, Why};
-    // "tell me where you are"
-    const ASKING: [&str; 4] = ["tell me", "let me know", "say", "report"];
     let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
     // Anything that starts so. What we carry answers the last three.
     if after(words, "why").is_some() {
@@ -660,13 +719,17 @@ enum Verb {
     Enchant,
     Attack,
     Shear,
+    /// Put away what it doesn't need, in the chests at home.
+    Store,
+    /// Look in the chests at home again.
+    LookInChests,
 }
 
 const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 34] = [
+const VERBS: [(Verb, &str); 36] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -731,6 +794,14 @@ const VERBS: [(Verb, &str); 34] = [
     (Verb::Enchant, "enchant"),
     (Verb::Attack, "attack"),
     (Verb::Shear, "shear"),
+    (
+        Verb::Store,
+        "store|put your loot away|put away your loot|put the loot away|put away the loot|store your loot|store the loot|stash your loot|stash your stuff|stash|put things away|put your stuff in the chests|put your things in the chests|put everything in the chests|put it in the chests|put them in the chests|put it all in the chests|put your loot in the chests|put your loot in the chest",
+    ),
+    (
+        Verb::LookInChests,
+        "check the chests|check the chest|check our chests|check my chests|check your chests|check all the chests|look in the chests|look in the chest|look in all the chests|look through the chests|chests|count the chests|check the storage",
+    ),
 ];
 
 fn verb_of(words: &[String]) -> Option<(Verb, &str, &[String])> {
@@ -1155,6 +1226,8 @@ impl Plan {
             Verb::Lead => self.lead(phrase, rest, ears)?,
             Verb::Harvest => self.push(order(&["harvest"])),
             Verb::Deposit => self.push(order(&["deposit"])),
+            Verb::Store => self.push(order(&["store"])),
+            Verb::LookInChests => self.push(order(&["chests"])),
             Verb::Sleep => self.push(order(&["sleep"])),
             Verb::Surface => self.push(order(&["surface"])),
             Verb::Home => self.push(order(&["goto", "@home"])),
@@ -1364,7 +1437,11 @@ impl Plan {
             return cannot(format!("I don't know what \"{}\" is. Use its name in the game.", rest.join(" ")));
         };
         if in_chest.is_some() {
-            self.push(order(&["take", token, &count.unwrap_or(64).to_string()]));
+            match to {
+                // "bring me iron from the chests"
+                Some(name) => self.push(order(&["bring", token, &count.unwrap_or_else(|| usual(token)).to_string(), &name])),
+                None => self.push(order(&["take", token, &count.unwrap_or(64).to_string()])),
+            }
             return Ok(());
         }
         // "a steak" is one, "steak" is a meal or a few.
@@ -1613,6 +1690,10 @@ pub fn understand(text: &str, ears: &Ears) -> Heard {
         }
         // "you ok" is a question before it loses the "ok".
         let plain = without_politeness(clause);
+        if let Some(order) = stock_question(clause, ears).or_else(|| stock_question(plain, ears)) {
+            plan.push(order);
+            continue;
+        }
         if let Some(asked) = question(clause).or_else(|| question(plain)) {
             talk.get_or_insert(Heard::Ask(asked));
             // Among other things it's answered when its turn comes.
@@ -1691,8 +1772,8 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         !words.is_empty() && (ears.item)(&words.join("_").to_lowercase()).is_some()
     };
     match name.to_lowercase().as_str() {
-        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" => args.is_empty(),
-        "say" | "move" => true,
+        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" => args.is_empty(),
+        "say" | "move" | "area" => true,
         "skill" => matches!(args, [] | ["on" | "off"]),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,
@@ -1710,13 +1791,15 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             let words = args[..n].join(" ");
             words.eq_ignore_ascii_case("home") || tidy_name(&words).is_ok_and(|name| ears.places.contains(&name))
         }),
+        "stock" => args.is_empty() || counted(args),
         "get" | "take" | "plan" | "mine" | "farm" | "plant" => counted(args),
         "fish" => match args {
             [] => true,
             [n] => number(n),
             _ => false,
         },
-        "give" => {
+        "bring" if args.is_empty() || args[0].eq_ignore_ascii_case("gear") => false,
+        "give" | "bring" => {
             let is_thing = |n: usize| args[..n].join("_").eq_ignore_ascii_case("gear") || (ears.item)(&args[..n].join("_")).is_some();
             let words = (1..=args.len()).rev().find(|&n| is_thing(n));
             args.is_empty()

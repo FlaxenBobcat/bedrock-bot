@@ -11,6 +11,7 @@ use super::bag::{food_points, is_raw};
 use super::fish::Tally;
 use super::gather::{Choice, Quarry};
 use super::planner::{Act, PlanStep, Token, fits};
+use super::stores::{Chest, away, now};
 use super::travel::apart;
 use super::walk::{flat, middle};
 use super::work::{GiveUp, Outcome};
@@ -195,11 +196,16 @@ impl Bot {
         self.dishes().filter(|(d, _)| d.takes == 1).map(|(d, n)| (d.meal, self.count(d.meal) + n.min(BATCH * 2))).collect()
     }
 
-    /// Our own chest, if it's close and there may be something to eat in it.
+    /// Our own chest or another one at home, if it's close and there may be something to eat in it.
     fn chest_with_food(&self) -> Option<Pos> {
-        let home = self.home().filter(|&h| flat(middle(h), self.position.get()) < CHEST)?;
-        let is_empty = self.stock_at(home).is_some_and(|stock| !stock.iter().any(|s| food_points(s.0) > 0.0));
-        (!is_empty).then_some(home)
+        let is_close = |&p: &Pos| flat(middle(p), self.position.get()) < CHEST;
+        let has_food = |c: &Chest| c.items.keys().any(|name| food_points(name) > 0.0);
+        let home = self.home()?;
+        let known = self.chests_at_home();
+        let others = || known.iter().filter(|c| has_food(c)).map(Chest::pos).filter(is_close);
+        // Our own may have some if it has, or if we haven't looked lately.
+        let is_worth_a_look = known.iter().find(|c| c.covers(home)).is_none_or(|c| has_food(c) || c.seen + 1200 < now());
+        Some(home).filter(is_close).filter(|_| is_worth_a_look).or_else(|| others().min_by_key(|&p| away(p, self.feet()) as i64))
     }
 
     /// Going for these kinds of animals.
@@ -349,7 +355,7 @@ impl Bot {
 
     /// With nothing to do, keeps the larder stocked. Called every tick that there's no job.
     pub fn look_after_needs(self: &Rc<Self>) {
-        if self.turn_in() {
+        if self.turn_in() || self.keep_house() {
             return;
         }
         let next = &self.work.gather.next.larder;

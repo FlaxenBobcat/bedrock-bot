@@ -20,6 +20,7 @@ const { values: opt } = parseArgs({
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
+    chests: { type: 'boolean', default: false }, // only what's in the chests at home
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
@@ -187,6 +188,97 @@ async function stocking (server, bot) {
   })
 }
 
+// A storeroom in the air: the bot looks in the chests by itself, puts things away, and brings them again.
+async function storing (server, bot, folder, port) {
+  const [x, y, z] = [1000, 150, 1000]
+  const at = (dx, dz, dy = 0) => `${x + dx} ${y + dy} ${z + dz}`
+  // The chests, by what goes in them to begin with. The two in the middle are one double chest, and nobody can get to the last.
+  const chests = [
+    { at: at(-6, -8), block: 'chest ["minecraft:cardinal_direction"="south"]', items: { cobblestone: 64 } },
+    { at: at(0, -8), block: 'chest ["minecraft:cardinal_direction"="south"]', items: { iron_ingot: 40 } },
+    { at: at(1, -8), block: 'chest ["minecraft:cardinal_direction"="south"]', items: {} },
+    { at: at(6, -8), block: 'barrel', items: { bread: 5 } },
+    { at: at(8, 3), block: 'chest ["minecraft:cardinal_direction"="north"]', items: { diamond: 9 } }
+  ]
+  const player = await joinPlayer('TestPlayer', folder, port)
+  const ready = await check('a storeroom', async () => {
+    server.tell('effect @a resistance 1000 255 true') // or they fall to their death before there's a floor
+    server.tell(`tickingarea add ${at(-16, -16)} ${at(16, 16)} store true`)
+    await until('the floor', 60, async () => {
+      server.tell(`tp ${bot.name} ${at(0, 0, 1)}`)
+      server.tell(`tp ${player.name} ${at(3, 3, 1)}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${at(-14, -14, -1)} ${at(14, 14, -1)} stone`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return /[1-9]\d* blocks filled/.test(server.log.slice(from))
+    })
+    for (const c of chests) {
+      await server.ask(`setblock ${c.at} ${c.block}`, /Block placed/i)
+      let slot = 0
+      for (const [item, n] of Object.entries(c.items)) await server.ask(`replaceitem block ${c.at} slot.container ${slot++} ${item} ${n}`, /Replaced/i)
+    }
+    server.tell(`fill ${at(7, 2)} ${at(9, 4, 2)} glass keep`)
+    await until('both standing on the floor', 30, async () => {
+      server.tell(`tp ${bot.name} ${at(0, 0)}`)
+      server.tell(`tp ${player.name} ${at(3, 3)}`)
+      await sleep(2000)
+      return (await bot.state()).position?.y === y && Math.abs((await server.where(player.name)).y - y) < 0.5 && seesGround(bot)
+    })
+  })
+  if (!ready) return player.leave()
+
+  await check('looks in the chests by itself', async () => {
+    await until('seeing the chest', 20, async () => /I'll use/.test(await bot.order('home', String(x), String(y), String(z - 8)).catch(() => '')))
+    const all = await until('knowing what is in them', 60, async () => { const r = await bot.order('tell', 'what is in the chests?'); return /the 3 chests/.test(r) && r })
+    for (const w of ['64 cobblestone', '40 iron ingot', '5 bread']) if (!all.includes(w)) throw new Error(`it said: ${all}`)
+    if (/diamond/.test(all)) throw new Error('it got into the chest behind glass')
+    return all
+  })
+  await check('puts its loot away by itself', async () => {
+    // One stack at a time, so that the bag fills up. Two of the kinds have a chest already.
+    for (const [item, n] of [['cobblestone', 10], ['raw_iron', 6], ['bone', 6], ['oak_log', 6]]) for (let i = 0; i < n; i++) server.tell(`give ${bot.name} ${item} 64`)
+    server.tell(`give ${bot.name} iron_sword 1`)
+    await until('the things in its bag', 20, async () => await bot.has(/^raw_iron$/) === 384 && await bot.has(/^iron_sword$/) === 1)
+    await until('an empty bag', 60, async () => await bot.has(/^(raw_iron|bone)$/) === 0 && await bot.has(/^cobblestone$/) <= 64)
+    if (!await bot.has(/^iron_sword$/)) throw new Error('it gave up its sword')
+    const reply = await bot.order('stock', 'cobblestone')
+    if (!/640 cobblestone|576 cobblestone/.test(reply) || !reply.includes(chests[0].at.replaceAll(' ', ', '))) throw new Error(`it said: ${reply}`)
+    return reply
+  })
+  await check('brings something from the chests', async () => {
+    await player.type(`!bring iron 25 ${player.name}`)
+    await until('25 iron in the bag of the player, as the server sees it', 60, async () => {
+      const from = server.log.length
+      server.tell(`testfor @a[name=${player.name},hasitem={item=iron_ingot,quantity=25}]`)
+      await sleep(500)
+      return /Found/.test(server.log.slice(from))
+    })
+    const reply = await until('15 left', 10, async () => { const r = await bot.order('stock', 'iron'); return /\b15 iron/.test(r) && r })
+    return reply
+  })
+  await check('fetches from the chests when asked in a sentence', async () => {
+    await player.type(`${bot.name}, get me 5 bread`)
+    await until('5 bread in the bag of the player, as the server sees it', 60, async () => {
+      const from = server.log.length
+      server.tell(`testfor @a[name=${player.name},hasitem={item=bread,quantity=5}]`)
+      await sleep(500)
+      return /Found/.test(server.log.slice(from))
+    })
+  })
+  await check('notices a chest that has changed or gone', async () => {
+    server.tell(`setblock ${chests[3].at} air`)
+    server.tell(`replaceitem block ${chests[0].at} slot.container 26 emerald 7`)
+    await sleep(1000)
+    await bot.order('chests')
+    await until('hearing of the chest behind glass', 60, () => /I couldn't get into 1\./.test(bot.log))
+    const reply = await until('the emeralds', 60, async () => { const r = await bot.order('tell', 'how many emeralds do we have?'); return /\b7 emerald/.test(r) && r })
+    if (!/the 2 chests/.test(await bot.order('stock', 'elytra'))) throw new Error('it still knows the barrel')
+    return reply
+  })
+  player.leave()
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
@@ -313,7 +405,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
+    : (opt.food || opt.chests ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -325,6 +417,7 @@ async function main () {
   })
 
   if (joined && opt.food) await stocking(server, bots[0])
+  else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots

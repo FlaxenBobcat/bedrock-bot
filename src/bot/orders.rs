@@ -11,18 +11,18 @@ use super::fish::{NO_ROD, Tally};
 use super::handover::kind_in;
 use super::hands::REACH;
 use super::life::End;
-use super::planner::{Token, first_source};
+use super::planner::{Token, first_source, fits};
 use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 26] = [
+pub const FROM_PANEL: [&str; 31] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
-    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead",
+    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
-const QUESTIONS: [&str; 6] = ["help", "pos", "map", "status", "say", "plan"];
+const QUESTIONS: [&str; 7] = ["help", "pos", "map", "status", "say", "plan", "stock"];
 
 const MOST: i32 = 2304;
 
@@ -218,6 +218,11 @@ impl Bot {
             "farm" => self.order_farm(args),
             "home" => self.order_home(args, sender),
             "take" => self.order_take(args, sender),
+            "stock" => self.order_stock(args),
+            "chests" => self.order_chests(),
+            "store" => self.order_store(),
+            "bring" => self.order_bring(args, sender),
+            "fetch" => self.order_fetch(args),
             "harvest" => {
                 self.stand_down("starting a job");
                 self.start_job("harvesting", true, |bot| async move { bot.harvest().await });
@@ -225,6 +230,7 @@ impl Bot {
             "plant" => self.order_plant(args),
             "fish" => self.order_fish(args),
             "build" => self.order_build(args, sender),
+            "area" => self.order_area(args),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -281,10 +287,15 @@ impl Bot {
             "place [add|go|forget <name>]",
             "lead <place> [player]",
             "take <item> [count]",
+            "stock [item]",
+            "bring <item> [count] [player]",
+            "store",
+            "chests",
             "harvest",
             "fish [count]",
             "plant <crop>",
             "build [plan] [at x y z]",
+            "area look|chop|harvest|clear <x> <z> <x> <z>",
             "sleep",
             "gear iron|diamond",
             "guard [player]",
@@ -432,6 +443,13 @@ impl Bot {
         self.start_job(format!("getting {label}"), false, move |bot| async move { bot.fetch_and_come_up(token, total).await });
     }
 
+    /// What a sentence such as "get me some iron" comes to: out of the chests at home if it's there, or else like `get`.
+    fn order_fetch(self: &Rc<Self>, args: &[&str]) {
+        if !self.wanted(args, 1).is_some_and(|w| self.fetch_from_stock(w.token, w.count)) {
+            self.order_get(args);
+        }
+    }
+
     /// Get this item, however it's done. With a number it stops there, otherwise it goes on until told to stop, filling
     /// the chest chosen with `home`.
     fn order_farm(self: &Rc<Self>, args: &[&str]) {
@@ -530,22 +548,47 @@ impl Bot {
             matches!(n, "gear" | "all") || kind_in(n).is_some() || self.count(n) > 0 || self.planner().is_some_and(|p| p.token_for(n).is_some())
         };
         let Gift { what, count, to } = read_gift(args, is_known);
+        let Some(to) = self.receiver(to, sender) else { return };
+        // Put away since they last saw us with it.
+        if let Some(token) = self.planner().and_then(|p| p.token_for(&what)).filter(|t| self.belongings().iter().all(|b| !fits(t, b.0)))
+            && self.in_stock(token) > 0
+        {
+            return self.bring(token, count, to);
+        }
+        let wanted = super::handover::Wanted::read(&what, count);
+        self.start_job(format!("giving {} to {to}", wanted.told()), true, move |bot| {
+            let (wanted, to) = (wanted.clone(), to.clone());
+            async move { bot.give(wanted, &to).await.map(drop) }
+        });
+    }
+
+    /// Who gets what we hand over. Says so if there's nobody.
+    fn receiver(&self, to: Option<String>, sender: &str) -> Option<String> {
         let is_found = |n: &str| self.find_player(n).is_some();
         let asked_for = to.clone().unwrap_or_else(|| sender.to_owned());
         let to = match &to {
             Some(to) => [Some(to.as_str()), to.split(' ').next()].into_iter().flatten().find(|n| is_found(n)).map(str::to_owned),
             None => Some(sender.to_owned()).filter(|n| is_found(n)).or_else(|| self.course.following().filter(|n| is_found(n))),
         };
-        let Some(to) = to else {
-            let who =
-                if asked_for.is_empty() { "Who should I give it to?".into() } else { format!("I can't see {asked_for}. Come closer and ask again.") };
-            return self.refuse_for_now(who);
-        };
-        let wanted = super::handover::Wanted::read(&what, count);
-        self.start_job(format!("giving {} to {to}", wanted.told()), true, move |bot| {
-            let (wanted, to) = (wanted.clone(), to.clone());
-            async move { bot.give(wanted, &to).await.map(drop) }
-        });
+        if to.is_none() {
+            self.refuse_for_now(match asked_for.as_str() {
+                "" => "Who should I give it to?".into(),
+                who => format!("I can't see {who}. Come closer and ask again."),
+            });
+        }
+        to
+    }
+
+    /// `bring <item> [count] [player]`: out of the chests at home.
+    fn order_bring(self: &Rc<Self>, args: &[&str], sender: &str) {
+        let planner = self.planner();
+        let token_for = |n: &str| planner.as_ref().and_then(|p| p.token_for(n));
+        let Gift { what, count, to } = read_gift(args, |n| token_for(n).is_some());
+        let Some(token) = token_for(&what).filter(|_| !args.is_empty()) else { return self.usage("bring <item> [how many] [player]") };
+        if let Some(to) = self.receiver(to, sender) {
+            self.say(format!("Bringing {to} {} from the chests.", spaced(token)));
+            self.bring(token, count, to);
+        }
     }
 
     /// Hands over what we picked up when they died.

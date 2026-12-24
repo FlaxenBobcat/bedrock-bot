@@ -1,9 +1,13 @@
 // Works out which of Mojang's pictures shows which item, and packs that into assets/data/pictures.json.gz. The pictures themselves
 // are Mojang's and stay out of here: the program gets those it needs from the same place, see src/pictures.rs.
+// It also works out the colour each block has on the console's map, as the average of the picture on top of it, and packs those into
+// assets/data/colours.json.gz.
+// It needs a package, so first: npm install --prefix tools
 // It reads assets/data/game.json.gz, so make that first: node tools/gen-data.js && node tools/gen-pictures.js
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
+const { PNG } = require('pngjs')
 
 const VERSION = 'v1.26.70.3'
 const REPO = 'Mojang/bedrock-samples'
@@ -51,6 +55,36 @@ const FACES = {
 }
 // Blocks drawn as a flat picture although they fill some room.
 const FLAT = /pane$|_bars$|^ladder$|rail$|^web$|vine|sapling|coral|_fan|roots$|sprouts|lichen|torch$|lantern$|chain$|flower|tulip|orchid|allium|bluet|daisy|poppy|dandelion|lilac|rose|peony|fern|bush|grass$|mushroom$|fungus$|propagule|dripleaf|spore_blossom|cobweb|lever|tripwire|trip_wire|waterlily|candle$|cluster$|_bud$|rod$|kelp|seagrass|pickle|egg$|bamboo$|scaffolding|sculk_vein|frame$|campfire|petals|pointed_dripstone|eyeblossom|leaf_litter|wildflowers|hanging_moss|dry_grass|spawn$|structure_void|barrier|light_block/
+
+// What Mojang colours in by where it grows, and has no coloured picture of: as on the plains.
+const GREEN = [[/^waterlily$/, [32, 128, 48]], [/vine$/, [119, 171, 47]], [/^(water|flowing_water)$/, [63, 118, 228]]]
+
+/** The average colour of a TGA picture's pixels, or of a PNG's. Pixels that don't show don't count. */
+function average (file, isTga) {
+  let pixels
+  if (isTga) {
+    const bytes = file[16] / 8
+    const at = 18 + file[0]
+    if (file[2] !== 2 && file[2] !== 10) return null
+    pixels = []
+    const add = (i) => pixels.push(file[i + 2], file[i + 1], file[i], bytes === 4 ? file[i + 3] : 255)
+    const all = file.readUInt16LE(12) * file.readUInt16LE(14) * 4
+    for (let i = at; pixels.length < all;) {
+      if (file[2] === 2) { add(i); i += bytes; continue }
+      const n = (file[i] & 127) + 1
+      const isRun = file[i++] & 128
+      for (let k = 0; k < n; k++) { add(i); if (!isRun) i += bytes }
+      if (isRun) i += bytes
+    }
+  } else pixels = PNG.sync.read(file).data
+  const sum = [0, 0, 0, 0]
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3]
+    for (let c = 0; c < 3; c++) sum[c] += pixels[i + c] * a
+    sum[3] += a
+  }
+  return sum[3] ? sum.slice(0, 3).map(s => s / sum[3]) : null
+}
 
 ;(async () => {
   const [blocks, items, terrain] = (await Promise.all(['blocks.json', 'textures/item_texture.json', 'textures/terrain_texture.json'].map(f => get(RAW + f)))).map(loose)
@@ -130,4 +164,34 @@ const FLAT = /pane$|_bars$|^ladder$|rail$|^web$|vine|sapling|coral|_fan|roots$|s
   fs.writeFileSync(file, zlib.gzipSync(JSON.stringify({ from: RAW + 'textures/', items: shown, others: extra }), { level: 9 }))
   console.log(`${Object.keys(shown).length} items, ${used.size} pictures: ${fs.statSync(file).size} bytes. Without: ${none.length}`)
   if (process.argv.includes('-v')) console.log(none.join(' '))
+
+  // The colours for the map.
+  const tops = new Map() // the picture on top of each block
+  for (const { name } of game.blocks) {
+    const b = blocks[{ grass_block: 'grass', sea_lantern: 'seaLantern' }[name] ?? name]
+    const sides = b?.carried_textures ?? b?.textures
+    const key = typeof sides === 'string' ? sides : sides?.up ?? sides?.side
+    const p = key && first(terrain.texture_data[key])
+    if (p && files.has(p)) tops.set(name, p)
+  }
+  const colours = new Map()
+  const left = [...new Set(tops.values())]
+  await Promise.all(Array.from({ length: 16 }, async () => {
+    for (let p; (p = left.pop());) {
+      const r = await fetch(`${RAW}textures/${p}.${files.get(p)}`, { headers: { 'user-agent': 'gen-pictures' } })
+      if (!r.ok) throw new Error(`${p}: ${r.status}`)
+      colours.set(p, average(Buffer.from(await r.arrayBuffer()), files.get(p) === 'tga'))
+    }
+  }))
+  const palette = {}
+  for (const [name, p] of tops) {
+    let c = colours.get(p)
+    if (!c) continue
+    const green = GREEN.find(([test]) => test.test(name))?.[1]
+    if (green) c = /water$/.test(name) ? green : c.map((v, i) => v * green[i] / 255)
+    palette[name] = c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')
+  }
+  const packed = path.join(DATA, 'colours.json.gz')
+  fs.writeFileSync(packed, zlib.gzipSync(JSON.stringify(palette), { level: 9 }))
+  console.log(`${Object.keys(palette).length} colours: ${fs.statSync(packed).size} bytes. Without: ${game.blocks.length - Object.keys(palette).length}`)
 })()
