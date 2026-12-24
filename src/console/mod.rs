@@ -9,6 +9,7 @@ mod map;
 pub mod member;
 mod preview;
 mod server;
+mod solid;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -859,6 +860,18 @@ impl Console {
         tokio::task::spawn_blocking(move || previews.picture(id, layer)).await.ok()?
     }
 
+    /// The outsides of a plan, for the 3D view.
+    async fn plan_faces(&self, id: &str) -> Result<Vec<u8>, Refusal> {
+        let (id, previews) = (id.parse().ok(), self.previews.clone());
+        let Some(id) = id else { return refuse(404, "Not found") };
+        let faces = tokio::task::spawn_blocking(move || previews.faces(id)).await.or_else(|e| refuse(500, e.to_string()))?;
+        match faces {
+            Some(Some(faces)) => Ok(faces),
+            Some(None) => refuse(400, "That plan has too many blocks for the 3D view. The map from above still shows it."),
+            None => refuse(404, "Not found"),
+        }
+    }
+
     // ---- The map ----
 
     /// Takes in what the bots see, for as long as the console runs.
@@ -917,6 +930,19 @@ impl Console {
         let (x, z, atlas, server) = (place(x)?, place(z)?, self.atlas.clone(), self.server().ok()?);
         let paint = move || if is_small { atlas.small_picture(&server, dimension, x, z) } else { atlas.picture(&server, dimension, x, z) };
         tokio::task::spawn_blocking(paint).await.ok()?
+    }
+
+    /// The heights and colours of a piece of land, for the 3D view: "0/-64/32/300/280/1" is that of
+    /// the overworld from -64, 32 on, 300 columns to the east and 280 to the south. The last number is how far apart they are.
+    async fn relief(&self, path: &str) -> Option<Vec<u8>> {
+        let numbers: Option<Vec<i32>> = path.split('/').map(|n| n.parse().ok()).collect();
+        let [dimension, x, z, wide, deep, step] = numbers?.try_into().ok()?;
+        let is_fine = |from: i32, long: i32| from.abs() < 1 << 28 && (1..=map::WIDEST_RELIEF).contains(&long);
+        if !is_fine(x, wide) || !is_fine(z, deep) || !(1..=64).contains(&step) {
+            return None;
+        }
+        let (atlas, server) = (self.atlas.clone(), self.server().ok()?);
+        tokio::task::spawn_blocking(move || atlas.relief(&server, dimension, (x, z), (wide, deep), step)).await.ok()
     }
 
     async fn wipe_map(&self) -> Reply {

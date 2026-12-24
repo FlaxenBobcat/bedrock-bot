@@ -30,32 +30,73 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  build:
+  # The checks and the packing run side by side. Nothing is published unless all of them pass.
+  windows:
+    name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - name: clippy
+            run: cargo clippy --locked --all-targets
+            clean: cargo clean -p bedrock-bot
+            target: target
+          - name: test
+            run: cargo test --locked
+            clean: cargo clean -p bedrock-bot
+            target: target
+          - name: app
+            run: powershell -ExecutionPolicy Bypass -File tools\make-app.ps1
+            clean: cargo clean -p bedrock-bot --release --target x86_64-pc-windows-msvc --target-dir target/app
+            target: target/app
     env:
       # One of the packages has parts in assembly. This takes the ready-made ones, so it needs no assembler.
       AWS_LC_SYS_PREBUILT_NASM: 1
+      # Files that only help the next build on the same computer, or a debugger, take time to write.
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          echo "version=$(rustc -V | tr ' ()' '-')" >> "$GITHUB_OUTPUT"
         shell: bash
-      - run: cargo clippy --locked --all-targets
-      - run: cargo test --locked
-      - run: ./tools/make-app.ps1
-        shell: powershell
-      - uses: actions/upload-artifact@v7
+      # The compiled packages, kept from an earlier build of dev. A release on main compiles everything itself.
+      - id: cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ${{ matrix.target }}
+          key: ${{ matrix.name }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'tools/make-app.ps1', '.github/workflows/windows-program.yml') }}
+      - run: ${{ matrix.run }}
+      - if: matrix.name == 'app'
+        uses: actions/upload-artifact@v7
         with:
           name: BotConsole
           path: dist/BotConsole-*.zip
           if-no-files-found: error
           retention-days: 14
+      # Only the packages are kept, not our own code.
+      - if: github.ref == 'refs/heads/dev' && steps.cache.outputs.cache-hit != 'true'
+        run: ${{ matrix.clean }}
+      - if: github.ref == 'refs/heads/dev' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ${{ matrix.target }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   release:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
-    needs: build
+    needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -91,12 +132,8 @@ jobs:
           gh release create "v$BOT_VERSION" "$zip" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md --generate-notes --notes-start-tag "$since" "${kind[@]}"
 
   image:
-    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -107,11 +144,31 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=$BOT_VERSION" .
+          docker save -o image.tar bedrock-bot
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: image
+          path: image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-image:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+    needs: [windows, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
       - name: Publish the image
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          docker load -i image.tar
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           if [ "$GITHUB_REF" = refs/heads/dev ]; then tag=dev; else tag=latest; fi
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

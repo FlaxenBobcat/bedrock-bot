@@ -148,14 +148,23 @@ fn is_same(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// Spread over the processor's cores, since the routes take minutes on one.
 fn check(what: &str, answer: fn(&World, &Value) -> Value) {
-    let r = reference();
-    let worlds: Vec<World> = list(&r["worlds"]).iter().map(|w| unpack(w.as_str().unwrap())).collect();
-    assert!(!list(&r[what]).is_empty());
-    for (n, t) in list(&r[what]).iter().enumerate() {
-        let (got, want) = (answer(&worlds[int(&t["world"]) as usize], &t["asked"]), &t["answer"]);
-        assert!(is_same(&got, want), "{what} {n}, {}:\n{got}\nbut it was\n{want}", t["asked"]);
-    }
+    let r = &reference();
+    let asked = list(&r[what]);
+    assert!(!asked.is_empty());
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    std::thread::scope(|s| {
+        for core in 0..cores {
+            s.spawn(move || {
+                let worlds: Vec<World> = list(&r["worlds"]).iter().map(|w| unpack(w.as_str().unwrap())).collect();
+                for (n, t) in asked.iter().enumerate().skip(core).step_by(cores) {
+                    let (got, want) = (answer(&worlds[int(&t["world"]) as usize], &t["asked"]), &t["answer"]);
+                    assert!(is_same(&got, want), "{what} {n}, {}:\n{got}\nbut it was\n{want}", t["asked"]);
+                }
+            });
+        }
+    });
 }
 
 #[test]

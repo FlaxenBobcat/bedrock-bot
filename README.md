@@ -118,6 +118,8 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 
 In the console the plan is also drawn on the map, at its real size. Click the map where its middle should go, and X, height and Z are filled in. The slider shows one layer at a time, and “Put this layer at ground level” sets the height by it, for a plan that has a cellar or lies underground.
 
+“3D view” turns the map into the land with the building on it, as a see-through ghost that moves along when you change the numbers. The slider cuts it off at a layer, and “See through the ground” shows what’s below.
+
 ## Features
 
 **Coded** means it's in the program. **Confirmed working** is filled in by hand, once we've watched a bot do it in the game. Blank means it hasn't been checked yet.
@@ -133,6 +135,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Draws a map of the land the bots have seen | Yes | |
 | Sends bots to a spot clicked on the map | Yes | |
 | Shows a building plan on the map before it's built | Yes | |
+| Shows a building plan in 3D on the land | Yes | |
 | Only takes chat orders from players you choose | Yes | |
 | Understands ordinary sentences | Yes | |
 | Runs in Docker | Yes | |
@@ -247,6 +250,6 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of t
 
 ## Credits
 
-The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory and for breeding animals come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The ten skins were drawn for this project and have the same licence as the code.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory and for breeding animals come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The 3D view is drawn with [three.js](https://threejs.org), and the idea for it comes from [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) by PrismarineJS. The ten skins were drawn for this project and have the same licence as the code.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

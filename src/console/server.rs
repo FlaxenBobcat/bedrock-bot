@@ -145,6 +145,16 @@ impl Console {
                         // Its address changes along with it.
                         return self.land_picture(which).await.map_or_else(Reply::not_found, |png| Reply::text("image/png", png).to_keep());
                     }
+                    "/solid.js" => return Reply::text("text/javascript", include_str!("../../assets/pages/solid.js")),
+                    // The page asks for it by its version.
+                    "/three.js" => return Reply::text("text/javascript", include_str!("../../assets/pages/three.js")).to_keep(),
+                    path if let Some(where_) = path.strip_prefix("/relief/") => {
+                        return self.relief(where_).await.map_or_else(Reply::not_found, |land| Reply::text("application/octet-stream", land));
+                    }
+                    path if let Some(id) = path.strip_prefix("/faces/") => match self.plan_faces(id).await {
+                        Ok(faces) => return Reply::text("application/octet-stream", faces).to_keep(),
+                        Err(refusal) => Err(refusal),
+                    },
                     path if let Some(which) = path.strip_prefix("/plan/") => {
                         return self.plan_picture(which).await.map_or_else(Reply::not_found, |png| Reply::text("image/png", png).to_keep());
                     }

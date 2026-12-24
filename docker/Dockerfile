@@ -10,7 +10,8 @@ COPY LICENSE /licenses/bedrock-bot.txt
 RUN cd "$CARGO_HOME"/registry/src/* \
     && find . -type f \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'copyright*' \) -exec cp --parents -t /licenses {} + \
     && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /licenses/rust.html \
-    && { printf 'minecraft-data\nCopyright (c) PrismarineJS\n\n'; cat /build/assets/windows/mit.txt; } > /licenses/minecraft-data.txt
+    && { printf 'minecraft-data\nCopyright (c) PrismarineJS\n\n'; cat /build/assets/windows/mit.txt; } > /licenses/minecraft-data.txt \
+    && { printf 'three.js\nCopyright (c) 2010-2026 three.js authors\n\n'; cat /build/assets/windows/mit.txt; } > /licenses/three.txt
 
 FROM gcr.io/distroless/cc-debian12
 COPY --from=build /build/target/release/bedrock-bot /bedrock-bot
