@@ -67,6 +67,10 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 |---|---|
 | `come`, `follow [player]`, `stop` | Comes to you, follows someone, or stops |
 | `goto <x> [y] <z>` | Goes to a place |
+| `ride boat [<x> <z>]` | Crosses water in a boat: an empty one nearby, its own, or one it makes. Walks the rest. A place's name or `home` works too |
+| `ride horse [<x> <z>]` | The same on a tame horse nearby. Give it a saddle if the horse has none |
+| `ride minecart [<x> <z>]` | The same in a minecart, as far as the rails go |
+| `ride off` | Gets off |
 | `surface` | Digs up to open sky |
 | `get <item> [count]` | Gets an item by mining, crafting, smelting, hunting or harvesting |
 | `plan <item> [count]` | Says what getting an item would take |
@@ -222,7 +226,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Remembers named places | Yes | |
 | Leads you to a place | Yes | |
 | Tries another way when it's stuck | Yes | |
-| Uses boats, horses or minecarts | No | |
+| Uses boats, horses or minecarts | Yes | |
 | Goes to the Nether and back by itself | Yes | |
 | Builds and lights a Nether portal | Yes | |
 | **Gathering and crafting** | | |

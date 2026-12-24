@@ -16,10 +16,10 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 45] = [
+pub const FROM_PANEL: [&str; 46] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
-    "breed", "light", "tame", "pets", "enchant", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
+    "breed", "light", "ride", "tame", "pets", "enchant", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -248,6 +248,7 @@ impl Bot {
             "portal" => self.order_portal(args, sender),
             "enchant" => self.order_enchant(args),
             "brew" => self.order_brew(args),
+            "ride" => self.order_ride(args, sender),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -327,6 +328,8 @@ impl Bot {
             "area look|chop|harvest|clear <x> <z> <x> <z>",
             "enchant <item> [with <enchantment>]",
             "brew <potion> [long|strong] [splash] [count]",
+            "ride boat|horse|minecart [<x> <z> or a place]",
+            "ride off",
             "sleep",
             "gear iron|diamond",
             "guard [player]",

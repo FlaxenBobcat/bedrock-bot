@@ -49,6 +49,7 @@ mod potions;
 pub mod report;
 mod retreat;
 pub mod returning;
+mod ride;
 pub mod run;
 pub mod script;
 mod seek;
@@ -145,6 +146,7 @@ pub struct Bot {
     survey: Survey,
     sleep: beds::Sleep,
     line: fish::Line,
+    rides: ride::Rides,
     pub entities: RefCell<Entities>,
     pub players: RefCell<Vec<Player>>,
     /// Everyone online: unique ids and names.
@@ -198,6 +200,7 @@ impl Bot {
             survey: Survey::default(),
             sleep: beds::Sleep::default(),
             line: fish::Line::default(),
+            rides: ride::Rides::default(),
             entities: RefCell::default(),
             players: RefCell::default(),
             roster: RefCell::default(),
@@ -267,6 +270,9 @@ impl Bot {
 
     /// Whether our legs or chest are in water. Then we hold jump to stay up, as a player would.
     pub fn in_water(&self) -> bool {
+        if self.is_riding() {
+            return false;
+        }
         let p = self.position.get();
         let at = |up: f64| self.is_water(pos(p.x.floor() as i32, (p.y - EYE + up).floor() as i32, p.z.floor() as i32));
         at(0.1) || at(1.0)
@@ -306,6 +312,7 @@ impl Bot {
         self.track(&event);
         self.feel(&event);
         self.watch_line(&event);
+        self.watch_rides(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
             Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
@@ -548,9 +555,10 @@ impl Bot {
         self.survey_land();
         self.offer_help();
         let step = self.choose_step().unwrap_or_default();
+        let drive = self.ride_along(&step);
         let floating = !self.is_dead.get() && !step.dive && self.in_water();
         let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, holding: step.sneak, slow: step.slow * self.pace() };
-        if !self.is_dead.get() {
+        if !self.is_dead.get() && drive.is_none() {
             let p = self.body.borrow_mut().step(&*self.world.borrow(), self.position.get(), step.push, how);
             self.position.set(p);
             let mut moved = self.moved.borrow_mut();
@@ -560,14 +568,15 @@ impl Bot {
             moved.push_back(Moved { tick: self.tick.get(), push: step.push, how });
         }
         // Look at what we're dealing with, or the way we're going.
-        self.look.set(step.look.unwrap_or(Look { pitch: 0.0, ..self.look.get() }));
-        self.send_input(&step, floating);
+        let ahead = drive.and_then(|d| d.look);
+        self.look.set(ahead.or(step.look).unwrap_or(Look { pitch: 0.0, ..self.look.get() }));
+        self.send_input(&step, floating, drive);
     }
 
     /// Staying alive comes first, then whatever we were told to do. But nothing interrupts a jump over a gap, or a move
     /// that was ordered.
     fn choose_step(self: &Rc<Self>) -> Option<Step> {
-        if !self.is_mid_jump() && !self.moves.is_ordered() {
+        if !self.is_mid_jump() && !self.moves.is_ordered() && !self.is_carried() {
             let step = self.survive_step();
             if step.is_some() {
                 return step;
@@ -587,16 +596,18 @@ impl Bot {
 
     /// Tells the server what we do this tick. Newer servers work out movement themselves, and a player that sends none of
     /// this is never moved at all, so it goes out every tick, also while we stand still.
-    fn send_input(&self, step: &Step, floating: bool) {
+    fn send_input(&self, step: &Step, floating: bool, drive: Option<ride::Drive>) {
         let Look { yaw, pitch } = self.look.get();
         // Which way we push, relative to where we look: left and forward.
         let (sin, cos) = yaw.to_radians().sin_cos();
         let (x, z) = step.push.unwrap_or_default();
         let speed = x.hypot(z);
         let push = if speed > 1e-6 { ((x * cos + z * sin) / speed, (z * cos - x * sin) / speed) } else { (0.0, 0.0) };
-        let sprint = step.sprint && step.push.is_some();
-        let sneak = step.sneak || step.dive;
-        let up = step.jump || floating;
+        // On something we ride, what we push is that. The server moves it, and us with it.
+        let push = drive.map_or(push, |d| (d.left, d.forward));
+        let sprint = step.sprint && step.push.is_some() && drive.is_none();
+        let sneak = (step.sneak || step.dive) && drive.is_none();
+        let up = (step.jump || floating) && drive.is_none();
         let (was_sprinting, was_sneaking) = (self.was_sprinting.replace(sprint), self.was_sneaking.replace(sneak));
         let held = [
             (button::UP, push.1 > 0.3),
@@ -607,7 +618,7 @@ impl Bot {
             (button::BLOCK_ACTION, !step.actions.is_empty()),
             (button::JUMP_DOWN, up),
             (button::JUMPING, up),
-            (button::START_JUMPING, step.jump),
+            (button::START_JUMPING, step.jump && drive.is_none()),
             (button::WANT_UP, up),
             (button::SPRINT_DOWN, sprint),
             (button::SPRINTING, sprint),

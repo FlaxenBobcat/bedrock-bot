@@ -306,10 +306,10 @@ impl Bot {
 
     /// The job's step for this tick. None: there's no job.
     pub fn work_step(self: &Rc<Self>) -> Option<Step> {
-        if !self.is_working() {
+        if !self.is_working() && !self.is_riding() {
             self.look_after_needs();
         }
-        if !self.is_working() {
+        if !self.is_working() && !self.is_riding() {
             self.do_chores();
         }
         if self.is_working()

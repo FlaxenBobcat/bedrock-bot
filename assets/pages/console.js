@@ -177,6 +177,7 @@ const TYPES = [
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
   { id: 'come', name: 'Go to a player', fields: ['player'] },
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
+  { id: 'ride', name: 'Ride somewhere', fields: ['vehicle', 'xyz'], hint: 'Or click a spot on the map. It uses a boat, tame horse or minecart nearby, and can make a boat itself. A minecart only goes where the rails go.' },
   { id: 'build', name: 'Build', fields: ['plan', 'around', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground. X, height and Z are its lowest corner.' },
   { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
   { id: 'nether', name: 'Go to the Nether', fields: [], hint: 'Walks through the nearest portal it knows or sees.' },
@@ -310,7 +311,8 @@ function readJob () {
     }
   }
   if (t.id === 'spar') job.friendly = $('until').value === 'friendly'
-  if (t.id === 'goto') {
+  if (t.id === 'ride') job.vehicle = $('vehicle').value
+  if (t.id === 'goto' || t.id === 'ride') {
     for (const k of ['x', 'y', 'z']) {
       job[k] = $(k).value.trim()
       if (k === 'y' && !job[k]) continue

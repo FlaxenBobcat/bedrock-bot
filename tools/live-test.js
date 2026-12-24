@@ -21,6 +21,7 @@ const { values: opt } = parseArgs({
     villagers: { type: 'boolean', default: false }, // only trade with villagers
     tame: { type: 'boolean', default: false }, // only tame animals
     trees: { type: 'boolean', default: false }, // only cut trees, and see that they're planted again
+    rides: { type: 'boolean', default: false }, // only ride a boat, a horse and a minecart
     light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
     nether: { type: 'boolean', default: false }, // only build a portal, go to the Nether and come back
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
@@ -35,7 +36,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -1030,6 +1031,84 @@ async function planting (server, bot) {
   })
 }
 
+// Three tracks high up in the air: a lake with an island in the middle, a field with a wall, lava and a step up,
+// and a railway with corners. The bot has to get to the other end of each, by riding.
+// The server only builds near a player, so the bot stands in the middle while it does.
+async function riding (server, bot) {
+  const [y, z] = [150, 1000]
+  const track = { boat: 1000, horse: 1100, minecart: 1200 } // the middle of each, which is 40 wide and 80 long
+  const lay = async (x, orders) => {
+    await until('the ground', 60, async () => {
+      server.tell(`tp ${bot.name} ${x} ${y + 1} ${z + 35}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${x - 20} ${y - 2} ${z - 5} ${x + 20} ${y - 1} ${z + 75} stone`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return /[1-9]\d* blocks filled/.test(server.log.slice(from))
+    })
+    for (const o of orders) server.tell(o)
+    await sleep(500)
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+    await until('standing there', 20, async () => (await bot.state()).position?.y === y && seesGround(bot))
+    await sleep(1500) // for the changes to reach its map
+  }
+  // Rides there, and says how far it came that way.
+  const ride = async (kind, x, to, seconds) => {
+    const from = bot.log.length
+    await bot.order('ride', kind, String(to.x), String(to.z))
+    const [said] = await until('its report', seconds, () => /(I'm at .* I came|I had to give up).*/.exec(bot.log.slice(from)))
+    const [, blocks] = /I came (\d+) blocks by/.exec(said) || []
+    if (/give up/.test(said) || blocks < 50) throw new Error(said)
+    if (/Buried/.test(bot.log.slice(from))) throw new Error('it got off into the ground')
+    const at = await server.where(bot.name)
+    if (apart(at, to) > 3) throw new Error(`the server has it at ${at.x}, ${at.y}, ${at.z}`)
+    return said
+  }
+
+  server.tell(`effect ${bot.name} resistance 1000 255 true`)
+  server.tell(`give ${bot.name} cooked_beef 8`)
+  await check('crosses water in a boat of its own, and takes it along', async () => {
+    const x = track.boat
+    await lay(x, [`fill ${x - 19} ${y - 1} ${z + 3} ${x + 19} ${y - 1} ${z + 69} water`, `fill ${x - 8} ${y - 1} ${z + 30} ${x + 8} ${y + 1} ${z + 38} stone`, `give ${bot.name} oak_boat`])
+    const said = await ride('boat', x, { x, z: z + 73 }, 90)
+    await until('the boat in its bag', 10, () => bot.has(/^oak_boat$/))
+    return said
+  })
+  await check('rides a tame horse', async () => {
+    const x = track.horse
+    await lay(x, [`fill ${x - 20} ${y} ${z + 20} ${x + 12} ${y + 1} ${z + 21} stone`, `fill ${x - 20} ${y} ${z + 40} ${x + 20} ${y} ${z + 75} stone`, `fill ${x - 20} ${y - 1} ${z + 30} ${x - 4} ${y - 1} ${z + 32} lava`,
+      `summon horse ${x} ${y} ${z + 3} 0 0 minecraft:ageable_grow_up`])
+    const none = await bot.order('ride', 'horse', String(x), String(z + 70)).then(() => until('its answer', 10, () => /I had to give up on .*tame horse.*/.exec(bot.log)))
+    if (!none) throw new Error('it rode a wild one')
+    server.tell(`event entity @e[type=horse,x=${x},y=${y},z=${z},r=20] minecraft:on_tame`)
+    await server.ask(`give ${bot.name} saddle`, /Gave|given/i)
+    await until('the saddle in its bag', 10, () => bot.has(/^saddle$/))
+    return ride('horse', x, { x, z: z + 70 }, 90)
+  })
+  await check('rides a minecart to where the rails go', async () => {
+    const x = track.minecart
+    await lay(x, [`fill ${x + 2} ${y} ${z} ${x + 2} ${y} ${z + 29} rail ["rail_direction"=0]`, `setblock ${x + 2} ${y} ${z + 30} rail ["rail_direction"=8]`, `fill ${x - 5} ${y} ${z + 30} ${x + 1} ${y} ${z + 30} rail ["rail_direction"=1]`,
+      `setblock ${x - 6} ${y} ${z + 30} rail ["rail_direction"=6]`, `fill ${x - 6} ${y} ${z + 31} ${x - 6} ${y} ${z + 70} rail ["rail_direction"=0]`, `give ${bot.name} minecart`])
+    const said = await ride('minecart', x, { x: x - 4, z: z + 68 }, 120)
+    await until('the minecart in its bag', 10, () => bot.has(/^minecart$/))
+    return said
+  })
+  await check('stays in its seat until it is told to go', async () => {
+    const x = track.minecart
+    const seat = async () => { const [, id] = await server.ask(`testfor @e[type=boat,x=${x},y=${y},z=${z + 75},r=30]`, /(Found|No targets)/); return id === 'Found' }
+    server.tell(`summon boat ${x} ${y} ${z + 72}`)
+    await until('the boat', 10, seat)
+    await bot.order('ride', 'boat').catch(() => {})
+    await until('being in it', 30, () => /I'm in the boat/.test(bot.log))
+    const from = await server.where(bot.name)
+    await sleep(4000)
+    if (apart(await server.where(bot.name), from) > 0.5) throw new Error('it went off')
+    await bot.order('goto', String(x), String(z + 62))
+    await until('walking off', 20, async () => apart(await server.where(bot.name), { x: x + 0.5, z: z + 62.5 }) < 2)
+    await agree(server, bot)
+  })
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
@@ -1156,7 +1235,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1178,6 +1257,7 @@ async function main () {
   else if (joined && opt.enchant) await enchanting(server, bots[0])
   else if (joined && opt.tame) await taming(server, bots[0])
   else if (joined && opt.brew) await brewing(server, bots[0])
+  else if (joined && opt.rides) await riding(server, bots[0])
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots

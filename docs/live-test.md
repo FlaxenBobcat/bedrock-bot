@@ -51,6 +51,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
   - `--rounds 10 --pairs 6` is ten rounds with six pairs at a time, the styles shared out among the pairs. It counts who won.
   - After each round it says how many of its 20 ticks a second the server managed. Below about 19, use fewer pairs, or lag decides the fights.
 - `--villagers` puts two farmers and four librarians in the air, and has one bot look at what they sell, sell a crop, and buy bread and an enchanted book. The server has to see what it got. It takes about 40 seconds. What a villager offers is up to the game, so now and then nobody sells a book.
+- `--rides` sends one bot across a lake in a boat, over a field on a horse and along a railway in a minecart. It takes about two minutes.
 - `--chests` sends one bot into a storeroom for a minute or two. It has to look in the chests by itself, put its loot away, bring things to a player, and notice a chest that has gone.
 - `--enchant` sends one bot into a room with an enchanting table and bookshelves. It has to take the best and the cheapest offer, enchant what it wears, fetch things from a chest, and lose nothing when it's told to stop halfway.
 - `--brew` sends one bot into a room with a brewing stand and some water. It has to say what's missing, fill bottles, brew potions, have a meal while it waits, take its bottles back when it's told to stop, and leave a stand alone that's in use. It takes about three minutes.

@@ -195,7 +195,7 @@ impl Bot {
     }
 
     /// Where to walk for a place, by the name someone gave it.
-    fn destination(&self, said: &str) -> Result<Target, String> {
+    pub(super) fn destination(&self, said: &str) -> Result<Target, String> {
         if said == "home" && self.is_home_elsewhere() {
             return Err(HOME_ELSEWHERE.into());
         }

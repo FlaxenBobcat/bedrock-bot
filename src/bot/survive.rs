@@ -460,7 +460,7 @@ impl Bot {
     /// Walks over to useful things nearby, when there's nothing else to do.
     fn pick_up_step(&self) -> Option<Step> {
         let (survival, tick) = (&self.survival, self.tick.get());
-        let is_busy = self.course.target().is_some() || self.is_working() || self.is_mid_jump();
+        let is_busy = self.course.target().is_some() || self.is_working() || self.is_mid_jump() || self.is_riding();
         let me = self.position.get();
         let feet = vec3(me.x, me.y - EYE, me.z);
         let nearest = || {
