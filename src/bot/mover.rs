@@ -231,7 +231,7 @@ impl Mover {
         let mut options = trip.options.clone();
         options.bad = self.bad.borrow().clone();
         options.avoid = self.avoid.borrow().clone();
-        options.blocks = if trip.build { bot.filler_count().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
+        options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
         self.planning.replace(Some(Planning { search, joint, start }));
     }

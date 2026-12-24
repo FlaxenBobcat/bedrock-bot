@@ -90,6 +90,8 @@ pub struct Work {
     pub skip: RefCell<FxHashMap<Pos, i64>>,
     /// The same for things lying about.
     pub lost: RefCell<FxHashMap<u64, i64>>,
+    /// So many of the blocks we carry aren't for building with just now.
+    pub(super) keep: Cell<u32>,
     /// The crafting table we've put down ourselves.
     pub table: Cell<Option<Pos>>,
     /// Baby animals, by their unique ids.

@@ -5,11 +5,12 @@ use std::rc::Rc;
 use super::Bot;
 use super::bag::{BAG_SIZE, Slot, open_place, spaced};
 use super::hands::{REACH, is_axe};
-use super::planner::{Test, Token, Way, filled, fits, furnaces_for, is_coal, is_log, is_planks, token_of, tool_level};
+use super::planner::{Act, Blocked, Test, Token, Way, filled, fits, furnaces_for, is_coal, is_log, is_planks, token_of, tool_level};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
 use super::work::{GiveUp, Outcome};
 use crate::game::data::data;
+use crate::game::kind::is_filler;
 use crate::game::physics::EYE;
 use crate::path::router::Goal;
 use crate::proto::packets::{Item, Recipe, screen};
@@ -21,6 +22,13 @@ const SMELT_TICKS: i64 = 200;
 
 pub fn stack_size(name: &str) -> u16 {
     data().item(name).map(|i| i.stack).or_else(|| data().block(name).map(|b| b.stack)).unwrap_or(64)
+}
+
+/// How many blocks that we'd also build with go into a recipe made so many times, given what we carry.
+fn blocks_in(ingredients: &[(Token, i32)], times: i32, carried: &[&str]) -> u32 {
+    let is_block = |token: Token| carried.iter().any(|n| is_filler(n) && fits(token, n));
+    let each: i32 = ingredients.iter().filter(|i| is_block(i.0)).map(|i| i.1).sum();
+    u32::try_from(each * times).unwrap_or(0)
 }
 
 /// A furnace at work.
@@ -99,6 +107,10 @@ impl Bot {
         if way.size <= 2 {
             self.open_bag().await;
         } else {
+            // The way to the table mustn't use up what's to be made there.
+            let ingredients: Vec<(Token, i32)> = filled(recipe).filter_map(|i| Some((token_of(&i.want)?, i.count))).collect();
+            let carried: Vec<&str> = self.belongings().iter().map(|b| b.0).collect();
+            let _kept = self.keep_blocks(blocks_in(&ingredients, times, &carried));
             let table = self.bring_up("crafting_table").await?;
             self.open(table, screen::WORKBENCH).await?;
         }
@@ -252,6 +264,7 @@ impl Bot {
             let ready = self.tick.get() + i64::from(load.count) * SMELT_TICKS + 4;
             running.push(Running { at, load, ready, is_ours: used.is_none() });
         }
+        let mut trouble = Ok(());
         for Running { at: p, load, ready, is_ours } in running {
             if !self.block_name(p).contains("furnace") {
                 continue;
@@ -259,20 +272,25 @@ impl Bot {
             let patient = self.work.watch.patiently();
             until((i64::from(load.count) * SMELT_TICKS) as u32 + 100, || self.tick.get() >= ready).await;
             drop(patient);
-            if self.distance_to(p) > REACH {
+            // Within reach isn't enough: the other furnaces, or what we built on the way, may hide this one.
+            if self.distance_to(p) > REACH || self.view(p).is_err() {
                 let goal = Goal::around(p, move |f| apart(f, p).hypot(f64::from(f.y + 1 - p.y)) <= 2.5);
                 self.travel(goal, 2).await;
             }
-            self.empty_furnace(p, load.count).await?;
+            // One that can't be got at mustn't lose us what's in the others.
+            let emptied = self.empty_furnace(p, load.count).await;
             // By hand it takes a quarter of a minute and breaks for good. Left standing we may use it again.
-            if is_ours && self.pick_level() > 0 {
-                self.dig(p).await;
+            // One of ours that won't open gets broken all the same, as it then drops what it holds.
+            if is_ours && (self.pick_level() > 0 || emptied.is_err()) && self.dig(p).await && emptied.is_err() {
+                wait(6).await;
+                self.collect(&|_| true, 5.0).await;
             }
+            trouble = trouble.and(emptied);
         }
         wait(4).await;
         self.collect(&|n| n == "furnace", 7.0).await;
         self.refresh_bag();
-        Ok(())
+        trouble
     }
 
     /// Furnaces close enough to walk to, that aren't burning. Nearest first.
@@ -369,18 +387,9 @@ impl Bot {
     /// Tools, sword and armour of a material, skipping what we already have.
     pub async fn gear(self: &Rc<Self>, tier: &str) -> Outcome {
         // A sword and stone tools first: the rest is no use if a zombie gets us.
-        let mut basics: Vec<(Token, i32)> = Vec::new();
-        if self.pick_level() < 2 {
-            basics.push(("stone_pickaxe", 1));
-        }
-        if self.bag.find(|n| tool_level(n, "sword") >= 2).is_none() {
-            basics.push(("stone_sword", 1));
-        }
-        if self.bag.find(is_axe).is_none() {
-            basics.push(("stone_axe", 1));
-        }
+        let basics = self.gear_basics(tier);
         if !basics.is_empty() {
-            self.obtain_all(basics).await?;
+            self.obtain_all(basics.into_iter().map(|t| (t, 1)).collect()).await?;
         }
         self.gear_of("iron", tier).await?;
         if tier == "diamond" {
@@ -405,7 +414,8 @@ impl Bot {
         }
     }
 
-    async fn gear_of(self: &Rc<Self>, material: &str, tier: &str) -> Outcome {
+    /// The pieces of a material that we have yet to make.
+    fn gear_missing(&self, material: &str, tier: &str) -> Vec<(Token, i32)> {
         // No iron pickaxe needed if the diamonds for a better one are in hand.
         let is_passed_over = |kind: &str| material == "iron" && kind == "pickaxe" && tier == "diamond" && self.count("diamond") >= 3;
         let kinds = ["pickaxe", "sword", "chestplate", "leggings", "helmet", "boots"];
@@ -414,6 +424,34 @@ impl Bot {
         if !self.bag.has_shield() && self.count("shield") == 0 {
             todo.push(("shield", 1));
         }
+        todo
+    }
+
+    /// What to make before the gear, to go and get its materials with.
+    fn gear_basics(&self, tier: &str) -> Vec<Token> {
+        let mut todo = self.gear_missing("iron", tier);
+        if tier == "diamond" {
+            todo.extend(self.gear_missing("diamond", tier));
+        }
+        // When no plan can be made, there's something we have to go and find.
+        let plan = self.plan_for(&todo, &Blocked::default()).ok();
+        let at_once = |token: Token| {
+            let made = self.plan_for(&[(token, self.count(token) + 1)], &Blocked::default());
+            made.is_ok_and(|p| p.iter().all(|s| matches!(s.act, Act::Craft(_))))
+        };
+        basics(&Outfit {
+            pick: self.pick_level(),
+            has_sword: self.bag.find(|n| tool_level(n, "sword") >= 2).is_some(),
+            has_axe: self.bag.find(is_axe).is_some(),
+            goes_out: plan.as_ref().is_none_or(|p| p.iter().any(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. }))),
+            fells_wood: plan.as_ref().is_none_or(|p| p.iter().any(|s| matches!(s.act, Act::Gather { .. }) && (s.token == "log" || is_log(s.token)))),
+            sword_at_once: at_once("iron_sword"),
+            pickaxe_at_once: at_once("iron_pickaxe"),
+        })
+    }
+
+    async fn gear_of(self: &Rc<Self>, material: &str, tier: &str) -> Outcome {
+        let todo = self.gear_missing(material, tier);
         if todo.is_empty() {
             return Ok(());
         }
@@ -435,6 +473,39 @@ impl Bot {
     }
 }
 
+/// What we have for a trip, and what the gear job asks of us.
+#[derive(Clone, Copy)]
+struct Outfit {
+    pick: u8,
+    has_sword: bool,
+    has_axe: bool,
+    /// Something of it is still to be mined, felled or hunted.
+    goes_out: bool,
+    fells_wood: bool,
+    /// The job's own sword or pickaxe can be crafted from what's in the bag right now.
+    sword_at_once: bool,
+    pickaxe_at_once: bool,
+}
+
+/// Tools and a weapon to set out with. With everything in the bag there's nowhere to go, so nothing is needed: going for
+/// stone for a stone sword would only hold up the iron one. And a tool that the job makes itself is made instead.
+fn basics(o: &Outfit) -> Vec<Token> {
+    let mut all = Vec::new();
+    if !o.goes_out {
+        return all;
+    }
+    if o.pick < 2 {
+        all.push(if o.pickaxe_at_once { "iron_pickaxe" } else { "stone_pickaxe" });
+    }
+    if !o.has_sword {
+        all.push(if o.sword_at_once { "iron_sword" } else { "stone_sword" });
+    }
+    if o.fells_wood && !o.has_axe {
+        all.push("stone_axe");
+    }
+    all
+}
+
 /// What goes into a recipe, and how many of it comes from each slot.
 struct Squares {
     taken: [i32; BAG_SIZE],
@@ -451,6 +522,26 @@ impl Goal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_is_made_that_the_gear_has_no_use_for() {
+        let empty =
+            Outfit { pick: 0, has_sword: false, has_axe: false, goes_out: true, fells_wood: true, sword_at_once: false, pickaxe_at_once: false };
+        assert_eq!(basics(&empty), ["stone_pickaxe", "stone_sword", "stone_axe"]);
+        assert!(basics(&Outfit { goes_out: false, ..empty }).is_empty(), "the ingots and the sticks are in the bag");
+        let stocked = Outfit { pick: 2, fells_wood: false, sword_at_once: true, ..empty };
+        assert_eq!(basics(&stocked), ["iron_sword"], "the job's own sword rather than one of stone");
+        assert!(basics(&Outfit { pickaxe_at_once: true, has_sword: true, ..stocked }).is_empty());
+        assert_eq!(basics(&Outfit { pick: 1, pickaxe_at_once: true, has_sword: true, ..stocked }), ["iron_pickaxe"]);
+    }
+
+    #[test]
+    fn the_rock_for_a_tool_is_not_built_with_on_the_way() {
+        let carried = ["cobblestone", "dirt", "stick", "oak_planks"];
+        assert_eq!(blocks_in(&[("rock", 3), ("stick", 2)], 1, &carried), 3);
+        assert_eq!(blocks_in(&[("cobblestone", 8)], 7, &carried), 56);
+        assert_eq!(blocks_in(&[("planks", 6), ("iron_ingot", 1)], 1, &carried), 0, "planks aren't built with");
+    }
 
     #[test]
     fn furnaces_share_the_work_evenly() {
