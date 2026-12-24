@@ -5,6 +5,7 @@
 pub mod aim;
 mod order;
 pub mod plans;
+pub mod shapes;
 mod share;
 pub mod site;
 pub mod todo;
@@ -19,7 +20,7 @@ use super::bag::spaced;
 use super::buildings::Building;
 use super::craft::stack_size;
 use super::hands::{PLACE_SLOT, REACH, beyond};
-use super::planner::{Blocked, Token};
+use super::planner::{Act, Blocked, Token, tool_level};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
 use super::walk::{distance, flat, middle};
@@ -27,7 +28,7 @@ use super::work::{GiveUp, Outcome};
 use crate::game::blueprint::Blueprint;
 use crate::game::cuboid::Cuboid;
 use crate::game::data::data;
-use crate::game::kind::{is_filler, kind_of};
+use crate::game::kind::{Kind, is_filler, kind_of};
 use crate::game::physics::EYE;
 use crate::path::router::Goal;
 use crate::proto::send::UseOn;
@@ -62,6 +63,11 @@ fn list<'a>(items: impl IntoIterator<Item = (&'a str, u32)>) -> String {
     if text.is_empty() { "nothing".into() } else { text.join(", ") }
 }
 
+/// Everywhere one could stand and reach a block.
+fn around(p: Pos) -> Cuboid {
+    Cuboid::new(pos(p.x - 5, p.y - 6, p.z - 5), pos(11, 10, 11))
+}
+
 fn at_offset(origin: Pos, cell: Pos) -> Pos {
     pos(origin.x + cell.x, origin.y + cell.y, origin.z + cell.z)
 }
@@ -69,8 +75,17 @@ fn at_offset(origin: Pos, cell: Pos) -> Pos {
 impl Bot {
     /// The buildings nobody digs into, in the dimension we're in.
     pub fn kept(&self) -> Rc<[Cuboid]> {
+        self.buildings_here(|_| true).into()
+    }
+
+    /// The houses we've put up ourselves. What lives around them isn't anybody's.
+    pub fn houses(&self) -> Vec<Cuboid> {
+        self.buildings_here(|b| matches!(b.plan.split('|').next(), Some("base" | "house")))
+    }
+
+    fn buildings_here(&self, is_it: impl Fn(&Building) -> bool) -> Vec<Cuboid> {
         let (server, dimension) = (self.life.settings.server(), self.world.borrow().dimension);
-        self.life.buildings.all().iter().filter(|b| b.server == server && b.dimension == dimension).map(Building::area).collect()
+        self.life.buildings.all().iter().filter(|b| b.server == server && b.dimension == dimension && is_it(b)).map(Building::area).collect()
     }
 
     pub fn is_in_building(&self, p: Pos) -> bool {
@@ -83,28 +98,34 @@ impl Bot {
 
     // ---- The job ----
 
-    /// Builds a plan with its lowest corner at `origin`.
-    pub async fn build(self: &Rc<Self>, plan: Rc<Blueprint>, name: String, origin: Pos) -> Outcome {
-        let area = self.building_at(&plan, &name, origin).0.area();
-        self.go_to_site(&self.building_at(&plan, &name, origin).0).await?;
+    /// Builds a plan with its lowest corner at `origin`. It's written down as `record`, which for a shape goes on after
+    /// a "|" with what it's made of.
+    pub async fn build(self: &Rc<Self>, plan: Rc<Blueprint>, record: String, origin: Pos, turn: u8) -> Outcome {
+        let name = record.split('|').next().unwrap_or(&record).to_string();
+        let area = self.building_at(&plan, &record, origin, turn).0.area();
+        self.go_to_site(&self.building_at(&plan, &record, origin, turn).0).await?;
         // Read again: another bot may have begun it while we were on the way.
-        let (mut site, is_new) = self.building_at(&plan, &name, origin);
+        let (mut site, is_new) = self.building_at(&plan, &record, origin, turn);
         if is_new {
             self.check_free(&plan, origin, area)?;
         }
         self.begin_building(&site)?;
-        let share = share::join(format!("{} {} {origin:?} {name}", site.server, site.dimension), &self.life.settings.username);
+        let share = share::join(format!("{} {} {origin:?} {record}", site.server, site.dimension), &self.life.settings.username);
         if !until(200, || self.planner().is_some()).await {
             return GiveUp::because("I have not learned the recipes yet");
         }
         let mut without = self.cannot_get(&plan, origin);
         self.tell_materials(&name, &plan, origin, &without);
-        let (mut stalls, mut fewest) = (0, usize::MAX);
+        let (mut stalls, mut fewest, mut said_stands) = (0, usize::MAX, false);
         loop {
             self.go_to_site(&site).await?;
             let mut todo = self.still_to_do(&plan, origin, &without);
             let wrong = todo.dig.len() + todo.place.len() + todo.unknown;
             if wrong == 0 {
+                // What hung on our scaffolding comes down with it, so we look again after taking any away.
+                if self.tidy(&mut site, &plan).await {
+                    continue;
+                }
                 break;
             }
             let (part, parts) = share.part();
@@ -124,13 +145,32 @@ impl Bot {
                 return GiveUp::because(self.what_is_left(&plan, origin, &without));
             }
             self.now(format!("Building {name}: {wrong} blocks to go"));
-            self.clear_site(&todo.dig).await;
+            // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
+            // Unless the rest got stuck: then we go for it all, rather than give up with it never tried.
+            let last = if stalls == 0 { self.hunted(&todo.place) } else { Vec::new() };
+            if todo::put_off(&mut todo.place, &last) && todo.dig.is_empty() {
+                // The base is for the first night: it's no time to wander off after animals that aren't around.
+                if name == "base" && self.leave_out_unseen(&todo.place, &mut without) {
+                    continue;
+                }
+                if !said_stands {
+                    said_stands = true;
+                    let names = last.iter().map(|&item| spaced(item)).collect::<Vec<_>>().join(", ");
+                    self.say(format!("It stands. Still to come is what takes an animal: {names}."));
+                }
+            }
+            let in_the_way = [todo.dig.clone(), self.leaves_above(area)].concat();
+            self.clear_site(&in_the_way).await;
             self.fetch_materials(&todo.place, area, &mut without).await?;
             self.go_to_site(&site).await?;
             self.place_cells(&todo.place, &without).await;
             self.note_temps(&mut site, &plan);
+            // As soon as its chest stands, so that we're at home there even if something else can't be had.
+            if name == "base" {
+                self.move_in(&plan, origin);
+            }
         }
-        self.tidy(&mut site, &plan).await;
+        self.take_table_back(site.area()).await;
         site.done = true;
         self.write_down(&site);
         let report = self.report_of(&plan, origin, &without, &site);
@@ -138,8 +178,26 @@ impl Bot {
         Ok(())
     }
 
+    /// Our crafting table, left standing from the gathering, would make whatever lives around here look like somebody's.
+    async fn take_table_back(self: &Rc<Self>, building: Cuboid) {
+        let is_left = |t: &Pos| !building.contains(*t) && self.distance_to(*t) < 32.0 && self.block_name(*t) == "crafting_table";
+        if let Some(t) = self.work.table.get().filter(is_left)
+            && self.travel(Goal::beside(t), 2).await
+        {
+            self.pack_up().await;
+        }
+    }
+
+    /// The chest of our base is the one we fill from now on.
+    fn move_in(&self, plan: &Blueprint, origin: Pos) {
+        let chest = plan.cells().find(|c| kind_of(c.1).name == "chest").map(|c| at_offset(origin, c.0));
+        if let Some(chest) = chest.filter(|&c| self.block_name(c) == "chest" && self.home() != Some(c)) {
+            self.set_home(chest);
+        }
+    }
+
     /// The record of this plan at this place, and whether it's a new one.
-    pub(super) fn building_at(&self, plan: &Blueprint, name: &str, origin: Pos) -> (Building, bool) {
+    pub(super) fn building_at(&self, plan: &Blueprint, name: &str, origin: Pos, turn: u8) -> (Building, bool) {
         let (server, dimension) = (self.life.settings.server(), self.world.borrow().dimension);
         let known = self
             .life
@@ -151,7 +209,7 @@ impl Bot {
         let size = [plan.size.x, plan.size.y, plan.size.z];
         let at = [origin.x, origin.y, origin.z];
         let is_new = known.is_none();
-        let new = || Building { plan: name.into(), server, dimension, at, size, done: false, temps: Vec::new() };
+        let new = || Building { plan: name.into(), server, dimension, at, size, done: false, turn, temps: Vec::new() };
         let mut site = known.unwrap_or_else(new);
         (site.size, site.done) = (size, false);
         (site, is_new)
@@ -191,19 +249,23 @@ impl Bot {
         }
     }
 
+    /// Whether the server has shown us all of a box.
+    fn is_mapped(&self, area: Cuboid) -> bool {
+        let corners = [(area.min.x, area.min.z), (area.min.x, area.max.z), (area.max.x, area.min.z), (area.max.x, area.max.z)];
+        corners.iter().all(|c| self.kind(pos(c.0, area.middle().y, c.1)).is_some())
+    }
+
     /// Gets near enough that the whole site is on the map.
     async fn go_to_site(self: &Rc<Self>, site: &Building) -> Outcome {
         let area = site.area();
         let centre = area.middle();
-        let corners = [(area.min.x, area.min.z), (area.min.x, area.max.z), (area.max.x, area.min.z), (area.max.x, area.max.z)];
-        let is_mapped = || corners.iter().all(|c| self.kind(pos(c.0, centre.y, c.1)).is_some());
         let range = f64::from(site.size[0].max(site.size[2])) / 2.0 + 12.0;
-        if apart(self.feet(), centre) > range || !is_mapped() {
+        if apart(self.feet(), centre) > range || !self.is_mapped(area) {
             self.now(format!("Going to the building site at {}, {}, {}", centre.x, area.min.y, centre.z));
             self.travel(Goal::near(centre, range - 4.0, site.size[1] + 16), 8).await;
-            until(100, is_mapped).await;
+            until(100, || self.is_mapped(area)).await;
         }
-        if is_mapped() { Ok(()) } else { GiveUp::because("I can't get to the building site") }
+        if self.is_mapped(area) { Ok(()) } else { GiveUp::because("I can't get to the building site") }
     }
 
     /// The plan held against what's there, without what we leave out.
@@ -216,7 +278,9 @@ impl Bot {
             plan.at(cell).is_some_and(|s| kind_of(s).name == "air")
         };
         // Our own scaffolding stays until the end. Some blocks can't be broken at all.
-        todo.dig.retain(|&p| !(own.contains(&p) && wants_nothing(p)) && self.kind(p).is_some_and(|k| k.block.hardness.is_some_and(|h| h >= 0.0)));
+        // Water and lava can't be dug away, and neither can blocks like bedrock.
+        let can_go = |k: &Kind| !k.water && !k.lava && k.block.hardness.is_some_and(|h| h >= 0.0);
+        todo.dig.retain(|&p| !(own.contains(&p) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
         todo
     }
 
@@ -284,6 +348,39 @@ impl Bot {
 
     // ---- Materials ----
 
+    /// The animals we'd have to go after for a material, and how much of what they drop. None: it takes none.
+    fn animals_for(&self, item: &'static str, n: u32) -> Option<(Vec<&'static str>, i32)> {
+        if self.count(item) >= n as i32 {
+            return None;
+        }
+        let plan = self.plan_for(&[(item, n as i32)], &Blocked::default()).unwrap_or_default();
+        plan.into_iter().find_map(|s| match s.act {
+            Act::Hunt { mobs } => Some((mobs, s.count)),
+            _ => None,
+        })
+    }
+
+    /// The materials for these cells that take an animal.
+    fn hunted(&self, place: &[(Pos, u16)]) -> Vec<&'static str> {
+        todo::bill(place.iter().map(|c| c.1)).into_iter().filter(|&(item, n)| self.animals_for(item, n).is_some()).map(|c| c.0).collect()
+    }
+
+    /// Gives up on materials that there aren't enough animals in sight for. Returns whether there were any.
+    fn leave_out_unseen(&self, place: &[(Pos, u16)], without: &mut FxHashSet<&'static str>) -> bool {
+        let before = without.len();
+        for (item, n) in todo::bill(place.iter().map(|c| c.1)) {
+            let Some((mobs, drops)) = self.animals_for(item, n) else { continue };
+            // One from each animal, unless there are shears to take more.
+            let wanted = if self.count("shears") > 0 { 1 } else { drops as usize };
+            if self.prey(Some(&mobs), true).len() < wanted {
+                let (mob, item_name) = (mobs[0], spaced(item));
+                self.say(format!("There aren't enough {mob} about, so I leave out the {item_name}. Order build base again when there are more."));
+                without.insert(item);
+            }
+        }
+        without.len() > before
+    }
+
     async fn fetch_materials(self: &Rc<Self>, place: &[(Pos, u16)], area: Cuboid, without: &mut FxHashSet<&'static str>) -> Outcome {
         let batch = todo::batch(place, |item| u32::from(stack_size(item)), STACKS);
         let mut targets: Vec<(Token, i32)> = batch.into_iter().filter(|c| !without.contains(c.0) && self.count(c.0) < c.1).collect();
@@ -294,16 +391,18 @@ impl Bot {
             return Ok(());
         }
         self.get_out(area).await;
-        match self.obtain_all(targets.clone()).await {
-            Err(why) if why != GiveUp::Full => self.log(format!("Fetching materials: {why}")),
-            other => return other,
+        let failed = self.obtain_all(targets.clone()).await;
+        match &failed {
+            Err(why) if *why != GiveUp::Full => self.log(format!("Fetching materials: {why}")),
+            _ => return failed,
         }
-        // One at a time, to find what can't be had.
+        // One at a time, to find what can't be had. Looking for the one thing we just tried again wouldn't help.
+        let only_one = targets.len() == 1;
         for (item, n) in targets {
             if self.count(item) >= n {
                 continue;
             }
-            match self.obtain(item, n).await {
+            match if only_one { failed.clone() } else { self.obtain(item, n).await } {
                 Err(GiveUp::Full) => return Err(GiveUp::Full),
                 Err(why) => {
                     self.say(format!("I can't get {}: {why}. I build without it.", spaced(item)));
@@ -317,19 +416,68 @@ impl Bot {
 
     // ---- Digging ----
 
-    /// Takes out what's in the way, from the top down.
+    /// Digging out a site with bare hands takes far longer than making a shovel or an axe for it first.
+    async fn tools_for_site(self: &Rc<Self>, cells: &[Pos], gave_up: &mut FxHashSet<&'static str>) {
+        /// Ticks of digging a tool has to save to be worth going for wood.
+        const WORTH_IT: f64 = 600.0;
+        /// How many blocks a wooden tool lasts for.
+        const WOOD_LASTS: usize = 59;
+        for (kind, wooden, stone) in
+            [("shovel", "wooden_shovel", "stone_shovel"), ("axe", "wooden_axe", "stone_axe"), ("pickaxe", "wooden_pickaxe", "stone_pickaxe")]
+        {
+            let has_one = || self.bag.slot_names().into_iter().any(|n| tool_level(n, kind) > 0);
+            if has_one() || gave_up.contains(kind) {
+                continue;
+            }
+            let saved = |&p: &Pos| {
+                let block = self.kind(p)?.block;
+                Some(self.best_tool(block)?.1 - self.ticks_with(block, wooden)).filter(|&ticks| ticks > 0.0)
+            };
+            let saves: Vec<f64> = cells.iter().filter_map(saved).collect();
+            if saves.iter().sum::<f64>() >= WORTH_IT {
+                self.try_for(if saves.len() > WOOD_LASTS { stone } else { wooden }, 1).await;
+                if !has_one() {
+                    gave_up.insert(kind);
+                }
+            }
+        }
+    }
+
+    /// The highest block we can get at from where we stand, so that we walk as little as we can. Else the highest of all
+    /// of them, the closest first.
+    fn next_to_dig(&self, cells: &[Pos]) -> usize {
+        let me = self.position.get();
+        let in_reach = |p: Pos| self.distance_to(p) <= REACH - 0.4 && self.keeps_footing(self.feet(), p) && self.view(p).is_ok();
+        let best = |only_reachable: bool| {
+            let key = |i: usize| (Reverse(cells[i].y), distance(me, middle(cells[i])));
+            (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).min_by(|&a, &b| {
+                let (a, b) = (key(a), key(b));
+                a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+            })
+        };
+        best(true).or_else(|| best(false)).expect("there are some left")
+    }
+
+    /// Leaves just over the top of a building, which would keep us from working on its roof. Leaves that somebody put
+    /// there stay.
+    fn leaves_above(&self, area: Cuboid) -> Vec<Pos> {
+        let mut over = area.grown(1);
+        (over.min.y, over.max.y) = (area.max.y + 1, area.max.y + 2);
+        let is_wild = |k: &Kind| k.leaves && data().property(k.state, "persistent_bit").and_then(|v| v.as_u64()) != Some(1);
+        over.cells().filter(|&p| self.kind(p).is_some_and(is_wild) && !self.kept().iter().any(|other| *other != area && other.contains(p))).collect()
+    }
+
+    /// Takes out what's in the way.
     async fn clear_site(self: &Rc<Self>, cells: &[Pos]) {
         let mut pending = cells.to_vec();
         let also: FxHashSet<Pos> = cells.iter().copied().collect();
-        let mut dug = 0;
+        let (mut dug, mut no_tool) = (0, FxHashSet::default());
         while !pending.is_empty() {
-            let me = self.position.get();
-            let key = |p: &Pos| (Reverse(p.y), distance(me, middle(*p)));
-            let next = (0..pending.len()).min_by(|&a, &b| {
-                let (a, b) = (key(&pending[a]), key(&pending[b]));
-                a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
-            });
-            let p = pending.swap_remove(next.expect("there are some left"));
+            // Again and again, as tools wear out.
+            if dug % 24 == 0 {
+                self.tools_for_site(&pending, &mut no_tool).await;
+            }
+            let p = pending.swap_remove(self.next_to_dig(&pending));
             if !self.dig_cell(p, &also).await {
                 self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
                 continue;
@@ -362,7 +510,7 @@ impl Bot {
                     distance(eyes, middle(p)) <= REACH - 0.4 && bot.keeps_footing(f, p) && bot.world.borrow().view(eyes, p).is_ok()
                 })
             };
-            if !self.reach_spot(Goal::around(p, good)).await {
+            if !around(p).cells().any(&good) || !self.reach_spot(Goal::around(p, good)).await {
                 return false;
             }
         }
@@ -562,6 +710,14 @@ impl Bot {
         let mut poor: Vec<Pos> = Vec::new();
         // The likely clicks first, from where one can stand and then from on top of something.
         for (worst, raised) in [(2, false), (2, true), (3, false), (3, true)].into_iter().take(if any_way { 4 } else { 2 }) {
+            // Over a drop the next block of a bridge or a flat roof is put against the far side of the one we stand on,
+            // which beats building something up to stand on.
+            if (worst, raised) == (2, true)
+                && !self.holds_others(beyond(p, 0))
+                && let Some(aim) = self.lean_over(p, wanted, tried).await
+            {
+                return Some(aim);
+            }
             for _ in 0..3 {
                 if let Some(aim) = self.best_aim(self.position.get(), p, wanted, more, worst, tried) {
                     return Some(aim);
@@ -571,7 +727,8 @@ impl Bot {
                     let eyes = bot.eyes_in(f, raised).filter(|&eyes| !not.contains(&f) && distance(eyes, middle(p)) <= REACH + 0.3);
                     eyes.is_some_and(|eyes| bot.best_aim(eyes, p, wanted, more, worst, &tried_so_far).is_some())
                 };
-                if !self.reach_spot(Goal::around(p, good)).await {
+                // Looking for a way is no use if nowhere near would do.
+                if !around(p).cells().any(&good) || !self.reach_spot(Goal::around(p, good)).await {
                     break;
                 }
                 self.to_the_middle().await;
@@ -579,6 +736,48 @@ impl Bot {
                     return Some(aim);
                 }
                 poor.push(self.feet());
+            }
+        }
+        None
+    }
+
+    /// Stands on the block beside a cell and leans out over its edge, far enough to see the side that faces the cell.
+    async fn lean_over(self: &Rc<Self>, p: Pos, wanted: u16, tried: &[Click]) -> Option<Aim> {
+        let hint = aim::hint(wanted);
+        // Leaning out we look down and back at the block we stand on, so the way we look follows from the side.
+        let can_give = |face: u8| {
+            let heading = [0, 2, 3, 1][usize::from(face - 2)];
+            let lessons = self.work.lessons.borrow();
+            [false, true].into_iter().any(|high| lessons.rate(wanted, Click { face, high, heading, tilt: 1 }).is_some_and(|r| r <= 2))
+        };
+        for face in (2..6u8).filter(|&face| hint.allows_face(face) && can_give(face)) {
+            let on = beyond(p, face ^ 1);
+            let up = pos(on.x, on.y + 1, on.z);
+            if !self.holds_others(on) || self.eyes_in(up, false).is_none() {
+                continue;
+            }
+            if !self.reach_spot(Goal::around(up, move |f| f == up)).await {
+                continue;
+            }
+            self.to_the_middle().await;
+            // A body is held by 0.3 of its width, so its middle can go that far past the edge.
+            let (at, out) = (middle(up), vec3(f64::from(p.x - on.x), 0.0, f64::from(p.z - on.z)));
+            let edge = vec3(at.x + out.x * 0.72, at.y, at.z + out.z * 0.72);
+            for _ in 0..30 {
+                if flat(self.position.get(), edge) < 0.05 {
+                    break;
+                }
+                turn(Step { sneak: true, ..self.head_for(edge.x, edge.z, false, 0.3) }).await;
+            }
+            // It takes a few ticks to come to a stop, and what we'd see while still moving isn't what we'd click.
+            for _ in 0..4 {
+                turn(Step { sneak: true, ..Default::default() }).await;
+            }
+            let found = aim::aims(&self.world.borrow(), self.position.get(), p, false);
+            let lessons = self.work.lessons.borrow();
+            let good = |a: &Aim| a.click.face == face && !tried.contains(&a.click) && lessons.rate(wanted, a.click).is_some_and(|r| r <= 2);
+            if let Some(aim) = found.into_iter().find(good) {
+                return Some(aim);
             }
         }
         None
@@ -597,8 +796,9 @@ impl Bot {
 
     async fn click_aim(&self, aim: Aim, wanted: u16) {
         let look = self.face(aim.point);
-        // Sneaking, or a chest or a door would open instead.
-        let sneak = self.opens_at(aim.on);
+        // Sneaking, or a chest or a door would open instead, or we'd slip off an edge we lean over.
+        let f = self.feet();
+        let sneak = self.opens_at(aim.on) || !self.holds_others(beyond(f, 0));
         let still = Step { sneak, ..Step::look(look) };
         // The server needs a moment to see us turn, which matters for a block that faces by the way we look.
         let hint = aim::hint(wanted);
@@ -658,10 +858,11 @@ impl Bot {
         self.write_down(site);
     }
 
-    /// Takes our scaffolding away, from the top down.
-    async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint) {
+    /// Takes our scaffolding away, from the top down. Returns whether any of it went.
+    async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint) -> bool {
         let mut temps = self.scaffolding(site.area(), plan);
         temps.retain(|&p| self.block_name(p) != "air");
+        let mut went = false;
         if !temps.is_empty() {
             self.now("Taking away my scaffolding");
             temps.sort_unstable_by_key(|p| (Reverse(p.y), p.x, p.z));
@@ -669,11 +870,13 @@ impl Bot {
             for p in temps {
                 if self.dig_cell(p, &also).await {
                     self.life.own.borrow_mut().remove(&p);
+                    went = true;
                 }
             }
             self.collect(&|n| is_filler(n), 6.0).await;
         }
         self.note_temps(site, plan);
+        went
     }
 }
 

@@ -348,11 +348,13 @@ impl Bot {
         kept
     }
 
-    /// Whether someone has built something around here. Our own table and chest don't count.
+    /// Whether someone has built something around here. Our own table, chest and houses don't count.
     pub(super) fn is_built_around(&self, c: Pos, r: i32, heights: RangeInclusive<i32>) -> bool {
         let ours = [self.work.table.get(), self.home()];
+        let houses = self.houses();
         let world = self.world.borrow();
-        let is_built = |p: Pos| world.at(p).is_some_and(looks_man_made) && !ours.contains(&Some(p));
+        let is_ours = |p: Pos| ours.contains(&Some(p)) || houses.iter().any(|h| h.contains(p));
+        let is_built = |p: Pos| world.at(p).is_some_and(looks_man_made) && !is_ours(p);
         heights.into_iter().any(|y| (-r..=r).any(|x| (-r..=r).any(|z| is_built(pos(c.x + x, c.y + y, c.z + z)))))
     }
 

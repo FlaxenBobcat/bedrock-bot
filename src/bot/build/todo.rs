@@ -108,6 +108,17 @@ pub fn bill(cells: impl IntoIterator<Item = u16>) -> BTreeMap<&'static str, u32>
     all
 }
 
+/// Leaves these materials for later, as long as there's anything else to place. Only for what stands or hangs on other
+/// blocks: nothing gets built on it, so the rest can't miss it. True if there's nothing else left.
+pub fn put_off(place: &mut Vec<(Pos, u16)>, later: &[&str]) -> bool {
+    let is_later = |c: &(Pos, u16)| hangs(c.1) && needs(c.1).is_some_and(|n| later.contains(&n.0));
+    if place.iter().all(is_later) {
+        return !place.is_empty();
+    }
+    place.retain(|c| !is_later(c));
+    false
+}
+
 /// The order in which cells are worth filling.
 pub fn rank(p: Pos, wanted: u16) -> (i32, bool) {
     (p.y, hangs(wanted))
@@ -175,6 +186,22 @@ mod tests {
 
     fn named(name: &str) -> u16 {
         data().block(name).expect("a block").state
+    }
+
+    #[test]
+    fn what_is_put_off_comes_once_the_rest_is_placed() {
+        let (wall, bed) = ((pos(0, 1, 0), named("cobblestone")), (pos(1, 1, 0), named("bed")));
+        let mut both = vec![wall, bed];
+        assert!(!put_off(&mut both, &["bed"]));
+        assert_eq!(both, [wall]);
+        let mut only = vec![bed];
+        assert!(put_off(&mut only, &["bed"]));
+        assert_eq!(only, [bed]);
+        // Wool that walls are made of isn't put off.
+        let mut walls = vec![(pos(0, 1, 0), named("white_wool")), bed];
+        assert!(!put_off(&mut walls, &["white_wool", "bed"]));
+        assert_eq!(walls.len(), 1);
+        assert!(!put_off(&mut Vec::new(), &["bed"]));
     }
 
     #[test]

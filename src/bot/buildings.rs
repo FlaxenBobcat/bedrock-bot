@@ -26,6 +26,9 @@ pub struct Building {
     pub at: [i32; 3],
     pub size: [i32; 3],
     pub done: bool,
+    /// For a shape, the way whoever ordered it looked: 0 south, 1 west, 2 north, 3 east.
+    #[serde(default)]
+    pub turn: u8,
     /// Blocks put down only to get somewhere, to be taken away again.
     #[serde(default)]
     pub temps: Vec<[i32; 3]>,
@@ -51,9 +54,17 @@ fn put(list: &mut Vec<Building>, new: Building) {
     list.push(new);
 }
 
-/// The one to go on with: at a given place, or else the nearest that's begun, or one that's finished close by.
-pub fn find<'a>(list: &'a [Building], plan: &str, server: &str, dimension: i32, near: Pos, at: Option<Pos>) -> Option<&'a Building> {
-    let ours = list.iter().filter(|b| b.plan == plan && b.server == server && b.dimension == dimension);
+/// The one to go on with: at a given place, or else the nearest that's begun, or one that's finished close by. `is_it`:
+/// whether a building of that name is what's asked for.
+pub fn find<'a>(
+    list: &'a [Building],
+    is_it: impl Fn(&str) -> bool,
+    server: &str,
+    dimension: i32,
+    near: Pos,
+    at: Option<Pos>,
+) -> Option<&'a Building> {
+    let ours = list.iter().filter(|b| is_it(&b.plan) && b.server == server && b.dimension == dimension);
     if let Some(at) = at {
         return ours.into_iter().find(|b| b.origin() == at);
     }
@@ -103,20 +114,22 @@ mod tests {
     use super::*;
 
     fn hut(at: [i32; 3], done: bool) -> Building {
-        Building { plan: "hut.schem".into(), server: "127.0.0.1:19132".into(), dimension: 0, at, size: [4, 3, 5], done, temps: Vec::new() }
+        let (plan, server) = ("hut.schem".into(), "127.0.0.1:19132".into());
+        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, temps: Vec::new() }
     }
 
     #[test]
     fn goes_on_with_the_one_that_was_begun() {
         let list = [hut([0, 64, 0], true), hut([100, 64, 0], false), hut([400, 64, 0], false)];
-        let find = |near, at| find(&list, "hut.schem", "127.0.0.1:19132", 0, near, at).map(|b| b.at[0]);
+        let is_hut = |plan: &str| plan == "hut.schem";
+        let find = |near, at| find(&list, is_hut, "127.0.0.1:19132", 0, near, at).map(|b| b.at[0]);
         assert_eq!(find(pos(0, 64, 0), None), Some(100), "begun comes before finished");
         assert_eq!(find(pos(-60, 64, 0), None), None, "too far for either");
         assert_eq!(find(pos(-30, 64, 0), None), Some(100), "still the begun one");
         assert_eq!(find(pos(0, 64, 0), Some(pos(400, 64, 0))), Some(400), "asked for by place");
         assert_eq!(find(pos(0, 64, 0), Some(pos(1, 64, 0))), None);
-        assert_eq!(super::find(&list, "hut.schem", "127.0.0.1:19132", 1, pos(0, 64, 0), None), None, "another dimension");
-        let finished = super::find(&list[..1], "hut.schem", "127.0.0.1:19132", 0, pos(-30, 64, 0), None);
+        assert_eq!(super::find(&list, is_hut, "127.0.0.1:19132", 1, pos(0, 64, 0), None), None, "another dimension");
+        let finished = super::find(&list[..1], is_hut, "127.0.0.1:19132", 0, pos(-30, 64, 0), None);
         assert_eq!(finished.map(|b| b.at[0]), Some(0), "one that's finished close by is looked over");
     }
 

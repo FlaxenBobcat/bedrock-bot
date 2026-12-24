@@ -10,7 +10,7 @@ use crate::game::world::World;
 use crate::proto::{Pos, Vec3, pos};
 
 /// How far from the usual spot we look for a better one, each way.
-const SEARCH: i32 = 12;
+const SEARCH: i32 = 16;
 
 /// Ground that a plan may have in its lowest layers, which then go into the ground rather than onto it.
 fn is_ground(name: &str) -> bool {
@@ -57,6 +57,48 @@ fn ground(world: &World, x: i32, z: i32, near: i32) -> Option<(i32, bool)> {
     None
 }
 
+/// What stands in a stretch of land, looked at once: the places tried in it overlap a lot, and a tick has no time to
+/// go through a big one again for each.
+struct Survey {
+    region: Cuboid,
+    /// What somebody built there.
+    built: Vec<(Pos, &'static str)>,
+    /// For each column, from below: how many blocks to dig out are under each height.
+    under: Vec<u16>,
+}
+
+impl Survey {
+    fn of(world: &World, region: Cuboid) -> Survey {
+        let (mut built, mut under) = (Vec::new(), Vec::new());
+        for (x, z) in (region.min.x..=region.max.x).flat_map(|x| (region.min.z..=region.max.z).map(move |z| (x, z))) {
+            let mut count = 0;
+            under.push(count);
+            for y in region.min.y..=region.max.y {
+                if let Some(k) = world.kind(x, y, z) {
+                    count += u16::from(k.bulk || k.leaves);
+                    if looks_built(k) {
+                        built.push((pos(x, y, z), k.name));
+                    }
+                }
+                under.push(count);
+            }
+        }
+        Survey { region, built, under }
+    }
+
+    /// How many blocks would have to be dug out of a box in it.
+    fn in_the_way(&self, area: Cuboid) -> i32 {
+        let r = self.region;
+        let (deep, high) = (r.max.z - r.min.z + 1, r.max.y - r.min.y + 2);
+        let below = |x: i32, z: i32, y: i32| {
+            let column = (x - r.min.x) * deep + (z - r.min.z);
+            i32::from(self.under[(column * high + (y - r.min.y).clamp(0, high - 1)) as usize])
+        };
+        let columns = (area.min.x..=area.max.x).flat_map(|x| (area.min.z..=area.max.z).map(move |z| (x, z)));
+        columns.map(|(x, z)| below(x, z, area.max.y + 1) - below(x, z, area.min.y)).sum()
+    }
+}
+
 /// Finds a place for a building. `anchor`: the eyes of whoever asked, and `yaw` the way they look. `taken`: what other
 /// buildings have. Returns its lowest corner.
 pub fn choose(world: &World, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64>, taken: &[Cuboid]) -> Result<Pos, String> {
@@ -71,13 +113,13 @@ pub fn choose(world: &World, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64
         (anchor.z + ahead.1 * away - f64::from(size.z) / 2.0).round() as i32,
     );
     let region = Cuboid {
-        min: pos(usual.x - SEARCH - 1, stands.y - 14, usual.z - SEARCH - 1),
+        min: pos(usual.x - SEARCH - 1, stands.y - 16 - sunk, usual.z - SEARCH - 1),
         max: pos(usual.x + size.x + SEARCH, stands.y + size.y + 12, usual.z + size.z + SEARCH),
     };
-    let built: Vec<(Pos, &str)> = region.cells().filter_map(|p| world.at(p).filter(|k| looks_built(k)).map(|k| (p, k.name))).collect();
+    let survey = Survey::of(world, region);
     let mut heights: FxHashMap<(i32, i32), Option<(i32, bool)>> = FxHashMap::default();
     let mut best: Option<(i32, Pos)> = None;
-    let (mut blocked, mut unknown) = (None, false);
+    let (mut blocked, mut unknown, mut flooded) = (None, false, false);
     let offsets = || (-SEARCH..=SEARCH).step_by(2);
     for (dx, dz) in offsets().flat_map(|dx| offsets().map(move |dz| (dx, dz))) {
         let (x, z) = (usual.x + dx, usual.z + dz);
@@ -94,13 +136,20 @@ pub fn choose(world: &World, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64
         if taken.iter().any(|t| t.overlaps(&around)) || around.contains(pos(stands.x, around.min.y + 1, stands.z)) {
             continue;
         }
-        if let Some(&found) = built.iter().find(|b| around.contains(b.0)) {
+        // In a river or a lake it can't be built properly: only the odd wet column is put up with.
+        let wet = under.iter().filter(|u| u.1).count();
+        if wet * 8 > under.len() {
+            flooded = true;
+            continue;
+        }
+        if let Some(&found) = survey.built.iter().find(|b| around.contains(b.0)) {
             blocked.get_or_insert(found);
             continue;
         }
-        let uneven: i32 = under.iter().map(|u| (u.0 - base).abs()).sum();
-        let wet = under.iter().filter(|u| u.1).count() as i32;
-        let cost = uneven * 2 + wet * 40 + dx.abs() + dz.abs();
+        // Holes under the floor, water, and how far off it is. Digging out takes about a second a block, far longer than
+        // walking a few blocks further.
+        let holes: i32 = under.iter().map(|u| (base - u.0).max(0)).sum();
+        let cost = holes * 2 + wet as i32 * 40 + dx.abs() + dz.abs() + survey.in_the_way(area);
         if best.is_none_or(|b| cost < b.0) {
             best = Some((cost, area.min));
         }
@@ -110,6 +159,7 @@ pub fn choose(world: &World, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64
             format!("there's no free ground here: something is built, such as {} at {}, {}, {}", name.replace('_', " "), p.x, p.y, p.z)
         }
         None if unknown => "I can't see enough of the ground around here".into(),
+        None if flooded => "there's no dry ground around here".into(),
         None => "there's no free ground around here".into(),
     })
 }
@@ -154,6 +204,29 @@ mod tests {
         assert!(!Cuboid::new(second, pos(5, 4, 5)).grown(1).overlaps(&other));
         assert_eq!(built_in(&w, Cuboid::new(pos(-2, 63, 3), pos(5, 4, 5)), |_| false), Some((pos(0, 64, 5), "oak_planks")));
         assert_eq!(built_in(&w, Cuboid::new(pos(-2, 63, 3), pos(5, 4, 5)), |p| p == pos(0, 64, 5)), None);
+    }
+
+    #[test]
+    fn keeps_out_of_the_water() {
+        let mut w = meadow();
+        for (x, z) in (-60..60).flat_map(|x| (-60..60).map(move |z| (x, z))) {
+            w.set_named(pos(x, 64, z), "water");
+        }
+        let flooded = choose(&w, pos(5, 4, 5), 0, EYES, Some(0.0), &[]);
+        assert_eq!(flooded, Err("there's no dry ground around here".into()));
+    }
+
+    #[test]
+    fn goes_round_a_tree() {
+        let mut w = meadow();
+        for (x, z) in (-3..4).flat_map(|x| (4..9).map(move |z| (x, z))) {
+            (65..67).for_each(|y| w.set_named(pos(x, y, z), "oak_leaves"));
+        }
+        let at = choose(&w, pos(5, 4, 5), 0, EYES, Some(0.0), &[]).unwrap();
+        let there = Cuboid::new(at, pos(5, 4, 5));
+        assert_eq!(Survey::of(&w, there).in_the_way(there), 0, "{at:?}");
+        let tree = Cuboid::new(pos(-3, 64, 4), pos(7, 3, 5));
+        assert_eq!(Survey::of(&w, tree.grown(3)).in_the_way(tree), 70);
     }
 
     #[test]
