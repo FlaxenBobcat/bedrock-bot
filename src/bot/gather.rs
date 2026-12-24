@@ -94,6 +94,10 @@ impl Memory {
         self.skip_mobs.borrow_mut().insert(id, until);
     }
 
+    pub(super) fn is_skipped_mob(&self, id: u64, tick: i64) -> bool {
+        self.skip_mobs.borrow().get(&id).is_some_and(|&until| until > tick)
+    }
+
     /// The next look around starts over.
     pub(super) fn forget_census(&self) {
         self.census.take();
@@ -214,7 +218,7 @@ fn is_beside_water(world: &World, p: Pos) -> bool {
 }
 
 /// The block that something with its feet here is in.
-fn block_of(feet: Vec3) -> Pos {
+pub(super) fn block_of(feet: Vec3) -> Pos {
     pos(feet.x.floor() as i32, (feet.y + 0.1).floor() as i32, feet.z.floor() as i32)
 }
 
@@ -566,6 +570,8 @@ impl Bot {
         let next = upgrade.filter(|(_, way)| self.holds_for(way)).map_or(&plan[0], |u| u.0);
         match &next.act {
             Act::Craft(way) => return self.craft_step(next.token, next.count, way).await,
+            Act::Fill(liquid) => return self.fill(*liquid, next.count).await,
+            Act::Obsidian => return self.make_obsidian(next.count).await,
             Act::Smelt(_) => {
                 // All that's ready for it at once.
                 let mut inputs: Vec<(Token, i32)> = Vec::new();
@@ -892,6 +898,16 @@ impl Bot {
         {
             return self.prospect(ore).await;
         }
+        if self.roam(&names, jobs, || false).await? {
+            return Ok(());
+        }
+        Err(GiveUp::OutOf { why: format!("I explored and found no {names}. Take me somewhere else"), gather: tokens(false), hunt: tokens(true) })
+    }
+
+    /// Walks on into country we haven't looked at until what's sought shows, or what the jobs are after. Returns whether
+    /// it did.
+    pub(super) async fn roam(self: &Rc<Self>, names: &str, jobs: &[PlanStep], is_found: impl Fn() -> bool) -> Result<bool, GiveUp> {
+        let memory = &self.work.gather;
         self.pack_up().await;
         let start = self.feet();
         let mut turns = 0;
@@ -916,8 +932,8 @@ impl Bot {
                 Goal { reached: Rc::new(move |p| along(p) >= 32.0 && p.y >= 50), guess: Rc::new(move |p| (32.0 - along(p)).max(0.0) * STEP * 1.1) };
             let ok = self.travel(goal, 1).await;
             memory.census.take();
-            if self.choose(jobs).is_some() || self.look_after(jobs).await? {
-                return Ok(());
+            if is_found() || self.choose(jobs).is_some() || self.look_after(jobs).await? {
+                return Ok(true);
             }
             if !ok {
                 turns += 1;
@@ -926,7 +942,7 @@ impl Bot {
                 }
             }
         }
-        Err(GiveUp::OutOf { why: format!("I explored and found no {names}. Take me somewhere else"), gather: tokens(false), hunt: tokens(true) })
+        Ok(false)
     }
 
     fn best_heading(&self, is_lost: bool) -> f64 {

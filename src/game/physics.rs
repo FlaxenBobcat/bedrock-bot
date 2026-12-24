@@ -11,7 +11,7 @@ use crate::proto::{Vec3, pos, vec3};
 
 /// How high the eyes are. The game gives positions at that height.
 pub const EYE: f64 = 1.62;
-const HALF_WIDTH: f64 = 0.3;
+pub const HALF_WIDTH: f64 = 0.3;
 const HEIGHT: f64 = 1.8;
 const GRAVITY: f64 = 0.08;
 /// The pull downwards in water, measured on a real server.

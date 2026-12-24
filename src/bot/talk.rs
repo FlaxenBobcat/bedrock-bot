@@ -753,7 +753,7 @@ fn usual(token: &str) -> i32 {
         "bow",
     ];
     match token {
-        t if SINGLE.iter().any(|s| t.ends_with(s)) || matches!(t, "bucket" | "fishing_rod") => 1,
+        t if SINGLE.iter().any(|s| t.ends_with(s)) || t.ends_with("bucket") || t == "fishing_rod" => 1,
         "diamond" | "emerald" => 3,
         "apple" => 4,
         "cod" => 5,

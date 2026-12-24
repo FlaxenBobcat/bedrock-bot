@@ -212,7 +212,7 @@ impl Bot {
 
     /// Steps to where a block is within reach and in view, unless it is already.
     pub async fn get_in_view(self: &Rc<Self>, p: Pos) -> bool {
-        if self.view(p).is_ok() {
+        if self.distance_to(p) <= REACH && self.view(p).is_ok() {
             return true;
         }
         let bot = self.clone();

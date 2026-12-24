@@ -75,7 +75,7 @@ impl Bot {
             return Ok(true);
         }
         // What's left to do at the table or the furnace is as safe as a hole.
-        let goes_out = plan.iter().any(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. } | Act::Fish));
+        let goes_out = plan.iter().any(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. } | Act::Fish | Act::Fill(_) | Act::Obsidian));
         if self.before_dark().await? || goes_out && self.carry_blocks().await || goes_out && self.shelter(false).await? || self.feed().await {
             return Ok(true);
         }
