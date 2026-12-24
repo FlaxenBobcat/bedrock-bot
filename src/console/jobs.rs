@@ -263,6 +263,12 @@ impl Wish {
                 let (to, (id, label), count) = (self.player()?, self.item(items)?, whole(&self.count, "The amount", 1, 2304)?);
                 once(format!("Bring {to} {count} {label} from the chests"), vec![Step::order("bring", &[id, &count.to_string(), to])])
             }
+            kind @ ("buy" | "sell") => {
+                let ((id, label), count) = (self.item(items)?, self.total()?);
+                let what = if kind == "buy" { "Buy" } else { "Sell" };
+                once(format!("{what} {count} {label}"), vec![Step::order(kind, &[id, &count.to_string()])])
+            }
+            "villagers" => once("See what the villagers sell".into(), vec![Step::order("villagers", &[])]),
             "surface" => once("Dig up to the surface".into(), vec![Step::order("surface", &[])]),
             "spar" => {
                 let foe = self.player()?;
@@ -419,6 +425,7 @@ mod tests {
         assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
+        assert_eq!(steps(json!({ "type": "sell", "item": "wheat", "count": 40 })), [Step::order("sell", &["wheat", "40"])]);
         assert_eq!(steps(json!({ "type": "spar", "player": "Rex", "friendly": true })), [Step::order("duel", &["Rex", "friendly"])]);
         assert_eq!(plan(json!({ "type": "give", "item": "dirt", "count": 3, "player": " Some One " })).unwrap().label, "Give 3 Dirt to Some One");
         assert_eq!(steps(json!({ "type": "build", "plan": "My hut.schem", "x": "", "y": "", "z": "" })), [Step::order("build", &["My hut.schem"])]);

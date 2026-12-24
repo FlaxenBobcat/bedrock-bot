@@ -219,6 +219,8 @@ pub mod container {
     pub const HOTBAR: u8 = 28;
     pub const INVENTORY: u8 = 29;
     pub const OFFHAND: u8 = 34;
+    pub const TRADE_FIRST: u8 = 47;
+    pub const TRADE_SECOND: u8 = 48;
     pub const BARREL: u8 = 58;
     pub const CREATED: u8 = 60;
 }
@@ -255,6 +257,11 @@ pub enum Change {
         times: u8,
         squares: Vec<(String, u16)>,
     },
+    /// Takes an offer of a villager so many times.
+    Trade {
+        recipe: u32,
+        times: u8,
+    },
 }
 
 pub fn item_request(id: i32, changes: &[Change]) -> Writer {
@@ -289,6 +296,9 @@ pub fn item_request(id: i32, changes: &[Change]) -> Writer {
                 for (name, count) in squares {
                     w.varint(1).u8(1).string(name).zigzag32(0).bytes(&count.to_le_bytes());
                 }
+            }
+            Change::Trade { recipe, times } => {
+                w.varint(10).u8(12).varint(*recipe).u8(*times);
             }
         }
     }

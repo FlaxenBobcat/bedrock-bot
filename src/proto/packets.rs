@@ -140,6 +140,7 @@ pub mod screen {
     pub const CONTAINER: i32 = 0;
     pub const WORKBENCH: i32 = 1;
     pub const FURNACE: i32 = 2;
+    pub const TRADING: i32 = 15;
     pub const BLAST_FURNACE: i32 = 27;
     pub const SMOKER: i32 = 28;
 }
@@ -280,6 +281,8 @@ pub enum Event<'a> {
     Sound { sound: String, position: Vec3, data: i32, kind: String },
     ContainerOpen { window: i32, kind: i32, at: Pos },
     ContainerClose { window: i32 },
+    /// What a villager offers, and the level it has: 0 to 4.
+    Trades { window: i32, level: i32, who: i64, title: String, offers: Tag },
     Hotbar { slot: u32, select: bool },
     InventoryContent { window: i32, items: Vec<Item> },
     InventorySlot { window: i32, slot: u32, item: Item },
@@ -397,6 +400,17 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         58 => level_chunk(r)?,
         61 => Event::ChangeDimension { dimension: r.zigzag32()?, position: r.vec3()?, respawn: r.bool()?, loading_screen: r.option(Reader::lu32)? },
         63 => Event::PlayerList(player_list(r)?),
+        80 => {
+            let window = r.i8()?.into();
+            r.i8()?;
+            r.zigzag32()?;
+            let level = r.zigzag32()?;
+            let who = r.zigzag64()?;
+            r.zigzag64()?;
+            let title = r.string()?;
+            r.bytes(2)?;
+            Event::Trades { window, level, who, title, offers: nbt::read(r, Form::Var)? }
+        }
         111 => {
             let id = r.varint64()?;
             let (x, y, z) = (r.option(Reader::lf32)?, r.option(Reader::lf32)?, r.option(Reader::lf32)?);
@@ -807,6 +821,15 @@ mod tests {
             let Ok(Some(Event::UpdateBlock { at, block, layer })) = read(&packet) else { panic!("not a block") };
             assert_eq!((at, block, layer), (pos(1, 64, -2), 300, 0));
         }
+    }
+
+    #[test]
+    fn a_villager_shows_its_offers() {
+        // Window 3, level 1, villager -2, player 1, its title, two switches, and a tree with nothing in it.
+        let packet = [&[80, 3, 15, 0, 2, 3, 2, 23][..], b"entity.villager.librarian"[..23].as_ref(), &[1, 1, 10, 0, 0]].concat();
+        let Ok(Some(Event::Trades { window, level, who, title, offers })) = read(&packet) else { panic!("no offers") };
+        assert_eq!((window, level, who, title.as_str()), (3, 1, -2, "entity.villager.librari"));
+        assert_eq!(offers, Tag::Compound(Vec::new()));
     }
 
     #[test]

@@ -18,6 +18,7 @@ const { values: opt } = parseArgs({
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     pens: { type: 'boolean', default: false }, // only look after a pen of animals
+    villagers: { type: 'boolean', default: false }, // only trade with villagers
     light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
@@ -445,6 +446,89 @@ async function keeping (server, bot) {
   })
 }
 
+// A market in the air: two farmers, four librarians, and a chest with the emeralds. The bot reads what they sell, buys and sells.
+async function trading (server, bot) {
+  const [x, y, z] = [1000, 150, 1000]
+  const at = (dx, dz, dy = 0) => `${x + dx} ${y + dy} ${z + dz}`
+  // How many of an item the server says the bot has.
+  const holds = async (item, n) => {
+    const from = server.log.length
+    server.tell(`testfor @a[name=${bot.name},hasitem={item=${item},quantity=${n}}]`)
+    await server.ask('time query gametime', /game ?time/i, 10)
+    return /Found/.test(server.log.slice(from))
+  }
+  const ends = (from, seconds = 60) => until('the end of the trade', seconds, () => /\[says\] (?!Buying|Selling).*|\] (I (?:bought|sold) .*|.*(?:short|wouldn't|no villager|villagers with work|I need|couldn't).*)/.exec(bot.log.slice(from)))
+  const trade = async (order, ...args) => {
+    const from = bot.log.length
+    await bot.order(order, ...args)
+    const said = (await ends(from))[0].replace(/^.*?\] /, '')
+    await sleep(1500)
+    return said
+  }
+  const ready = await check('a market', async () => {
+    server.tell('effect @a resistance 1000 255 true')
+    server.tell(`tickingarea add ${at(-16, -16)} ${at(16, 16)} market true`)
+    await until('the floor', 60, async () => {
+      server.tell(`tp ${bot.name} ${at(0, 0, 1)}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${at(-14, -14, -1)} ${at(14, 14, -1)} stone`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return /[1-9]\d* blocks filled/.test(server.log.slice(from))
+    })
+    server.tell(`fill ${at(-14, -14)} ${at(14, 14, 1)} glass outline`)
+    server.tell(`fill ${at(-13, -13)} ${at(13, 13, 1)} air`)
+    await server.ask(`setblock ${at(0, -8)} chest ["minecraft:cardinal_direction"="south"]`, /Block placed/i)
+    await server.ask(`replaceitem block ${at(0, -8)} slot.container 0 emerald 64`, /Replaced/i)
+    await server.ask(`replaceitem block ${at(0, -8)} slot.container 1 book 5`, /Replaced/i)
+    // Each in a pen of its own with its workplace, with a side open to the bot.
+    for (const [dx, block, job] of [[-9, 'composter', 'farmer'], [-3, 'composter', 'farmer'], [3, 'lectern', 'librarian'], [6, 'lectern', 'librarian'], [9, 'lectern', 'librarian'], [12, 'lectern', 'librarian']]) {
+      server.tell(`setblock ${at(dx, 8)} ${block}`)
+      await server.ask(`summon villager ${at(dx, 6)} 0 0 minecraft:become_${job}`, /Object successfully summoned/i)
+      server.tell(`effect @e[type=villager_v2] slowness 1000 255 true`)
+    }
+    server.tell(`tp ${bot.name} ${at(0, 0)}`)
+    await until('standing on the floor', 30, async () => (await bot.state()).position?.y === y && seesGround(bot))
+    await until('knowing its chest', 20, async () => /I'll use/.test(await bot.order('home', String(x), String(y), String(z - 8)).catch(() => '')))
+  })
+  if (!ready) return
+  await check('looks at what the villagers sell', async () => {
+    const from = bot.log.length
+    await bot.order('villagers')
+    const [said] = await until('its report', 60, () => /I know what \d+ villagers?.*|none of the villagers.*|I see no villagers.*/.exec(bot.log.slice(from)))
+    if (!/what 6 villagers/.test(said)) throw new Error(said)
+    return bot.ask('trades', /The (farmer|librarian).*/)
+  })
+  await check('sells', async () => {
+    let n, crop
+    for (const c of ['wheat', 'potato', 'carrot', 'beetroot']) [, n, crop] = /buys (\d+) ([a-z]+) for 1 emerald/.exec(await bot.ask(`trades ${c}`, /The farmer.*|No villager.*/)) || [0, n, crop]
+    if (!n) throw new Error('the farmers buy no crop')
+    await server.ask(`give ${bot.name} ${crop} ${n * 4}`, /Gave|given/i)
+    await until('the crop in its bag', 10, async () => await bot.has(new RegExp(`^${crop}$`)) === n * 4)
+    const said = await trade('sell', crop)
+    if (await bot.has(new RegExp(`^${crop}$`)) || !await holds('emerald', 4) || !await holds(crop, 0)) throw new Error(said)
+    return said
+  })
+  await check('buys, and gets the rest of the emeralds from the chest', async () => {
+    const said = await trade('buy', 'bread', '24')
+    const has = await bot.has(/^bread$/)
+    if (has < 24 || !await holds('bread', has) || !await holds('emerald', await bot.has(/^emerald$/))) throw new Error(`${said} It has ${has}`)
+    return `${said} ${await bot.has(/^emerald$/)} emeralds in its bag`
+  })
+  await check('buys an enchanted book, for emeralds and a book', async () => {
+    const all = await bot.ask('trades enchanted_book', /The librarian.*|No villager.*/)
+    if (/No villager/.test(all)) return 'none of the librarians happens to sell one this time'
+    const said = await trade('buy', 'enchanted_book')
+    if (!/^I bought/.test(said) || !await holds('enchanted_book', 1)) throw new Error(`${said} They sell: ${all}`)
+    return said
+  })
+  await check('says so when nobody sells it', async () => {
+    const said = await trade('buy', 'diamond')
+    if (!/no villager I know sells diamond/i.test(said)) throw new Error(said)
+    return said
+  })
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
@@ -571,7 +655,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -586,6 +670,7 @@ async function main () {
   else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.pens) await keeping(server, bots[0])
+  else if (joined && opt.villagers) await trading(server, bots[0])
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots

@@ -170,6 +170,9 @@ const TYPES = [
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
   { id: 'bring', name: 'Bring from the chests', fields: ['item', 'count', 'player'], hint: 'Takes it out of the chests at home and hands it over.' },
+  { id: 'buy', name: 'Buy from villagers', fields: ['item', 'count'], hint: 'Goes to the villager that asks the least. It pays with what it carries, and with what’s in the chests at home.' },
+  { id: 'sell', name: 'Sell to villagers', fields: ['item', 'count'], hint: 'Goes to the villager that pays the most.' },
+  { id: 'villagers', name: 'See what villagers sell', fields: [], hint: 'Goes round the villagers nearby and remembers what each of them buys and sells.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }
 ]
