@@ -59,9 +59,9 @@ impl Handle {
 /// Answers the page of one bot. `path` starts after the address of the page itself.
 pub async fn answer(bot: &Handle, pictures: &Pictures, path: &str, ask: &Ask) -> Reply {
     match (ask, path) {
-        (Ask::Get(..), "") => Reply::text("text/html", include_str!("../pages/panel.html")),
-        (Ask::Get(..), "panel.css") => Reply::text("text/css", include_str!("../pages/panel.css")),
-        (Ask::Get(..), "panel.js") => Reply::text("text/javascript", include_str!("../pages/panel.js")),
+        (Ask::Get(..), "") => Reply::text("text/html", include_str!("../assets/pages/panel.html")),
+        (Ask::Get(..), "panel.css") => Reply::text("text/css", include_str!("../assets/pages/panel.css")),
+        (Ask::Get(..), "panel.js") => Reply::text("text/javascript", include_str!("../assets/pages/panel.js")),
         (Ask::Get(..), "state") => match bot.state().await {
             Some(report) => Reply::json(&Report { log: bot.journal.recent(), ..report }),
             None => Reply::error(503, GONE),

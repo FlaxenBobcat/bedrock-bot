@@ -16,7 +16,7 @@ use crate::proto::buf::Reader;
 use crate::proto::nbt::{self, Form, Tag};
 use crate::proto::{Pos, pos};
 
-static PACKED: &[u8] = include_bytes!("../../data/java.json.gz");
+static PACKED: &[u8] = include_bytes!("../../assets/data/java.json.gz");
 
 /// The longest side of a plan, and the most cells in all.
 const LONGEST: i64 = 512;

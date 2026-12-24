@@ -35,7 +35,7 @@ try {
 Copy-Item (Join-Path $root "target\app\$target\release\BotConsole.exe") $out
 $utf8 = New-Object Text.UTF8Encoding $false
 function Write-Text($file, $text) { [IO.File]::WriteAllText($file, ($text -replace "`r?`n", "`r`n"), $utf8) }
-Write-Text (Join-Path $out 'README.txt') ([IO.File]::ReadAllText((Join-Path $root 'app\README.txt')))
+Write-Text (Join-Path $out 'README.txt') ([IO.File]::ReadAllText((Join-Path $root 'assets\windows\README.txt')))
 
 # ---- Licences ----
 # "(MIT OR Apache-2.0) AND Unicode-3.0"
@@ -60,7 +60,7 @@ while ($todo.Count) {
 }
 $used.Remove($metadata.resolve.root)
 $line = '=' * 78
-$mit = [IO.File]::ReadAllText((Join-Path $root 'app\mit.txt')).Trim()
+$mit = [IO.File]::ReadAllText((Join-Path $root 'assets\windows\mit.txt')).Trim()
 $texts = foreach ($p in $used.Keys | ForEach-Object { $byId[$_] } | Sort-Object name, version) {
     if (-not (Test-Licence $p.license)) { Stop-Build "$($p.name) has the licence `"$($p.license)`", which nobody has looked at yet." }
     $files = Get-ChildItem (Split-Path $p.manifest_path) -File | Where-Object { $_.Name -match '^(licen[sc]e|copying|notice|copyright|unlicense)' } | Sort-Object Name

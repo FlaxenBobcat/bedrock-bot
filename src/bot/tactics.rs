@@ -1,5 +1,5 @@
 //! Numbers for fighting other players. They were found by playing many thousands of simulated duels, not by guessing, and
-//! there's a set for each kind of fight in `data/tactics.json`. What isn't in a set is as below.
+//! there's a set for each kind of fight in `assets/data/tactics.json`. What isn't in a set is as below.
 
 use std::sync::{Arc, LazyLock};
 
@@ -286,7 +286,7 @@ struct Sets {
 }
 
 static SETS: LazyLock<Sets> = LazyLock::new(|| {
-    let mut sets: Map<String, Value> = serde_json::from_str(include_str!("../../data/tactics.json")).expect("the tactics are JSON");
+    let mut sets: Map<String, Value> = serde_json::from_str(include_str!("../../assets/data/tactics.json")).expect("the tactics are JSON");
     let mut set = |name: &str| Arc::new(serde_json::from_value(sets.remove(name).expect("a set for every kind of fight")).expect("tactics we know"));
     Sets {
         usual: Arc::default(),
@@ -332,7 +332,7 @@ struct Risk {
     weights: Vec<[f64; 2]>,
 }
 
-static RISK: LazyLock<Risk> = LazyLock::new(|| serde_json::from_str(include_str!("../../data/swing-risk.json")).expect("the risks are JSON"));
+static RISK: LazyLock<Risk> = LazyLock::new(|| serde_json::from_str(include_str!("../../assets/data/swing-risk.json")).expect("the risks are JSON"));
 
 /// The chance that someone hits us while our shield is down after a swing. Learned from simulated fights.
 /// For each foe: ticks since they swung, how far off they are, and whether their shield is up.

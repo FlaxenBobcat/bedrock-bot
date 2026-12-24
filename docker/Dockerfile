@@ -1,10 +1,9 @@
 # One program holds the console, its pages, the game data and the bots.
 FROM rust:1-slim-bookworm AS build
 WORKDIR /build
-COPY Cargo.toml Cargo.lock build.rs ./
+COPY Cargo.toml Cargo.lock ./
 COPY src src
-COPY pages pages
-COPY data data
+COPY assets assets
 RUN cargo build --release --locked --bin bedrock-bot
 
 FROM gcr.io/distroless/cc-debian12
