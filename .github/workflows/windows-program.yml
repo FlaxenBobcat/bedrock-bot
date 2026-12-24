@@ -1,4 +1,4 @@
-# Tests the code and builds the Windows program (BotConsole-<version>.zip, with BotConsole-<version>.exe in it)
+# Tests the code and builds the Windows program (BotConsole-<version>.zip, with BotConsole.exe in it)
 # and the Docker image (ghcr.io/flaxenbobcat/bedrock-bot, which Unraid installs).
 # The number of the run is the version, so this file can't be renamed: that starts counting again.
 #
@@ -69,7 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          name="BotConsole-$BOT_VERSION"
+          zip="BotConsole-$BOT_VERSION.zip"
           if [ "$GITHUB_REF" = refs/heads/dev ]; then
             title="Bot Console $BOT_VERSION (test version)"
             kind=(--prerelease --latest=false)
@@ -84,11 +84,11 @@ jobs:
               echo "**This is a test version.** It has changes that may not have been tried in the game yet. For everyday use, take the [latest release](https://github.com/$GITHUB_REPOSITORY/releases/latest)."
               echo
             fi
-            echo "Download \`$name.zip\` below, unpack all of it, and open \`$name.exe\`. Windows will probably warn you, because the program is not signed: \`README.txt\` in the zip explains this."
+            echo "Download \`$zip\` below, unpack all of it, and open \`BotConsole.exe\`. Windows will probably warn you, because the program is not signed: \`README.txt\` in the zip explains this."
             echo
-            echo "Made automatically from $GITHUB_SHA. SHA-256 of the zip: \`$(sha256sum "$name.zip" | cut -d' ' -f1)\`"
+            echo "Made automatically from $GITHUB_SHA. SHA-256 of the zip: \`$(sha256sum "$zip" | cut -d' ' -f1)\`"
           } > notes.md
-          gh release create "v$BOT_VERSION" "$name.zip" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md --generate-notes --notes-start-tag "$since" "${kind[@]}"
+          gh release create "v$BOT_VERSION" "$zip" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md --generate-notes --notes-start-tag "$since" "${kind[@]}"
 
   image:
     needs: build

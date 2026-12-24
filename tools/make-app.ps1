@@ -2,14 +2,13 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\make-app.ps1
 #
-# If BOT_VERSION is set, the zip and the program in it have that version in their names.
+# If BOT_VERSION is set, the zip has that version in its name.
 # Fails if a package has a licence nobody has looked at, or if anything from this PC would end up in the zip.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dist = Join-Path $root 'dist'
 $out = Join-Path $dist 'Bot Console'
-$name = if ($env:BOT_VERSION) { "BotConsole-$env:BOT_VERSION" } else { 'BotConsole' }
-$zip = Join-Path $dist "$name.zip"
+$zip = Join-Path $dist $(if ($env:BOT_VERSION) { "BotConsole-$env:BOT_VERSION.zip" } else { 'BotConsole.zip' })
 $target = 'x86_64-pc-windows-msvc'
 # All of these allow passing on copies, if the licence text comes along.
 $allowed = 'MIT', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'Unlicense', 'Zlib', 'Unicode-3.0', 'CC0-1.0', 'CDLA-Permissive-2.0'
@@ -34,10 +33,10 @@ try {
     $packages = & cargo metadata --format-version 1 --locked --filter-platform $target
     if ($LASTEXITCODE) { Stop-Build "cargo doesn't say which packages are used." }
 } finally { Pop-Location; Remove-Item Env:RUSTFLAGS, Env:CFLAGS }
-Copy-Item (Join-Path $root "target\app\$target\release\BotConsole.exe") (Join-Path $out "$name.exe")
+Copy-Item (Join-Path $root "target\app\$target\release\BotConsole.exe") $out
 $utf8 = New-Object Text.UTF8Encoding $false
 function Write-Text($file, $text) { [IO.File]::WriteAllText($file, ($text -replace "`r?`n", "`r`n"), $utf8) }
-Write-Text (Join-Path $out 'README.txt') ([IO.File]::ReadAllText((Join-Path $root 'assets\windows\README.txt')).Replace('BotConsole.exe', "$name.exe"))
+Write-Text (Join-Path $out 'README.txt') ([IO.File]::ReadAllText((Join-Path $root 'assets\windows\README.txt')))
 
 # ---- Licences ----
 # "(MIT OR Apache-2.0) AND Unicode-3.0"
