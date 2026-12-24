@@ -6,7 +6,7 @@ Works with Bedrock 1.26.70 and 1.26.71.
 
 ## Get started on Windows
 
-1. Download `BotConsole.zip` from the [latest release](https://github.com/FlaxenBobcat/bedrock-bot/releases/latest).
+1. Download the BotConsole zip, which has the version in its name, from the [latest release](https://github.com/FlaxenBobcat/bedrock-bot/releases/latest).
 2. Unpack the whole zip and open `BotConsole.exe`. Windows will probably warn you, because the program isn't signed. The `README.txt` in the zip explains this.
 3. Enter your server's address, press **Test connection**, then **Save**.
 4. Name a bot and press **Add bot**.

@@ -2,12 +2,13 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\make-app.ps1
 #
+# If BOT_VERSION is set, the zip has that version in its name.
 # Fails if a package has a licence nobody has looked at, or if anything from this PC would end up in the zip.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dist = Join-Path $root 'dist'
 $out = Join-Path $dist 'Bot Console'
-$zip = Join-Path $dist 'BotConsole.zip'
+$zip = Join-Path $dist $(if ($env:BOT_VERSION) { "BotConsole-$env:BOT_VERSION.zip" } else { 'BotConsole.zip' })
 $target = 'x86_64-pc-windows-msvc'
 # All of these allow passing on copies, if the licence text comes along.
 $allowed = 'MIT', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'Unlicense', 'Zlib', 'Unicode-3.0', 'CC0-1.0', 'CDLA-Permissive-2.0'
