@@ -135,7 +135,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Joins, and rejoins after a restart | Yes | |
 | Signs in with a Microsoft account | Yes | |
 | Comes with ten skins, so bots don't look the same | Yes | |
-| Up to 48 bots at once | Yes | |
+| Up to 48 bots at once, or as many as you set | Yes | |
 | Control from the console | Yes | |
 | Draws a map of the land the bots have seen | Yes | |
 | Sends bots to a spot clicked on the map | Yes | |
@@ -234,6 +234,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |
+| `maxBots` | How many bots may run at once, `48` unless you set it and 500 at most. The console has this under **Settings**. If the server gets so busy that bots don't get in, raise `joinSeconds` too. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 These environment variables move things: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`). `CONSOLE_OUTSIDE=1`, which the Docker image sets, lets other computers on your network open the page.

@@ -267,6 +267,15 @@
     <label class="tick"><input type="checkbox" id="ore-in-sight" aria-describedby="ore-note"> Only mine ore the bot has seen</label>
     <p id="ore-note" class="dim">The bots look in caves and dig mines to find ore, as a player has to. Untick this to let them go straight to ore hidden in the rock, which is quicker.</p>
   </section>
+  <section id="limit" aria-labelledby="limit-title">
+    <h3 id="limit-title">How many bots may run at once</h3>
+    <form id="most">
+      <label for="most-bots" class="hidden">Most bots at once</label>
+      <input id="most-bots" type="number" min="1" step="1" aria-describedby="most-note" required>
+      <button>Save</button>
+    </form>
+    <p id="most-note" class="dim">Every bot needs some memory and processor time, and the Minecraft server needs room for all of them too (<code>max-players</code>). Bots that are already running stay if you lower this.</p>
+  </section>
   <form id="setup-form">
     <h3>Which server should the bots join?</h3>
     <p id="setup-intro" class="dim">This works with Minecraft Bedrock servers running version <span id="setup-version"></span>.</p>

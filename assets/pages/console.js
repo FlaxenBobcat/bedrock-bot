@@ -144,7 +144,9 @@ function showBots () {
     $('add').dataset.free = free
     $('add-names').replaceChildren(...state.free.map(n => new Option(n)))
   }
-  $('add-button').disabled = state.bots.filter(b => b.status !== 'off').length >= state.maxBots
+  const isMost = state.bots.filter(b => b.status !== 'off').length >= state.maxBots
+  $('add-button').disabled = isMost
+  $('add-button').title = isMost ? `No more than ${state.maxBots} at once. You can change that in Settings.` : ''
 }
 
 /** How many are playing on the server and how many it takes, as it says itself. */
@@ -600,11 +602,13 @@ function showButtons () {
 async function openSetup () {
   $('setup-form').hidden = state.fixed
   if (state.outside) put($('setup-same'), 'Use the server’s address on your network, not 127.0.0.1, even if it runs on the same machine as the bots.')
-  $('chat').hidden = $('mining').hidden = !state.ready // there's nowhere to keep these yet
+  $('chat').hidden = $('mining').hidden = $('limit').hidden = !state.ready // there's nowhere to keep these yet
   const s = await (await fetch('/api/settings')).json()
   $('setup-host').value = s.host
   $('setup-port').value = s.port
   $('ore-in-sight').checked = s.onlyOreInSight
+  $('most-bots').value = s.maxBots
+  $('most-bots').max = s.highestMaxBots
   put($('setup-version'), s.version)
   $('setup-form').elements.signin.value = s.offline ? 'offline' : 'microsoft'
   $('setup-close').hidden = !s.ready
@@ -625,6 +629,11 @@ $('ore-in-sight').onchange = async () => {
   box.disabled = false
   if (r.error) { box.checked = !on; return toast(r.error, true) }
   toast(r.restart ? 'Saved. Bots that are already playing change when you start them again.' : 'Saved.')
+}
+$('most').onsubmit = async (e) => {
+  e.preventDefault()
+  const most = Number($('most-bots').value)
+  await order('most', { most }, `Saved. Up to ${most} ${most === 1 ? 'bot' : 'bots'} may run at once.`)
 }
 // "address:port" in one go is fine too.
 $('setup-host').onchange = () => {

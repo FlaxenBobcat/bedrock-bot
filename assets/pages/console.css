@@ -147,9 +147,11 @@ a { color: var(--accent); }
 #setup section { padding: 14px 0 18px; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
 #setup section:has(+ form[hidden]) { border-bottom: 0; padding-bottom: 4px; }
 #chat-note { margin-top: 4px; }
+#most-note { margin-top: 6px; }
 #mining .tick { margin-top: 8px; }
 #ore-note { margin: 4px 0 0 26px; }
-#listen { margin-top: 10px; display: flex; gap: 8px; }
+#listen, #most { margin-top: 10px; display: flex; gap: 8px; }
+#most input { width: 110px; }
 #listen input { flex: 1; }
 #setup-form { margin-top: 14px; display: grid; gap: 12px; }
 #setup .row { display: flex; gap: 12px; }
