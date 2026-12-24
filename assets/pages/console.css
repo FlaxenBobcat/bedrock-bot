@@ -17,6 +17,8 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 "Segoe UI", system-ui, sans-serif; }
 header { max-width: 1500px; margin: 0 auto; padding: 14px 16px 0; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; }
+#unofficial { width: fit-content; max-width: calc(100% - 32px); margin: 12px auto 0; padding: 8px 16px; text-align: center; background: var(--panel); border: 2px solid var(--warn); border-radius: 8px; }
+#unofficial strong { color: var(--warn); }
 h1 { font-size: 22px; margin: 0; }
 h2 { font-size: 17px; margin: 0; }
 h3 { font-size: 15px; margin: 18px 0 8px; }
