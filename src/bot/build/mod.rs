@@ -4,6 +4,7 @@
 
 pub mod aim;
 mod order;
+pub mod parts;
 pub mod plans;
 pub mod shapes;
 mod share;
@@ -11,6 +12,7 @@ pub mod site;
 pub mod todo;
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
@@ -34,6 +36,7 @@ use crate::path::router::Goal;
 use crate::proto::send::UseOn;
 use crate::proto::{Pos, Vec3, pos, vec3};
 use aim::{Aim, Click};
+use parts::Part;
 
 /// Rounds in which nothing gets better before we stop.
 const STALLS: u32 = 3;
@@ -43,6 +46,38 @@ const STACKS: u32 = 20;
 const SCAFFOLD: i32 = 24;
 /// Rows of dirt put up to hold floating blocks, in one round.
 const MOST_PROPS: u32 = 16;
+/// Cells dealt with in one round. More would take too long to go through within a tick, and are more than we carry.
+const MOST_TO_PLACE: usize = 1500;
+const MOST_TO_DIG: usize = 4000;
+/// Blocks looked at in a tick while choosing where a wide plan goes.
+const PER_TICK: usize = 40_000;
+const SPOTS_PER_TICK: usize = 200;
+
+/// How many of each item something takes.
+type Bill = BTreeMap<&'static str, u32>;
+
+/// One build: what, where, and what we've learned on the way.
+struct Making<'a> {
+    plan: &'a Blueprint,
+    origin: Pos,
+    name: &'a str,
+    /// Materials we leave out.
+    without: FxHashSet<&'static str>,
+    said_stands: bool,
+    /// How many pieces of ground it's cut into.
+    tiles: usize,
+    /// The blocks in place and the blocks there are, of each piece that's done.
+    built: Vec<(usize, usize)>,
+}
+
+/// How a piece came out.
+enum Left {
+    Nothing,
+    /// Something is, and no more got done. `better`: whether any did before that.
+    Stuck {
+        better: bool,
+    },
+}
 
 /// What the placing of one block came to.
 enum Put {
@@ -68,8 +103,41 @@ fn around(p: Pos) -> Cuboid {
     Cuboid::new(pos(p.x - 5, p.y - 6, p.z - 5), pos(11, 10, 11))
 }
 
+/// Whether any spot near a block would do. A look through them all takes too long for one tick.
+async fn any_around(p: Pos, good: impl Fn(Pos) -> bool) -> bool {
+    for (i, spot) in around(p).cells().enumerate() {
+        if good(spot) {
+            return true;
+        }
+        if i % SPOTS_PER_TICK == SPOTS_PER_TICK - 1 {
+            wait(1).await;
+        }
+    }
+    false
+}
+
 fn at_offset(origin: Pos, cell: Pos) -> Pos {
     pos(origin.x + cell.x, origin.y + cell.y, origin.z + cell.z)
+}
+
+/// The ground a piece stands on, as high as the whole plan.
+fn column(origin: Pos, size: Pos, piece: Part) -> Cuboid {
+    let fill = piece.fill;
+    Cuboid { min: at_offset(origin, pos(fill.min.x, 0, fill.min.z)), max: at_offset(origin, pos(fill.max.x, size.y - 1, fill.max.z)) }
+}
+
+/// Whether we can begin with what we hold of a material. Where the count isn't exact, a part of it may already stand, and
+/// what we hold may be enough for the rest.
+fn will_do(have: i32, needed: i32, is_exact: bool) -> bool {
+    have >= needed || have > 0 && !is_exact
+}
+
+/// Cuts a list down to the first so many, by some order. The rest is for later rounds.
+fn keep_first<T, K: Ord>(list: &mut Vec<T>, most: usize, order: impl Fn(&T) -> K) {
+    if list.len() > most {
+        list.select_nth_unstable_by_key(most, |item| order(item));
+        list.truncate(most);
+    }
 }
 
 impl Bot {
@@ -99,83 +167,184 @@ impl Bot {
     // ---- The job ----
 
     /// Builds a plan with its lowest corner at `origin`. It's written down as `record`, which for a shape goes on after
-    /// a "|" with what it's made of.
+    /// a "|" with what it's made of. A big plan is built a piece at a time.
     pub async fn build(self: &Rc<Self>, plan: Rc<Blueprint>, record: String, origin: Pos, turn: u8) -> Outcome {
         let name = record.split('|').next().unwrap_or(&record).to_string();
         let area = self.building_at(&plan, &record, origin, turn).0.area();
-        self.go_to_site(&self.building_at(&plan, &record, origin, turn).0).await?;
+        let pieces = parts::split(plan.size);
+        let tiles = pieces.iter().map(|p| p.tile + 1).max().unwrap_or(1);
+        self.go_to_site(column(origin, plan.size, pieces[0])).await?;
         // Read again: another bot may have begun it while we were on the way.
         let (mut site, is_new) = self.building_at(&plan, &record, origin, turn);
         if is_new {
-            self.check_free(&plan, origin, area)?;
+            self.check_overlap(area)?;
+            // A wide one is checked piece by piece, once each is in view.
+            if tiles == 1 {
+                self.check_built(&plan, origin, area)?;
+            }
         }
         self.begin_building(&site)?;
         let share = share::join(format!("{} {} {origin:?} {record}", site.server, site.dimension), &self.life.settings.username);
         if !until(200, || self.planner().is_some()).await {
             return GiveUp::because("I have not learned the recipes yet");
         }
-        let mut without = self.cannot_get(&plan, origin);
-        self.tell_materials(&name, &plan, origin, &without);
-        let (mut stalls, mut fewest, mut said_stands) = (0, usize::MAX, false);
+        // What we can see of it says what's still missing. Of a wide one we go by the whole plan.
+        let is_exact = pieces.len() == 1;
+        let bill = if is_exact {
+            todo::bill(todo::compare(&plan, origin, |p| self.state_at(p)).place.iter().map(|c| c.1))
+        } else {
+            self.bill_of(&plan).await
+        };
+        let mut making = Making {
+            plan: &plan,
+            origin,
+            name: &name,
+            without: self.cannot_get(&bill, is_exact).await,
+            said_stands: false,
+            tiles,
+            built: Vec::new(),
+        };
+        self.tell_materials(&making, &bill);
+        let mut done = vec![false; pieces.len()];
         loop {
-            self.go_to_site(&site).await?;
-            let mut todo = self.still_to_do(&plan, origin, &without);
+            let (mut stuck, mut got_further) = (None, false);
+            for (i, &piece) in pieces.iter().enumerate() {
+                // Bots that build together take pieces of ground of their own, or strips of the only one.
+                let (me, all) = share.part();
+                if done[i] || tiles > 1 && piece.tile % all as usize != me as usize {
+                    continue;
+                }
+                match self.work_on(&mut making, &mut site, piece, &share).await? {
+                    Left::Nothing => {
+                        done[i] = true;
+                        got_further = true;
+                        making.built.push(self.count_done(&plan, origin, piece.fill));
+                    }
+                    Left::Stuck { better } => {
+                        stuck = Some(piece);
+                        got_further |= better;
+                    }
+                }
+            }
+            // Somebody may have left, and their pieces are ours now.
+            let (me, all) = share.part();
+            if !(0..pieces.len()).any(|i| !done[i] && (tiles == 1 || pieces[i].tile % all as usize == me as usize)) {
+                break;
+            }
+            if let Some(piece) = stuck
+                && (pieces.len() == 1 || !got_further)
+            {
+                return GiveUp::because(self.what_is_left(&making, piece));
+            }
+        }
+        self.take_table_back(site.area()).await;
+        site.done = done.iter().all(|&d| d);
+        self.write_down(&site);
+        let report = self.report_of(&making, &bill, &site, done.iter().all(|&d| d));
+        self.say(report);
+        Ok(())
+    }
+
+    /// Builds one piece until nothing of it is left to do, or no more gets done.
+    async fn work_on(self: &Rc<Self>, making: &mut Making<'_>, site: &mut Building, piece: Part, share: &share::Share) -> Outcome<Left> {
+        let (plan, origin) = (making.plan, making.origin);
+        let area = column(origin, plan.size, piece);
+        let (mut stalls, mut first, mut fewest) = (0, None, usize::MAX);
+        loop {
+            // A round that finds nothing to do mustn't go on to the next within the same tick.
+            wait(1).await;
+            self.go_to_site(area).await?;
+            self.check_tile(making, site, piece.tile)?;
+            let mut todo = self.still_to_do(plan, origin, &making.without, piece);
+            wait(1).await;
             let wrong = todo.dig.len() + todo.place.len() + todo.unknown;
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
-                if self.tidy(&mut site, &plan).await {
+                if self.tidy(site, plan).await {
                     continue;
                 }
-                break;
+                return Ok(Left::Nothing);
             }
-            let (part, parts) = share.part();
-            if parts > 1 {
-                todo.dig.retain(|&p| share::strip(p, area, parts) == part);
-                todo.place.retain(|c| share::strip(c.0, area, parts) == part);
+            let (part, strips) = share.part();
+            if making.tiles == 1 && strips > 1 {
+                let whole = site.area();
+                todo.dig.retain(|&p| share::strip(p, whole, strips) == part);
+                todo.place.retain(|c| share::strip(c.0, whole, strips) == part);
                 if todo.dig.is_empty() && todo.place.is_empty() {
-                    self.now(format!("Waiting for the others to finish {name}"));
+                    self.now(format!("Waiting for the others to finish {}", making.name));
                     let _patient = self.work.watch.patiently();
                     wait(100).await;
                     continue;
                 }
             }
+            let at_first = *first.get_or_insert(wrong);
             stalls = if wrong < fewest { 0 } else { stalls + 1 };
             fewest = fewest.min(wrong);
             if stalls >= STALLS {
-                self.tidy(&mut site, &plan).await;
-                return GiveUp::because(self.what_is_left(&plan, origin, &without));
+                self.tidy(site, plan).await;
+                return Ok(Left::Stuck { better: fewest < at_first });
             }
-            self.now(format!("Building {name}: {wrong} blocks to go"));
+            let which = if making.tiles > 1 { format!(", piece {} of {}", piece.tile + 1, making.tiles) } else { String::new() };
+            self.now(format!("Building {}{which}: {wrong} blocks to go", making.name));
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
             // Unless the rest got stuck: then we go for it all, rather than give up with it never tried.
             let last = if stalls == 0 { self.hunted(&todo.place) } else { Vec::new() };
+            // Asking how to get each thing takes a few milliseconds, so the round goes on in the next tick.
+            wait(1).await;
             if todo::put_off(&mut todo.place, &last) && todo.dig.is_empty() {
                 // The base is for the first night: it's no time to wander off after animals that aren't around.
-                if name == "base" && self.leave_out_unseen(&todo.place, &mut without) {
+                if making.name == "base" && self.leave_out_unseen(&todo.place, &mut making.without) {
                     continue;
                 }
-                if !said_stands {
-                    said_stands = true;
+                if !making.said_stands {
+                    making.said_stands = true;
                     let names = last.iter().map(|&item| spaced(item)).collect::<Vec<_>>().join(", ");
                     self.say(format!("It stands. Still to come is what takes an animal: {names}."));
                 }
             }
-            let in_the_way = [todo.dig.clone(), self.leaves_above(area)].concat();
+            let mut in_the_way = [todo.dig, self.leaves_above(area)].concat();
+            keep_first(&mut in_the_way, MOST_TO_DIG, |p| Reverse(p.y));
             self.clear_site(&in_the_way).await;
-            self.fetch_materials(&todo.place, area, &mut without).await?;
-            self.go_to_site(&site).await?;
-            self.place_cells(&todo.place, &without).await;
-            self.note_temps(&mut site, &plan);
+            self.fetch_materials(&todo.place, area, &mut making.without).await?;
+            self.go_to_site(area).await?;
+            let next = self.next_to_place(&todo.place);
+            self.place_cells(&next, &making.without).await;
+            self.note_temps(site, plan);
             // As soon as its chest stands, so that we're at home there even if something else can't be had.
-            if name == "base" {
-                self.move_in(&plan, origin);
+            if making.name == "base" {
+                self.move_in(plan, origin);
             }
         }
-        self.take_table_back(site.area()).await;
-        site.done = true;
-        self.write_down(&site);
-        let report = self.report_of(&plan, origin, &without, &site);
-        self.say(report);
+    }
+
+    /// The lowest of these cells that we hold something for, as many as one round deals with. Of those at one height, the
+    /// ones with something to click now come first: the others may have to wait for them.
+    fn next_to_place(&self, cells: &[(Pos, u16)]) -> Vec<(Pos, u16)> {
+        let held: FxHashSet<&str> = self.bag.slot_names().into_iter().collect();
+        let mut next: Vec<(Pos, u16)> = cells.iter().copied().filter(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0))).collect();
+        keep_first(&mut next, 3 * MOST_TO_PLACE, |c| c.0.y);
+        let mut rated: Vec<(bool, (Pos, u16))> = next.into_iter().map(|c| (!self.has_support(c.0, c.1), c)).collect();
+        keep_first(&mut rated, MOST_TO_PLACE, |r| (r.1.0.y, r.0));
+        rated.into_iter().map(|r| r.1).collect()
+    }
+
+    /// Looks over a piece of ground of a wide building, once, for what somebody built: that's never dug away.
+    fn check_tile(&self, making: &Making<'_>, site: &mut Building, tile: usize) -> Outcome {
+        if making.tiles == 1 || site.checked.contains(&tile) {
+            return Ok(());
+        }
+        let pieces = parts::split(making.plan.size);
+        let ground = pieces.iter().find(|p| p.tile == tile).expect("there's a piece on every tile");
+        let area = column(making.origin, making.plan.size, *ground);
+        if let Err(why) = self.check_built(making.plan, making.origin, area) {
+            // Nothing of it stands yet, so it needn't be remembered.
+            if site.checked.is_empty() && self.count_done(making.plan, making.origin, ground.fill).0 == 0 {
+                self.life.buildings.forget(site).map_err(|e| GiveUp::Because(format!("I can't write down where I build: {e}")))?;
+            }
+            return Err(why);
+        }
+        site.checked.push(tile);
+        self.write_down(site);
         Ok(())
     }
 
@@ -210,17 +379,22 @@ impl Bot {
         let size = [plan.size.x, plan.size.y, plan.size.z];
         let at = [origin.x, origin.y, origin.z];
         let is_new = known.is_none();
-        let new = || Building { plan: name.into(), server, dimension, at, size, done: false, turn, temps: Vec::new() };
+        let new = || Building { plan: name.into(), server, dimension, at, size, done: false, turn, temps: Vec::new(), checked: Vec::new() };
         let mut site = known.unwrap_or_else(new);
         (site.size, site.done) = (size, false);
         (site, is_new)
     }
 
-    /// Nothing that somebody built may be in the way of a new building, apart from what the plan has there anyway.
-    fn check_free(&self, plan: &Blueprint, origin: Pos, area: Cuboid) -> Outcome {
+    /// Two buildings of ours don't go into the same space.
+    fn check_overlap(&self, area: Cuboid) -> Outcome {
         if self.kept().iter().any(|other| other.overlaps(&area)) {
             return GiveUp::because("I can't build there: another building of mine stands there");
         }
+        Ok(())
+    }
+
+    /// Nothing that somebody built may be in the way of a new building, apart from what the plan has there anyway.
+    fn check_built(&self, plan: &Blueprint, origin: Pos, area: Cuboid) -> Outcome {
         let world = self.world.borrow();
         let planned = |p: Pos| {
             let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
@@ -250,28 +424,41 @@ impl Bot {
         }
     }
 
+    /// Writes a new building down before we set off, if nothing speaks against it that we can see from here, so that another
+    /// bot with the same order joins us there.
+    pub(super) fn note_early(&self, plan: &Blueprint, record: &str, origin: Pos, turn: u8) {
+        let (site, is_new) = self.building_at(plan, record, origin, turn);
+        let area = site.area();
+        // A wide one is checked piece by piece later.
+        let is_wide = parts::split(plan.size).iter().any(|p| p.tile > 0);
+        let looks_free = is_wide || self.is_mapped(area) && self.check_built(plan, origin, area).is_ok();
+        if is_new && self.check_overlap(area).is_ok() && looks_free {
+            self.write_down(&site);
+        }
+    }
+
     /// Whether the server has shown us all of a box.
     fn is_mapped(&self, area: Cuboid) -> bool {
         let corners = [(area.min.x, area.min.z), (area.min.x, area.max.z), (area.max.x, area.min.z), (area.max.x, area.max.z)];
         corners.iter().all(|c| self.kind(pos(c.0, area.middle().y, c.1)).is_some())
     }
 
-    /// Gets near enough that the whole site is on the map.
-    async fn go_to_site(self: &Rc<Self>, site: &Building) -> Outcome {
-        let area = site.area();
+    /// Gets near enough that all of a box is on the map.
+    async fn go_to_site(self: &Rc<Self>, area: Cuboid) -> Outcome {
         let centre = area.middle();
-        let range = f64::from(site.size[0].max(site.size[2])) / 2.0 + 12.0;
+        let (wide, high) = ((area.max.x - area.min.x + 1).max(area.max.z - area.min.z + 1), area.max.y - area.min.y + 1);
+        let range = f64::from(wide) / 2.0 + 12.0;
         if apart(self.feet(), centre) > range || !self.is_mapped(area) {
             self.now(format!("Going to the building site at {}, {}, {}", centre.x, area.min.y, centre.z));
-            self.travel(Goal::near(centre, range - 4.0, site.size[1] + 16), 8).await;
+            self.travel(Goal::near(centre, range - 4.0, high + 16), 8).await;
             until(100, || self.is_mapped(area)).await;
         }
         if self.is_mapped(area) { Ok(()) } else { GiveUp::because("I can't get to the building site") }
     }
 
-    /// The plan held against what's there, without what we leave out.
-    fn still_to_do(&self, plan: &Blueprint, origin: Pos, without: &FxHashSet<&str>) -> todo::Todo {
-        let mut todo = todo::compare(plan, origin, |p| self.state_at(p));
+    /// What a piece of the plan lacks against what's there, without what we leave out.
+    fn still_to_do(&self, plan: &Blueprint, origin: Pos, without: &FxHashSet<&str>, piece: Part) -> todo::Todo {
+        let mut todo = todo::compare_within(plan, origin, piece.clear, piece.fill, |p| self.state_at(p));
         todo.place.retain(|c| todo::needs(c.1).is_some_and(|n| !without.contains(n.0)));
         let own = self.life.own.borrow();
         let wants_nothing = |p: Pos| {
@@ -285,62 +472,92 @@ impl Bot {
         todo
     }
 
-    /// Materials there is no way for us to get.
-    fn cannot_get(&self, plan: &Blueprint, origin: Pos) -> FxHashSet<&'static str> {
-        let todo = todo::compare(plan, origin, |p| self.state_at(p));
-        let cannot = |&(item, n): &(&'static str, u32)| {
-            let have = self.count(item);
-            // Water and lava only if we have them in a bucket.
-            let is_liquid = item.ends_with("_bucket");
-            have < n as i32 && if is_liquid { have == 0 } else { self.plan_for(&[(item, n as i32)], &Blocked::default()).is_err() }
-        };
-        todo::bill(todo.place.iter().map(|c| c.1)).into_iter().filter(cannot).map(|c| c.0).collect()
+    /// All that a plan takes, counted over a few ticks: a big one has millions of cells.
+    async fn bill_of(&self, plan: &Blueprint) -> Bill {
+        let mut all = Bill::new();
+        let whole = Cuboid::new(pos(0, 0, 0), plan.size);
+        for y in whole.min.y..=whole.max.y {
+            let layer = Cuboid::new(pos(0, y, 0), pos(plan.size.x, 1, plan.size.z));
+            for (item, n) in todo::bill(plan.cells_in(layer).map(|c| c.1)) {
+                *all.entry(item).or_insert(0) += n;
+            }
+            if y % 4 == 3 {
+                wait(1).await;
+            }
+        }
+        all
     }
 
-    fn tell_materials(&self, name: &str, plan: &Blueprint, origin: Pos, without: &FxHashSet<&str>) {
-        let todo = todo::compare(plan, origin, |p| self.state_at(p));
-        let bill = todo::bill(todo.place.iter().map(|c| c.1));
+    /// Materials there is no way for us to get. `is_exact`: whether the bill says what's still missing, and not what the
+    /// whole plan takes.
+    async fn cannot_get(&self, bill: &Bill, is_exact: bool) -> FxHashSet<&'static str> {
+        let mut out = FxHashSet::default();
+        for (&item, &n) in bill {
+            // Water and lava only if we have them in a bucket.
+            let is_liquid = item.ends_with("_bucket");
+            if will_do(self.count(item), n as i32, is_exact && !is_liquid) {
+                continue;
+            }
+            if is_liquid || self.plan_for(&[(item, n as i32)], &Blocked::default()).is_err() {
+                out.insert(item);
+            }
+            // Planning takes a moment, and a big plan has many materials.
+            wait(1).await;
+        }
+        out
+    }
+
+    fn tell_materials(&self, making: &Making<'_>, bill: &Bill) {
         let have = bill.iter().filter_map(|(&item, &n)| Some((item, (self.count(item).max(0) as u32).min(n))).filter(|h| h.1 > 0));
-        let out = bill.iter().filter(|c| without.contains(c.0)).map(|(&item, &n)| (item, n));
-        let s = plan.size;
-        let mut text = format!("To build {name} ({} x {} x {}) I need {}.", s.x, s.y, s.z, list(bill.iter().map(|(&i, &n)| (i, n))));
+        let out = bill.iter().filter(|c| making.without.contains(c.0)).map(|(&item, &n)| (item, n));
+        let s = making.plan.size;
+        let mut text = format!("To build {} ({} x {} x {}) I need {}.", making.name, s.x, s.y, s.z, list(bill.iter().map(|(&i, &n)| (i, n))));
         text += &format!(" I have {}.", list(have));
-        if !without.is_empty() {
+        if !making.without.is_empty() {
             text += &format!(" I can't get {}, so I leave that out.", list(out));
         }
         self.say(text);
     }
 
-    /// How many blocks of the plan are as they should be, and how many there are.
-    fn count_done(&self, plan: &Blueprint, origin: Pos) -> (usize, usize) {
-        let blocks = plan.cells().filter(|c| kind_of(c.1).name != "air");
+    /// How many blocks of a piece of the plan are as they should be, and how many there are.
+    fn count_done(&self, plan: &Blueprint, origin: Pos, piece: Cuboid) -> (usize, usize) {
+        let blocks = plan.cells_in(piece).filter(|c| kind_of(c.1).name != "air");
         blocks.fold((0, 0), |(done, all), (cell, wanted)| {
             let is = self.state_at(at_offset(origin, cell)).is_some_and(|s| todo::is_done(wanted, s));
             (done + usize::from(is), all + 1)
         })
     }
 
-    fn report_of(&self, plan: &Blueprint, origin: Pos, without: &FxHashSet<&str>, site: &Building) -> String {
-        let (done, all) = self.count_done(plan, origin);
-        let mut text = format!("Done: {done} of {all} blocks.");
-        let left = todo::compare(plan, origin, |p| self.state_at(p));
-        let out: Vec<u16> = left.place.iter().map(|c| c.1).filter(|&s| todo::needs(s).is_some_and(|n| without.contains(n.0))).collect();
+    /// `is_all`: whether we've seen the whole of it, and not only the pieces that were ours.
+    fn report_of(&self, making: &Making<'_>, bill: &Bill, site: &Building, is_all: bool) -> String {
+        let (done, all) = making.built.iter().fold((0, 0), |sum, b| (sum.0 + b.0, sum.1 + b.1));
+        let whose = if is_all { "" } else { " of my pieces" };
+        let mut text = format!("Done: {done} of {all} blocks{whose}.");
+        let out = bill.iter().filter(|c| making.without.contains(c.0)).map(|(&item, &n)| (item, n));
+        let out: Vec<(&str, u32)> = if making.tiles == 1 {
+            let left = todo::compare(making.plan, making.origin, |p| self.state_at(p));
+            let missing = left.place.iter().map(|c| c.1).filter(|&s| todo::needs(s).is_some_and(|n| making.without.contains(n.0)));
+            todo::bill(missing).into_iter().collect()
+        } else {
+            out.collect()
+        };
         if !out.is_empty() {
-            text += &format!(" Left out: {}.", list(todo::bill(out).iter().map(|(&i, &n)| (i, n))));
+            text += &format!(" Left out: {}.", list(out));
         }
         if !site.temps.is_empty() {
             text += &format!(" I couldn't take away {} of my scaffolding blocks.", site.temps.len());
         }
-        let unknown: u32 = plan.unknown.values().sum();
+        let unknown: u32 = making.plan.unknown.values().sum();
         if unknown > 0 {
             text += &format!(" The file also has {unknown} blocks I don't know.");
         }
         text
     }
 
-    fn what_is_left(&self, plan: &Blueprint, origin: Pos, without: &FxHashSet<&str>) -> String {
-        let (done, all) = self.count_done(plan, origin);
-        let todo = self.still_to_do(plan, origin, without);
+    fn what_is_left(&self, making: &Making<'_>, piece: Part) -> String {
+        let (plan, origin) = (making.plan, making.origin);
+        let (done, all) = self.count_done(plan, origin, piece.fill);
+        let todo = self.still_to_do(plan, origin, &making.without, piece);
         let example = todo.place.first().map(|c| (c.0, format!("put {} at", spaced(kind_of(c.1).name))));
         let example = example.or_else(|| todo.dig.first().map(|&p| (p, format!("dig the {} at", spaced(self.block_name(p))))));
         let example = example.map_or(String::new(), |(p, what)| format!(", for one I can't {what} {}, {}, {}", p.x, p.y, p.z));
@@ -366,14 +583,19 @@ impl Bot {
         todo::bill(place.iter().map(|c| c.1)).into_iter().filter(|&(item, n)| self.animals_for(item, n).is_some()).map(|c| c.0).collect()
     }
 
+    /// Whether enough of these animals are about for what they drop.
+    fn are_about(&self, mobs: &[&str], drops: i32) -> bool {
+        // One from each animal, unless there are shears to take more.
+        let wanted = if self.count("shears") > 0 { 1 } else { drops as usize };
+        self.prey(Some(mobs), true).len() >= wanted
+    }
+
     /// Gives up on materials that there aren't enough animals in sight for. Returns whether there were any.
     fn leave_out_unseen(&self, place: &[(Pos, u16)], without: &mut FxHashSet<&'static str>) -> bool {
         let before = without.len();
         for (item, n) in todo::bill(place.iter().map(|c| c.1)) {
             let Some((mobs, drops)) = self.animals_for(item, n) else { continue };
-            // One from each animal, unless there are shears to take more.
-            let wanted = if self.count("shears") > 0 { 1 } else { drops as usize };
-            if self.prey(Some(&mobs), true).len() < wanted {
+            if !self.are_about(&mobs, drops) {
                 let (mob, item_name) = (mobs[0], spaced(item));
                 self.say(format!("There aren't enough {mob} about, so I leave out the {item_name}. Order build base again when there are more."));
                 without.insert(item);
@@ -511,7 +733,7 @@ impl Bot {
                     distance(eyes, middle(p)) <= REACH - 0.4 && bot.keeps_footing(f, p) && bot.world.borrow().view(eyes, p).is_ok()
                 })
             };
-            if !around(p).cells().any(&good) || !self.reach_spot(Goal::around(p, good)).await {
+            if !any_around(p, &good).await || !self.reach_spot(Goal::around(p, good)).await {
                 return false;
             }
         }
@@ -892,5 +1114,12 @@ mod tests {
         let many: Vec<(&str, u32)> = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].into_iter().map(|n| (n, 1)).collect();
         assert!(list(many).ends_with(", 1 h, 2 more kinds"));
         assert_eq!(list([]), "nothing");
+    }
+
+    #[test]
+    fn what_we_hold_may_do_for_the_rest_of_a_wide_plan() {
+        assert!(will_do(500, 500, true) && !will_do(378, 500, true));
+        assert!(will_do(378, 500, false), "some of it may stand already");
+        assert!(!will_do(0, 500, false));
     }
 }

@@ -2,6 +2,7 @@
 
 use rustc_hash::FxHashMap;
 
+use super::parts;
 use crate::game::blueprint::Blueprint;
 use crate::game::cuboid::Cuboid;
 use crate::game::kind::{Kind, kind_of};
@@ -68,22 +69,45 @@ struct Survey {
 }
 
 impl Survey {
-    fn of(world: &World, region: Cuboid) -> Survey {
-        let (mut built, mut under) = (Vec::new(), Vec::new());
-        for (x, z) in (region.min.x..=region.max.x).flat_map(|x| (region.min.z..=region.max.z).map(move |z| (x, z))) {
-            let mut count = 0;
-            under.push(count);
-            for y in region.min.y..=region.max.y {
-                if let Some(k) = world.kind(x, y, z) {
-                    count += u16::from(k.bulk || k.leaves);
-                    if looks_built(k) {
-                        built.push((pos(x, y, z), k.name));
-                    }
-                }
-                under.push(count);
-            }
+    fn new(region: Cuboid) -> Survey {
+        Survey { region, built: Vec::new(), under: Vec::new() }
+    }
+
+    fn columns(&self) -> usize {
+        ((self.region.max.x - self.region.min.x + 1) * (self.region.max.z - self.region.min.z + 1)) as usize
+    }
+
+    fn height(&self) -> usize {
+        (self.region.max.y - self.region.min.y + 2) as usize
+    }
+
+    /// Looks at one more column. Returns false once it has seen them all.
+    fn look(&mut self, world: &World) -> bool {
+        let next = self.under.len() / self.height();
+        if next >= self.columns() {
+            return false;
         }
-        Survey { region, built, under }
+        let deep = (self.region.max.z - self.region.min.z + 1) as usize;
+        let (x, z) = (self.region.min.x + (next / deep) as i32, self.region.min.z + (next % deep) as i32);
+        let mut count = 0;
+        self.under.push(count);
+        for y in self.region.min.y..=self.region.max.y {
+            if let Some(k) = world.kind(x, y, z) {
+                count += u16::from(k.bulk || k.leaves);
+                if looks_built(k) {
+                    self.built.push((pos(x, y, z), k.name));
+                }
+            }
+            self.under.push(count);
+        }
+        true
+    }
+
+    #[cfg(test)]
+    fn of(world: &World, region: Cuboid) -> Survey {
+        let mut survey = Survey::new(region);
+        while survey.look(world) {}
+        survey
     }
 
     /// How many blocks would have to be dug out of a box in it.
@@ -99,69 +123,136 @@ impl Survey {
     }
 }
 
-/// Finds a place for a building. `anchor`: the eyes of whoever asked, and `yaw` the way they look. `taken`: what other
-/// buildings have. Returns its lowest corner.
-pub fn choose(world: &World, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64>, taken: &[Cuboid]) -> Result<Pos, String> {
-    let (sin, cos) = yaw.unwrap_or(0.0).to_radians().sin_cos();
-    // Straight ahead, or to the side they look the most.
-    let ahead = if sin.abs() > cos.abs() { (-sin.signum(), 0.0) } else { (0.0, cos.signum()) };
-    let away = f64::from(3 + size.x.max(size.z) / 2);
-    let stands = pos(anchor.x.floor() as i32, (anchor.y - EYE + 0.05).floor() as i32, anchor.z.floor() as i32);
-    let usual = pos(
-        (anchor.x + ahead.0 * away - f64::from(size.x) / 2.0).round() as i32,
-        stands.y,
-        (anchor.z + ahead.1 * away - f64::from(size.z) / 2.0).round() as i32,
-    );
-    let region = Cuboid {
-        min: pos(usual.x - SEARCH - 1, stands.y - 16 - sunk, usual.z - SEARCH - 1),
-        max: pos(usual.x + size.x + SEARCH, stands.y + size.y + 12, usual.z + size.z + SEARCH),
-    };
-    let survey = Survey::of(world, region);
-    let mut heights: FxHashMap<(i32, i32), Option<(i32, bool)>> = FxHashMap::default();
-    let mut best: Option<(i32, Pos)> = None;
-    let (mut blocked, mut unknown, mut flooded) = (None, false, false);
-    let offsets = || (-SEARCH..=SEARCH).step_by(2);
-    for (dx, dz) in offsets().flat_map(|dx| offsets().map(move |dz| (dx, dz))) {
-        let (x, z) = (usual.x + dx, usual.z + dz);
-        let columns = (x..x + size.x).flat_map(|x| (z..z + size.z).map(move |z| (x, z)));
-        let Some(mut under) = columns.map(|c| *heights.entry(c).or_insert_with(|| ground(world, c.0, c.1, stands.y))).collect::<Option<Vec<_>>>()
-        else {
-            unknown = true;
-            continue;
+/// The places tried in front of whoever asked, this far apart each way.
+const APART: i32 = 2;
+const PER_SIDE: i32 = 2 * SEARCH / APART + 1;
+
+/// Looking for a place, a little at a time: for a wide plan it takes longer than one tick can spare.
+pub struct Search {
+    size: Pos,
+    sunk: i32,
+    taken: Vec<Cuboid>,
+    stands: Pos,
+    usual: Pos,
+    /// Whether ground that we can't see yet may be under it, as it must for a plan wider than what the server shows.
+    may_be_unseen: bool,
+    survey: Survey,
+    heights: FxHashMap<(i32, i32), Option<(i32, bool)>>,
+    tried: i32,
+    best: Option<(i32, Pos)>,
+    blocked: Option<(Pos, &'static str)>,
+    unknown: bool,
+    flooded: bool,
+}
+
+impl Search {
+    /// `anchor`: the eyes of whoever asked, and `yaw` the way they look. `taken`: what other buildings have.
+    pub fn new(size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64>, taken: &[Cuboid]) -> Search {
+        let (sin, cos) = yaw.unwrap_or(0.0).to_radians().sin_cos();
+        // Straight ahead, or to the side they look the most.
+        let ahead = if sin.abs() > cos.abs() { (-sin.signum(), 0.0) } else { (0.0, cos.signum()) };
+        let away = f64::from(3 + size.x.max(size.z) / 2);
+        let stands = pos(anchor.x.floor() as i32, (anchor.y - EYE + 0.05).floor() as i32, anchor.z.floor() as i32);
+        let usual = pos(
+            (anchor.x + ahead.0 * away - f64::from(size.x) / 2.0).round() as i32,
+            stands.y,
+            (anchor.z + ahead.1 * away - f64::from(size.z) / 2.0).round() as i32,
+        );
+        let region = Cuboid {
+            min: pos(usual.x - SEARCH - 1, stands.y - 16 - sunk, usual.z - SEARCH - 1),
+            max: pos(usual.x + size.x + SEARCH, stands.y + size.y + 12, usual.z + size.z + SEARCH),
         };
+        Search {
+            size,
+            sunk,
+            taken: taken.to_vec(),
+            stands,
+            usual,
+            may_be_unseen: size.x.max(size.z) > parts::WIDE,
+            survey: Survey::new(region),
+            heights: FxHashMap::default(),
+            tried: 0,
+            best: None,
+            blocked: None,
+            unknown: false,
+            flooded: false,
+        }
+    }
+
+    /// Does a bit more, up to about `budget` blocks looked at. Gives the lowest corner of the place, or why there's none,
+    /// once it knows.
+    pub fn step(&mut self, world: &World, budget: usize) -> Option<Result<Pos, String>> {
+        let mut spent = 0;
+        while spent < budget && self.survey.look(world) {
+            spent += self.survey.height();
+        }
+        while spent < budget && self.tried < PER_SIDE * PER_SIDE {
+            self.try_place(world, self.tried / PER_SIDE * APART - SEARCH, self.tried % PER_SIDE * APART - SEARCH);
+            self.tried += 1;
+            spent += (self.size.x * self.size.z) as usize;
+        }
+        (self.tried == PER_SIDE * PER_SIDE).then(|| self.result())
+    }
+
+    /// Weighs the place this far off the usual one.
+    fn try_place(&mut self, world: &World, dx: i32, dz: i32) {
+        let (size, stands) = (self.size, self.stands);
+        let (x, z) = (self.usual.x + dx, self.usual.z + dz);
+        let heights = &mut self.heights;
+        let columns = (x..x + size.x).flat_map(|x| (z..z + size.z).map(move |z| (x, z)));
+        let mut under: Vec<(i32, bool)> = columns.filter_map(|c| *heights.entry(c).or_insert_with(|| ground(world, c.0, c.1, stands.y))).collect();
+        let all = (size.x * size.z) as usize;
+        let unseen = all - under.len();
+        if under.is_empty() || unseen > 0 && (!self.may_be_unseen || under.len() < all / 8) {
+            self.unknown = true;
+            return;
+        }
         under.sort_unstable();
         let base = under[under.len() / 2].0;
-        let area = Cuboid::new(pos(x, base + 1 - sunk, z), size);
+        let area = Cuboid::new(pos(x, base + 1 - self.sunk, z), size);
         let around = area.grown(1);
-        if taken.iter().any(|t| t.overlaps(&around)) || around.contains(pos(stands.x, around.min.y + 1, stands.z)) {
-            continue;
+        if self.taken.iter().any(|t| t.overlaps(&around)) || around.contains(pos(stands.x, around.min.y + 1, stands.z)) {
+            return;
         }
         // In a river or a lake it can't be built properly: only the odd wet column is put up with.
         let wet = under.iter().filter(|u| u.1).count();
         if wet * 8 > under.len() {
-            flooded = true;
-            continue;
+            self.flooded = true;
+            return;
         }
-        if let Some(&found) = survey.built.iter().find(|b| around.contains(b.0)) {
-            blocked.get_or_insert(found);
-            continue;
+        if let Some(&found) = self.survey.built.iter().find(|b| around.contains(b.0)) {
+            self.blocked.get_or_insert(found);
+            return;
         }
         // Holes under the floor, water, and how far off it is. Digging out takes about a second a block, far longer than
-        // walking a few blocks further.
+        // walking a few blocks further. What we can't see counts as a little to dig.
         let holes: i32 = under.iter().map(|u| (base - u.0).max(0)).sum();
-        let cost = holes * 2 + wet as i32 * 40 + dx.abs() + dz.abs() + survey.in_the_way(area);
-        if best.is_none_or(|b| cost < b.0) {
-            best = Some((cost, area.min));
+        let cost = holes * 2 + wet as i32 * 40 + unseen as i32 + dx.abs() + dz.abs() + self.survey.in_the_way(area);
+        if self.best.is_none_or(|b| cost < b.0) {
+            self.best = Some((cost, area.min));
         }
     }
-    best.map(|b| b.1).ok_or_else(|| match blocked {
-        Some((p, name)) => {
-            format!("there's no free ground here: something is built, such as {} at {}, {}, {}", name.replace('_', " "), p.x, p.y, p.z)
+
+    fn result(&self) -> Result<Pos, String> {
+        self.best.map(|b| b.1).ok_or_else(|| match self.blocked {
+            Some((p, name)) => {
+                format!("there's no free ground here: something is built, such as {} at {}, {}, {}", name.replace('_', " "), p.x, p.y, p.z)
+            }
+            None if self.unknown => "I can't see enough of the ground around here".into(),
+            None if self.flooded => "there's no dry ground around here".into(),
+            None => "there's no free ground around here".into(),
+        })
+    }
+}
+
+/// Finds a place for a building at once, which only suits a small one. Returns its lowest corner.
+pub fn choose(world: &World, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64>, taken: &[Cuboid]) -> Result<Pos, String> {
+    let mut search = Search::new(size, sunk, anchor, yaw, taken);
+    loop {
+        if let Some(found) = search.step(world, usize::MAX) {
+            return found;
         }
-        None if unknown => "I can't see enough of the ground around here".into(),
-        None if flooded => "there's no dry ground around here".into(),
-        None => "there's no free ground around here".into(),
-    })
+    }
 }
 
 #[cfg(test)]

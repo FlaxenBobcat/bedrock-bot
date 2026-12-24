@@ -101,6 +101,7 @@ The box under **Give a job** in the console takes the same sentences for the bot
 Give a bot a plan and it builds it in survival. Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files, as you find them on schematic sharing sites. Choose one in the console or on the bot's page, or put it in the folder `plans` beside `config.json`.
 
 - The bot says what it needs, gets it, clears trees and hills out of the way and builds from the bottom up.
+- A plan wider than what the bot can see is built a piece of ground at a time, so big schematics work too.
 - Give the same order again and it repairs what's broken or blown up.
 - If it dies on the way, it goes back for its things while they're still there, and goes on building.
 - It won't build into something you built, and once a building stands no bot digs into it.

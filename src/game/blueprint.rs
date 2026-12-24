@@ -9,6 +9,7 @@ use flate2::read::GzDecoder;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
+use super::cuboid::Cuboid;
 use super::data::data;
 use super::kind::kind_of;
 use crate::proto::buf::Reader;
@@ -211,6 +212,11 @@ impl Blueprint {
     pub fn cells(&self) -> impl Iterator<Item = (Pos, u16)> {
         let (x, z) = (self.size.x as usize, self.size.z as usize);
         self.cells.iter().enumerate().filter_map(move |(i, s)| Some((pos((i % x) as i32, (i / x / z) as i32, (i / x % z) as i32), (*s)?)))
+    }
+
+    /// The same, of the cells in a box of the plan.
+    pub fn cells_in(&self, area: Cuboid) -> impl Iterator<Item = (Pos, u16)> {
+        area.cells().filter_map(|p| Some((p, self.at(p)?)))
     }
 
     /// How many blocks there are to put down.
