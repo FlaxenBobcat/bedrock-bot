@@ -13,7 +13,7 @@ Run these in the repository's folder, with the newest stable [Rust](https://rust
 | Lint | `cargo clippy --all-targets` | GitHub runs this too, on Windows. |
 | Run | `cargo run --release` | The console, at http://localhost:8440. With `-- bot` a single bot, as `config.json` says. Joins a real server. |
 | Try on a real server | `node tools/live-test.js --server <server folder>` | After `cargo build --release`. Uses a copy of the server with a new world. See [docs/live-test.md](docs/live-test.md). |
-| Build | `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` | Makes `dist\BotConsole.zip`. 64-bit Windows only. `.github/workflows/windows-program.yml` runs it for pull requests, and makes a release for every change to `main`. |
+| Build | `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` | Makes `dist\BotConsole.zip`. 64-bit Windows only. `.github/workflows/windows-program.yml` runs it for pull requests, makes a beta for every change to `dev`, and a release for every change to `main`. |
 | The game's data | `npm install --prefix tools`, `node tools/gen-data.js`, `node tools/gen-pictures.js` | Only for a new version of the game. |
 
 Before finishing, run `cargo test` and `cargo clippy`, and report what they printed. They don't join a server, so also run the live test for a change that a server would notice.
@@ -38,7 +38,8 @@ Change these only when a failing test shows a bug in them, and then change as li
 
 ## Rules
 
-- One slice per branch and pull request.
+- One slice per branch and pull request. Start from `dev` and open the pull request into `dev`.
+- `main` only gets `dev`, once it has been tried in the game. Use a merge commit, not a squash, so the two branches don't drift apart.
 - No addresses, names, passwords or tokens in the code or tests. Settings come from `config.json` (or the file in `BOT_CONFIG`) and the environment. In tests use `127.0.0.1`, `*.test` or `192.0.2.x`.
 - Never open, print or commit `config.json`, `.env`, `auth-cache/`, `sign-in/` or `bots/`.
 - New actions check their input, have a time limit, and answer with a result or an error, never silence.

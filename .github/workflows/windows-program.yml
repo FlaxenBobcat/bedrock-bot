@@ -1,14 +1,15 @@
 # Tests the code and builds the Windows program (BotConsole.zip, with BotConsole.exe in it).
 #
-# A pull request gets a test build, on the "Checks" tab. A change to main gets
-# a new release, which the download link in README.md points to.
+# A pull request gets a test build, on the "Checks" tab. A change to dev gets
+# a beta, marked as a pre-release on GitHub. A change to main gets a new release,
+# which the download link in README.md points to.
 name: Windows program
 
 on:
   pull_request:
     paths-ignore: ['**.md', 'docs/**']
   push:
-    branches: [main]
+    branches: [main, dev]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
@@ -16,7 +17,7 @@ permissions:
   contents: read
 
 # A newer change to a pull request replaces the build that's running. Builds of
-# main take turns, so that the last release is always the newest code.
+# main take turns, and so do those of dev, so that the last one is always the newest code.
 concurrency:
   group: windows-program-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -46,7 +47,7 @@ jobs:
           retention-days: 14
 
   release:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -60,11 +61,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: 2.0.${{ github.run_number }}
+          VERSION: 2.0.${{ github.run_number }}${{ github.ref == 'refs/heads/dev' && '-beta' || '' }}
         run: |
+          if [ "$GITHUB_REF" = refs/heads/dev ]; then
+            title="Bot Console $VERSION (test version)"
+            kind=(--prerelease --latest=false)
+          else
+            title="Bot Console $VERSION"
+            kind=(--latest)
+          fi
+          # Both list what's new since the last proper release.
+          since=$(gh release view --json tagName --jq .tagName)
           {
+            if [ "$GITHUB_REF" = refs/heads/dev ]; then
+              echo "**This is a test version.** It has changes that may not have been tried in the game yet. For everyday use, take the [latest release](https://github.com/$GITHUB_REPOSITORY/releases/latest)."
+              echo
+            fi
             echo 'Download `BotConsole.zip` below, unpack all of it, and open `BotConsole.exe`. Windows will probably warn you, because the program is not signed: `README.txt` in the zip explains this.'
             echo
             echo "Made automatically from $GITHUB_SHA. SHA-256 of the zip: \`$(sha256sum BotConsole.zip | cut -d' ' -f1)\`"
           } > notes.md
-          gh release create "v$VERSION" BotConsole.zip --target "$GITHUB_SHA" --title "Bot Console $VERSION" --notes-file notes.md --generate-notes --latest
+          gh release create "v$VERSION" BotConsole.zip --target "$GITHUB_SHA" --title "$title" --notes-file notes.md --generate-notes --notes-start-tag "$since" "${kind[@]}"
