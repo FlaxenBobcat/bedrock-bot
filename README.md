@@ -59,6 +59,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `sleep` | Sleeps until morning, in a bed close by or in its own |
 | `plant <crop> [count]` | Plants wheat, carrots, potatoes or beetroot |
 | `fish [count]` | Fishes from open water nearby, for so many catches or until told to stop. It makes its own rod. |
+| `build <plan> [at x y z]` | Builds from a plan file and gets the materials itself. Without a place it takes free ground in front of you. `build` alone lists the plans. |
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour, with a shield |
 | `give <item> [count]` or `give gear` | Gives you items, or spare gear |
 | `take <item> [count]` | Takes items from the nearest chest |
@@ -84,6 +85,16 @@ The box under **Give a job** in the console takes the same sentences for the bot
 - If something isn't clear they ask one short question. Just answer it, for example "oak" or "yes".
 - Only the bot you name answers. Without a name one of them does.
 - Ask "why did you stop?", "where are you?" or "what do you have?" and they'll tell you.
+
+## Building
+
+Give a bot a plan and it builds it in survival. Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files, as you find them on schematic sharing sites. Choose one in the console or on the bot's page, or put it in the folder `plans` beside `config.json`.
+
+- The bot says what it needs, gets it, clears trees and hills out of the way and builds from the bottom up.
+- Give the same order again and it repairs what's broken or blown up.
+- It won't build into something you built, and once a building stands no bot digs into it.
+- It leaves out blocks nobody can get in survival, and tells you which.
+- Several bots with the same plan share the work.
 
 ## Good to know
 
@@ -123,6 +134,7 @@ Settings are in `config.json`, in the folder you start the program from.
 | `panelPort` | The port of the bot's own page, when run without the console. `false` turns the page off. |
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it stocking up on food ahead of time (animals, crops, berries, its home chest). It then gets some only during a job, when it is hungry and has nothing to eat. |
+| `plansFolder` | Where the building plans are, `plans` beside `config.json` unless you set it |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 You can move things with these environment variables: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`).

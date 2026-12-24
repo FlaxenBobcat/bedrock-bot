@@ -65,6 +65,17 @@
       </form>
     </section>
     <section>
+      <h2>Build</h2>
+      <form id="build">
+        <label>Plan<select name="plan"></select></label>
+        <label>Place (optional)<input name="at" placeholder="x y z" autocomplete="off"></label>
+        <button>Build</button>
+        <button type="button" id="plan-choose">Choose a file</button>
+        <input type="file" id="plan-file" accept=".schem,.schematic,.litematic,.mcstructure" hidden>
+      </form>
+      <p id="plan-text" class="dim"></p>
+    </section>
+    <section>
       <h2>Activity</h2>
       <div id="log" tabindex="0" aria-label="Activity log"></div>
     </section>

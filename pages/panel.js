@@ -99,6 +99,46 @@ $('tell').onsubmit = (e) => {
 }
 for (const b of document.querySelectorAll('[data-gear]')) b.onclick = () => command('gear', b.dataset.gear)
 $('surface').onclick = () => command('surface')
+
+// ---- Building plans ----
+const plans = $('build').elements.plan
+async function showPlan (data) {
+  const name = data?.name || plans.value
+  if (!name) { $('plan-text').textContent = 'No plans yet. Choose a .schem, .schematic, .litematic or .mcstructure file.'; return }
+  try {
+    const r = await fetch('plan', { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(data || { name }) })
+    const j = await r.json()
+    $('plan-text').textContent = j.text || j.error
+    return j.error ? undefined : j
+  } catch { $('plan-text').textContent = "Couldn't reach the bot." }
+}
+async function showPlans (choose) {
+  let names = []
+  try { names = (await (await fetch('plans')).json()).names || [] } catch { return }
+  const was = choose || plans.value
+  plans.replaceChildren(...names.map(n => new Option(n, n)))
+  if (names.includes(was)) plans.value = was
+  showPlan()
+}
+plans.onchange = () => showPlan()
+$('plan-choose').onclick = () => $('plan-file').click()
+$('plan-file').onchange = async () => {
+  const file = $('plan-file').files[0]
+  $('plan-file').value = '' // so the same file can be chosen again
+  if (!file) return
+  if (file.size > 4 * 1024 * 1024) { $('plan-text').textContent = 'That file is too big for a plan. It may be 4 MB at most.'; return }
+  const url = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(file) })
+  const told = await showPlan({ name: file.name, data: url.slice(url.indexOf(',') + 1) })
+  if (told) showPlans(told.name)
+}
+$('build').onsubmit = (e) => {
+  e.preventDefault()
+  if (!plans.value) return
+  const at = e.target.elements.at.value.trim().split(/[\s,]+/).filter(Boolean)
+  if (at.length && at.length !== 3) { $('reply').textContent = 'A place is three numbers: x, height and z.'; return }
+  command('build', plans.value, ...(at.length ? ['at', ...at] : []))
+}
+showPlans()
 $('stop').onclick = () => command('stop')
 refresh()
 setInterval(refresh, 500)

@@ -64,6 +64,16 @@
         <legend class="hidden">What to do</legend>
       </fieldset>
       <div id="fields">
+        <div class="field grow" data-for="plan">
+          <label for="plan">Plan</label>
+          <select id="plan"></select>
+        </div>
+        <div class="field small" data-for="plan">
+          <label for="plan-choose">From this PC</label>
+          <button type="button" id="plan-choose">Choose a file</button>
+          <input type="file" id="plan-file" accept=".schem,.schematic,.litematic,.mcstructure" hidden>
+        </div>
+        <p class="wide dim" data-for="plan" id="plan-text"></p>
         <div class="field grow" data-for="item">
           <label for="item">Item</label>
           <div class="combo">

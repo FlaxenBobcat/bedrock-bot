@@ -6,6 +6,8 @@
 pub mod bag;
 mod beds;
 mod blasts;
+pub mod build;
+pub mod buildings;
 mod carts;
 pub mod chests;
 pub mod converse;

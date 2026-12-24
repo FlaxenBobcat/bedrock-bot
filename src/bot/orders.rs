@@ -15,9 +15,9 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 22] = [
+pub const FROM_PANEL: [&str; 23] = [
     "duel", "skill", "deposit", "give", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan", "farm", "home",
-    "take", "harvest", "plant", "sleep", "fish",
+    "take", "harvest", "plant", "sleep", "fish", "build",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -67,7 +67,7 @@ fn read_gift(args: &[&str], is_known: impl Fn(&str) -> bool) -> Gift {
 }
 
 /// Plain numbers, and "~" or "~5" from where we are.
-fn coordinate(text: &str, here: f64) -> Option<f64> {
+pub(super) fn coordinate(text: &str, here: f64) -> Option<f64> {
     let value = match text.strip_prefix('~') {
         Some("") => here,
         Some(more) => here + more.parse::<f64>().ok()?,
@@ -220,6 +220,7 @@ impl Bot {
             }
             "plant" => self.order_plant(args),
             "fish" => self.order_fish(args),
+            "build" => self.order_build(args, sender),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -276,6 +277,7 @@ impl Bot {
             "harvest",
             "fish [count]",
             "plant <crop>",
+            "build [plan] [at x y z]",
             "sleep",
             "gear iron|diamond",
             "guard [player]",

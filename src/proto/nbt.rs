@@ -1,4 +1,5 @@
-//! The game's tree of named values, as it stands in packets (`Var`: numbers packed, `Fixed`: little endian).
+//! The game's tree of named values, as it stands in packets (`Var`: numbers packed, `Fixed`: little endian) and in the
+//! files of the Java edition (`Big`: big endian).
 
 use super::buf::{Broken, Read, Reader};
 
@@ -15,12 +16,14 @@ pub enum Tag {
     List(Vec<Tag>),
     Compound(Vec<(String, Tag)>),
     Ints(Vec<i32>),
+    Longs(Vec<i64>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Form {
     Var,
     Fixed,
+    Big,
 }
 
 const DEEPEST: u32 = 64;
@@ -69,12 +72,28 @@ pub fn read(r: &mut Reader, form: Form) -> Read<Tag> {
 }
 
 fn text(r: &mut Reader, form: Form) -> Read<String> {
-    let size = if form == Form::Var { r.varint()? as usize } else { r.lu16()? as usize };
+    let size = match form {
+        Form::Var => r.varint()? as usize,
+        Form::Fixed => r.lu16()?.into(),
+        Form::Big => r.u16()?.into(),
+    };
     Ok(String::from_utf8_lossy(r.bytes(size)?).into_owned())
 }
 
 fn int(r: &mut Reader, form: Form) -> Read<i32> {
-    if form == Form::Var { r.zigzag32() } else { r.li32() }
+    match form {
+        Form::Var => r.zigzag32(),
+        Form::Fixed => r.li32(),
+        Form::Big => r.i32(),
+    }
+}
+
+fn long(r: &mut Reader, form: Form) -> Read<i64> {
+    match form {
+        Form::Var => r.zigzag64(),
+        Form::Fixed => r.li64(),
+        Form::Big => r.i64(),
+    }
 }
 
 fn size(r: &mut Reader, form: Form) -> Read<usize> {
@@ -88,11 +107,11 @@ fn value(r: &mut Reader, form: Form, kind: u8, depth: u32) -> Read<Tag> {
     }
     Ok(match kind {
         1 => Tag::Byte(r.i8()?),
-        2 => Tag::Short(r.li16()?),
+        2 => Tag::Short(if form == Form::Big { r.i16()? } else { r.li16()? }),
         3 => Tag::Int(int(r, form)?),
-        4 => Tag::Long(if form == Form::Var { r.zigzag64()? } else { r.li64()? }),
-        5 => Tag::Float(r.lf32()?),
-        6 => Tag::Double(r.lf64()?),
+        4 => Tag::Long(long(r, form)?),
+        5 => Tag::Float(if form == Form::Big { r.f32()? } else { r.lf32()? }),
+        6 => Tag::Double(if form == Form::Big { r.f64()? } else { r.lf64()? }),
         7 => {
             let n = size(r, form)?;
             Tag::Bytes(r.bytes(n)?.to_vec())
@@ -119,6 +138,10 @@ fn value(r: &mut Reader, form: Form, kind: u8, depth: u32) -> Read<Tag> {
         11 => {
             let n = size(r, form)?;
             Tag::Ints((0..n).map(|_| int(r, form)).collect::<Read<_>>()?)
+        }
+        12 => {
+            let n = size(r, form)?;
+            Tag::Longs((0..n).map(|_| long(r, form)).collect::<Read<_>>()?)
         }
         _ => return Err(Broken("an unknown kind of value")),
     })

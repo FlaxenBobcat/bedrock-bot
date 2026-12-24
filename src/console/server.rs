@@ -11,11 +11,8 @@ use super::check::check;
 use super::jobs::Wish;
 use super::member::Member;
 use super::{Console, Refusal, Server, refuse};
+use crate::panel;
 use crate::web::{self, Ask, Reply};
-use crate::{panel, skin};
-
-/// The longest thing a page sends is the picture for a skin, written as text.
-const LONGEST: usize = skin::LARGEST_FILE / 3 * 4 + 1000;
 
 /// A page that's open. It counts for as long as it is.
 struct Window(Rc<Console>);
@@ -80,6 +77,7 @@ impl Console {
     async fn obey(self: &Rc<Self>, what: &str, body: &[u8]) -> Result<Value, Refusal> {
         match what {
             "skin" => return self.set_skin(read(body)?),
+            "plan" => return self.take_plan(read(body)?),
             "test" => {
                 let Server { host, port, offline } = read::<Setup>(body)?.server()?;
                 return Ok(json!(check(&host, port, offline).await));
@@ -135,6 +133,7 @@ impl Console {
                     "/api/settings" => Ok(self.shown_settings()),
                     "/api/bot" => self.details(name),
                     "/api/skin" => self.skin_of(name),
+                    "/api/plans" => self.plan_names(),
                     path => return self.answer_other(path, &ask).await,
                 }
             }
@@ -172,5 +171,5 @@ impl Console {
 
 /// Serves the page for good. `hosts`: names other than this PC's own that it may be reached under.
 pub async fn serve(console: Rc<Console>, listener: TcpListener, hosts: Vec<String>) {
-    web::serve(listener, hosts, LONGEST, move |ask| console.clone().answer(ask)).await;
+    web::serve(listener, hosts, panel::LONGEST, move |ask| console.clone().answer(ask)).await;
 }

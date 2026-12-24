@@ -131,6 +131,27 @@ impl Data {
         self.properties[usize::from(self.states[usize::from(state)].properties)].get(name)
     }
 
+    /// Whether two states of one block have these properties the same.
+    pub fn agree(&self, a: u16, b: u16, properties: &[&str]) -> bool {
+        let of = |state: u16| &self.properties[usize::from(self.states[usize::from(state)].properties)];
+        let (a, b) = (of(a), of(b));
+        properties.iter().all(|&p| a.get(p) == b.get(p))
+    }
+
+    /// The first state of a block with these properties. Those that it doesn't have (any more) don't count.
+    pub fn state_with(&self, name: &str, wanted: &[(String, String)]) -> Option<u16> {
+        let block = *self.blocks_by_name.get(name)?;
+        let is_like = |s: &State| {
+            let has = &self.properties[usize::from(s.properties)];
+            wanted.iter().all(|(k, v)| match has.get(k) {
+                None => true,
+                Some(Value::String(text)) => text == v,
+                Some(other) => other.as_i64().is_some_and(|n| v.parse() == Ok(n)),
+            })
+        };
+        self.states.iter().position(|s| s.block == block && is_like(s)).map(|i| i as u16)
+    }
+
     /// Why a server turned us away, such as "server_full".
     pub fn reason(&self, number: i32) -> &str {
         self.reasons.get(&number).map_or("unknown", String::as_str)

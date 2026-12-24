@@ -30,6 +30,7 @@ use tokio::time::{interval, sleep, timeout};
 use self::check::check;
 use self::jobs::{Items, Job, Wish};
 use self::member::{Finished, Member, Result as Ending, Running};
+use crate::bot::build::plans;
 use crate::bot::life::{Journal, Line, MOST_LISTENED, Settings, change_listened, is_usual_name, listened_to, player_trouble};
 use crate::bot::report::{Place, Thing};
 use crate::bot::run::Order;
@@ -497,6 +498,8 @@ impl Console {
         base.insert("namesFile".into(), json!(self.names_file()));
         base.insert("listenFile".into(), json!(self.paths.config));
         base.insert("skinFile".into(), json!(self.skin_file(name)));
+        base.insert("buildingsFile".into(), json!(self.paths.bots.join("buildings.json")));
+        base.entry("plansFolder").or_insert_with(|| json!(self.paths.config.with_file_name("plans")));
         base.entry("signInFolder").or_insert_with(|| json!(self.paths.sign_in));
         base.entry("reconnectSeconds").or_insert(RECONNECT_SECONDS.into());
         // Only HelperBot answers to "!" in chat, or they'd all obey at once.
@@ -788,6 +791,23 @@ impl Console {
         self.max_players.set(max as u32);
         self.save();
         Ok(json!({ "done": 1 }))
+    }
+
+    // ---- Building plans ----
+
+    /// Where the bots of this console find their plans.
+    fn plans_folder(&self) -> PathBuf {
+        let set = self.settings().ok().and_then(|s| Some(PathBuf::from(s.get("plansFolder")?.as_str()?)));
+        set.unwrap_or_else(|| self.paths.config.with_file_name("plans"))
+    }
+
+    fn plan_names(&self) -> Reply {
+        Ok(json!({ "names": plans::names(&self.plans_folder()) }))
+    }
+
+    /// Keeps a plan from the page, or tells about one.
+    fn take_plan(&self, wish: plans::Wish) -> Reply {
+        plans::take(&self.plans_folder(), wish).or_else(|why| refuse(400, why))
     }
 
     // ---- Skins ----

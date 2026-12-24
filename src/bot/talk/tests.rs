@@ -192,7 +192,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ("help me fight this creeper", "guard @me"),
     // Not something we can do.
     ("teleport to Alex", "unknown I can't teleport. Say \"come here\" and I'll walk."),
-    ("build me a house", "unknown I can't build. I can get you blocks: try \"get me planks\"."),
+    ("build me a house", "unknown I build from plan files. Say build to hear which ones I have."),
     ("get me a unicorn", "unknown I don't know what \"unicorn\" is. Use its name in the game."),
     ("sing a song", "unknown I don't know that one. Say help to hear what I can do."),
 ];
