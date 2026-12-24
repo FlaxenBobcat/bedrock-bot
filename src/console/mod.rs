@@ -5,6 +5,7 @@
 
 pub mod check;
 pub mod jobs;
+mod map;
 pub mod member;
 mod server;
 
@@ -16,7 +17,7 @@ use std::net::Ipv4Addr;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Mutex as SyncMutex;
+use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use base64::Engine;
@@ -29,6 +30,7 @@ use tokio::time::{interval, sleep, timeout};
 
 use self::check::check;
 use self::jobs::{Items, Job, Wish};
+use self::map::Atlas;
 use self::member::{Finished, Member, Result as Ending, Running};
 use crate::bot::build::plans;
 use crate::bot::life::{Journal, Line, MOST_LISTENED, Settings, change_listened, is_usual_name, listened_to, player_trouble};
@@ -50,6 +52,8 @@ const START_GAP: Duration = Duration::from_millis(250);
 /// A bot that isn't in the game by then no longer counts as on its way.
 const JOINING_TIME: Duration = Duration::from_secs(10);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How often the map takes in what the bots have seen.
+const MAP_EVERY: Duration = Duration::from_secs(2);
 /// A bot that doesn't answer for so long is looked at again the next time.
 const PATIENCE: Duration = Duration::from_millis(2500);
 /// How long all bots together get to leave.
@@ -166,6 +170,7 @@ pub fn run(setup: Setup, begun: impl FnOnce(&Rc<Console>, u16)) -> Result<(), St
         let console = Console::new(setup.paths, setup.fixed);
         console.log(format!("Console: http://localhost:{port}"));
         tokio::task::spawn_local(server::serve(console.clone(), listener, setup.hosts));
+        tokio::task::spawn_local(console.clone().keep_map());
         console.bring_back();
         begun(&console, port);
         tokio::select! {
@@ -187,6 +192,7 @@ pub struct Console {
     fleet: Fleet,
     items: Items,
     pictures: Pictures,
+    atlas: Arc<Atlas>,
     members: RefCell<BTreeMap<String, Rc<Member>>>,
     max_players: Cell<u32>,
     next_id: Cell<u64>,
@@ -238,6 +244,7 @@ fn if_readable<'a, D: Deserializer<'a>, T: Default + serde::de::DeserializeOwned
 struct Person {
     name: String,
     at: Option<Place>,
+    dimension: i32,
     /// In view, not just somewhere on the server.
     seen: bool,
     bot: bool,
@@ -247,6 +254,7 @@ impl Console {
     pub fn new(paths: Paths, fixed: Option<Map<String, Value>>) -> Rc<Console> {
         let console = Rc::new(Console {
             pictures: Pictures::new(&paths.bots),
+            atlas: Atlas::new(&paths.bots),
             paths,
             fixed,
             fleet: Fleet::default(),
@@ -520,7 +528,8 @@ impl Console {
             base.insert("commandPrefix".into(), "#".into());
         }
         let settings: Settings = serde_json::from_value(Value::Object(base)).map_err(|e| format!("The settings make no sense: {e}"))?;
-        Ok(Settings { folder: self.paths.bots.join(name), ..settings })
+        let scout = Some(self.atlas.scout(&settings.server()));
+        Ok(Settings { folder: self.paths.bots.join(name), scout, ..settings })
     }
 
     /// Looks at a bot every second, for as long as it runs.
@@ -636,6 +645,7 @@ impl Console {
                 }
                 own.count = (total / count + i32::from((i as i32) < total % count)).into();
             }
+            own.land = wish.land.map(|l| l.strip(i as i32, count));
             let plan = own.plan(&self.items, |n| self.is_bot(n)).or_else(|why| refuse(400, why))?;
             let id = self.next_id.replace(self.next_id.get() + 1);
             jobs.insert(member.name.clone(), Job::new(id, plan));
@@ -823,6 +833,72 @@ impl Console {
         plans::take(&self.plans_folder(), wish).or_else(|why| refuse(400, why))
     }
 
+    // ---- The map ----
+
+    /// Takes in what the bots see, for as long as the console runs.
+    async fn keep_map(self: Rc<Self>) {
+        let mut has_failed = false;
+        loop {
+            sleep(MAP_EVERY).await;
+            has_failed = self.keep_up_map(false).await.is_err_and(|why| {
+                if !has_failed {
+                    self.log(why);
+                }
+                true
+            });
+        }
+    }
+
+    async fn keep_up_map(&self, at_once: bool) -> Result<(), String> {
+        let atlas = self.atlas.clone();
+        tokio::task::spawn_blocking(move || atlas.keep_up(at_once)).await.unwrap_or_else(|e| Err(format!("The map: {e}")))
+    }
+
+    /// The server whose land the page shows.
+    fn server(&self) -> Result<String, Refusal> {
+        let settings = Settings::deserialize(Value::Object(self.settings()?));
+        settings.map(|s| s.server()).or_else(|e| refuse(409, format!("The settings make no sense: {e}")))
+    }
+
+    /// What the page asks about the land, such as "squares/0" or "ground/0/10/-5/20/9".
+    async fn land(&self, path: &str) -> Reply {
+        let (what, rest) = path.split_once('/').unwrap_or((path, ""));
+        let numbers: Option<Vec<i32>> = rest.split('/').map(|n| n.parse().ok()).collect();
+        let (atlas, server) = (self.atlas.clone(), self.server()?);
+        let work: Box<dyn FnOnce() -> Value + Send> = match (what, numbers.as_deref()) {
+            ("squares", Some(&[dimension])) => Box::new(move || atlas.squares(&server, dimension)),
+            ("ground", Some(&[dimension, x0, z0, x1, z1])) if is_small(x0, x1) && is_small(z0, z1) => {
+                Box::new(move || atlas.ground(&server, dimension, (x0, z0), (x1, z1)))
+            }
+            _ => return refuse(400, "Not understood"),
+        };
+        tokio::task::spawn_blocking(work).await.or_else(|e| refuse(500, e.to_string()))
+    }
+
+    /// A picture of the land: "0/1/-3.2.png" is the square at -3, 2 of the overworld, with a pixel for each block.
+    async fn land_picture(&self, path: &str) -> Option<Vec<u8>> {
+        let mut parts = path.strip_suffix(".png")?.split('/');
+        let dimension = parts.next()?.parse().ok()?;
+        let is_small = match parts.next()? {
+            "1" => false,
+            "4" => true,
+            _ => return None,
+        };
+        let (x, z) = parts.next()?.split_once('.')?;
+        // (further out there's no land)
+        let place = |n: &str| n.parse::<i32>().ok().filter(|n| n.abs() < 1 << 20);
+        let (x, z, atlas, server) = (place(x)?, place(z)?, self.atlas.clone(), self.server().ok()?);
+        let paint = move || if is_small { atlas.small_picture(&server, dimension, x, z) } else { atlas.picture(&server, dimension, x, z) };
+        tokio::task::spawn_blocking(paint).await.ok()?
+    }
+
+    async fn wipe_map(&self) -> Reply {
+        let (atlas, server) = (self.atlas.clone(), self.server()?);
+        let wiped = tokio::task::spawn_blocking(move || atlas.wipe(&server)).await.map_err(|e| e.to_string());
+        wiped.and_then(|w| w.map_err(|e| e.to_string())).or_else(|e| refuse(500, format!("Can't wipe the map: {e}")))?;
+        Ok(json!({ "done": 1 }))
+    }
+
     // ---- Skins ----
 
     fn skin_file(&self, name: &str) -> PathBuf {
@@ -879,18 +955,21 @@ impl Console {
         let mut people: BTreeMap<String, Person> = BTreeMap::new();
         for m in &members {
             let s = m.state.borrow();
-            for p in s.report.iter().filter(|r| r.online).flat_map(|r| &r.players) {
+            for (r, p) in s.report.iter().filter(|r| r.online).flat_map(|r| r.players.iter().map(move |p| (r, p))) {
                 if !here.contains(&p.name) || is_ours(&p.name) {
                     continue;
                 }
                 // Whoever has them in view knows best.
                 if people.get(&p.name).is_none_or(|old| p.seen && !old.seen) {
-                    people.insert(p.name.clone(), Person { name: p.name.clone(), at: Some(p.at), seen: p.seen, bot: self.is_bot(&p.name) });
+                    people.insert(
+                        p.name.clone(),
+                        Person { name: p.name.clone(), at: Some(p.at), dimension: r.dimension, seen: p.seen, bot: self.is_bot(&p.name) },
+                    );
                 }
             }
         }
         for name in here.iter().filter(|n| !members.iter().any(|m| m.name == **n)) {
-            people.entry(name.clone()).or_insert_with(|| Person { name: name.clone(), at: None, seen: false, bot: self.is_bot(name) });
+            people.entry(name.clone()).or_insert_with(|| Person { name: name.clone(), at: None, dimension: 0, seen: false, bot: self.is_bot(name) });
         }
         let mut people: Vec<Person> = people.into_values().collect();
         people.sort_by_key(|p| p.bot);
@@ -1012,6 +1091,9 @@ impl Console {
             self.log("Some bots took too long to leave.");
         }
         self.save_now();
+        if let Err(why) = self.keep_up_map(true).await {
+            self.log(why);
+        }
         self.closed.notify_waiters();
     }
 }
@@ -1021,6 +1103,11 @@ impl Member {
         let s = self.state.borrow();
         s.running.is_some() || s.is_starting
     }
+}
+
+/// Whether the page may ask about land this wide.
+fn is_small(from: i32, to: i32) -> bool {
+    from <= to && i64::from(to) - i64::from(from) < i64::from(map::WIDEST)
 }
 
 /// "TestBot9" comes before "TestBot10".

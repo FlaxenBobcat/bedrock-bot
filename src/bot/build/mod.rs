@@ -308,7 +308,7 @@ impl Bot {
             }
             let mut in_the_way = [todo.dig, self.leaves_above(area)].concat();
             keep_first(&mut in_the_way, MOST_TO_DIG, |p| Reverse(p.y));
-            self.clear_site(&in_the_way).await;
+            self.clear_site(&in_the_way, &mut FxHashSet::default(), true).await;
             self.fetch_materials(&todo.place, area, &mut making.without).await?;
             self.go_to_site(area).await?;
             let next = self.next_to_place(&todo.place);
@@ -708,15 +708,15 @@ impl Bot {
         over.cells().filter(|&p| self.kind(p).is_some_and(is_wild) && !self.kept().iter().any(|other| *other != area && other.contains(p))).collect()
     }
 
-    /// Takes out what's in the way.
-    async fn clear_site(self: &Rc<Self>, cells: &[Pos]) {
+    /// Takes out what's in the way, and picks up what comes of it unless told not to. `no_tool`: the tools there's no way to get.
+    pub(super) async fn clear_site(self: &Rc<Self>, cells: &[Pos], no_tool: &mut FxHashSet<&'static str>, picks_up: bool) {
         let mut pending = cells.to_vec();
         let also: FxHashSet<Pos> = cells.iter().copied().collect();
-        let (mut dug, mut no_tool) = (0, FxHashSet::default());
+        let mut dug = 0;
         while !pending.is_empty() {
             // Again and again, as tools wear out.
             if dug % 24 == 0 {
-                self.tools_for_site(&pending, &mut no_tool).await;
+                self.tools_for_site(&pending, no_tool).await;
             }
             let p = pending.swap_remove(self.next_to_dig(&pending));
             if !self.dig_cell(p, &also).await {
@@ -724,11 +724,11 @@ impl Bot {
                 continue;
             }
             dug += 1;
-            if dug % 24 == 0 {
+            if dug % 24 == 0 && picks_up {
                 self.collect(&|_| true, 5.0).await;
             }
         }
-        if dug > 0 {
+        if dug > 0 && picks_up {
             self.collect(&|_| true, 6.0).await;
         }
     }
