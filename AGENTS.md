@@ -55,7 +55,12 @@ Change these only when a failing test shows a bug in them, and then change as li
 | `src/path` | Movement and finding routes |
 | `src/bot` | A bot: what it senses, decides and does |
 | `src/console` | The console: the bots and their queues |
-| `pages` | The web pages |
-| `data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item, made by `tools/gen-pictures.js` |
+| `assets/pages` | The web pages |
+| `assets/data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item, made by `tools/gen-pictures.js` |
+| `assets/windows` | The Windows program's icon, and the readme that goes in its zip |
+| `tests` | Tests that need more than one part of the code, and their example files |
+| `tools` | Scripts for packing the Windows program, making the game's data and trying the bots on a real server |
+| `docker` | For running the bots in a container. See [docs/docker.md](docs/docker.md). |
+| `docs` | Longer guides |
 
 Each bot runs on one thread and shares nothing with the others but the game's data. A job is written as a plain sequence of steps that wait for the next tick.

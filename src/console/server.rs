@@ -121,9 +121,9 @@ impl Console {
             Ask::Get(path, query) => {
                 let name = query.strip_prefix("name=").unwrap_or_default();
                 match path.as_str() {
-                    "/" => return Reply::text("text/html", include_str!("../../pages/console.html")),
-                    "/console.css" => return Reply::text("text/css", include_str!("../../pages/console.css")),
-                    "/console.js" => return Reply::text("text/javascript", include_str!("../../pages/console.js")),
+                    "/" => return Reply::text("text/html", include_str!("../../assets/pages/console.html")),
+                    "/console.css" => return Reply::text("text/css", include_str!("../../assets/pages/console.css")),
+                    "/console.js" => return Reply::text("text/javascript", include_str!("../../assets/pages/console.js")),
                     "/api/window" => {
                         self.windows.set(self.windows.get() + 1);
                         return Reply::open(Window(self));

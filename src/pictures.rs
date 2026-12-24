@@ -19,7 +19,7 @@ use crate::net::https::Https;
 use crate::web::Reply;
 
 /// Which picture shows which item. Made by tools/gen-pictures.js.
-static PACKED: &[u8] = include_bytes!("../data/pictures.json.gz");
+static PACKED: &[u8] = include_bytes!("../assets/data/pictures.json.gz");
 /// After a failure we leave it for this long, or every new page would wait for each of its pictures.
 const REST: Duration = Duration::from_secs(60);
 
@@ -65,8 +65,8 @@ impl Pictures {
     /// Answers what a page needs for drawing. None: this isn't about that.
     pub async fn answer(&self, path: &str) -> Option<Reply> {
         Some(match path {
-            "bag.js" => Reply::text("text/javascript", include_str!("../pages/bag.js")),
-            "bag.css" => Reply::text("text/css", include_str!("../pages/bag.css")),
+            "bag.js" => Reply::text("text/javascript", include_str!("../assets/pages/bag.js")),
+            "bag.css" => Reply::text("text/css", include_str!("../assets/pages/bag.css")),
             "pictures.json" => Reply::text("application/json", INDEX.text.clone()),
             _ => match self.get(path.strip_prefix("picture/")?).await {
                 Some(png) => Reply::text("image/png", png).to_keep(),

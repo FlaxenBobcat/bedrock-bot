@@ -1,11 +1,11 @@
 // Works out which of our block states each block of the Java edition is, for building from schematic files, and packs that
-// into data/java.json.gz. It reads data/game.json.gz, so make that first:
+// into assets/data/java.json.gz. It reads assets/data/game.json.gz, so make that first:
 // node tools/gen-data.js && node tools/gen-java.js
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
 
-const DATA = path.join(__dirname, '..', 'data')
+const DATA = path.join(__dirname, '..', 'assets', 'data')
 const FROM = path.join(path.dirname(require.resolve('minecraft-data')), 'minecraft-data', 'data')
 const NEWEST = fs.readdirSync(path.join(FROM, 'bedrock')).filter(v => fs.existsSync(path.join(FROM, 'bedrock', v, 'blocksJ2B.json')))
   .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)

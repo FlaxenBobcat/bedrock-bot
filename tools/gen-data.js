@@ -1,4 +1,4 @@
-// Packs what the bot needs to know about the game into data/game.json.gz, which the program carries inside itself.
+// Packs what the bot needs to know about the game into assets/data/game.json.gz, which the program carries inside itself.
 // Only needed for a new version of the game. Needs Node.js: npm install --prefix tools && node tools/gen-data.js
 const fs = require('fs')
 const path = require('path')
@@ -44,6 +44,6 @@ const reasons = registry.protocol.types.DisconnectFailReason[1].mappings
 const { AnimatedImageData, ...skin } = require('minecraft-data')(VERSION).defaultSkin
 
 const data = { version: registry.version.minecraftVersion, protocol: registry.version.version, blocks, states, shapes: shapes.list, properties: properties.list, materials: materials.list, speeds, items, reasons, skin: { AnimatedImageData, ...skin } }
-const file = path.join(__dirname, '..', 'data', 'game.json.gz')
+const file = path.join(__dirname, '..', 'assets', 'data', 'game.json.gz')
 fs.writeFileSync(file, zlib.gzipSync(JSON.stringify(data), { level: 9 }))
 console.log(`${blocks.length} blocks, ${states.length} states, ${shapes.list.length} shapes, ${properties.list.length} property sets, ${items.length} items: ${fs.statSync(file).size} bytes`)
