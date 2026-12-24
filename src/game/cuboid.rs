@@ -35,7 +35,7 @@ impl Cuboid {
     }
 
     /// Every cell of it.
-    pub fn cells(&self) -> impl Iterator<Item = Pos> {
+    pub fn cells(self) -> impl Iterator<Item = Pos> {
         let (min, max) = (self.min, self.max);
         (min.y..=max.y).flat_map(move |y| (min.z..=max.z).flat_map(move |z| (min.x..=max.x).map(move |x| pos(x, y, z))))
     }

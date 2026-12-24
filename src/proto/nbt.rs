@@ -27,6 +27,9 @@ pub enum Form {
 }
 
 const DEEPEST: u32 = 64;
+/// The most values a tree may hold, not counting lists of numbers, which are kept packed. Unpacked, an empty one takes
+/// dozens of times the room it takes in a file.
+const MOST_VALUES: usize = 2_000_000;
 
 impl Tag {
     pub fn get(&self, name: &str) -> Option<&Tag> {
@@ -53,10 +56,21 @@ impl Tag {
         }
     }
 
+    /// The entries of a list of anything but numbers.
     pub fn items(&self) -> &[Tag] {
         match self {
             Tag::List(items) => items,
             _ => &[],
+        }
+    }
+
+    /// The numbers in a list or an array of whole ones.
+    pub fn numbers(&self) -> Vec<i64> {
+        match self {
+            Tag::Bytes(all) => all.iter().map(|&n| i64::from(n as i8)).collect(),
+            Tag::Ints(all) => all.iter().map(|&n| n.into()).collect(),
+            Tag::Longs(all) => all.clone(),
+            _ => Vec::new(),
         }
     }
 }
@@ -68,7 +82,12 @@ pub fn read(r: &mut Reader, form: Form) -> Read<Tag> {
         return Ok(Tag::Compound(Vec::new()));
     }
     text(r, form)?;
-    value(r, form, kind, 0)
+    value(r, form, kind, 0, &mut { MOST_VALUES })
+}
+
+fn spend(left: &mut usize, values: usize) -> Read<()> {
+    *left = left.checked_sub(values).ok_or(Broken("a tree holds too much"))?;
+    Ok(())
 }
 
 fn text(r: &mut Reader, form: Form) -> Read<String> {
@@ -101,13 +120,17 @@ fn size(r: &mut Reader, form: Form) -> Read<usize> {
     if n > r.left() { Err(Broken("a list is too long")) } else { Ok(n) }
 }
 
-fn value(r: &mut Reader, form: Form, kind: u8, depth: u32) -> Read<Tag> {
+fn short(r: &mut Reader, form: Form) -> Read<i16> {
+    if form == Form::Big { r.i16() } else { r.li16() }
+}
+
+fn value(r: &mut Reader, form: Form, kind: u8, depth: u32, left: &mut usize) -> Read<Tag> {
     if depth > DEEPEST {
         return Err(Broken("a tree is too deep"));
     }
     Ok(match kind {
         1 => Tag::Byte(r.i8()?),
-        2 => Tag::Short(if form == Form::Big { r.i16()? } else { r.li16()? }),
+        2 => Tag::Short(short(r, form)?),
         3 => Tag::Int(int(r, form)?),
         4 => Tag::Long(long(r, form)?),
         5 => Tag::Float(if form == Form::Big { r.f32()? } else { r.lf32()? }),
@@ -120,10 +143,18 @@ fn value(r: &mut Reader, form: Form, kind: u8, depth: u32) -> Read<Tag> {
         9 => {
             let kind = r.u8()?;
             let n = size(r, form)?;
-            if kind == 0 {
-                return Ok(Tag::List(Vec::new()));
+            match kind {
+                0 => Tag::List(Vec::new()),
+                // Numbers are kept packed, as in the arrays. A plan can be a list of millions of them.
+                1 => Tag::Bytes(r.bytes(n)?.to_vec()),
+                2 => Tag::Ints((0..n).map(|_| short(r, form).map(i32::from)).collect::<Read<_>>()?),
+                3 => Tag::Ints((0..n).map(|_| int(r, form)).collect::<Read<_>>()?),
+                4 => Tag::Longs((0..n).map(|_| long(r, form)).collect::<Read<_>>()?),
+                _ => {
+                    spend(left, n)?;
+                    Tag::List((0..n).map(|_| value(r, form, kind, depth + 1, left)).collect::<Read<_>>()?)
+                }
             }
-            Tag::List((0..n).map(|_| value(r, form, kind, depth + 1)).collect::<Read<_>>()?)
         }
         10 => {
             let mut fields = Vec::new();
@@ -132,7 +163,8 @@ fn value(r: &mut Reader, form: Form, kind: u8, depth: u32) -> Read<Tag> {
                 if kind == 0 {
                     break Tag::Compound(fields);
                 }
-                fields.push((text(r, form)?, value(r, form, kind, depth + 1)?));
+                spend(left, 1)?;
+                fields.push((text(r, form)?, value(r, form, kind, depth + 1, left)?));
             }
         }
         11 => {
@@ -145,4 +177,39 @@ fn value(r: &mut Reader, form: Form, kind: u8, depth: u32) -> Read<Tag> {
         }
         _ => return Err(Broken("an unknown kind of value")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tree with one list in it: of what kind, how long, and what's in it.
+    fn list(kind: u8, count: u32, body: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![10, 0, 0, 9, 0, 1, b'a', kind];
+        bytes.extend(count.to_be_bytes());
+        bytes.extend(body);
+        bytes.push(0);
+        bytes
+    }
+
+    fn read_big(bytes: &[u8]) -> Read<Tag> {
+        read(&mut Reader::new(bytes), Form::Big)
+    }
+
+    #[test]
+    fn lists_of_numbers_are_kept_packed() {
+        let bytes = read_big(&list(1, 3, &[1, 2, 255])).unwrap();
+        assert_eq!(bytes.get("a"), Some(&Tag::Bytes(vec![1, 2, 255])));
+        assert_eq!(bytes.get("a").unwrap().numbers(), [1, 2, -1]);
+        let ints = read_big(&list(3, 2, &[0, 0, 0, 7, 255, 255, 255, 255])).unwrap();
+        assert_eq!(ints.get("a"), Some(&Tag::Ints(vec![7, -1])));
+    }
+
+    #[test]
+    fn a_small_file_cannot_ask_for_a_huge_tree() {
+        // Millions of empty compounds, each one byte in the file.
+        let count = MOST_VALUES + 1;
+        let bytes = list(10, count as u32, &vec![0; count]);
+        assert!(matches!(read_big(&bytes), Err(Broken("a tree holds too much"))));
+    }
 }

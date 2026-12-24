@@ -101,14 +101,16 @@ The box under **Give a job** in the console takes the same sentences for the bot
 Give a bot a plan and it builds it in survival. Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files, as you find them on schematic sharing sites. Choose one in the console or on the bot's page, or put it in the folder `plans` beside `config.json`.
 
 - The bot says what it needs, gets it, clears trees and hills out of the way and builds from the bottom up.
+- A plan wider than what the bot can see is built a piece of ground at a time, so big schematics work too.
 - Give the same order again and it repairs what's broken or blown up.
+- If it dies on the way, it goes back for its things while they're still there, and goes on building.
 - It won't build into something you built, and once a building stands no bot digs into it.
 - It leaves out blocks nobody can get in survival, and tells you which.
 - Several bots with the same plan share the work.
 
 It also builds simple shapes and houses without a file. They face the way you're looking, and a bridge or stairs starts right in front of you. You can name a material such as `cobblestone`, `planks` or a kind of wood. Sentences work too: "build me a tower 12 high and 5 wide out of oak".
 
-`build base` gives a bot a home for its first night. At night it comes back to the bed from up to 150 blocks away. The bed needs three sheep, and the bot always leaves two alive. If there are fewer than five around, it leaves the bed out, and `build base` adds it later.
+`build base` gives a bot a home for its first night. At night it comes back to the bed from up to 150 blocks away. The bed needs three sheep, and the bot always leaves two alive. If it sees enough of them when it starts, it gets the wool first. If there are fewer than five around, it leaves the bed out, and `build base` adds it later.
 
 ## Good to know
 

@@ -1,11 +1,13 @@
 //! What's left to do for a plan: what's in the way, what to put down and what that takes, and in which order.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::{LazyLock, OnceLock};
 
 use rustc_hash::FxHashSet;
 
 use crate::bot::hands::beyond;
 use crate::game::blueprint::{Blueprint, is_as_planned, item_for};
+use crate::game::cuboid::Cuboid;
 use crate::game::data::data;
 use crate::game::kind::kind_of;
 use crate::proto::{Pos, pos};
@@ -14,12 +16,19 @@ use crate::proto::{Pos, pos};
 fn source(state: u16) -> Option<&'static str> {
     let name = kind_of(state).name;
     let name = name.strip_prefix("flowing_").unwrap_or(name);
-    let is_source = data().property(state, "liquid_depth").and_then(serde_json::Value::as_u64) == Some(0);
-    (matches!(name, "water" | "lava") && is_source).then_some(name)
+    let is_source = || data().property(state, "liquid_depth").and_then(serde_json::Value::as_u64) == Some(0);
+    (matches!(name, "water" | "lava") && is_source()).then_some(name)
 }
 
 /// The item that fills a cell, and how many it takes. None: it comes with another block, or nobody can place it.
+/// Worked out once for each state: a big plan asks for it millions of times.
 pub fn needs(state: u16) -> Option<(&'static str, u32)> {
+    type Answer = Option<(&'static str, u32)>;
+    static KNOWN: LazyLock<Vec<OnceLock<Answer>>> = LazyLock::new(|| data().states.iter().map(|_| OnceLock::new()).collect());
+    *KNOWN[usize::from(state)].get_or_init(|| work_out_needs(state))
+}
+
+fn work_out_needs(state: u16) -> Option<(&'static str, u32)> {
     match source(state) {
         Some("water") => Some(("water_bucket", 1)),
         Some(_) => Some(("lava_bucket", 1)),
@@ -31,6 +40,10 @@ pub fn needs(state: u16) -> Option<(&'static str, u32)> {
 pub fn is_done(wanted: u16, found: u16) -> bool {
     if wanted == found {
         return true;
+    }
+    // The usual case where nothing is built yet, and quick to tell.
+    if kind_of(found).name == "air" {
+        return false;
     }
     if let Some(liquid) = source(wanted) {
         return source(found) == Some(liquid);
@@ -70,8 +83,15 @@ pub struct Todo {
 
 /// Holds a plan against what's there.
 pub fn compare(plan: &Blueprint, origin: Pos, at: impl Fn(Pos) -> Option<u16>) -> Todo {
+    let whole = Cuboid::new(pos(0, 0, 0), plan.size);
+    compare_within(plan, origin, whole, whole, at)
+}
+
+/// The same for a part of it, in the plan's own counting: what's wrong in `clear`, and what to put down in `fill`, which
+/// lies within it.
+pub fn compare_within(plan: &Blueprint, origin: Pos, clear: Cuboid, fill: Cuboid, at: impl Fn(Pos) -> Option<u16>) -> Todo {
     let mut todo = Todo::default();
-    for (cell, wanted) in plan.cells() {
+    for (cell, wanted) in plan.cells_in(clear) {
         let p = pos(origin.x + cell.x, origin.y + cell.y, origin.z + cell.z);
         let Some(found) = at(p) else {
             todo.unknown += 1;
@@ -92,7 +112,7 @@ pub fn compare(plan: &Blueprint, origin: Pos, at: impl Fn(Pos) -> Option<u16>) -
         if !there.replaceable && !is_liquid && !takes_more(wanted, found) {
             todo.dig.push(p);
         }
-        if needs(wanted).is_some() {
+        if needs(wanted).is_some() && fill.contains(cell) {
             todo.place.push((p, wanted));
         }
     }
@@ -111,7 +131,10 @@ pub fn bill(cells: impl IntoIterator<Item = u16>) -> BTreeMap<&'static str, u32>
 /// Leaves these materials for later, as long as there's anything else to place. Only for what stands or hangs on other
 /// blocks: nothing gets built on it, so the rest can't miss it. True if there's nothing else left.
 pub fn put_off(place: &mut Vec<(Pos, u16)>, later: &[&str]) -> bool {
-    let is_later = |c: &(Pos, u16)| hangs(c.1) && needs(c.1).is_some_and(|n| later.contains(&n.0));
+    if later.is_empty() {
+        return false;
+    }
+    let is_later = |c: &(Pos, u16)| needs(c.1).is_some_and(|n| later.contains(&n.0)) && hangs(c.1);
     if place.iter().all(is_later) {
         return !place.is_empty();
     }
@@ -227,6 +250,9 @@ mod tests {
         assert_eq!(todo.dig, [pos(11, 60, 0), pos(13, 60, 0)]);
         assert_eq!(todo.place, [(pos(11, 60, 0), stone), (pos(12, 60, 0), stone)]);
         assert_eq!(compare(&plan, pos(10, 60, 0), |_| None).unknown, 4);
+        let right = Cuboid::new(pos(2, 0, 0), pos(2, 1, 1));
+        let part = compare_within(&plan, pos(10, 60, 0), right, Cuboid::new(pos(3, 0, 0), pos(1, 1, 1)), |p| world.get((p.x - 10) as usize).copied());
+        assert_eq!((part.dig.clone(), part.place.len()), (vec![pos(13, 60, 0)], 0), "only what's in the part");
         assert_eq!(bill(todo.place.iter().map(|c| c.1)), BTreeMap::from([("cobblestone", 2)]));
     }
 

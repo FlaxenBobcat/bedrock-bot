@@ -32,6 +32,9 @@ pub struct Building {
     /// Blocks put down only to get somewhere, to be taken away again.
     #[serde(default)]
     pub temps: Vec<[i32; 3]>,
+    /// The pieces of ground of a wide building that have been looked over for what somebody built.
+    #[serde(default)]
+    pub checked: Vec<usize>,
 }
 
 impl Building {
@@ -95,11 +98,20 @@ impl Register {
     }
 
     pub fn save(&self, building: Building) -> std::io::Result<()> {
+        self.change(|list| put(list, building))
+    }
+
+    /// Takes a building off the list again, such as one that turned out to be on somebody's land before any of it stood.
+    pub fn forget(&self, building: &Building) -> std::io::Result<()> {
+        self.change(|list| list.retain(|b| !b.is_the_same(building)))
+    }
+
+    fn change(&self, how: impl FnOnce(&mut Vec<Building>)) -> std::io::Result<()> {
         let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let text = std::fs::read_to_string(&self.file).unwrap_or_default();
         // A file we can't make sense of isn't written over: that would forget every building in it.
         let mut list: Vec<Building> = if text.trim().is_empty() { Vec::new() } else { serde_json::from_str(&text)? };
-        put(&mut list, building);
+        how(&mut list);
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder)?;
         }
@@ -115,7 +127,7 @@ mod tests {
 
     fn hut(at: [i32; 3], done: bool) -> Building {
         let (plan, server) = ("hut.schem".into(), "127.0.0.1:19132".into());
-        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, temps: Vec::new() }
+        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, temps: Vec::new(), checked: Vec::new() }
     }
 
     #[test]
@@ -144,6 +156,8 @@ mod tests {
         one.save(hut([0, 64, 0], true)).unwrap();
         let all = one.all().clone();
         assert_eq!(all.len(), 2);
+        other.forget(&hut([20, 64, 0], false)).unwrap();
+        assert_eq!(other.all().len(), 1);
         assert!(all.iter().any(|b| b.at[0] == 0 && b.done) && all[0].area().contains(pos(20, 66, 4)));
         std::fs::write(&file, "nonsense").unwrap();
         assert!(one.save(hut([0, 64, 0], true)).is_err(), "not written over");

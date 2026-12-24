@@ -1,15 +1,20 @@
 //! The orders `build <plan> [at x y z]`, `build <shape> <size> [material] [at x y z]` and `build base`.
 
+use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::{self, TryRecvError};
 
 use super::shapes::{self, Shape};
-use super::{plans, site};
+use super::{PER_TICK, plans, site};
 use crate::bot::Bot;
 use crate::bot::buildings::{self, Building};
 use crate::bot::orders::coordinate;
+use crate::bot::script::{until, wait};
 use crate::bot::walk::feet_of;
+use crate::bot::work::{GiveUp, Outcome};
 use crate::game::blueprint::Blueprint;
-use crate::proto::{Pos, pos};
+use crate::proto::{Pos, Vec3, pos};
 
 /// How far off trees count as growing nearby.
 const WOOD_NEARBY: f64 = 96.0;
@@ -30,6 +35,18 @@ fn split_off_place<'a, 'b>(args: &'a [&'b str]) -> (&'a [&'b str], Option<&'a [&
 /// The heading a yaw is closest to.
 fn heading_of(yaw: f64) -> u8 {
     ((yaw / 90.0).round() as i32).rem_euclid(4) as u8
+}
+
+/// An order to build a plan from a file, which is read and placed once the job runs.
+#[derive(Clone)]
+struct FromFile {
+    name: String,
+    at: Option<Pos>,
+    /// The eyes of whoever asked, and the way they looked.
+    anchor: Vec3,
+    yaw: Option<f64>,
+    /// Where it goes, once that's chosen: a job begun again stays there.
+    origin: Rc<Cell<Option<Pos>>>,
 }
 
 /// A building about to be begun or gone on with.
@@ -61,13 +78,14 @@ impl Bot {
             _ => None,
         };
         // A file of that name comes before a shape.
-        let project = match plans::read(&self.life.settings.plans(), &words.join(" ")) {
-            Ok((name, plan)) => self.plan_project(name, plan, at, sender),
-            Err(why) => match shapes::parse(words) {
-                Some(Ok((shape, material))) => self.shape_project(shape, material.as_deref(), at, sender),
-                Some(Err(usage)) => Err(usage),
-                None => Err(format!("I can't build that: {why}.")),
-            },
+        let name = words.join(" ");
+        if let Some((file, _)) = plans::find(&self.life.settings.plans(), &name) {
+            return self.build_from_file(file, at, sender);
+        }
+        let project = match shapes::parse(words) {
+            Some(Ok((shape, material))) => self.shape_project(shape, material.as_deref(), at, sender),
+            Some(Err(usage)) => Err(usage),
+            None => Err(format!("I can't build that: there's no plan called {name}.")),
         };
         match project {
             Ok(project) => self.start_building(project),
@@ -93,21 +111,64 @@ impl Bot {
         buildings::find(&self.life.buildings.all(), is_it, &server, dimension, self.feet(), at).cloned()
     }
 
-    /// Free ground in front of whoever asked, or else in front of us.
+    /// Free ground in front of whoever asked, or else in front of us, for a shape.
     fn choose_site(&self, plan: &Blueprint, sunk: i32, sender: &str) -> Result<Pos, String> {
-        let (anchor, yaw) = self.find_player(sender).map_or((self.position.get(), Some(self.look.get().yaw)), |p| (p.pos, p.yaw));
+        let (anchor, yaw) = self.asker(sender);
         let found = site::choose(&self.world.borrow(), plan.size, sunk, anchor, yaw, &self.kept());
         found.map_err(|why| format!("I can't build that here: {why}. Say where with at x y z."))
     }
 
-    fn plan_project(&self, record: String, plan: Blueprint, at: Option<Pos>, sender: &str) -> Result<Project, String> {
-        let known = self.known_building(|name| name == record, at);
-        let is_known = known.is_some();
-        let origin = match known.map(|b| b.origin()).or(at) {
+    fn build_from_file(self: &Rc<Self>, name: String, at: Option<Pos>, sender: &str) {
+        let (anchor, yaw) = self.asker(sender);
+        let order = FromFile { name: name.clone(), at, anchor, yaw, origin: Rc::default() };
+        self.stand_down("starting a job");
+        self.say(format!("Reading the plan {name}."));
+        self.start_task(format!("building {name}"), move |bot| {
+            let order = order.clone();
+            async move { bot.build_file(order).await }
+        });
+    }
+
+    async fn build_file(self: &Rc<Self>, order: FromFile) -> Outcome {
+        // Reading a big plan and finding room for it take a while, with nothing to show for it.
+        let patient = self.work.watch.patiently();
+        let read = read_plan(self.life.settings.plans(), order.name.clone()).await;
+        let (name, plan, sunk) = read.map_err(|why| GiveUp::Because(format!("I can't build that: {why}")))?;
+        let known = |bot: &Bot| bot.known_building(|n| n == name, order.at);
+        let was_known = known(self);
+        let origin = match order.origin.get().or_else(|| was_known.as_ref().map(Building::origin)).or(order.at) {
             Some(origin) => origin,
-            None => self.choose_site(&plan, site::sunk_layers(&plan), sender)?,
+            None => {
+                let chosen = self.choose_slowly(plan.size, sunk, order.anchor, order.yaw).await?;
+                // Another bot with the same order may have chosen meanwhile.
+                known(self).map_or(chosen, |b| b.origin())
+            }
         };
-        Ok(Project { record, plan, turn: 0, origin, is_known })
+        order.origin.set(Some(origin));
+        drop(patient);
+        if was_known.is_none() {
+            self.note_early(&plan, &name, origin, 0);
+        }
+        let what = if was_known.is_some() { "Going on with" } else { "Building" };
+        self.say(format!("{what} {name} at {}, {}, {}.", origin.x, origin.y, origin.z));
+        self.build(Rc::new(plan), name, origin, 0).await
+    }
+
+    /// Looks for a place over as many ticks as it takes.
+    async fn choose_slowly(&self, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64>) -> Outcome<Pos> {
+        let mut search = site::Search::new(size, sunk, anchor, yaw, &self.kept());
+        loop {
+            let found = search.step(&self.world.borrow(), PER_TICK);
+            if let Some(found) = found {
+                return found.or_else(|why| GiveUp::because(format!("I can't build that here: {why}. Say where with at x y z.")));
+            }
+            wait(1).await;
+        }
+    }
+
+    /// The eyes of whoever asked and the way they look, or else our own.
+    fn asker(&self, sender: &str) -> (Vec3, Option<f64>) {
+        self.find_player(sender).map_or((self.position.get(), Some(self.look.get().yaw)), |p| (p.pos, p.yaw))
     }
 
     /// The wood of the nearest log, for shapes that are made of what grows here.
@@ -172,11 +233,7 @@ impl Bot {
         let Project { record, plan, turn, origin, is_known } = project;
         let name = record.split('|').next().unwrap_or(&record).to_string();
         if !is_known {
-            // Written down at once if we can see that it's free, so that another bot with the same order joins us here.
-            let (site, _) = self.building_at(&plan, &record, origin, turn);
-            if self.is_mapped(site.area()) && self.check_free(&plan, origin, site.area()).is_ok() {
-                self.write_down(&site);
-            }
+            self.note_early(&plan, &record, origin, turn);
         }
         let plan = Rc::new(plan);
         self.stand_down("starting a job");
@@ -187,6 +244,28 @@ impl Bot {
             async move { bot.build(plan, record, origin, turn).await }
         });
     }
+}
+
+/// Reads a plan on a thread of its own: a big file takes far longer than a tick. Also gives how many of its layers go into
+/// the ground.
+async fn read_plan(folder: PathBuf, name: String) -> Result<(String, Blueprint, i32), String> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        _ = send.send(plans::read(&folder, &name).map(|(name, plan)| {
+            let sunk = site::sunk_layers(&plan);
+            (name, plan, sunk)
+        }));
+    });
+    let mut answer = None;
+    until(1200, || match receive.try_recv() {
+        Ok(read) => {
+            answer = Some(read);
+            true
+        }
+        Err(e) => e == TryRecvError::Disconnected,
+    })
+    .await;
+    answer.unwrap_or_else(|| Err("reading it came to nothing".into()))
 }
 
 /// The wood the bag holds most of, counted in planks, if that's enough to build with.
