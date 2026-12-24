@@ -29,8 +29,7 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 .dim { color: var(--dim); }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
-#places { margin-left: auto; color: var(--dim); }
-#places input { width: 64px; margin-left: 6px; }
+#players { margin-left: auto; }
 #add { margin-left: auto; display: flex; gap: 8px; }
 #tell { display: flex; gap: 8px; margin: 10px 0; }
 #tell input { flex: 1; }
@@ -138,7 +137,7 @@ a { color: var(--accent); }
   header, main { padding-left: 10px; padding-right: 10px; }
   section { padding: 12px 10px; }
   #bots { grid-template-columns: minmax(0, 1fr); }
-  #places, #add { margin-left: 0; }
+  #players, #add { margin-left: 0; }
   .buttons .gap { flex-basis: 100%; }
 }
 

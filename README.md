@@ -33,6 +33,8 @@ The console shows each bot's health, food, position and what it's doing.
 Click a bot to see its inventory, queue and log. 
 To give a job, tick one or more bots, pick the job, then start it or add it to the queue.
 
+At the top it says how many players are on the server and how many it allows. The server tells the console both.
+
 Ten skins come with the bots: robot, miner, lumberjack, farmer, beekeeper, wizard, diver, fox, frog and astronaut. Each new bot gets one that few others wear. To change it, click the bot and pick another under **Skin**, or use a picture of your own. The bot wears it from the next time it joins.
 
 If you quit the console the bots leave the server. When you start it again they come back and carry on.

@@ -30,7 +30,7 @@ use tokio::sync::{Mutex, Notify, Semaphore, oneshot};
 use tokio::task::LocalSet;
 use tokio::time::{interval, sleep, timeout};
 
-use self::check::check;
+use self::check::{Crowd, check, crowd};
 use self::jobs::{Items, Job, Wish};
 use self::map::Atlas;
 use self::member::{Finished, Member, Result as Ending, Running};
@@ -62,6 +62,12 @@ const PATIENCE: Duration = Duration::from_millis(2500);
 /// How long all bots together get to leave.
 const FAREWELL: Duration = Duration::from_secs(15);
 const RECONNECT_SECONDS: u64 = 10;
+/// How often the server is asked how many are playing, while someone has the page open.
+const COUNT_EVERY: Duration = Duration::from_secs(5);
+/// The page asks for news every second or so. If it hasn't for this long, nobody is looking.
+const UNWATCHED: Duration = Duration::from_secs(15);
+/// How long starting a bot waits to hear whether there's a place left.
+const COUNT_TIME: Duration = Duration::from_secs(1);
 
 const NAMES: [&str; 9] = ["HelperBot", "GuardOne", "GuardTwo", "GuardThree", "GuardFour", "GuardFive", "GuardSix", "GuardSeven", "GuardEight"];
 
@@ -175,6 +181,7 @@ pub fn run(setup: Setup, begun: impl FnOnce(&Rc<Console>, u16)) -> Result<(), St
         console.log(format!("Console: http://localhost:{port}"));
         tokio::task::spawn_local(server::serve(console.clone(), listener, setup.outside));
         tokio::task::spawn_local(console.clone().keep_map());
+        tokio::task::spawn_local(console.clone().keep_count());
         console.bring_back();
         begun(&console, port);
         tokio::select! {
@@ -201,7 +208,12 @@ pub struct Console {
     atlas: Arc<Atlas>,
     previews: Arc<Previews>,
     members: RefCell<BTreeMap<String, Rc<Member>>>,
-    max_players: Cell<u32>,
+    /// What the server said last about how many are playing.
+    counted: RefCell<Option<Counted>>,
+    /// Time to ask the server again.
+    count_now: Notify,
+    /// When a page last asked for news.
+    watched: Cell<Option<Instant>>,
     next_id: Cell<u64>,
     /// A place for each of the bots that may be joining, and the turn to start the next one.
     joining: Semaphore,
@@ -213,18 +225,27 @@ pub struct Console {
     pub closed: Notify,
 }
 
+struct Counted {
+    /// Which server it was: the settings may have changed since.
+    host: String,
+    port: u16,
+    /// Nothing if it didn't answer.
+    crowd: Option<Crowd>,
+    /// It left a question unanswered since then.
+    has_missed: bool,
+}
+
 /// What `console.json` holds.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Saved {
-    max_players: u32,
     next_id: u64,
     bots: Vec<SavedBot>,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { max_players: 10, next_id: 1, bots: Vec::new() }
+        Saved { next_id: 1, bots: Vec::new() }
     }
 }
 
@@ -269,7 +290,9 @@ impl Console {
             fleet: Fleet::default(),
             items: jobs::items(),
             members: RefCell::default(),
-            max_players: Cell::default(),
+            counted: RefCell::default(),
+            count_now: Notify::new(),
+            watched: Cell::default(),
             next_id: Cell::default(),
             joining: Semaphore::new(JOINING_AT_ONCE),
             launching: Mutex::default(),
@@ -300,7 +323,6 @@ impl Console {
             }),
             Err(_) => Saved::default(),
         };
-        self.max_players.set(saved.max_players);
         self.next_id.set(saved.next_id);
         for bot in saved.bots.into_iter().filter(|b| name_trouble(&b.name).is_none()) {
             let member = Member::new(&bot.name);
@@ -337,7 +359,7 @@ impl Console {
                 history: s.history.clone(),
             }
         };
-        let saved = Saved { max_players: self.max_players.get(), next_id: self.next_id.get(), bots: self.all().iter().map(note).collect() };
+        let saved = Saved { next_id: self.next_id.get(), bots: self.all().iter().map(note).collect() };
         let text = serde_json::to_string_pretty(&saved).expect("our notes have a JSON form");
         if let Err(e) = fs::create_dir_all(&self.paths.bots).and_then(|()| crate::replace_file(&self.notes(), &text)) {
             self.log(format!("Could not save the queues: {e}"));
@@ -420,7 +442,72 @@ impl Console {
         }
     }
 
-    fn start(self: &Rc<Self>, name: &str, anyway: bool) -> Result<(), Refusal> {
+    // ---- How many are playing ----
+
+    /// The server the bots join.
+    fn address(&self) -> Option<(String, u16)> {
+        let settings: Settings = serde_json::from_value(Value::Object(self.settings().ok()?)).ok()?;
+        Some((settings.host, settings.port))
+    }
+
+    /// Asks the server how many are playing, for as long as the console runs.
+    async fn keep_count(self: Rc<Self>) {
+        loop {
+            if self.watched.get().is_some_and(|t| t.elapsed() < UNWATCHED) {
+                self.count().await;
+            }
+            tokio::select! {
+                () = sleep(COUNT_EVERY) => {}
+                () = self.count_now.notified() => {}
+            }
+        }
+    }
+
+    async fn count(&self) -> Option<Crowd> {
+        let (host, port) = self.address()?;
+        let crowd = crowd(&host, port).await;
+        self.note_count(host, port, crowd);
+        crowd
+    }
+
+    fn note_count(&self, host: String, port: u16, crowd: Option<Crowd>) {
+        let mut counted = self.counted.borrow_mut();
+        // A busy server can miss a question. While bots are in the game, only the second one counts. They take a while to
+        // notice that it's gone, so they aren't believed for longer.
+        if let Some(last) = counted.as_mut().filter(|c| c.host == host && c.port == port && c.crowd.is_some() && !c.has_missed)
+            && crowd.is_none()
+            && self.online().is_some()
+        {
+            last.has_missed = true;
+            return;
+        }
+        *counted = Some(Counted { host, port, crowd, has_missed: false });
+    }
+
+    /// A page is looking. If none was, the numbers are old.
+    fn watch(&self) {
+        if self.watched.replace(Some(Instant::now())).is_none_or(|t| t.elapsed() >= UNWATCHED) {
+            self.count_now.notify_one();
+        }
+    }
+
+    /// What the page shows about the server.
+    fn server_now(&self, online: Option<usize>) -> Value {
+        let Some((host, port)) = self.address() else { return json!({ "state": "unset" }) };
+        let counted = self.counted.borrow();
+        let crowd = counted.as_ref().filter(|c| c.host == host && c.port == port).map(|c| c.crowd);
+        let online = online.and_then(|n| u32::try_from(n).ok());
+        match crowd {
+            Some(Some(crowd)) => json!({ "state": "on", "used": crowd.used.or(online), "max": crowd.max }),
+            Some(None) => json!({ "state": "off" }),
+            None if online.is_some() => json!({ "state": "on", "used": online, "max": null }),
+            None => json!({ "state": "looking" }),
+        }
+    }
+
+    async fn start(self: &Rc<Self>, name: &str, anyway: bool) -> Result<(), Refusal> {
+        // If the server is off, joining says so.
+        let crowd = if anyway { None } else { timeout(COUNT_TIME, self.count()).await.ok().flatten() };
         if let Some(trouble) = name_trouble(name) {
             return refuse(400, trouble);
         }
@@ -444,10 +531,12 @@ impl Console {
             return refuse(409, format!("That's {MOST_BOTS} bots already. Stop one first."));
         }
         self.settings()?;
-        if let Some(online) = online.filter(|_| !anyway) {
-            let taken = online.len() + running.iter().filter(|m| !m.state.borrow().is_online()).count();
-            if taken >= self.max_players.get() as usize {
-                let why = format!("The server looks full: {taken} of {} places are taken. Stop a bot first, or try anyway.", self.max_players.get());
+        if let Some(Crowd { used: Some(used), max: Some(max) }) = crowd {
+            // Those on their way in count too.
+            let here = online.map_or(0, |o| o.len()).max(used as usize);
+            let taken = here + running.iter().filter(|m| !m.state.borrow().is_online()).count();
+            if taken >= max as usize {
+                let why = format!("The server looks full: {taken} of {max} places are taken. Stop a bot first, or try anyway.");
                 return Err(Refusal { status: 409, why, is_full: true });
             }
         }
@@ -818,15 +907,6 @@ impl Console {
         reply
     }
 
-    fn set_places(self: &Rc<Self>, max: Option<f64>) -> Reply {
-        let Some(max) = max.filter(|n| n.fract() == 0.0 && (1.0..=200.0).contains(n)) else {
-            return refuse(400, "Players allowed has to be from 1 to 200.");
-        };
-        self.max_players.set(max as u32);
-        self.save();
-        Ok(json!({ "done": 1 }))
-    }
-
     // ---- Building plans ----
 
     /// Where the bots of this console find their plans.
@@ -1049,7 +1129,7 @@ impl Console {
             "bots": bots,
             "people": people,
             "listeners": settings.as_ref().map(listened_to).unwrap_or_default(),
-            "places": { "used": online.map(|o| o.len()), "max": self.max_players.get() },
+            "server": self.server_now(online.map(|o| o.len())),
             "free": free,
             "maxBots": MOST_BOTS,
             "ready": settings.is_ok(),
@@ -1098,7 +1178,7 @@ impl Console {
         let or = |key: &str, usual: Value| settings.get(key).cloned().unwrap_or(usual);
         json!({
             "host": or("host", "".into()), "port": or("port", 19132.into()), "offline": or("offline", true.into()),
-            "max": self.max_players.get(), "ready": is_ready, "version": GAME_VERSION,
+            "ready": is_ready, "version": GAME_VERSION,
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
         })
     }
@@ -1133,16 +1213,16 @@ impl Console {
         Ok(json!({ "done": 1, "restart": !self.running().is_empty() }))
     }
 
-    fn change_settings(self: &Rc<Self>, server: Server, max: Option<f64>) -> Reply {
+    fn change_settings(self: &Rc<Self>, server: Server) -> Reply {
         if self.fixed.is_some() {
             return refuse(409, "The server is set from outside this program.");
         }
         let Server { host, port, offline } = server;
-        self.set_places(max)?;
         let old = self.settings().unwrap_or_default();
         let mut new = old.clone();
         new.extend([("host".into(), json!(host)), ("port".into(), json!(port)), ("offline".into(), json!(offline))]);
         self.save_settings(&new)?;
+        self.count_now.notify_one();
         let has_moved = !old.is_empty() && ["host", "port", "offline"].iter().any(|k| old.get(*k) != new.get(*k));
         Ok(json!({ "done": 1, "restart": has_moved && !self.running().is_empty() }))
     }
@@ -1239,8 +1319,25 @@ mod tests {
             "queue": [{ "id": 6, "label": "Old", "steps": [{ "kind": "work", "name": "farm", "args": ["dirt"] }] }],
             "history": [{ "label": "Farm 5 Dirt", "result": "done", "message": "Done.", "at": 1766400000000 }] }] }"#;
         let saved: Saved = serde_json::from_str(text).unwrap();
-        assert_eq!((saved.max_players, saved.next_id, saved.bots[0].queue.len(), saved.bots[0].history.len()), (30, 7, 0, 1));
+        assert_eq!((saved.next_id, saved.bots[0].queue.len(), saved.bots[0].history.len()), (7, 0, 1));
         assert!(!saved.bots[0].wanted);
+    }
+
+    #[test]
+    fn the_page_hears_how_many_are_playing() {
+        let paths = Paths { config: "no-such-config.json".into(), bots: "no-such-folder".into(), sign_in: "no-such-folder".into() };
+        let server = |host: &str| Some(Map::from_iter([("host".into(), json!(host)), ("port".into(), json!(19132))]));
+        let console = Console::new(paths, server("mc.test"), true);
+        assert_eq!(console.server_now(None), json!({ "state": "looking" }));
+        let hear = |host: &str, crowd| console.note_count(host.into(), 19132, crowd);
+        hear("mc.test", Some(Crowd { used: Some(3), max: Some(17) }));
+        assert_eq!(console.server_now(Some(2)), json!({ "state": "on", "used": 3, "max": 17 }));
+        hear("mc.test", Some(Crowd::default()));
+        assert_eq!(console.server_now(Some(2)), json!({ "state": "on", "used": 2, "max": null }), "it doesn't tell, the bots do");
+        hear("mc.test", None);
+        assert_eq!(console.server_now(Some(2)), json!({ "state": "off" }), "the bots are slow to notice");
+        hear("other.test", Some(Crowd { used: Some(3), max: Some(17) }));
+        assert_eq!(console.server_now(None), json!({ "state": "looking" }), "those numbers are another server's");
     }
 
     #[test]
@@ -1256,9 +1353,7 @@ mod tests {
         write(r#"{ "host": "mc.test", "onlyOreInSight": false, "autoFood": false }"#);
         assert_eq!(is_on(), (false, false), "an older choice counts");
         let server = Server { host: "other.test".into(), port: 19132, offline: true };
-        // (it also saves the number of players, which takes a runtime)
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        LocalSet::new().block_on(&runtime, async { assert!(console.change_settings(server, Some(10.0)).is_ok()) });
+        assert!(console.change_settings(server).is_ok());
         assert_eq!(is_on(), (false, false), "another server doesn't change it");
         assert!(console.set_ore(true).is_ok());
         assert_eq!(is_on(), (true, true));

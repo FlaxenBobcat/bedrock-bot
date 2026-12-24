@@ -34,7 +34,6 @@ struct Order {
     on: bool,
     name: String,
     anyway: bool,
-    max: Option<f64>,
     text: String,
 }
 
@@ -44,7 +43,6 @@ struct Setup {
     host: String,
     port: Option<f64>,
     offline: Option<bool>,
-    max: Option<f64>,
 }
 
 impl Setup {
@@ -84,7 +82,7 @@ impl Console {
             }
             "settings" => {
                 let setup: Setup = read(body)?;
-                return self.change_settings(setup.server()?, setup.max);
+                return self.change_settings(setup.server()?);
             }
             _ => {}
         }
@@ -101,10 +99,9 @@ impl Console {
             "clear" => self.clear_queues(&bots()?).await,
             "unqueue" => self.unqueue(&bots()?, order.id).await,
             "skill" => self.set_skill(&bots()?, order.on).await,
-            "start" => self.start(order.name.trim(), order.anyway).map(|()| json!({ "done": 1 })),
+            "start" => self.start(order.name.trim(), order.anyway).await.map(|()| json!({ "done": 1 })),
             "leave" => self.leave(&bots()?).await,
             "remove" => self.remove(&bots()?).await,
-            "places" => self.set_places(order.max),
             "wipe-map" => self.wipe_map().await,
             "preview" => self.preview(order.name).await,
             "listen" => self.set_listener(&order.name, order.on),
@@ -132,7 +129,10 @@ impl Console {
                         return Reply::open(Window(self));
                     }
                     "/api/items" => return Reply::json(&self.items.iter().collect::<Vec<_>>()),
-                    "/api/state" => Ok(self.overview()),
+                    "/api/state" => {
+                        self.watch();
+                        Ok(self.overview())
+                    }
                     "/api/settings" => Ok(self.shown_settings()),
                     "/api/bot" => self.details(name),
                     "/api/skin" => self.skin_of(name),
