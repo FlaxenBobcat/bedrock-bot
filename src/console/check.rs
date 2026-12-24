@@ -4,9 +4,10 @@ use std::net::Ipv4Addr;
 use std::pin::pin;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket, lookup_host};
+use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 
 use crate::net::identity::GAME_VERSION;
@@ -22,21 +23,41 @@ const NEEDS_THIS_PC: &str = "A Microsoft account can't be used here: this server
 pub struct Verdict {
     pub ok: bool,
     pub text: String,
-    /// How many players it takes, if it says so.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<u32>,
     /// It answers, but there's no place left just now.
     #[serde(skip)]
     pub is_full: bool,
 }
 
 impl Verdict {
-    fn yes(text: impl Into<String>, max: Option<u32>) -> Verdict {
-        Verdict { ok: true, text: text.into(), max, is_full: false }
+    fn yes(text: impl Into<String>) -> Verdict {
+        Verdict { ok: true, text: text.into(), is_full: false }
     }
 
     fn no(text: impl Into<String>) -> Verdict {
-        Verdict { ok: false, text: text.into(), max: None, is_full: false }
+        Verdict { ok: false, text: text.into(), is_full: false }
+    }
+}
+
+/// How many are playing on a server and how many it takes, as far as it says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Crowd {
+    pub used: Option<u32>,
+    pub max: Option<u32>,
+}
+
+impl Crowd {
+    /// Both numbers, if there's no place left.
+    fn full(self) -> Option<(u32, u32)> {
+        self.used.zip(self.max).filter(|(used, max)| used >= max)
+    }
+
+    fn no_place(used: u32, max: u32) -> Verdict {
+        Verdict { is_full: true, ..Verdict::no(format!("The server is full: {used} of {max} players.")) }
+    }
+
+    fn found(self, name: &str) -> String {
+        let places = self.used.zip(self.max).map(|(used, max)| format!(", with {used} of {max} players")).unwrap_or_default();
+        if name.is_empty() { format!("Found the server{places}.") } else { format!("Found “{name}”{places}.") }
     }
 }
 
@@ -46,32 +67,66 @@ fn other_version(version: &str) -> String {
 }
 
 enum Web {
-    Game,
+    Game(About),
     Website,
 }
 
-/// Servers from 1.26.70 on take the first handshake over HTTP.
+/// What a server says about itself.
+#[derive(Debug, Default, PartialEq)]
+struct About {
+    name: String,
+    /// Only older servers are asked for it.
+    version: String,
+    crowd: Crowd,
+}
+
+/// Servers from 1.26.70 on take the first handshake over HTTP. The address it goes to also tells about the server.
 async fn ask_web(host: &str, port: u16) -> std::io::Result<Web> {
     let mut stream = TcpStream::connect((host, port)).await?;
-    stream.write_all(format!("GET /v1/join/1 HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    stream.write_all(format!("GET /v1/join HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n").as_bytes()).await?;
     let mut head = Vec::new();
     (&mut stream).take(4096).read_to_end(&mut head).await?;
-    let head = String::from_utf8_lossy(&head).to_lowercase();
-    if !head.starts_with("http/") {
-        return Err(std::io::ErrorKind::InvalidData.into());
+    read_web(&String::from_utf8_lossy(&head)).ok_or(std::io::ErrorKind::InvalidData.into())
+}
+
+fn read_web(answer: &str) -> Option<Web> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Told {
+        name: String,
+        players: Option<u32>,
+        max_players: Option<u32>,
     }
-    Ok(if head.contains("text/html") { Web::Website } else { Web::Game })
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((answer, ""));
+    let head = head.to_lowercase();
+    if !head.starts_with("http/") {
+        return None;
+    }
+    if head.contains("text/html") {
+        return Some(Web::Website);
+    }
+    // One that doesn't tell can still be joined.
+    let told: Told = serde_json::from_str(body).unwrap_or_default();
+    let crowd = Crowd { used: told.players, max: told.max_players.filter(|&m| m > 0) };
+    Some(Web::Game(About { name: plain(&told.name), version: String::new(), crowd }))
 }
 
-/// What older servers say about themselves.
-struct Pong {
-    name: String,
-    version: String,
-    used: Option<u32>,
-    max: Option<u32>,
+/// A server's name without its colours, which are "§a" and the like, and not too long.
+fn plain(name: &str) -> String {
+    let mut plain = String::new();
+    let mut letters = name.chars();
+    while let Some(c) = letters.next() {
+        if c == '§' {
+            letters.next();
+        } else if plain.len() < 60 {
+            plain.push(c);
+        }
+    }
+    plain
 }
 
-async fn ping(host: &str, port: u16) -> std::io::Result<Pong> {
+/// Asks the way older servers understand.
+async fn ping(host: &str, port: u16) -> std::io::Result<About> {
     let server = lookup_host((host, port)).await?.find(|a| a.is_ipv4()).ok_or(std::io::ErrorKind::NotFound)?;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
     let question = [&[1u8][..], &[0; 8], &MAGIC, &rand::random::<[u8; 8]>()].concat();
@@ -89,7 +144,7 @@ async fn ping(host: &str, port: u16) -> std::io::Result<Pong> {
     }
 }
 
-fn read_pong(answer: &[u8]) -> Option<Pong> {
+fn read_pong(answer: &[u8]) -> Option<About> {
     if answer.first() != Some(&0x1c) {
         return None;
     }
@@ -99,47 +154,47 @@ fn read_pong(answer: &[u8]) -> Option<Pong> {
         return None;
     }
     let part = |i: usize| parts.get(i).copied().unwrap_or_default();
-    // "§a" and the like are colours.
-    let mut name = String::new();
-    let mut letters = part(1).chars();
-    while let Some(c) = letters.next() {
-        if c == '§' {
-            letters.next();
-        } else if name.len() < 60 {
-            name.push(c);
-        }
+    let crowd = Crowd { used: part(4).parse().ok(), max: part(5).parse().ok().filter(|&m| m > 0) };
+    Some(About { name: plain(part(1)), version: part(3).into(), crowd })
+}
+
+type Answer<T> = Result<std::io::Result<T>, Elapsed>;
+
+/// Asks in both ways. When the server answers the way we need, there's no answer of the old kind.
+async fn ask(host: &str, port: u16) -> (Answer<Web>, Option<Answer<About>>) {
+    let (mut web, mut old) = (pin!(timeout(PATIENCE, ask_web(host, port))), pin!(timeout(PATIENCE, ping(host, port))));
+    tokio::select! {
+        web = &mut web => if let Ok(Ok(Web::Game(_))) = web { (web, None) } else { (web, Some(old.await)) },
+        old = &mut old => (web.await, Some(old)),
     }
-    Some(Pong { name, version: part(3).into(), used: part(4).parse().ok(), max: part(5).parse().ok().filter(|&m| m > 0) })
+}
+
+/// How many are playing there. Nothing if no server answers.
+pub async fn crowd(host: &str, port: u16) -> Option<Crowd> {
+    match ask(host, port).await {
+        (Ok(Ok(Web::Game(about))), _) | (_, Some(Ok(Ok(about)))) => Some(about.crowd),
+        _ => None,
+    }
 }
 
 pub async fn check(host: &str, port: u16, offline: bool) -> Verdict {
-    let (mut web, mut old) = (pin!(timeout(PATIENCE, ask_web(host, port))), pin!(timeout(PATIENCE, ping(host, port))));
-    // Both at once. When it answers the way we need, there's no reason to wait for an answer of the old kind.
-    let (web, old) = tokio::select! {
-        web = &mut web => if let Ok(Ok(Web::Game)) = web { (web, None) } else { (web, Some(old.await)) },
-        old = &mut old => (web.await, Some(old)),
-    };
-    if let Ok(Ok(Web::Game)) = web {
+    let (web, old) = ask(host, port).await;
+    if let Ok(Ok(Web::Game(about))) = web {
         if !offline && !is_this_pc(host) {
             return Verdict::no(NEEDS_THIS_PC);
         }
-        return Verdict::yes(
-            "Found the server. It doesn't say which version it runs or whether it has an allow list; the first bot will tell.",
-            None,
-        );
+        if let Some((used, max)) = about.crowd.full() {
+            return Crowd::no_place(used, max);
+        }
+        let found = about.crowd.found(&about.name);
+        return Verdict::yes(format!("{found} If it has an allow list, the bots have to be on it."));
     }
     if let Some(Ok(Ok(pong))) = old {
         // It would answer over the web if it spoke the way we do.
-        return match (pong.used, pong.max) {
+        return match pong.crowd.full() {
             _ if !pong.version.split('.').take(3).eq(GAME_VERSION.split('.')) => Verdict::no(other_version(&pong.version)),
-            (Some(used), Some(max)) if used >= max => {
-                Verdict { is_full: true, ..Verdict::no(format!("The server is full: {used} of {max} players.")) }
-            }
-            (used, max) => {
-                let places = used.zip(max).map(|(used, max)| format!(", with {used} of {max} players")).unwrap_or_default();
-                let name = if pong.name.is_empty() { "the server" } else { &pong.name };
-                Verdict::yes(format!("Found “{name}”{places}."), max)
-            }
+            Some((used, max)) => Crowd::no_place(used, max),
+            None => Verdict::yes(pong.crowd.found(&pong.name)),
         };
     }
     if let Ok(Ok(Web::Website)) = web {
@@ -187,9 +242,27 @@ mod tests {
         let text = "MCPE;§aMy §lserver;898;1.26.10;3;10;123;level;Survival;1;19132;19133;";
         let answer = [&[0x1c][..], &[0; 34], text.as_bytes()].concat();
         let pong = read_pong(&answer).unwrap();
-        assert_eq!((pong.name.as_str(), pong.version.as_str(), pong.used, pong.max), ("My server", "1.26.10", Some(3), Some(10)));
+        let crowd = Crowd { used: Some(3), max: Some(10) };
+        assert_eq!(pong, About { name: "My server".into(), version: "1.26.10".into(), crowd });
         assert!(read_pong(&answer[..20]).is_none());
         assert!(read_pong(&[&[0x1c][..], &[0; 34], b"hello"].concat()).is_none());
+    }
+
+    #[test]
+    fn reads_what_a_server_says_over_the_web() {
+        let read = |kind: &str, body: &str| read_web(&format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n\r\n{body}"));
+        let about = |body: &str| match read("application/json", body) {
+            Some(Web::Game(about)) => (about.name, about.crowd.used, about.crowd.max),
+            _ => panic!("not taken for a server: {body}"),
+        };
+        // As 1.26.71 puts it.
+        let text = r#"{"name":"§aMy server","protocol":2259,"version":"1.26.71","level":"level","players":3,"maxPlayers":17,"gameType":0}"#;
+        assert_eq!(about(text), ("My server".into(), Some(3), Some(17)));
+        for silent in ["Not Found", "", "{}", r#"{"players":-1}"#] {
+            assert_eq!(about(silent), (String::new(), None, None), "{silent}");
+        }
+        assert!(matches!(read("text/html", "{}"), Some(Web::Website)));
+        assert!(read_web("SSH-2.0-x\r\n").is_none());
     }
 
     #[test]
