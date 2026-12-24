@@ -78,6 +78,8 @@ pub struct Wish {
     item: String,
     /// The building plan to build.
     plan: String,
+    /// Whether the rock around the rooms of an underground plan goes too.
+    clear_all: bool,
     then: String,
     tier: String,
     /// How far to light up.
@@ -204,6 +206,9 @@ impl Wish {
                     return once(format!("Build {plan}"), vec![Step::Order { name: "build".into(), args }]);
                 };
                 args.extend(["at".into(), x.to_string(), y.to_string(), z.to_string()]);
+                if self.clear_all {
+                    args.push("clear-all".into());
+                }
                 once(format!("Build {plan} at {x}, {y}, {z}"), vec![Step::Order { name: "build".into(), args }])
             }
             "area" => {
@@ -420,6 +425,10 @@ mod tests {
         assert_eq!(
             steps(json!({ "type": "build", "plan": "hut.schem", "x": 1, "y": "64", "z": -3 })),
             [Step::order("build", &["hut.schem", "at", "1", "64", "-3"])]
+        );
+        assert_eq!(
+            steps(json!({ "type": "build", "plan": "hut.schem", "x": 1, "y": "64", "z": -3, "clear_all": true })),
+            [Step::order("build", &["hut.schem", "at", "1", "64", "-3", "clear-all"])]
         );
         assert_eq!(steps(json!({ "type": "light", "radius": 12, "x": "", "y": "", "z": "" })), [Step::order("light", &["12"])]);
         assert_eq!(

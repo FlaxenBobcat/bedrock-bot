@@ -140,7 +140,7 @@ $('build').onsubmit = (e) => {
   if (!plans.value) return
   const at = e.target.elements.at.value.trim().split(/[\s,]+/).filter(Boolean)
   if (at.length && at.length !== 3) { $('reply').textContent = 'A place is three numbers: x, height and z.'; return }
-  command('build', plans.value, ...(at.length ? ['at', ...at] : []))
+  command('build', plans.value, ...(at.length ? ['at', ...at, ...(e.target.elements.around.value ? ['clear-all'] : [])] : []))
 }
 showPlans()
 $('stop').onclick = () => command('stop')
