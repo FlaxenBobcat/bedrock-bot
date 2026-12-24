@@ -507,15 +507,31 @@ $('open-skip').onclick = () => order('skip', { bots: [opened] })
 $('open-clear').onclick = () => order('clear', { bots: [opened] }, 'Queue cleared.')
 
 // ---- Skins ----
-async function showSkin (name, { id, waiting }) {
-  let skin = { arms: null }
-  if (id) try { skin = await (await fetch(`/api/skin?name=${encodeURIComponent(name)}`)).json() } catch { delete drawn.skin; return }
+let builtIn // their names, asked for once
+async function showSkin (name, { waiting }) {
+  let skin
+  try {
+    builtIn ||= await (await fetch('/api/skins')).json()
+    skin = await (await fetch(`/api/skin?name=${encodeURIComponent(name)}`)).json()
+  } catch { delete drawn.skin; return }
   if (opened !== name) return
-  drawBag({ skin })
-  $('skin-arms').hidden = !skin.arms
-  $('skin-reset').hidden = !id
-  put($('skin-text'), skin.error || (!skin.arms ? 'The default skin.' : `Its own skin, with ${skin.arms} arms.${waiting ? ' Others will see it the next time the bot joins.' : ''}`))
-  if (!skin.arms) return
+  drawBag({ skin: skin.rgba ? skin : null })
+  const later = waiting ? ' Others will see it the next time the bot joins.' : ''
+  put($('skin-text'), skin.error || (skin.built_in ? `The ${skin.built_in}.${later}` : `Its own picture, with ${skin.arms} arms.${later}`))
+  $('skin-built-in').replaceChildren(...builtIn.map(which => {
+    const b = document.createElement('button'), face = document.createElement('canvas'), picture = new Image()
+    b.type = 'button'
+    b.title = which[0].toUpperCase() + which.slice(1)
+    b.setAttribute('aria-label', b.title)
+    b.setAttribute('aria-pressed', String(which === skin.built_in))
+    face.width = face.height = 8
+    picture.onload = () => { for (const x of [8, 40]) face.getContext('2d').drawImage(picture, x, 8, 8, 8, 0, 0, 8, 8) }
+    picture.src = `/skins/${which}`
+    b.append(face)
+    b.onclick = () => order('skin', { bot: name, built_in: which }, `${name} is now the ${which}. It shows the next time the bot joins.`)
+    return b
+  }))
+  $('skin-arms').hidden = !skin.arms || !!skin.built_in
   put($('skin-arms'), skin.arms === 'slim' ? 'Use wide arms' : 'Use slim arms')
   $('skin-arms').onclick = () => order('skin', { bot: name, arms: skin.arms === 'slim' ? 'wide' : 'slim' }, 'Saved. It shows the next time the bot joins.')
 }
@@ -531,7 +547,6 @@ $('skin-file').onchange = async () => {
   for (const byte of new Uint8Array(await file.arrayBuffer())) png += String.fromCharCode(byte)
   await order('skin', { bot: name, png: btoa(png) }, `${name} has a new skin. It shows the next time the bot joins.`)
 }
-$('skin-reset').onclick = () => order('skin', { bot: opened, reset: true }, 'Back to the default skin the next time the bot joins.')
 
 // ---- Who the bots listen to in game chat ----
 let shownListeners = ''

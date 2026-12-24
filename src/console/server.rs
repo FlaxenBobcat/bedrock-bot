@@ -12,6 +12,7 @@ use super::jobs::Wish;
 use super::member::Member;
 use super::{Console, Refusal, Server, refuse};
 use crate::panel;
+use crate::skin::Skin;
 use crate::web::{self, Ask, Reply};
 
 /// A page that's open. It counts for as long as it is.
@@ -138,6 +139,8 @@ impl Console {
                     "/api/plans" => self.plan_names(),
                     "/map.js" => return Reply::text("text/javascript", include_str!("../../assets/pages/map.js")),
                     "/map.css" => return Reply::text("text/css", include_str!("../../assets/pages/map.css")),
+                    "/api/skins" => return Reply::json(&Skin::all_built_in().iter().map(|s| s.built_in).collect::<Vec<_>>()),
+                    path if let Some(png) = path.strip_prefix("/skins/").and_then(Skin::file) => return Reply::text("image/png", png),
                     path if let Some(what) = path.strip_prefix("/api/land/") => self.land(what).await,
                     path if let Some(which) = path.strip_prefix("/land/") => {
                         // Its address changes along with it.

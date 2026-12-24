@@ -61,6 +61,7 @@ Change these only when a failing test shows a bug in them, and then change as li
 | `src/console` | The console: the bots, their queues and the map |
 | `assets/pages` | The web pages. `three.js` in it is packed by `tools/gen-three.js`: don't change it by hand. |
 | `assets/data` | The game's data, made by `tools/gen-data.js`, and which picture shows which item and each block's colour on the map, made by `tools/gen-pictures.js` |
+| `assets/skins` | The ten skins that come with the bots: original drawings, PNGs of 64 by 64 pixels |
 | `assets/windows` | The Windows program's icon, and the readme that goes in its zip |
 | `tests` | Tests that need more than one part of the code, and their example files |
 | `tools` | Scripts for packing the Windows program, making the game's data and trying the bots on a real server |

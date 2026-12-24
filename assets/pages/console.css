@@ -50,6 +50,10 @@ input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(-
 .tick { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .gap { flex: 1; }
+#skin-built-in { display: flex; flex-wrap: wrap; gap: 6px; }
+#skin-built-in button { padding: 4px; line-height: 0; }
+#skin-built-in button[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#skin-built-in canvas { width: 32px; height: 32px; image-rendering: pixelated; }
 
 /* One card per bot */
 #bots { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); }

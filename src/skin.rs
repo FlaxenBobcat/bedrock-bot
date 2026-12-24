@@ -1,8 +1,9 @@
-//! A bot's own skin. The console checks a picture and keeps only its pixels, in `skin.json` in the bot's folder. The bot
-//! reads that whenever it joins.
+//! What a bot looks like: one of the skins inside the program, or a picture of its own. The console keeps which one, or the
+//! pixels of the picture, in `skin.json` in the bot's folder. The bot reads that whenever it joins.
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use png::{ColorType, Decoder, Limits, Transformations};
 use serde::{Deserialize, Serialize};
@@ -33,18 +34,46 @@ impl Arms {
     }
 }
 
+/// The skins inside the program, drawn for it. The first is the default.
+const PICTURES: [(&str, &[u8]); 10] = [
+    ("robot", include_bytes!("../assets/skins/robot.png")),
+    ("miner", include_bytes!("../assets/skins/miner.png")),
+    ("lumberjack", include_bytes!("../assets/skins/lumberjack.png")),
+    ("farmer", include_bytes!("../assets/skins/farmer.png")),
+    ("beekeeper", include_bytes!("../assets/skins/beekeeper.png")),
+    ("wizard", include_bytes!("../assets/skins/wizard.png")),
+    ("diver", include_bytes!("../assets/skins/diver.png")),
+    ("fox", include_bytes!("../assets/skins/fox.png")),
+    ("frog", include_bytes!("../assets/skins/frog.png")),
+    ("astronaut", include_bytes!("../assets/skins/astronaut.png")),
+];
+
+static BUILT_IN: LazyLock<Vec<Skin>> = LazyLock::new(|| {
+    let read = |&(name, png)| Skin { built_in: Some(name), ..Skin::from_png(png, None).expect("the skins inside the program are skins") };
+    PICTURES.iter().map(read).collect()
+});
+
 /// 64 by 64 pixels: red, green, blue and how solid each is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skin {
+    /// What it's called, if it's one of the program's.
+    pub built_in: Option<&'static str>,
     pub arms: Arms,
     rgba: Vec<u8>,
 }
 
 /// How it's written down.
 #[derive(Serialize, Deserialize)]
-struct Saved {
-    arms: Arms,
-    rgba: String,
+#[serde(untagged)]
+enum Saved {
+    BuiltIn {
+        #[serde(rename = "builtIn")]
+        name: String,
+    },
+    Own {
+        arms: Arms,
+        rgba: String,
+    },
 }
 
 /// A part of the picture: from x, y, so wide and so high.
@@ -55,10 +84,30 @@ fn pixels((x, y, w, h): Part) -> impl Iterator<Item = usize> {
 }
 
 impl Skin {
+    /// All the skins inside the program.
+    pub fn all_built_in() -> &'static [Skin] {
+        &BUILT_IN
+    }
+
+    pub fn built_in(name: &str) -> Option<&'static Skin> {
+        BUILT_IN.iter().find(|s| s.built_in == Some(name))
+    }
+
+    /// For a bot that hasn't got one: the one that the fewest of the others wear.
+    pub fn least_worn(others: &[Skin]) -> &'static Skin {
+        let worn = |skin: &&Skin| others.iter().filter(|o| o.built_in == skin.built_in).count();
+        BUILT_IN.iter().min_by_key(worn).expect("there are skins inside the program")
+    }
+
+    /// The PNG of a skin inside the program.
+    pub fn file(name: &str) -> Option<&'static [u8]> {
+        PICTURES.iter().find(|p| p.0 == name).map(|p| p.1)
+    }
+
     /// Reads a PNG. The arms are guessed unless it's said which.
     pub fn from_png(file: &[u8], arms: Option<Arms>) -> Result<Skin, String> {
         let (height, picture) = read_png(file)?;
-        let mut skin = Skin { arms: arms.unwrap_or(Arms::Wide), rgba: vec![0; SIZE * SIZE * 4] };
+        let mut skin = Skin { built_in: None, arms: arms.unwrap_or(Arms::Wide), rgba: vec![0; SIZE * SIZE * 4] };
         skin.rgba[..picture.len()].copy_from_slice(&picture);
         if height < SIZE {
             // The layer over the head used to be solid when it wasn't used.
@@ -106,13 +155,21 @@ impl Skin {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             other => other.map_err(|e| e.to_string())?,
         };
-        let Saved { arms, rgba } = serde_json::from_slice(&text).map_err(|_| DAMAGED)?;
-        let rgba = from_b64(&rgba).filter(|p| p.len() == SIZE * SIZE * 4).ok_or(DAMAGED)?;
-        Ok(Some(Skin { arms, rgba }))
+        match serde_json::from_slice(&text).map_err(|_| DAMAGED)? {
+            Saved::BuiltIn { name } => Ok(Some(Skin::built_in(&name).ok_or("There's no built-in skin of that name.")?.clone())),
+            Saved::Own { arms, rgba } => {
+                let rgba = from_b64(&rgba).filter(|p| p.len() == SIZE * SIZE * 4).ok_or(DAMAGED)?;
+                Ok(Some(Skin { built_in: None, arms, rgba }))
+            }
+        }
     }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
-        crate::replace_file(file, json!(Saved { arms: self.arms, rgba: self.picture() }).to_string())
+        let saved = match self.built_in {
+            Some(name) => Saved::BuiltIn { name: name.into() },
+            None => Saved::Own { arms: self.arms, rgba: self.picture() },
+        };
+        crate::replace_file(file, json!(saved).to_string())
     }
 
     /// The pixels as text.
@@ -121,7 +178,7 @@ impl Skin {
     }
 
     pub fn for_page(&self) -> Value {
-        json!({ "arms": self.arms, "rgba": self.picture() })
+        json!({ "built_in": self.built_in, "arms": self.arms, "rgba": self.picture() })
     }
 
     /// The skin's part of the login, in place of the default one.
@@ -266,11 +323,35 @@ mod tests {
     }
 
     #[test]
+    fn the_built_in_skins_are_ten_different_ones() {
+        let all = Skin::all_built_in();
+        let ids: std::collections::HashSet<String> = all.iter().map(|s| s.for_login()["SkinId"].to_string()).collect();
+        assert_eq!((all.len(), ids.len()), (10, 10));
+    }
+
+    #[test]
+    fn bots_are_spread_over_the_built_in_skins() {
+        let mut worn: Vec<Skin> = Vec::new();
+        for _ in 0..20 {
+            worn.push(Skin::least_worn(&worn).clone());
+        }
+        assert!(Skin::all_built_in().iter().all(|skin| worn.iter().filter(|w| *w == skin).count() == 2));
+        // Someone's own picture doesn't count.
+        let own = Skin { built_in: None, ..worn[0].clone() };
+        assert_eq!(Skin::least_worn(&[own]).built_in, worn[0].built_in);
+    }
+
+    #[test]
     fn is_the_same_after_saving() {
         let file = std::env::temp_dir().join(format!("bedrock-bot-skin-{}.json", std::process::id()));
         let skin = Skin::from_png(&png(64, 64, ColorType::Rgba, &[200; 64 * 64 * 4]), Some(Arms::Slim)).unwrap();
         skin.save(&file).unwrap();
         assert_eq!(Skin::read(&file), Ok(Some(skin)));
+        let fox = Skin::built_in("fox").unwrap();
+        fox.save(&file).unwrap();
+        assert_eq!(Skin::read(&file).unwrap().as_ref(), Some(fox));
+        std::fs::write(&file, r#"{"builtIn":"nobody"}"#).unwrap();
+        assert!(Skin::read(&file).is_err());
         std::fs::write(&file, "{}").unwrap();
         assert!(Skin::read(&file).is_err());
         std::fs::remove_file(&file).unwrap();

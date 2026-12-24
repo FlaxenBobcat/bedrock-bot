@@ -73,7 +73,8 @@ pub async fn answer(bot: &Handle, pictures: &Pictures, path: &str, ask: Ask) -> 
         },
         (Ask::Get(..), "skin") => {
             let file = bot.state().await.and_then(|report| report.skin_file);
-            Reply::json(&file.and_then(|f| Skin::read(&f).ok()?).map(|s| s.for_page()))
+            let own = file.and_then(|f| Skin::read(&f).ok()?);
+            Reply::json(&own.as_ref().unwrap_or(&Skin::all_built_in()[0]).for_page())
         }
         (Ask::Get(..), "plans") => match bot.state().await {
             Some(report) => Reply::json(&serde_json::json!({ "names": plans::names(&report.plans_folder) })),

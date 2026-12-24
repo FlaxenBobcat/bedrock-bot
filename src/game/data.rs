@@ -1,4 +1,4 @@
-//! What the bot knows about the game itself: blocks, items, and the skin it wears by default.
+//! What the bot knows about the game itself: blocks and items. And the skin it wears by default.
 
 use std::io::Read;
 use std::sync::LazyLock;
@@ -7,6 +7,8 @@ use flate2::read::GzDecoder;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+
+use crate::skin::Skin;
 
 static PACKED: &[u8] = include_bytes!("../../assets/data/game.json.gz");
 
@@ -19,7 +21,6 @@ struct File {
     speeds: Vec<FxHashMap<String, f64>>,
     items: Vec<(String, String, u16, i32)>,
     reasons: FxHashMap<i32, String>,
-    skin: Map<String, Value>,
 }
 
 /// A solid box inside a block's cell: from x, y, z to x, y, z.
@@ -69,7 +70,6 @@ pub struct Data {
     blocks_by_name: FxHashMap<String, u16>,
     items_by_name: FxHashMap<String, u16>,
     reasons: FxHashMap<i32, String>,
-    skin: Map<String, Value>,
 }
 
 static DATA: LazyLock<Data> = LazyLock::new(|| {
@@ -89,7 +89,6 @@ static DATA: LazyLock<Data> = LazyLock::new(|| {
         properties: file.properties,
         speeds: file.speeds,
         reasons: file.reasons,
-        skin: file.skin,
     }
 });
 
@@ -98,7 +97,8 @@ pub fn data() -> &'static Data {
 }
 
 pub fn default_skin() -> &'static Map<String, Value> {
-    &DATA.skin
+    static SKIN: LazyLock<Map<String, Value>> = LazyLock::new(|| Skin::all_built_in()[0].for_login());
+    &SKIN
 }
 
 impl Data {
