@@ -554,20 +554,23 @@ $('listen').onsubmit = async (e) => {
 let shown = false
 function showButtons () {
   shown = true
-  if (state.fixed) return // set from outside
   $('app-buttons').hidden = false
+  if (state.fixed) return // set and stopped from outside
+  $('quit').hidden = false
   new EventSource('/api/window') // open as long as this page is
   if (!state.ready) openSetup()
 }
 
 async function openSetup () {
+  $('setup-form').hidden = state.fixed
+  $('chat').hidden = !state.ready // there's nowhere to keep the names yet
   const s = await (await fetch('/api/settings')).json()
   $('setup-host').value = s.host
   $('setup-port').value = s.port
   $('setup-max').value = s.max
   put($('setup-version'), s.version)
   $('setup-form').elements.signin.value = s.offline ? 'offline' : 'microsoft'
-  $('setup-cancel').hidden = !s.ready
+  $('setup-close').hidden = !s.ready
   setupResult('')
   if (!$('setup').open) $('setup').showModal()
 }
@@ -602,8 +605,8 @@ $('setup-form').onsubmit = async (e) => {
   refresh()
 }
 $('settings').onclick = openSetup
-$('setup-cancel').onclick = () => $('setup').close()
-$('setup').oncancel = (e) => { if ($('setup-cancel').hidden) e.preventDefault() }
+$('setup-close').onclick = () => $('setup').close()
+$('setup').oncancel = (e) => { if ($('setup-close').hidden) e.preventDefault() }
 
 $('quit').onclick = () => {
   const up = state.bots.filter(b => b.status !== 'off').map(b => b.name)

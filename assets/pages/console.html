@@ -19,7 +19,7 @@
   <label id="places">Players allowed on the server <input id="max" type="number" min="1" max="200" value="10"></label>
   <span id="app-buttons" class="buttons" hidden>
     <button type="button" id="settings">Settings</button>
-    <button type="button" id="quit">Quit</button>
+    <button type="button" id="quit" hidden>Quit</button>
   </span>
 </header>
 
@@ -37,20 +37,6 @@
     </div>
     <p id="none" class="dim" hidden>No bots yet. Choose a name above and press “Add bot”.</p>
     <ul id="bots"></ul>
-  </section>
-
-  <section id="chat" aria-labelledby="chat-title">
-    <div class="bar">
-      <h2 id="chat-title">Who can give orders in game chat</h2>
-      <form id="listen">
-        <label for="listen-name" class="hidden">Player to listen to</label>
-        <input id="listen-name" list="listen-names" placeholder="Player's name" maxlength="32" autocomplete="off" spellcheck="false" required>
-        <datalist id="listen-names"></datalist>
-        <button>Add player</button>
-      </form>
-    </div>
-    <p id="chat-note" class="dim"></p>
-    <ul id="listeners"></ul>
   </section>
 
   <section id="work" aria-labelledby="work-title">
@@ -236,8 +222,23 @@
 </dialog>
 
 <dialog id="setup" aria-labelledby="setup-title">
+  <div class="bar">
+    <h2 id="setup-title">Settings</h2>
+    <button type="button" id="setup-close">Close</button>
+  </div>
+  <section id="chat" aria-labelledby="chat-title">
+    <h3 id="chat-title">Who can give orders in game chat</h3>
+    <p id="chat-note" class="dim"></p>
+    <ul id="listeners"></ul>
+    <form id="listen">
+      <label for="listen-name" class="hidden">Player to listen to</label>
+      <input id="listen-name" list="listen-names" placeholder="Player's name" maxlength="32" autocomplete="off" spellcheck="false" required>
+      <datalist id="listen-names"></datalist>
+      <button>Add player</button>
+    </form>
+  </section>
   <form id="setup-form">
-    <h2 id="setup-title">Which server should the bots join?</h2>
+    <h3>Which server should the bots join?</h3>
     <p id="setup-intro" class="dim">This works with Minecraft Bedrock servers running version <span id="setup-version"></span>.</p>
     <div class="row">
       <div class="field grow">
@@ -265,8 +266,7 @@
     <div class="buttons">
       <button type="button" id="setup-test">Test connection</button>
       <span class="gap"></span>
-      <button type="button" id="setup-cancel">Cancel</button>
-      <button class="main" id="setup-save">Save</button>
+      <button class="main" id="setup-save">Save server</button>
     </div>
   </form>
 </dialog>

@@ -43,7 +43,7 @@ If you start a new world at the same address, press **Wipe map**.
 
 ## Talking to the bots
 
-Bots ignore game chat until you add players in the console under **Who can give orders in game chat**. They only check the name.
+Bots ignore game chat until you add players in the console: press **Settings** and look under **Who can give orders in game chat**. They only check the name.
 
 Use ordinary sentences, with a bot's name or `#` in front:
 
