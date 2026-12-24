@@ -14,13 +14,15 @@ use super::work::{GiveUp, Outcome};
 use crate::game::physics::EYE;
 use crate::game::world::{MIN_Y, World};
 use crate::path::guess_to;
-use crate::path::router::{Goal, Options, STEP};
+use crate::path::router::{Goal, STEP};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// How long to think about the way for a small errand.
 const BRIEFLY: Duration = Duration::from_millis(60);
 /// How long to think about the way to a spot about a building. It's close by, or there's none.
 const NEARBY: Duration = Duration::from_millis(250);
+/// How long to think about the way across somebody's home, where there may be only one.
+const THOROUGHLY: Duration = Duration::from_millis(500);
 /// How far a builder drops if there's no other way down from a roof. It costs a few points of health.
 const OFF_A_ROOF: i32 = 7;
 
@@ -64,39 +66,51 @@ impl Bot {
 
     /// The same for a small errand: it isn't worth thinking about for long.
     pub async fn pop_over(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
-        self.travel_with(goal, tries, |o| o.longest = BRIEFLY).await
+        self.travel_with(goal, tries, |t| t.options.longest = BRIEFLY).await
     }
 
     /// The same for a spot about a building, and down from high up whichever way there is.
     pub async fn reach_spot(self: &Rc<Self>, goal: Goal) -> bool {
-        let near = |o: &mut Options| o.longest = NEARBY;
-        self.travel_with(goal.clone(), 1, near).await || self.travel_with(goal, 1, |o| (o.longest, o.max_drop) = (NEARBY, OFF_A_ROOF)).await
+        let near = |t: &mut Trip| t.options.longest = NEARBY;
+        self.travel_with(goal.clone(), 1, near).await
+            || self.travel_with(goal, 1, |t| (t.options.longest, t.options.max_drop) = (NEARBY, OFF_A_ROOF)).await
     }
 
     /// A few steps on foot: no digging and no building, for where the ground is someone else's.
     pub async fn stroll(self: &Rc<Self>, goal: Goal) -> bool {
-        let gently = |o: &mut Options| {
-            o.longest = BRIEFLY;
-            o.dig = false;
-            o.place_penalty = 1000.0;
+        let gently = |t: &mut Trip| {
+            t.options.longest = BRIEFLY;
+            t.options.dig = false;
+            t.options.place_penalty = 1000.0;
+        };
+        self.travel_with(goal, 1, gently).await
+    }
+
+    /// On foot about somebody's home: nothing at all is dug or put down on the way.
+    pub async fn tread(self: &Rc<Self>, goal: Goal) -> bool {
+        let gently = |t: &mut Trip| {
+            t.options.longest = THOROUGHLY;
+            t.options.dig = false;
+            t.build = false;
         };
         self.travel_with(goal, 1, gently).await
     }
 
     /// The same, but down into the water if need be.
     pub async fn dive(self: &Rc<Self>, goal: Goal) -> bool {
-        self.travel_with(goal, 1, |o| o.dive = true).await
+        self.travel_with(goal, 1, |t| t.options.dive = true).await
     }
 
-    async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, choose: impl Fn(&mut Options)) -> bool {
+    pub(super) async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, choose: impl Fn(&mut Trip)) -> bool {
         for _ in 0..tries {
             let mut trip = Trip::new(goal.clone());
             trip.impatient = true;
             trip.options.place_penalty = 20.0;
-            choose(&mut trip.options);
+            choose(&mut trip);
             if self.work.pens.is_gentle() {
                 (trip.options.dig, trip.build) = (false, false);
             }
+            let is_gentle = !trip.build;
             self.mover.stop();
             self.mover.go(self, trip);
             while self.mover.is_going() {
@@ -106,7 +120,7 @@ impl Bot {
                 return true;
             }
             // In a tree there may be no way on until we're down.
-            if !self.climb_down().await {
+            if is_gentle || !self.climb_down().await {
                 return false;
             }
         }

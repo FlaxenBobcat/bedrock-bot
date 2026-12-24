@@ -131,6 +131,14 @@ const SENTENCES: &[(&str, &str)] = &[
     ("put your stuff in the chest", "deposit"),
     ("grab some iron from the chest", "take iron_ingot 64"),
     ("harvest the crops", "harvest"),
+    ("light up this area", "light"),
+    ("light up the area around me please", "light"),
+    ("can you light up the house", "light home"),
+    ("light 20 blocks around here", "light 20"),
+    ("light up everything within 10 blocks of home", "light 10 home"),
+    ("light up the village", "place go village; light there"),
+    ("put torches around the base", "light home"),
+    ("place some torches", "light"),
     // The chests at home.
     ("bring me 20 iron from the chests", "bring iron_ingot 20 @me"),
     ("get me some torches from the chest", "bring torch 16 @me"),
@@ -411,6 +419,9 @@ fn exact_commands_are_told_from_sentences() {
         "lead village",
         "lead the old mine Alex",
         "lead home",
+        "light",
+        "light 24 home",
+        "light 8 at ~ ~ ~5",
     ] {
         assert!(is(text), "{text}");
     }

@@ -14,7 +14,8 @@ Run these in the repository's folder, with the newest stable [Rust](https://rust
 | Lint | `cargo clippy --all-targets` | GitHub runs this too, on Windows. |
 | Run | `cargo run --release` | The console, at http://localhost:8440. With `-- bot` a single bot, as `config.json` says. Joins a real server. |
 | Try on a real server | `node tools/live-test.js --server <server folder>` | After `cargo build --release`. Uses a copy of the server with a new world. See [docs/live-test.md](docs/live-test.md). |
-| Build | `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` | Makes `dist\BotConsole.zip`. 64-bit Windows only. `.github/workflows/windows-program.yml` runs it for pull requests, makes a beta for every change to `dev`, and a release for every change to `main`. |
+| Time the bot at its jobs | `node tools/bench.js --server <server folder> --name before` | After `cargo build --release`. Then the same with `--name after`, and `--compare before,after`. See [docs/benchmarks.md](docs/benchmarks.md). |
+| Build | `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` | Makes `dist\BotConsole.zip`, with the version in its name if `BOT_VERSION` is set. 64-bit Windows only. `.github/workflows/windows-program.yml` runs it for pull requests, makes a beta for every change to `dev`, and a release for every change to `main`. |
 | What a new version changes | `node tools/compare-protocol.js --latest` | Lists the changes in the messages the bot reads and sends, and where the code for each is. Changes nothing itself. Needs [Node.js](https://nodejs.org). |
 | The game's data | `npm install --prefix tools`, `node tools/gen-data.js`, `node tools/gen-pictures.js` | Only for a new version of the game. |
 

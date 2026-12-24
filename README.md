@@ -6,7 +6,7 @@ Works with Bedrock 1.26.70 and 1.26.71.
 
 ## Get started on Windows
 
-1. Download `BotConsole.zip` from the [latest release](https://github.com/FlaxenBobcat/bedrock-bot/releases/latest).
+1. Download the BotConsole zip, which has the version in its name, from the [latest release](https://github.com/FlaxenBobcat/bedrock-bot/releases/latest).
 2. Unpack the whole zip and open `BotConsole.exe`. Windows will probably warn you, because the program isn't signed. The `README.txt` in the zip explains this.
 3. Enter your server's address, press **Test connection**, then **Save**.
 4. Name a bot and press **Add bot**.
@@ -43,7 +43,7 @@ If you start a new world at the same address, press **Wipe map**.
 
 ## Talking to the bots
 
-Bots ignore game chat until you add players in the console under **Who can give orders in game chat**. They only check the name.
+Bots ignore game chat until you add players in the console: press **Settings** and look under **Who can give orders in game chat**. They only check the name.
 
 Use ordinary sentences, with a bot's name or `#` in front:
 
@@ -86,6 +86,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `build <plan> [at x y z]` | Builds from a plan file. `build` alone lists the plans. |
 | `build <shape> <size> [material] [at x y z]` | Builds a `wall`, `floor`, `tower`, `bridge`, `stairs` or `house`, such as `build wall 10 3` |
 | `build base` | Builds a starter house with a bed, a crafting table, furnaces and a home chest |
+| `light [blocks] [home]` | Puts torches wherever mobs could spawn, up to 16 blocks away or as far as you say (48 at most). Add `at x y z` for another place. |
 | `guard [player]` | Protects a player from mobs |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
@@ -153,6 +154,7 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | Fishes | Yes | |
 | Fills buckets and makes obsidian | Yes | |
 | Lights the tunnels it works in | Yes | |
+| Lights an area so mobs can't spawn | Yes | |
 | Mines only ore it has seen | Yes, off by default | |
 | Enchants, repairs gear or brews potions | No | |
 | **Farming and storage** | | |
@@ -171,7 +173,7 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |
 | Builds a starter base | Yes | |
 | Several bots build together | Yes | |
-| Guards and lights up a base | No | |
+| Guards a base | No | |
 | **Fighting** | | |
 | Fights mobs, and leaves a fight it's losing | Yes | |
 | Duels with a sword, a mace or crystals | Yes | |
@@ -197,7 +199,7 @@ You need [Rust](https://rustup.rs).
 - `cargo run --release` starts the console at http://localhost:8440.
 - `cargo run --release -- bot` starts one bot without the console, using `config.json`. Its page is at http://localhost:8420, and its chat commands start with `!` instead of `#`.
 - `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` builds the Windows program.
-- `cargo test` runs the tests. To test on a real server, see [the live test](docs/live-test.md).
+- `cargo test` runs the tests. To test on a real server, see [the live test](docs/live-test.md). To see whether a change made the bots quicker, see [timing the bot](docs/benchmarks.md).
 
 ### Settings
 

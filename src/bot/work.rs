@@ -134,6 +134,8 @@ pub struct Work {
     pub(super) house: super::housekeeping::House,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,
+    /// We're lighting a whole area, by a plan.
+    pub(super) lighting: Cell<bool>,
 }
 
 impl Bot {

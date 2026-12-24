@@ -41,6 +41,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 
 ## Other ways to run it
 
+- `--light` sends in one bot, puts it in a dark hall, counts the monsters that come up there, has it light the hall and counts again.
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
 - `--pens` sends in one bot and a pen of cows, and checks that it breeds them, shuts the gate, and leaves two grown ones however hungry it is. It takes about four minutes.
 - `--duels crystals,carts,mace,pearls` only fights: pairs of bots to the death, in the styles you name. It passes if the server let them use those things, whoever wins.
@@ -54,6 +55,10 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 ## Joining a server that is still starting
 
 A server accepts connections 2 to 3 seconds before it has finished starting. A bot that connects in that time gets no answer to its login. It gives up after `joinSeconds` and tries again.
+
+## On Linux
+
+The two checks that restart the server can fail there: Linux keeps the server's port for a minute after it stops, so the restarted server can't be reached.
 
 ## Not covered
 

@@ -3,21 +3,22 @@
 //
 // The server folder is only read. The run uses a copy with a new world and its own ports.
 
-const { spawn } = require('node:child_process')
 const { parseArgs } = require('node:util')
 const fs = require('node:fs')
 const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
+const { EXE, PROGRAM, HOME, sleep, say, until, claimPorts, copyServer, startServer, stopServer, startBot } = require('./test-server')
 
 const { values: opt } = parseArgs({
   options: {
     server: { type: 'string', default: process.env.BDS },
-    bot: { type: 'string', default: path.join(__dirname, '..', 'target', 'release', process.platform === 'win32' ? 'bedrock-bot.exe' : 'bedrock-bot') },
-    home: { type: 'string', default: path.join(os.homedir(), 'bedrock-bot-live') },
+    bot: { type: 'string', default: PROGRAM },
+    home: { type: 'string', default: HOME },
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     pens: { type: 'boolean', default: false }, // only look after a pen of animals
+    light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
@@ -27,25 +28,10 @@ const { values: opt } = parseArgs({
   }
 })
 
-const MARK = 'made-by-live-test.txt' // only a folder with this file in it is ever cleaned
-const RUN_LIMIT = (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
-const EXE = process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'
+const RUN_LIMIT = (opt.light ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
-const began = Date.now()
-const say = (text) => console.log(`[${((Date.now() - began) / 1000).toFixed(0).padStart(3)}s] ${text}`)
-const children = new Set()
 const results = []
-
-async function until (what, seconds, look) {
-  for (const end = Date.now() + seconds * 1000; ;) {
-    const hit = await look()
-    if (hit) return hit
-    if (Date.now() > end) throw new Error(`${what}: not within ${seconds} s`)
-    await sleep(200)
-  }
-}
 
 // One check. A failure is noted and the rest goes on.
 async function check (name, run) {
@@ -58,87 +44,7 @@ async function check (name, run) {
   return !error
 }
 
-// ---- Ports and the copy of the server ----
-
-const listen = (port, host) => new Promise((resolve, reject) => {
-  const s = net.createServer()
-  s.once('error', reject)
-  s.listen({ port, host, exclusive: true }, () => resolve(s))
-})
-
-// Ten ports for each run, so that several branches can be tried at once. The last one is held as a lock.
-async function claimPorts () {
-  for (let base = 19150; base < 19200; base += 10) {
-    try {
-      const lock = await listen(base + 9, '127.0.0.1')
-      try {
-        for (let p = base; p < base + 9; p++) await new Promise((resolve, reject) => listen(p).then(s => s.close(resolve), reject))
-        return { base, lock }
-      } catch { lock.close() }
-    } catch {}
-  }
-  throw new Error('No free ports between 19150 and 19199. Are five runs going already?')
-}
-
-async function copyServer (base) {
-  const source = path.resolve(opt.server)
-  const target = path.join(path.resolve(opt.home), `server-${base}`)
-  if (target.startsWith(source + path.sep) || source.startsWith(target + path.sep) || source === target) throw new Error('The copy may not be in the server folder itself')
-  const mark = path.join(target, MARK)
-  if (fs.existsSync(target) && !fs.existsSync(mark)) throw new Error(`${target} isn't a copy made by this script, so I'm leaving it alone`)
-  const { size, mtimeMs } = fs.statSync(path.join(source, EXE))
-  const stamp = `${source}\n${size}\n${mtimeMs}\n`
-  if (!fs.existsSync(mark) || fs.readFileSync(mark, 'utf8') !== stamp) {
-    say('Copying the server (only the first time)')
-    fs.rmSync(target, { recursive: true, force: true })
-    fs.mkdirSync(target, { recursive: true })
-    fs.writeFileSync(mark, 'unfinished')
-    // Not its worlds, nor who may do what there.
-    const skip = new Set(['worlds', 'allowlist.json', 'permissions.json', 'packet-statistics.txt'])
-    await Promise.all(fs.readdirSync(source).filter(f => !skip.has(f)).map(f => fs.promises.cp(path.join(source, f), path.join(target, f), { recursive: true })))
-    fs.writeFileSync(mark, stamp)
-  }
-  fs.rmSync(path.join(target, 'worlds'), { recursive: true, force: true })
-  fs.writeFileSync(path.join(target, 'allowlist.json'), '[]')
-  fs.writeFileSync(path.join(target, 'permissions.json'), '[]')
-  const settings = {
-    'server-name': 'Bot test',
-    'level-name': 'live-test',
-    'level-seed': opt.seed,
-    'server-port': base,
-    'server-portv6': base + 1,
-    'enable-lan-visibility': false, // stay out of the game's server list, and off port 19132
-    'online-mode': false,
-    'allow-list': false,
-    'allow-cheats': true, // for the orders this script gives in the server's console
-    'force-gamemode': false,
-    gamemode: 'survival',
-    difficulty: 'easy',
-    'max-players': 100,
-    'view-distance': opt.duels ? 5 : 10,
-    'player-idle-timeout': 0
-  }
-  let text = fs.readFileSync(path.join(source, 'server.properties'), 'utf8')
-  for (const [key, value] of Object.entries(settings)) {
-    const line = new RegExp(`^${key}=.*$`, 'm')
-    text = line.test(text) ? text.replace(line, `${key}=${value}`) : `${text}\n${key}=${value}\n`
-  }
-  fs.writeFileSync(path.join(target, 'server.properties'), text)
-  return target
-}
-
-// ---- The programs ----
-
-function start (file, args, options, logFile) {
-  const p = { log: '', exit: undefined }
-  p.child = spawn(file, args, { ...options, windowsHide: true })
-  children.add(p.child)
-  const out = fs.createWriteStream(logFile, { flags: 'a' })
-  for (const s of [p.child.stdout, p.child.stderr]) s.on('data', (d) => { p.log += d; out.write(d) })
-  p.child.once('error', (e) => { p.log += e.message; p.exit = -1 })
-  p.child.once('exit', (code, signal) => { p.exit = code ?? signal; children.delete(p.child); out.end() })
-  return p
-}
+// ---- The door ----
 
 // A server takes connections a while before it has finished starting. This door in front of it opens at that very moment,
 // so that the bots behind it always come too early.
@@ -150,80 +56,9 @@ function gate (port, to) {
   return g
 }
 
-async function startServer (folder, logFile, accepting = () => {}) {
-  const s = start(path.join(folder, EXE), [], { cwd: folder }, logFile)
-  let early = false
-  s.child.stdout.on('data', () => { if (!early && s.log.includes('Accepting clients')) { early = true; accepting() } })
-  s.tell = (line) => s.child.stdin.write(line + '\n')
-  s.child.stdin.on('error', () => {})
-  // Give an order and wait for the answer.
-  s.ask = (line, answer, seconds = 5) => {
-    const from = s.log.length
-    s.tell(line)
-    return until(`answer to "${line}"`, seconds, () => answer.exec(s.log.slice(from)))
-  }
-  // Where the server has a player. (It takes the eyes, we want the feet.)
-  s.where = async (name) => {
-    const [, x, y, z, dimension] = await until(`the server's place for ${name}`, 6, async () => {
-      const from = s.log.length
-      s.tell(`querytarget ${name}`)
-      await sleep(300)
-      const text = s.log.slice(from)
-      for (const m of text.matchAll(/\{[^{}]*"dimension"[^{}]*"position"\s*:\s*\{[^{}]*\}[^{}]*\}/g)) {
-        try { const t = JSON.parse(m[0]); return [0, t.position.x, t.position.y - 1.62, t.position.z, t.dimension] } catch {}
-      }
-    })
-    return { x, y, z, dimension }
-  }
-  await until('the server starting', 60, () => {
-    if (s.exit !== undefined) throw new Error(`the server stopped (${s.exit}):\n${s.log.slice(-1500)}`)
-    return /Server started/.test(s.log)
-  })
-  return s
-}
-
-async function stopServer (s) {
-  s.tell('stop')
-  await until('the server stopping', 30, () => s.exit !== undefined)
-}
-
-function startBot (name, folder, port, panelPort, settings) {
-  const home = path.join(folder, name)
-  fs.mkdirSync(home)
-  const config = { host: '127.0.0.1', port, username: name, offline: true, autoRespawn: true, autoFood: false, commandPrefix: '!', panelPort, signInFolder: path.join(home, 'sign-in'), ...settings }
-  const configure = (more) => fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...config, ...more }))
-  configure()
-  const b = start(path.resolve(opt.bot), ['bot'], {
-    cwd: home,
-    env: { ...process.env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home }
-  }, path.join(home, 'bot.log'))
-  const url = `http://127.0.0.1:${panelPort}`
-  b.name = name
-  b.configure = configure
-  b.state = async () => (await fetch(`${url}/state`, { signal: AbortSignal.timeout(3000) })).json()
-  b.order = async (order, ...args) => {
-    const r = await fetch(`${url}/command`, { method: 'POST', headers: { 'x-panel': '1' }, body: JSON.stringify({ name: order, args }), signal: AbortSignal.timeout(3000) })
-    const { reply, error } = await r.json()
-    if (error) throw new Error(`${order}: ${error}`)
-    return reply
-  }
-  // Orders that the bot's page doesn't take, by the CMD file. The answer comes in the log.
-  b.ask = async (order, answer) => {
-    const from = b.log.length
-    const file = path.join(home, 'CMD')
-    fs.writeFileSync(file + '.new', order)
-    fs.renameSync(file + '.new', file)
-    return (await until(`answer to "${order}"`, 6, () => answer.exec(b.log.slice(from))))[0]
-  }
-  b.spawns = () => b.log.split('Spawned. ').length - 1
-  b.has = async (item) => (await b.state()).items.filter(i => i && item.test(i.id)).reduce((n, i) => n + i.count, 0)
-  b.leave = () => fs.writeFileSync(path.join(home, 'STOP'), '')
-  return b
-}
-
 // Somebody who only joins and types, for trying out orders in chat: one of our bots that nobody gives orders.
 async function joinPlayer (name, folder, port) {
-  const b = startBot(name, folder, port, false, { reconnectSeconds: 0, survival: false })
+  const b = startBot(opt.bot, name, folder, port, false, { reconnectSeconds: 0, survival: false })
   await until(`${name} joining`, 30, () => { if (b.exit !== undefined) throw new Error(`${name} ended: ${b.log.slice(-300)}`); return b.spawns() > 0 })
   return { name, type: (message) => b.ask(`say ${message}`, /Command from console: .*/), leave: b.leave }
 }
@@ -352,6 +187,62 @@ async function stocking (server, bot) {
     }
     if (!points) throw new Error('nothing to eat in its bag at the end')
     return `${points} food points, ${(points / 20).toFixed(1)} full hunger bars`
+  })
+}
+
+// Lights a dark hall high up in the air, and counts the monsters that come up in it before and after.
+async function lighting (server, bot) {
+  const [x, y, z, half, seconds] = [1000, 150, 1000, 22, 45]
+  const inside = `x=${x - half},y=${y},z=${z - half},dx=${half * 2},dy=3,dz=${half * 2}`
+  const monsters = async () => {
+    server.tell('gamerule domobspawning false')
+    server.tell('kill @e[type=!player]')
+    await sleep(1000)
+    server.tell('gamerule domobspawning true')
+    const seen = new Set()
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(1000)) {
+      const from = server.log.length
+      server.tell(`tag @e[family=monster,${inside},tag=!seen] add seen`)
+      await sleep(300)
+      for (const m of server.log.slice(from).matchAll(/Added tag 'seen' to (?:(\d+) entities|\S+)/g)) for (let i = 0; i < (Number(m[1]) || 1); i++) seen.add(seen.size)
+    }
+    server.tell('gamerule domobspawning false')
+    server.tell('kill @e[type=!player]')
+    return seen.size
+  }
+  let before
+  const ready = await check('monsters come up in a dark hall', async () => {
+    server.tell(`effect ${bot.name} resistance 1000 255 true`)
+    await until('the hall', 60, async () => {
+      server.tell(`tp ${bot.name} ${x} ${y} ${z}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${x - half - 1} ${y - 1} ${z - half - 1} ${x + half + 1} ${y + 4} ${z + half + 1} stone`)
+      server.tell(`fill ${x - half} ${y} ${z - half} ${x + half} ${y + 3} ${z + half} air`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length === 2
+    })
+    for (const dx of [-11, 0, 11]) for (const dz of [-11, 11]) server.tell(`fill ${x + dx} ${y} ${z + dz} ${x + dx} ${y + 3} ${z + dz} stone`)
+    server.tell(`tp ${bot.name} ${x - half + 1} ${y} ${z - half + 1}`)
+    await until('standing in it', 15, async () => (await bot.state()).position?.y === y)
+    before = await monsters()
+    if (!before) throw new Error(`none in ${seconds} s, so this says nothing`)
+    return `${before} in ${seconds} s`
+  })
+  if (!ready) return
+  await check('lights it', async () => {
+    await server.ask(`give ${bot.name} torch 64`, /Gave|given/i)
+    await until('the torches in its bag', 10, () => bot.has(/^torch$/))
+    const from = bot.log.length
+    await bot.order('light', String(half), 'at', String(x), String(y), String(z))
+    const [said] = await until('its report', 150, () => /(Done: I put down|I put no torches|I had to give up).*/.exec(bot.log.slice(from)))
+    if (!/No dark spot is left/.test(said)) throw new Error(said)
+    return said
+  })
+  await check('monsters stay away', async () => {
+    const after = await monsters()
+    if (after) throw new Error(`${after} came up in ${seconds} s, and ${before} before`)
+    return `none in ${seconds} s, and ${before} before`
   })
 }
 
@@ -667,7 +558,7 @@ async function main () {
   if (odd.length || opt.duels === '') throw new Error(`--duels takes one or more of ${Object.keys(STYLES).join(',')}`)
   if (!fs.existsSync(opt.bot)) throw new Error(`${opt.bot} isn't there. Make it first: cargo build --release`)
   const { base, lock } = await claimPorts()
-  const folder = await copyServer(base)
+  const folder = await copyServer(opt, base, { 'view-distance': opt.duels ? 5 : 10 })
   const logs = path.join(path.resolve(opt.home), 'logs', `${new Date().toISOString().replace(/[:.]/g, '-')}-${base}`)
   fs.mkdirSync(logs, { recursive: true })
   say(`Bot: ${path.resolve(opt.bot)}`)
@@ -679,8 +570,8 @@ async function main () {
 
   const door = gate(base + 6, base)
   const bots = opt.duels
-    ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(`TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.chests || opt.pens ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
+    ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
+    : (opt.food || opt.light || opt.chests || opt.pens ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -692,6 +583,7 @@ async function main () {
   })
 
   if (joined && opt.food) await stocking(server, bots[0])
+  else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.pens) await keeping(server, bots[0])
   else if (joined && opt.duels) await duels(server, bots)
@@ -739,8 +631,5 @@ async function main () {
   process.exitCode = failed.length ? 1 : 0
 }
 
-// Whatever happens, nothing we started stays behind.
-process.on('exit', () => { for (const c of children) c.kill() })
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(130))
 const limit = setTimeout(() => { say(`Not done after ${RUN_LIMIT / 1000} s, giving up`); process.exit(2) }, RUN_LIMIT)
 main().then(() => clearTimeout(limit), (e) => { say(e.stack); process.exit(2) })

@@ -442,7 +442,7 @@ impl Bot {
     }
 
     /// Whether the server has shown us all of a box.
-    fn is_mapped(&self, area: Cuboid) -> bool {
+    pub(super) fn is_mapped(&self, area: Cuboid) -> bool {
         let corners = [(area.min.x, area.min.z), (area.min.x, area.max.z), (area.max.x, area.min.z), (area.max.x, area.max.z)];
         corners.iter().all(|c| self.kind(pos(c.0, area.middle().y, c.1)).is_some())
     }
@@ -767,7 +767,7 @@ impl Bot {
 
     /// Where our eyes would be if we stood in a cell. None: we couldn't stand there. `raised`: there needn't be anything
     /// under us yet, as we can put it up on the way.
-    fn eyes_in(&self, f: Pos, raised: bool) -> Option<Vec3> {
+    pub(super) fn eyes_in(&self, f: Pos, raised: bool) -> Option<Vec3> {
         let world = self.world.borrow();
         (world.stand(f.x, f.y, f.z) || raised && world.passable(f.x, f.y, f.z) && world.passable(f.x, f.y + 1, f.z)).then(|| {
             let low = world.at(f).map_or(0.0, |k| k.low);
