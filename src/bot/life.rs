@@ -63,6 +63,8 @@ pub struct Settings {
     pub auto_food: bool,
     /// Whether to keep track of the chests around home and put things away there when there's nothing to do.
     pub auto_store: bool,
+    /// Whether to plant trees again where we've cut them.
+    pub replant_trees: bool,
     /// Go only for ore that's been in view, as a player would, and dig a branch mine for the rest. Without it the bot
     /// walks straight to whatever ore is in the map it has, hidden or not.
     pub only_ore_in_sight: bool,
@@ -96,6 +98,7 @@ impl Default for Settings {
             keep_away: Vec::new(),
             auto_food: true,
             auto_store: true,
+            replant_trees: true,
             only_ore_in_sight: true,
             folder: PathBuf::from("."),
             scout: None,

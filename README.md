@@ -107,6 +107,10 @@ It keeps its tools, weapons, armour, some food, torches, a stack of building blo
 
 Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
 
+### Trees
+
+A bot plants a tree again wherever it has cut one down. It does this once it has nothing else to do, so getting wood takes no longer, or as part of the job for `area chop` and for a `farm` without a number. If it has no sapling, it picks leaves until one drops. It doesn't plant within three blocks of its own buildings or on land it was told to clear, and it leaves out mangroves.
+
 ### Keeping animals
 
 Stand in a pen that has a fence and a gate all the way round, and say `Rex, this is our pen`. All your bots look after it from then on:
@@ -179,7 +183,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Brings you things from the chests | Yes | |
 | Sorts items into different chests | Yes | |
 | Chops, harvests or clears land marked out on the map | Yes | |
-| Replants trees | No | |
+| Replants trees | Yes | |
 | Breeds the animals in a pen, and only eats what's over two grown ones of each | Yes | |
 | Tames animals | No | |
 | **Building** | | |
@@ -232,6 +236,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
+| `replantTrees` | `false` to stop it planting trees again where it has cut them |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |

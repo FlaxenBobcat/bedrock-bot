@@ -315,6 +315,12 @@ impl Bot {
 
     // ---- With nothing to do ----
 
+    /// How long we've had nothing to do.
+    pub(super) fn idle_ticks(&self) -> i64 {
+        let ((since, last), tick) = (self.work.house.idle.get(), self.tick.get());
+        if tick - last <= 200 { tick - since } else { 0 }
+    }
+
     /// At home with nothing to do: looks in chests we don't know yet, and puts things away. Returns whether it does.
     pub(super) fn keep_house(self: &Rc<Self>) -> bool {
         let (house, tick) = (&self.work.house, self.tick.get());

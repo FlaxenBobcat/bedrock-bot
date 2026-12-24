@@ -55,6 +55,7 @@ pub mod survive;
 pub mod tactics;
 pub mod talk;
 pub mod travel;
+mod trees;
 pub mod walk;
 mod watch;
 pub mod work;

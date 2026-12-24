@@ -831,6 +831,7 @@ impl Bot {
                 break; // sort out a new one first
             }
             self.work.watch.aim_at([p]);
+            let foot = self.foot_of_tree(p);
             let is_done = if has_berries(k.name) { self.pick(p).await } else { self.dig(p).await };
             if !is_done {
                 if self.distance_to(p) > REACH + 1.0 {
@@ -838,6 +839,9 @@ impl Bot {
                 }
                 self.skip(p, 1200);
                 continue;
+            }
+            if let Some(sapling) = foot {
+                self.note_stump(p, sapling);
             }
             if mine.contains(&k.name) {
                 broke += 1;
