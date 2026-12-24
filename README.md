@@ -186,7 +186,7 @@ You need [Rust](https://rustup.rs).
 - `cargo run --release` starts the console at http://localhost:8440.
 - `cargo run --release -- bot` starts one bot without the console, using `config.json`. Its page is at http://localhost:8420, and its chat commands start with `!` instead of `#`.
 - `powershell -ExecutionPolicy Bypass -File tools\make-app.ps1` builds the Windows program.
-- `cargo test` runs the tests. To test on a real server, see [the live test](docs/live-test.md).
+- `cargo test` runs the tests. To test on a real server, see [the live test](docs/live-test.md). To see whether a change made the bots quicker, see [timing the bot](docs/benchmarks.md).
 
 ### Settings
 
