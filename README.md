@@ -83,7 +83,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `return [player]` | Hands back what it picked up when you died |
 | `place` | Lists the places it knows. Add `add`, `go` or `forget` and a name to save, visit or forget one. |
 | `lead <place> [player]` | Shows you the way to a place |
-| `build <plan> [at x y z]` | Builds from a plan file. `build` alone lists the plans. |
+| `build <plan> [at x y z]` | Builds from a plan file, with its lowest corner there. `build` alone lists the plans. Below the ground it digs out only the rooms, or everything if you add `clear-all` after the place. |
 | `build <shape> <size> [material] [at x y z]` | Builds a `wall`, `floor`, `tower`, `bridge`, `stairs` or `house`, such as `build wall 10 3` |
 | `build base` | Builds a starter house with a bed, a crafting table, furnaces and a home chest |
 | `light [blocks] [home]` | Puts torches wherever mobs could spawn, up to 16 blocks away or as far as you say (48 at most). Add `at x y z` for another place. |
@@ -112,7 +112,7 @@ Animals in any other pen are left alone.
 
 ### Building from a plan
 
-Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. A file may be up to 256 MB, and a plan up to 2048 blocks long and wide, 512 high, and 200 million blocks of space in all, counting the empty ones. The bot gets the materials, clears the site and builds it in survival. Give the same order again to repair the building or carry on with it.
+Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. A file may be up to 256 MB, and a plan up to 2048 blocks long and wide, 512 high, and 200 million blocks of space in all, counting the empty ones. The bot gets the materials, clears the site and builds it in survival. Below the ground it digs out the rooms and leaves the rock around them, also where a plain block would be hidden behind the walls. The console shows how much of a plan counts as rooms, and you can have everything cleared instead. Give the same order again to repair the building or carry on with it.
 
 In the console the plan is also drawn on the map, at its real size. Click the map where its middle should go, and X, height and Z are filled in. The slider shows one layer at a time, and “Put this layer at ground level” sets the height by it, for a plan that has a cellar or lies underground.
 

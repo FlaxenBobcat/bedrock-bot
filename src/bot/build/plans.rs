@@ -1,5 +1,6 @@
 //! The folder of building plans. Only plain file names are taken, so nobody reads a file outside it by asking.
 
+use std::cmp::Reverse;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
@@ -8,7 +9,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::todo;
+use super::{rooms, todo};
 use crate::bot::bag::spaced;
 use crate::game::blueprint::Blueprint;
 
@@ -32,6 +33,8 @@ struct Known {
     file: PathBuf,
     saved: SystemTime,
     size: u64,
+    /// For one that goes into the ground, how much of it does.
+    ground: Option<i32>,
     plan: Weak<Blueprint>,
 }
 
@@ -82,15 +85,28 @@ pub fn parse(bytes: &[u8]) -> Result<Blueprint, String> {
 
 /// What a page shows of a plan: how big it is, and what it takes.
 fn summary(name: &str, plan: &Blueprint) -> Value {
-    let bill = todo::bill_of(plan);
-    let materials: Vec<String> = bill.iter().map(|(item, n)| format!("{n} {}", spaced(item))).collect();
+    const MOST: usize = 20;
+    let mut bill: Vec<(&str, u32)> = todo::bill_of(plan).into_iter().collect();
+    bill.sort_by_key(|c| Reverse(c.1));
+    let mut materials: Vec<String> = bill.iter().take(MOST).map(|(item, n)| format!("{n} {}", spaced(item))).collect();
+    if bill.len() > MOST {
+        materials.push(format!("and {} more kinds", bill.len() - MOST));
+    }
+    let (rooms, outside) = rooms::count(plan);
     let s = plan.size;
-    let mut text = format!("{} x {} x {}, {} blocks. It takes {}.", s.x, s.y, s.z, plan.count(), materials.join(", "));
+    let mut text = format!(
+        "{} x {} x {}, {} blocks. Of its empty space, {rooms} blocks are rooms and {outside} are outside. Underground, only the rooms get dug out. It takes {}.",
+        s.x,
+        s.y,
+        s.z,
+        plan.count(),
+        materials.join(", ")
+    );
     let unknown: u32 = plan.unknown.values().sum();
     if unknown > 0 {
         text += &format!(" {unknown} blocks in it I don't know.");
     }
-    json!({ "name": name, "blocks": plan.count(), "size": [s.x, s.y, s.z], "text": text })
+    json!({ "name": name, "blocks": plan.count(), "rooms": rooms, "outside": outside, "size": [s.x, s.y, s.z], "text": text })
 }
 
 /// Does what a page asks, away from the thread that asks for it: a big plan takes seconds. None: the page makes no sense.
@@ -121,6 +137,11 @@ fn keep(folder: &Path, name: &str, bytes: &[u8]) -> Result<Value, String> {
 
 /// Reads the plan of a name in a folder, unless a bot has it already. Returns its full name too.
 pub fn read(folder: &Path, name: &str) -> Result<(String, Arc<Blueprint>), String> {
+    read_for(folder, name, None)
+}
+
+/// The same for a site where the ground reaches up to a height in the plan: see `rooms::in_the_ground`.
+pub fn read_for(folder: &Path, name: &str, ground: Option<i32>) -> Result<(String, Arc<Blueprint>), String> {
     let (name, file) = find(folder, name).ok_or_else(|| format!("there's no plan called {name}"))?;
     let mut in_use = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
     let about = fs::metadata(&file).map_err(|e| format!("{name} can't be read: {e}"))?;
@@ -129,13 +150,19 @@ pub fn read(folder: &Path, name: &str) -> Result<(String, Arc<Blueprint>), Strin
         return Err(format!("{name} is bigger than {} MB", LARGEST >> 20));
     }
     in_use.retain(|k| k.plan.strong_count() > 0);
-    let known = in_use.iter().find(|k| k.file == file && k.saved == saved && k.size == size);
-    if let Some(plan) = known.and_then(|k| k.plan.upgrade()) {
+    let known = |ground| in_use.iter().find(|k| k.file == file && k.saved == saved && k.size == size && k.ground == ground)?.plan.upgrade();
+    if let Some(plan) = known(ground) {
         return Ok((name, plan));
     }
-    let bytes = fs::read(&file).map_err(|e| format!("{name} can't be read: {e}"))?;
-    let plan = Arc::new(parse(&bytes).map_err(|why| format!("{name}: {why}"))?);
-    in_use.push(Known { file, saved, size, plan: Arc::downgrade(&plan) });
+    let whole = known(None).map_or_else(
+        || {
+            let bytes = fs::read(&file).map_err(|e| format!("{name} can't be read: {e}"))?;
+            parse(&bytes).map(Arc::new).map_err(|why| format!("{name}: {why}"))
+        },
+        Ok,
+    )?;
+    let plan = ground.map_or_else(|| whole.clone(), |ground| Arc::new(rooms::in_the_ground(&whole, ground)));
+    in_use.push(Known { file, saved, size, ground, plan: Arc::downgrade(&plan) });
     Ok((name, plan))
 }
 
@@ -186,6 +213,9 @@ mod tests {
         fs::copy(fixtures.join("hut-2.schem"), folder.join("hut.schem")).unwrap();
         let (first, second) = (read(&folder, "hut").unwrap().1, read(&folder, "hut.schem").unwrap().1);
         assert!(Arc::ptr_eq(&first, &second));
+        let dug = |ground| read_for(&folder, "hut", Some(ground)).unwrap().1;
+        let low = dug(2);
+        assert!(Arc::ptr_eq(&low, &dug(2)) && !Arc::ptr_eq(&low, &first) && !Arc::ptr_eq(&low, &dug(1)));
         // A new file under the old name is another plan.
         fs::write(folder.join("hut.schem"), fs::read(fixtures.join("hut-3.schem")).unwrap()).unwrap();
         assert!(!Arc::ptr_eq(&first, &read(&folder, "hut").unwrap().1));

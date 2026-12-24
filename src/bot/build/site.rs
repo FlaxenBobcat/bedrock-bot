@@ -63,6 +63,27 @@ fn ground(world: &World, x: i32, z: i32, near: i32) -> Option<(i32, bool)> {
     None
 }
 
+/// How far around a building the height of the ground is taken, and at most in how many columns.
+const AROUND: i32 = 8;
+const COLUMNS: usize = 600;
+
+/// The first height above the ground just around a building, as far as it's in view. Not under it: that changes as it's
+/// built. None: nothing of it is in view.
+pub fn ground_around(world: &World, area: Cuboid) -> Option<i32> {
+    let ring = area.grown(AROUND);
+    let columns: Vec<(i32, i32)> = (ring.min.x..=ring.max.x)
+        .step_by(2)
+        .flat_map(|x| (ring.min.z..=ring.max.z).step_by(2).map(move |z| (x, z)))
+        .filter(|&(x, z)| !(area.min.x..=area.max.x).contains(&x) || !(area.min.z..=area.max.z).contains(&z))
+        .filter(|&(x, z)| world.kind(x, 64, z).is_some())
+        .collect();
+    let every = columns.len().div_ceil(COLUMNS).max(1);
+    let top = |(x, z): (i32, i32)| (-64..320).rev().find(|&y| world.kind(x, y, z).is_some_and(|k| k.bulk && !k.leaves && !k.name.ends_with("_log")));
+    let mut tops: Vec<i32> = columns.into_iter().step_by(every).filter_map(top).collect();
+    tops.sort_unstable();
+    tops.get(tops.len() / 2).map(|y| y + 1)
+}
+
 /// What stands in a stretch of land, looked at once: the places tried in it overlap a lot, and a tick has no time to
 /// go through a big one again for each.
 struct Survey {
@@ -307,6 +328,19 @@ mod tests {
         assert!(!Cuboid::new(second, pos(5, 4, 5)).grown(1).overlaps(&other));
         assert_eq!(built_in(&w, Cuboid::new(pos(-2, 63, 3), pos(5, 4, 5)), |_| false), Some((pos(0, 64, 5), "oak_planks")));
         assert_eq!(built_in(&w, Cuboid::new(pos(-2, 63, 3), pos(5, 4, 5)), |p| p == pos(0, 64, 5)), None);
+    }
+
+    #[test]
+    fn knows_how_high_the_ground_is_around_a_building() {
+        let mut w = meadow();
+        let area = Cuboid::new(pos(-10, 30, -10), pos(20, 60, 20));
+        // Trees don't count, nor does what stands on the site itself.
+        for (x, z) in (-10..10).flat_map(|x| (-10..10).map(move |z| (x, z))) {
+            w.set_named(pos(x, 80, z), "stone");
+            w.set_named(pos(x + 20, 70, z), "oak_leaves");
+        }
+        assert_eq!(ground_around(&w, area), Some(64));
+        assert_eq!(ground_around(&w, Cuboid::new(pos(5000, 30, 0), pos(20, 60, 20))), None);
     }
 
     #[test]

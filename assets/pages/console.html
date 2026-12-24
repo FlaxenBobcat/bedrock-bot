@@ -62,6 +62,13 @@
           <input type="file" id="plan-file" accept=".schem,.schematic,.litematic,.mcstructure" hidden>
         </div>
         <p class="wide dim" data-for="plan" id="plan-text"></p>
+        <div class="field grow" data-for="around">
+          <label for="around">Underground</label>
+          <select id="around">
+            <option value="">Dig out only the rooms</option>
+            <option value="all">Clear everything, also around the rooms</option>
+          </select>
+        </div>
         <div class="field grow" data-for="item">
           <label for="item">Item</label>
           <div class="combo">

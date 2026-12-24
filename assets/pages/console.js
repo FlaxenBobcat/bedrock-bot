@@ -164,7 +164,7 @@ const TYPES = [
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
   { id: 'come', name: 'Go to a player', fields: ['player'] },
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
-  { id: 'build', name: 'Build', fields: ['plan', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground.' },
+  { id: 'build', name: 'Build', fields: ['plan', 'around', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground. X, height and Z are its lowest corner.' },
   { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
@@ -276,6 +276,7 @@ function readJob () {
   if (t.id === 'build') {
     job.plan = $('plan').value
     if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
+    job.clear_all = $('around').value === 'all'
   }
   if (t.id === 'build' || t.id === 'light') {
     if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
