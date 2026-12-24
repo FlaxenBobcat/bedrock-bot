@@ -135,14 +135,23 @@ impl Square {
         } else {
             if height > north { 1.0 } else { 0.74 }
         };
-        let [r, g, b] = COLOURS[usize::from(self.block[at])].map(|c| (f32::from(c) * light) as u8);
-        [r, g, b, 255]
+        shaded(self.block[at], light)
     }
 }
 
-fn png_of(pixels: &[[u8; 4]], side: i32) -> Option<Vec<u8>> {
+/// The colour of a block state, darker or lighter.
+pub(super) fn colour_of(state: u16, light: f32) -> [u8; 4] {
+    shaded(data().states[usize::from(state)].block, light)
+}
+
+fn shaded(block: u16, light: f32) -> [u8; 4] {
+    let [r, g, b] = COLOURS[usize::from(block)].map(|c| (f32::from(c) * light) as u8);
+    [r, g, b, 255]
+}
+
+pub(super) fn png_of(pixels: &[[u8; 4]], wide: i32, high: i32) -> Option<Vec<u8>> {
     let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, side as u32, side as u32);
+    let mut encoder = png::Encoder::new(&mut png, wide as u32, high as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_compression(png::Compression::Fast);
     let mut writer = encoder.write_header().ok()?;
@@ -175,14 +184,6 @@ pub struct Atlas {
     folder: PathBuf,
     sightings: Arc<Sightings>,
     kept: Mutex<Kept>,
-}
-
-/// What's known of a piece of land.
-#[derive(Default, Debug, PartialEq)]
-struct Lie {
-    seen: usize,
-    low: Option<i16>,
-    high: Option<i16>,
 }
 
 impl Atlas {
@@ -299,7 +300,7 @@ impl Atlas {
         let mut kept = self.kept();
         let pixels = self.paint(&mut kept, &(folder_name(server), dimension, x, z))?;
         drop(kept);
-        png_of(&pixels, WIDE)
+        png_of(&pixels, WIDE, WIDE)
     }
 
     /// The picture of 4 by 4 squares, with a pixel for 4 by 4 blocks.
@@ -323,7 +324,7 @@ impl Atlas {
                 }
             }
         }
-        png_of(&pixels, WIDE)
+        png_of(&pixels, WIDE, WIDE)
     }
 
     fn paint(&self, kept: &mut Kept, spot: &Spot) -> Option<Vec<[u8; 4]>> {
@@ -356,14 +357,14 @@ impl Atlas {
             let is_floor = k.solid && !k.leaves && !k.name.ends_with("_log");
             return json!({ "seen": 1, "name": block.name.replace('_', " "), "low": height, "high": height, "feet": is_floor.then_some(height + 1) });
         }
-        let mut lie = Lie::default();
+        let mut heights = Vec::new();
         for (x, z) in (from.0..=to.0).flat_map(|x| (from.1..=to.1).map(move |z| (x, z))) {
             let Some((_, height)) = column(x, z) else { continue };
-            lie.seen += 1;
-            lie.low = Some(lie.low.map_or(height, |l| l.min(height)));
-            lie.high = Some(lie.high.map_or(height, |h| h.max(height)));
+            heights.push(height);
         }
-        json!({ "seen": lie.seen, "low": lie.low, "high": lie.high })
+        heights.sort_unstable();
+        // "mid": half of it is lower.
+        json!({ "seen": heights.len(), "low": heights.first(), "mid": heights.get(heights.len() / 2), "high": heights.last() })
     }
 }
 
@@ -404,7 +405,7 @@ mod tests {
         let sand = next.ground(SERVER, 0, (-16, 15), (-16, 15));
         assert_eq!(sand, json!({ "seen": 1, "name": "sand", "low": 62, "high": 62, "feet": 63 }));
         assert_eq!(next.ground(SERVER, 0, (-17, 0), (-17, 0)), json!({ "seen": 0 }));
-        assert_eq!(next.ground(SERVER, 0, (-20, 0), (-15, 9)), json!({ "seen": 20, "low": 62, "high": 62 }));
+        assert_eq!(next.ground(SERVER, 0, (-20, 0), (-15, 9)), json!({ "seen": 20, "low": 62, "mid": 62, "high": 62 }));
         assert!(next.picture(SERVER, 0, 2, 0).is_some() && next.small_picture(SERVER, 0, 0, 0).is_some());
         assert_eq!(next.picture(SERVER, 0, 9, 9), None);
         next.wipe(SERVER).unwrap();

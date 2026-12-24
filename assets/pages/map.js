@@ -1,7 +1,7 @@
 // The console's map: the land the bots have seen from above, north up, with everyone on it. Click a spot to send bots there, or
-// mark out some land to give them work on it. `tools` is what it uses of the console's own script.
+// mark out some land to give them work on it. While a building plan is chosen, a click says where it goes. `tools` is what it uses of the console's own script.
 const liveMap = (tools) => {
-  const { $, el, put, both, toast, order, openBot } = tools
+  const { $, el, put, both, toast, order, ask, openBot } = tools
   const SVG = 'http://www.w3.org/2000/svg'
   const draw = (tag, attrs, text) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e }
   const box = $('map')
@@ -26,6 +26,12 @@ const liveMap = (tools) => {
   let isMarking = false
   let picked = null // { x: [from, to], z: [from, to], is: 'spot' or 'land', ground }
   const pictures = new Map()
+
+  let asking = null // the plan that was last asked about, as the page has it
+  let ghost = null // { id, name, size: [x, y, z], sunk } of the plan that's shown
+  let hover = null // the block under the mouse
+  let guessed = null // the height we filled in ourselves
+  let site = null // what's known of the land under it: { key, ground }
 
   const X = (x) => box.clientWidth / 2 + (x - view.x) * view.scale
   const Y = (z) => box.clientHeight / 2 + (z - view.z) * view.scale
@@ -76,6 +82,117 @@ const liveMap = (tools) => {
     }
   }
 
+  // ---- The building that's about to be placed ----
+
+  /** Its lowest corner as the form has it. The height may be missing. Null: it has no place yet. */
+  function corner () {
+    const [x, y, z] = ['x', 'y', 'z'].map(k => { const v = $(k).value.trim(); return /^-?\d+$/.test(v) ? Number(v) : null })
+    return x === null || z === null ? null : { x, y, z }
+  }
+
+  /** The corner it would have with its middle at a block. */
+  const around = ([x, z]) => ({ x: x - Math.floor(ghost.size[0] / 2), y: null, z: z - Math.floor(ghost.size[2] / 2) })
+
+  /** Which layer is shown, counted from 0 at the bottom. Null: all of it. */
+  const layer = () => Number($('ghost-layer').value) < ghost.size[1] ? Number($('ghost-layer').value) : null
+
+  /** Keeps up with the plan that's chosen on the page. */
+  async function fetchGhost () {
+    const { plan } = tools
+    if (plan === asking) return
+    asking = plan
+    const was = ghost
+    ghost = null
+    if (!plan) return
+    const told = await ask('preview', { name: plan.name })
+    if (asking !== plan) return
+    if (told.error) return toast(told.error, true)
+    ghost = told
+    if (was?.id === ghost.id) return show()
+    close()
+    $('ghost-layer').max = ghost.size[1] // first, as the value can't be more
+    $('ghost-layer').value = ghost.size[1]
+    find()
+  }
+
+  /** Goes to where it is, and far enough out to see all of it. */
+  function find () {
+    if (!ghost || !box.clientWidth) return
+    const at = corner()
+    const fits = Math.min(box.clientWidth / ghost.size[0], box.clientHeight / ghost.size[2]) * 0.7
+    const scale = Math.max(WIDEST, Math.min(view?.scale ?? 4, fits))
+    if (at) view = { x: at.x + ghost.size[0] / 2, z: at.z + ghost.size[2] / 2, scale }
+    else if (view) view = { ...view, scale }
+    if (view) mode = 'free'
+    show()
+  }
+
+  function placeAt (block) {
+    const { x, z } = around(block)
+    $('x').value = x
+    $('z').value = z
+    if (guessed !== null && $('y').value.trim() === String(guessed)) $('y').value = ''
+    show()
+  }
+
+  /** Looks up the land under it, and fills in the height if there's none: as bots choose it, on the ground. */
+  async function fetchSite (at) {
+    const [w, , d] = ghost.size
+    const key = `${ghost.id}/${dimension}/${at.x}/${at.z}`
+    // Asked again now and then, as the bots see more of it.
+    if (site?.key !== key || Date.now() - site.asked > 10000) {
+      const mine = site = { key, asked: Date.now(), ground: site?.key === key ? site.ground : null }
+      if (Math.max(w, d) > 1024) return
+      try {
+        const ground = await (await fetch(`/api/land/ground/${dimension}/${at.x}/${at.z}/${at.x + w - 1}/${at.z + d - 1}`)).json()
+        if (site !== mine || ground.error) return
+        // A single column comes without a middle.
+        mine.ground = { ...ground, mid: ground.mid ?? ground.low }
+      } catch { return }
+      return show()
+    }
+    if (site.ground?.seen && $('y').value.trim() === '' && document.activeElement !== $('y')) {
+      $('y').value = guessed = site.ground.mid + 1 - ghost.sunk
+      show()
+    }
+  }
+
+  function showGhost (svg) {
+    $('ghost').hidden = !ghost
+    box.classList.toggle('placing', !!ghost)
+    const at = ghost && (corner() || (hover && !drag && around(hover)))
+    const img = $('ghost-picture')
+    img.hidden = !at
+    if (!ghost) return
+    const [w, h, d] = ghost.size
+    const placed = corner()
+    const n = layer()
+    put($('ghost-title'), `${ghost.name}: ${w} by ${d} blocks, ${h} high`)
+    put($('ghost-shown'), n === null ? 'All of it, from above' : `Layer ${n + 1} of ${h}${placed?.y != null ? `, height ${placed.y + n}` : ''}`)
+    const lines = []
+    const land = site?.ground
+    if (!placed) lines.push('Click the map where its middle should go.')
+    else {
+      lines.push(placed.y === null ? `It goes from ${placed.x}, ${placed.z} to ${placed.x + w - 1}, ${placed.z + d - 1}. Give a height too.` : `It goes from ${placed.x}, ${placed.y}, ${placed.z} to ${placed.x + w - 1}, ${placed.y + h - 1}, ${placed.z + d - 1}.`)
+      if (land?.seen) lines.push(land.low === land.high ? `The land there is at height ${land.low}.` : `The land there is between heights ${land.low} and ${land.high}, mostly around ${land.mid}.`)
+      if (land && land.seen < w * d) lines.push(land.seen ? `The bots have seen ${Math.max(1, Math.floor(land.seen / (w * d) * 100))}% of that land so far.` : 'Nobody has seen that land yet.')
+      lines.push('Click elsewhere to move it.')
+      fetchSite(placed)
+    }
+    put($('ghost-text'), lines.join(' '))
+    // Only greyed out, so that the map under them stays where it is.
+    $('ghost-find').disabled = $('ghost-clear').disabled = !placed
+    $('ghost-level').disabled = !placed || n === null || !land?.seen
+    if (!at) return
+    img.classList.toggle('loose', !placed)
+    const src = `/plan/${ghost.id}/${n ?? 'all'}.png`
+    if (img.getAttribute('src') !== src) img.src = src
+    const left = Math.round(X(at.x)), top = Math.round(Y(at.z))
+    const width = Math.round(X(at.x + w)) - left, height = Math.round(Y(at.z + d)) - top
+    Object.assign(img.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
+    svg.append(draw('rect', { class: `site${placed ? '' : ' loose'}`, x: left, y: top, width, height }))
+  }
+
   // ---- Everyone on it ----
   function dotsNow () {
     const { state } = tools
@@ -90,7 +207,7 @@ const liveMap = (tools) => {
   /** Where to look, unless it was dragged somewhere. */
   function aim (dots, isAsked) {
     // It holds still while something is being picked.
-    if (view && (mode === 'free' || (!isAsked && (picked || drag || isMarking)))) return
+    if (view && (mode === 'free' || (!isAsked && (picked || ghost || drag || isMarking)))) return
     if (mode === 'follow') {
       const bots = dots.filter(d => d.open)
       const mine = bots.filter(d => tools.picked.has(d.name))
@@ -109,6 +226,7 @@ const liveMap = (tools) => {
   }
 
   function show (isAsked = false) {
+    fetchGhost()
     const { state } = tools
     const width = box.clientWidth, height = box.clientHeight
     if (!state || !width) return
@@ -124,7 +242,7 @@ const liveMap = (tools) => {
     const lost = state.people.filter(p => !p.at).map(p => p.name)
     const others = all.filter(d => d.in !== dimension)
     const where = DIMENSIONS.map((name, i) => [name, others.filter(d => d.in === i).map(d => d.name)]).filter(w => w[1].length)
-    const notes = [dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
+    const notes = [ghost ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click to place the building.' : dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
     if (where.length) notes.push(`${where.map(([name, who]) => `In ${name}: ${both(who)}`).join('. ')}.`)
     if (lost.length) notes.push(`Position not known: ${both(lost)}.`)
     put($('map-note'), notes.join(' '))
@@ -142,6 +260,7 @@ const liveMap = (tools) => {
       if (picked.is === 'land') svg.append(draw('rect', { class: 'marked', x: at[0], y: at[1], width: size[0], height: size[1] }))
       else svg.append(draw('circle', { class: 'marked', cx: at[0] + size[0] / 2, cy: at[1] + size[1] / 2, r: Math.max(8, size[0]) }))
     }
+    showGhost(svg)
     showDots(svg, dots, width, height)
     $('marks').replaceChildren(svg)
     showCard()
@@ -294,7 +413,11 @@ const liveMap = (tools) => {
     drag = { at, from: { ...view }, first: blockAt(...at), isLand: isMarking || e.shiftKey, bot: e.target.closest('[data-bot]')?.dataset.bot, moved: false }
   })
   box.addEventListener('pointermove', (e) => {
-    if (!held.has(e.pointerId)) return
+    if (!held.has(e.pointerId)) {
+      if (!ghost || e.pointerType === 'touch' || corner()) return
+      hover = e.target.closest('#spot') ? null : blockAt(...spotOf(e))
+      return soon()
+    }
     const at = spotOf(e)
     if (held.size === 2) { // a pinch
       const other = [...held].find(([id]) => id !== e.pointerId)[1]
@@ -328,6 +451,7 @@ const liveMap = (tools) => {
       mark(false)
       pick('land', picked.x, picked.z)
     } else if (!moved && bot) openBot(bot)
+    else if (!moved && ghost && !isLand) placeAt(first)
     else if (!moved) pick('spot', [first[0], first[0]], [first[1], first[1]])
   }
   box.addEventListener('pointerup', release)
@@ -348,6 +472,23 @@ const liveMap = (tools) => {
     e.preventDefault()
     soon()
   })
+
+  box.addEventListener('pointerleave', () => { if (hover) { hover = null; soon() } })
+  $('job').addEventListener('input', soon)
+  $('job').addEventListener('change', soon)
+  $('ghost-layer').oninput = soon
+  // The console lets go of a plan after a while, and then has to read it again.
+  let failed = 0
+  $('ghost-picture').onerror = () => {
+    $('ghost-picture').removeAttribute('src')
+    if (Date.now() - failed < 10000) return
+    failed = Date.now()
+    asking = null
+    soon()
+  }
+  $('ghost-find').onclick = find
+  $('ghost-clear').onclick = () => { for (const k of ['x', 'y', 'z']) $(k).value = ''; hover = guessed = null; show() }
+  $('ghost-level').onclick = () => { $('y').value = site.ground.mid - layer(); show() }
 
   $('closer').onclick = () => zoomBy(1.6)
   $('wider').onclick = () => zoomBy(1 / 1.6)
