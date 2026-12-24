@@ -285,6 +285,15 @@
     <label class="tick"><input type="checkbox" id="chores" aria-describedby="chores-note"> Do chores around home</label>
     <p id="chores-note" class="dim">After two minutes with nothing to do, bots near their home chest harvest and replant ripe crops, put torches in dark spots, and get more wood, cobblestone and torches when the chests run low. An order comes first, and after “stop” they stay put until the next one.</p>
   </section>
+  <section id="limit" aria-labelledby="limit-title">
+    <h3 id="limit-title">How many bots may run at once</h3>
+    <form id="most">
+      <label for="most-bots" class="hidden">Most bots at once</label>
+      <input id="most-bots" type="number" min="1" step="1" aria-describedby="most-note" required>
+      <button>Save</button>
+    </form>
+    <p id="most-note" class="dim">Every bot needs some memory and processor time, and the Minecraft server needs room for all of them too (<code>max-players</code>). Bots that are already running stay if you lower this.</p>
+  </section>
   <form id="setup-form">
     <h3>Which server should the bots join?</h3>
     <p id="setup-intro" class="dim">This works with Minecraft Bedrock servers running version <span id="setup-version"></span>.</p>

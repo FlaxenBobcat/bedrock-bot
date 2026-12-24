@@ -149,7 +149,9 @@ a { color: var(--accent); }
 #chat-note { margin-top: 4px; }
 #mining .tick, #idle .tick { margin-top: 8px; }
 #ore-note, #chores-note { margin: 4px 0 0 26px; }
-#listen { margin-top: 10px; display: flex; gap: 8px; }
+#most-note { margin-top: 6px; }
+#listen, #most { margin-top: 10px; display: flex; gap: 8px; }
+#most input { width: 110px; }
 #listen input { flex: 1; }
 #setup-form { margin-top: 14px; display: grid; gap: 12px; }
 #setup .row { display: flex; gap: 12px; }

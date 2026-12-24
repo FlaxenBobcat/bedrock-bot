@@ -46,7 +46,10 @@ use crate::skin::{Arms, Skin};
 
 const USUAL_PORT: u16 = 8440;
 
-const MOST_BOTS: usize = 48;
+/// How many bots may run at once, unless `maxBots` in the settings says otherwise.
+const USUAL_MOST_BOTS: usize = 48;
+/// Catches a slip of the keyboard. No server we know of takes as many.
+const HIGHEST_MOST_BOTS: usize = 500;
 const LONGEST_QUEUE: usize = 30;
 /// So many bots may be on their way into the game at once: the server sends each of them the world around it.
 const JOINING_AT_ONCE: usize = 4;
@@ -72,12 +75,18 @@ const COUNT_TIME: Duration = Duration::from_secs(1);
 const NAMES: [&str; 9] = ["HelperBot", "GuardOne", "GuardTwo", "GuardThree", "GuardFour", "GuardFive", "GuardSix", "GuardSeven", "GuardEight"];
 
 /// Names to offer for new bots.
-fn usual_names() -> impl Iterator<Item = String> {
+fn usual_names(most: usize) -> impl Iterator<Item = String> {
     NAMES
         .iter()
         .map(|n| n.to_string())
         .chain(["TestBotNine", "TestBotTen", "TestBotEleven"].map(Into::into))
-        .chain((13..=MOST_BOTS).map(|n| format!("TestBot{n}")))
+        .chain((13..=most.max(USUAL_MOST_BOTS)).map(|n| format!("TestBot{n}")))
+}
+
+/// How many bots may run at once. A number that makes no sense doesn't count.
+fn most_bots(settings: &Map<String, Value>) -> usize {
+    let most = settings.get("maxBots").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok());
+    most.filter(|n| (1..=HIGHEST_MOST_BOTS).contains(n)).unwrap_or(USUAL_MOST_BOTS)
 }
 
 /// What's wrong with a name for a new bot. (It's also the name of a folder.)
@@ -527,10 +536,10 @@ impl Console {
         if running.iter().any(|m| m.name == name) {
             return refuse(409, format!("{name} is already running."));
         }
-        if running.len() >= MOST_BOTS {
-            return refuse(409, format!("That's {MOST_BOTS} bots already. Stop one first."));
+        let most = most_bots(&self.settings()?);
+        if running.len() >= most {
+            return refuse(409, format!("{most} is the most bots that may run at once. Stop one first, or change that in Settings."));
         }
-        self.settings()?;
         if let Some(Crowd { used: Some(used), max: Some(max) }) = crowd {
             // Those on their way in count too.
             let here = online.map_or(0, |o| o.len()).max(used as usize);
@@ -1123,15 +1132,16 @@ impl Console {
         let place = |name: &str| NAMES.iter().position(|n| *n == name).unwrap_or(NAMES.len());
         let mut bots: Vec<_> = members.iter().map(|m| m.brief()).collect();
         bots.sort_by(|a, b| place(&a.name).cmp(&place(&b.name)).then_with(|| natural(&a.name, &b.name)));
-        let free: Vec<String> = usual_names().filter(|n| !here.contains(n) && !members.iter().any(|m| m.name == *n)).take(12).collect();
         let settings = self.settings();
+        let most = settings.as_ref().map_or(USUAL_MOST_BOTS, most_bots);
+        let free: Vec<String> = usual_names(most).filter(|n| !here.contains(n) && !members.iter().any(|m| m.name == *n)).take(12).collect();
         json!({
             "bots": bots,
             "people": people,
             "listeners": settings.as_ref().map(listened_to).unwrap_or_default(),
             "server": self.server_now(online.map(|o| o.len())),
             "free": free,
-            "maxBots": MOST_BOTS,
+            "maxBots": most,
             "ready": settings.is_ok(),
             "fixed": self.fixed.is_some(),
             "outside": self.is_outside,
@@ -1175,12 +1185,14 @@ impl Console {
         let settings = self.settings();
         let is_ready = settings.is_ok();
         let settings = settings.unwrap_or_default();
+        let most = most_bots(&settings);
         let or = |key: &str, usual: Value| settings.get(key).cloned().unwrap_or(usual);
         json!({
             "host": or("host", "".into()), "port": or("port", 19132.into()), "offline": or("offline", true.into()),
             "ready": is_ready, "version": GAME_VERSION,
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
             "autoChores": or("autoChores", Settings::default().auto_chores.into()),
+            "maxBots": most, "highestMaxBots": HIGHEST_MOST_BOTS,
         })
     }
 
@@ -1213,6 +1225,17 @@ impl Console {
         settings.insert(key.into(), on.into());
         self.save_settings(&settings)?;
         Ok(json!({ "done": 1, "restart": !self.running().is_empty() }))
+    }
+
+    /// How many bots may run at once. Those already running stay, even if they are more.
+    fn set_most_bots(&self, most: f64) -> Reply {
+        if most.fract() != 0.0 || !(1.0..=HIGHEST_MOST_BOTS as f64).contains(&most) {
+            return refuse(400, format!("It has to be a whole number from 1 to {HIGHEST_MOST_BOTS}."));
+        }
+        let mut settings = self.settings()?;
+        settings.insert("maxBots".into(), json!(most as usize));
+        self.save_settings(&settings)?;
+        Ok(json!({ "done": 1 }))
     }
 
     fn change_settings(self: &Rc<Self>, server: Server) -> Reply {
@@ -1362,6 +1385,40 @@ mod tests {
         assert!(console.shown_settings()["autoChores"] == true && console.set_choice("autoChores", false).is_ok());
         assert!(!console.settings_for("Rex").unwrap().auto_chores);
         assert_eq!(console.settings().ok().unwrap()["autoFood"], false, "the rest stays");
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test]
+    async fn the_most_bots_can_be_changed() {
+        let folder = std::env::temp_dir().join(format!("bedrock-bot-most-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let paths = Paths { config: folder.join("config.json"), bots: folder.join("bots"), sign_in: folder.join("sign-in") };
+        let write = |text: &str| fs::write(folder.join("config.json"), text).unwrap();
+        write(r#"{ "host": "mc.test", "autoFood": false }"#);
+        let console = Console::new(paths, None, false);
+        let most = || console.shown_settings()["maxBots"].clone();
+        assert_eq!(most(), USUAL_MOST_BOTS, "for whoever never chose");
+        for wrong in [0.0, -3.0, 2.5, f64::NAN, HIGHEST_MOST_BOTS as f64 + 1.0] {
+            assert_eq!(console.set_most_bots(wrong).unwrap_err().status, 400, "{wrong}");
+        }
+        assert!(console.set_most_bots(100.0).is_ok());
+        assert_eq!((most(), console.settings().ok().unwrap()["autoFood"].clone()), (json!(100), json!(false)), "the rest stays");
+        assert_eq!(usual_names(100).last().unwrap(), "TestBot100");
+
+        // Two are running already, more than may from now on.
+        assert!(console.set_most_bots(1.0).is_ok());
+        for name in ["Rex", "Max"] {
+            let member = Rc::new(Member::new(name));
+            member.state.borrow_mut().is_starting = true;
+            console.members.borrow_mut().insert(name.into(), member);
+        }
+        let refusal = console.start("Bob", true).await.unwrap_err();
+        assert!(refusal.status == 409 && refusal.why.starts_with("1 is the most"), "{refusal:?}");
+        assert_eq!(console.running().len(), 2, "they stay");
+        for nonsense in ["0", "-1", "2.5", "\"many\"", "100000"] {
+            write(&format!(r#"{{ "host": "mc.test", "maxBots": {nonsense} }}"#));
+            assert_eq!(most(), USUAL_MOST_BOTS, "{nonsense}");
+        }
         let _ = fs::remove_dir_all(folder);
     }
 }
