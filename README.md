@@ -69,6 +69,8 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `area look <x> <z> <x> <z>` | Goes round the land between two corners until it has seen all of it. `area chop` chops the trees there and `area harvest` harvests the crops. |
 | `area clear <x> <z> <x> <z> <y> <y>` | Digs out the land between two corners and two heights |
 | `harvest`, `plant <crop> [count]` | Harvests ripe crops and replants them, or plants new ones |
+| `pen` | Marks the fenced pen you're standing in as one to look after. `pen forget` undoes it. |
+| `breed [animal] [pairs]` | Feeds pairs of animals in the pen, so they have young |
 | `fish [count]` | Fishes nearby |
 | `sleep` | Sleeps until morning |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
@@ -96,6 +98,16 @@ Once a bot has a home chest, it keeps track of every chest and barrel within 16 
 It keeps its tools, weapons, armour, some food, torches, a stack of building blocks and anything it's holding for a player. It leaves trapped chests alone, puts nothing in a chest that touches a hopper, and never digs or builds to reach a chest. Your home chest is the exception: it uses that one whatever kind it is.
 
 Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
+
+### Keeping animals
+
+Stand in a pen that has a fence and a gate all the way round, and say `Rex, this is our pen`. All your bots look after it from then on:
+
+- When a bot has nothing to do, it feeds pairs of animals until there are about ten of a kind. It uses wheat (cows and sheep), carrots, beetroot or potatoes (pigs), seeds (chickens) and dandelions or carrots (rabbits), from its bag or the chests at home.
+- When it needs food it may take animals from the pen, but it always leaves two grown ones of each kind. It never takes young ones, or animals with a name.
+- It waits until no animal is by the gate before it opens it, and shuts it again.
+
+Animals in any other pen are left alone.
 
 ### Building from a plan
 
@@ -152,7 +164,8 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | Sorts items into different chests | Yes | |
 | Chops, harvests or clears land marked out on the map | Yes | |
 | Replants trees | No | |
-| Breeds or tames animals | No | |
+| Breeds the animals in a pen, and only eats what's over two grown ones of each | Yes | |
+| Tames animals | No | |
 | **Building** | | |
 | Builds from a schematic | Yes | |
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |
@@ -226,6 +239,6 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of t
 
 ## Credits
 
-The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The idea for the chest memory comes from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory and for breeding animals come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

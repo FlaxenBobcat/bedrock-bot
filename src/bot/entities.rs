@@ -49,6 +49,9 @@ pub struct Player {
     pub gone: bool,
 }
 
+/// The flag of an animal that has just been fed and looks for another.
+const IN_LOVE: i64 = 1 << 7;
+
 /// Long ago, for ticks of things that haven't happened.
 pub const LONG_AGO: i64 = -100_000;
 
@@ -103,9 +106,6 @@ impl Bot {
                     },
                 );
                 self.note_animal(*id, metadata);
-                if detail(metadata, meta::FLAGS).is_some_and(|f| f & flag::BABY != 0) {
-                    self.work.young.borrow_mut().insert(*unique_id);
-                }
             }
             Event::AddItem { unique_id, id, item, position } => {
                 let velocity = Vec3::default();
@@ -191,7 +191,7 @@ impl Bot {
         self.entities.borrow_mut().insert(id, entity);
     }
 
-    /// Whether a sheep has its wool, and whether an animal belongs to someone: tamed, named, on a lead or saddled.
+    /// Whether a sheep has its wool, whether an animal is young or has just been fed, and whether it belongs to someone: tamed, named, on a lead or saddled.
     fn note_animal(&self, id: u64, metadata: &Metadata) {
         let flags = detail(metadata, meta::FLAGS);
         if let Some(flags) = flags {
@@ -200,6 +200,17 @@ impl Bot {
                 shorn.insert(id);
             } else {
                 shorn.remove(&id);
+            }
+            if let Some(unique) = self.entities.borrow().get(&id).map(|e| e.unique) {
+                let mut young = self.work.young.borrow_mut();
+                if flags & flag::BABY != 0 {
+                    young.insert(unique);
+                } else {
+                    young.remove(&unique);
+                }
+                if flags & IN_LOVE != 0 {
+                    self.work.pens.note_fed(unique, self.tick.get());
+                }
             }
         }
         let named = metadata.iter().any(|(key, value)| *key == meta::NAMETAG && matches!(value, MetaValue::Text(name) if !name.is_empty()));

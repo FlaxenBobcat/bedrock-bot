@@ -454,7 +454,9 @@ impl Bot {
 
     /// An order to get something: done when we're back up with it.
     pub(super) async fn fetch_and_come_up(self: &Rc<Self>, token: Token, count: i32) -> Outcome {
-        self.obtain(token, count).await?;
+        let result = self.obtain(token, count).await;
+        self.leave_pen().await;
+        result?;
         self.come_up().await;
         Ok(())
     }

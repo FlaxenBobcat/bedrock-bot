@@ -17,6 +17,7 @@ const { values: opt } = parseArgs({
     home: { type: 'string', default: path.join(os.homedir(), 'bedrock-bot-live') },
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
+    pens: { type: 'boolean', default: false }, // only look after a pen of animals
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
@@ -27,7 +28,7 @@ const { values: opt } = parseArgs({
 })
 
 const MARK = 'made-by-live-test.txt' // only a folder with this file in it is ever cleaned
-const RUN_LIMIT = (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000
+const RUN_LIMIT = (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
 const EXE = process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
@@ -445,6 +446,114 @@ async function storing (server, bot, folder, port) {
   player.leave()
 }
 
+// A pen in the air, where there's nothing else to eat: the bot has to breed what's in it, take what's to spare, and leave
+// two grown ones of each kind. The server counts.
+async function keeping (server, bot) {
+  const [x, y, z] = [500, 150, 500] // the middle of the pen, which is 7 by 7 with a gate to the south
+  // Up to the fence: the middle of a chicken that leans on it is in the block of the fence.
+  const inside = `x=${x - 4},y=${y - 1},z=${z - 4},dx=8,dy=3,dz=8`
+  const chest = `${x - 4} ${y} ${z + 10}`
+  const count = async (which) => {
+    const [text] = await server.ask(`testfor @e[type=${which}]`, /Found .*|No targets matched.*/)
+    return text.startsWith('Found') ? text.replace(/^Found /, '').split(',').length : 0
+  }
+  // Cows and chickens, in the pen and all around it: "3 3 of 3 3".
+  const herd = async () => {
+    const n = []
+    for (const where of [inside, `x=${x},y=${y},z=${z},r=80`]) for (const kind of ['cow', 'chicken']) n.push(await count(`${kind},${where}`))
+    return `${n[0]} ${n[1]} of ${n[2]} ${n[3]}`
+  }
+  // On any side: it may have fed them over the fence.
+  const isOut = async () => { const p = await server.where(bot.name); return [p.x - x, p.z - z].some(d => d < -4 || d > 5) }
+  const shut = async () => {
+    const [text] = await server.ask(`testforblock ${x} ${y} ${z + 4} fence_gate ["open_bit"=false]`, /Successfully found.*|The block at.*|.*[Ee]rror.*/)
+    if (!/Successfully/.test(text)) throw new Error(`the gate is open: ${text}`)
+  }
+  const doing = async (e) => { const s = await bot.state(); throw new Error(`${e.message} (${await herd()}; ${s.task}; ${JSON.stringify(s.position)})`) }
+  const summon = (kind, n) => { for (let i = 0; i < n; i++) server.tell(`summon ${kind} ${x - 2 + i % 3 * 2} ${y} ${z - 2 + (i / 3 | 0) * 2} 0 0 minecraft:ageable_grow_up`) }
+
+  const ready = await check('builds the pen', async () => {
+    server.tell(`give ${bot.name} cooked_beef 20`) // or it sets out to look for food
+    await until('its food', 10, () => bot.has(/^cooked_beef$/))
+    await bot.order('stop')
+    server.tell(`tickingarea add ${x - 25} ${y} ${z - 25} ${x + 25} ${y} ${z + 25} pen true`)
+    await until('the ground', 60, async () => {
+      const from = server.log.length
+      server.tell(`fill ${x - 25} ${y - 1} ${z - 25} ${x + 25} ${y - 1} ${z + 25} grass_block`)
+      await sleep(1500)
+      return /blocks filled/.test(server.log.slice(from))
+    })
+    server.tell(`fill ${x - 4} ${y} ${z - 4} ${x + 4} ${y} ${z + 4} oak_fence`)
+    server.tell(`fill ${x - 3} ${y} ${z - 3} ${x + 3} ${y} ${z + 3} air`)
+    server.tell(`setblock ${x} ${y} ${z + 4} fence_gate`)
+    server.tell(`setblock ${x + 2} ${y} ${z + 8} crafting_table`)
+    server.tell(`fill ${x + 3} ${y} ${z + 8} ${x + 7} ${y} ${z + 8} furnace`)
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`) // from above, or it may sink into the floor and dig itself out
+    await until('the bot in the pen', 20, async () => (await bot.state()).position?.y === y)
+    summon('cow', 2)
+    summon('chicken', 2)
+    await until('the animals', 20, async () => await herd() === '2 2 of 2 2')
+  })
+  if (!ready) return
+
+  await check('leaves the animals alone until it is told', async () => {
+    await sleep(8000)
+    if (await herd() !== '2 2 of 2 2') throw new Error(await herd())
+  })
+  await check('breeds them by itself, with feed from a chest', async () => {
+    await server.ask(`setblock ${chest} barrel`, /Block placed/i)
+    await server.ask(`replaceitem block ${chest} slot.container 0 wheat 6`, /Replaced/i)
+    await server.ask(`replaceitem block ${chest} slot.container 1 wheat_seeds 6`, /Replaced/i)
+    await until('seeing the barrel', 20, async () => /I'll use/.test(await bot.order('home', ...chest.split(' ')).catch(() => '')))
+    const reply = await bot.order('pen')
+    if (!/look after/.test(reply)) throw new Error(reply)
+    await until('a calf and a chick', 120, async () => await herd() === '3 3 of 3 3').catch(doing)
+    return reply
+  })
+  await check('goes out and shuts the gate, with all of them in', async () => {
+    await until('being out', 60, isOut).catch(doing)
+    await sleep(3000)
+    if (await herd() !== '3 3 of 3 3') throw new Error(await herd())
+    await shut()
+  })
+  await check('breeds a pair when told to', async () => {
+    summon('cow', 4)
+    summon('chicken', 3)
+    await until('more animals', 10, async () => await herd() === '7 6 of 7 6').catch(doing)
+    await bot.order('breed', 'chicken', '1')
+    await until('another chick, and it being out', 90, async () => await herd() === '7 7 of 7 7' && await isOut()).catch(doing)
+    await until('saying so', 10, () => /I fed a pair of chickens/.test(bot.log))
+  })
+  await check('still knows its pen after rejoining', async () => {
+    const before = bot.spawns()
+    server.tell(`clear ${bot.name}`)
+    server.tell(`setblock ${chest} air`) // no more breeding, or the numbers change
+    server.tell(`kick ${bot.name}`)
+    await until('joining again', 40, () => bot.spawns() > before)
+  })
+  await check('eats from it, but leaves two grown ones of each', async () => {
+    server.tell(`give ${bot.name} iron_sword 1`)
+    server.tell(`give ${bot.name} coal 8`)
+    // Starving, which is when it takes any animal in the wild.
+    server.tell(`effect ${bot.name} hunger 60 255 true`)
+    await until('starving', 60, async () => (await bot.state()).hunger <= 6)
+    server.tell(`effect ${bot.name} clear`)
+    let last = ''
+    let since = Date.now()
+    // The young ones stay as well. Nothing else happens for half a minute.
+    await until('being done', 200, async () => {
+      const now = await herd()
+      if (now !== last) [last, since] = [now, Date.now()]
+      const [cows, chickens] = now.split(' ').map(Number)
+      if (cows < 3 || chickens < 4) throw new Error('it took too many')
+      return cows === 3 && chickens === 4 && Date.now() - since > 30000
+    }).catch(doing)
+    if (await herd() !== '3 4 of 3 4') throw new Error(`some got out: ${await herd()}`)
+    await shut()
+    return `${await bot.has(/beef$|chicken$/)} pieces of meat in its bag`
+  })
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
@@ -571,7 +680,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(`TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.chests ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
+    : (opt.food || opt.chests || opt.pens ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -584,6 +693,7 @@ async function main () {
 
   if (joined && opt.food) await stocking(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
+  else if (joined && opt.pens) await keeping(server, bots[0])
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots
@@ -618,7 +728,7 @@ async function main () {
     await until('the server seeing them go', 10, () => inside.every(b => new RegExp(`Player disconnected: ${b.name}`).test(server.log)))
   })
   await check('no errors in the logs', async () => {
-    const bad = bots.flatMap((b, i) => b.log.split(/\r?\n/).filter(l => /Error|Kicked|Unhandled/.test(l) && !/fetch failed|ECONNREFUSED|host_disconnected/.test(l) && !(RETRY[i] !== 10 && /did not let me in in time/.test(l))).map(l => `${b.name} ${l}`))
+    const bad = bots.flatMap((b, i) => b.log.split(/\r?\n/).filter(l => /Error|Kicked|Unhandled/.test(l) && !(opt.pens && /Kicked/.test(l)) && !/fetch failed|ECONNREFUSED|host_disconnected/.test(l) && !(RETRY[i] !== 10 && /did not let me in in time/.test(l))).map(l => `${b.name} ${l}`))
     if (bad.length) throw new Error(`${bad.length} lines, such as:\n  ${bad.slice(0, 5).join('\n  ')}`)
   })
   await stopServer(server)

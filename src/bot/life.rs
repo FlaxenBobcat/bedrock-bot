@@ -14,6 +14,7 @@ use super::buildings::Register;
 use super::chests::read_home;
 use super::converse;
 use super::course::Plans;
+use super::places::Places;
 use super::stores::Stores;
 use super::survey::Scout;
 use super::work::Again;
@@ -151,6 +152,11 @@ impl Settings {
     /// Where the bots of this program are listed.
     fn names_file_or_own(&self) -> PathBuf {
         self.names_file.clone().unwrap_or_else(|| self.folder.join("bots").join("names.json"))
+    }
+
+    /// The pens to look after are for all of them too.
+    pub fn pens_file(&self) -> PathBuf {
+        self.places_file().with_file_name("pens.json")
     }
 
     /// The places that have names are for every bot of the program, so they're kept with the bots' names.
@@ -357,6 +363,8 @@ pub struct Life {
     pub own: RefCell<Own>,
     pub buildings: Register,
     pub stores: Stores,
+    /// Pens whose animals we breed and may eat.
+    pub(super) pens: Watched<Places>,
     /// The chest to fill.
     pub home: Cell<Option<Pos>>,
     /// Orders came from the panel: that's where the answers go too, rather than into the game's chat.
@@ -386,6 +394,7 @@ impl Life {
             buildings: Register::new(settings.buildings_file.clone().unwrap_or_else(|| settings.folder.join("buildings.json"))),
             stores: Stores::new(settings.stores_file()),
             listeners: Listeners::new(settings.listen_file.clone()),
+            pens: Watched::new(Some(settings.pens_file())),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
             journal,
             own: RefCell::default(),

@@ -94,6 +94,9 @@ impl Bot {
             trip.impatient = true;
             trip.options.place_penalty = 20.0;
             choose(&mut trip.options);
+            if self.work.pens.is_gentle() {
+                (trip.options.dig, trip.build) = (false, false);
+            }
             self.mover.stop();
             self.mover.go(self, trip);
             while self.mover.is_going() {

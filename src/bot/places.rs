@@ -69,6 +69,11 @@ pub fn read(file: &Path, server: &str) -> Result<Places, String> {
     Ok(read_all(file)?.remove(server).unwrap_or_default())
 }
 
+/// The places of a server in the text of a file. None if it makes no sense.
+pub(super) fn parse(text: &str, server: &str) -> Option<Places> {
+    if text.is_empty() { Some(Places::new()) } else { Some(serde_json::from_str::<Atlas>(text).ok()?.remove(server).unwrap_or_default()) }
+}
+
 /// No file yet means none.
 fn read_all(file: &Path) -> Result<Atlas, String> {
     let unreadable = |why: String| format!("I can't read my list of places: {why}");
