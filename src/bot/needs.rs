@@ -19,6 +19,13 @@ fn is_walled(at: Pos, is_solid: impl Fn(Pos) -> bool) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(x, z)| (0..2).all(|up| is_solid(pos(at.x + x, at.y + up, at.z + z))))
 }
 
+/// Whether a sword can wait while we're out for wood: there's an axe with enough hits in it, it's light for a while yet, and
+/// there are no monsters about.
+fn can_sword_wait(axe_uses: i32, day_time: i64, foes: usize) -> bool {
+    const PLENTY: i32 = 30;
+    axe_uses >= PLENTY && !(11000..23000).contains(&day_time) && foes == 0
+}
+
 /// The ticks from when on to look into each need again.
 #[derive(Default)]
 pub struct Next {
@@ -113,14 +120,15 @@ impl Bot {
     }
 
     /// Bare hands take half a minute to beat a zombie, and seven seconds for a stone. As soon as the wood or stone for it is
-    /// in the bag, makes a sword, and another pickaxe when the last one has worn out.
+    /// in the bag, makes a sword, and another pickaxe when the last one has worn out. Wood that was asked for isn't spent on
+    /// a sword before we need one: getting it back can take a walk to the next trees.
     async fn arm_up(self: &Rc<Self>) -> Outcome<bool> {
         let next = &self.work.gather.next.arm;
         if next.get() > self.tick.get() || self.bag.find(|n| is_log(n) || is_planks(n)).is_none() {
             return Ok(false);
         }
         let mut wanted = Vec::new();
-        if self.bag.find(|n| n.ends_with("_sword") || matches!(n, "mace" | "trident")).is_none() {
+        if self.bag.find(|n| n.ends_with("_sword") || matches!(n, "mace" | "trident")).is_none() && !self.is_wood_spoken_for() {
             wanted.extend(["stone_sword", "wooden_sword"]);
         }
         if self.pick_level() == 0 && self.count("rock") >= 3 {
@@ -135,6 +143,12 @@ impl Bot {
             }
         }
         Ok(false)
+    }
+
+    /// Whether the wood in the bag is what we were sent for, and we can do without a sword for now.
+    fn is_wood_spoken_for(&self) -> bool {
+        let is_wood = |t: &Token| *t == "log" || *t == "planks" || is_log(t) || is_planks(t);
+        self.work.gather.ordered.borrow().iter().any(is_wood) && can_sword_wait(self.uses_left("axe", 1), self.day_time(), self.crowd(24.0).len())
     }
 
     /// An axe for a lot of wood, or a shovel for a lot of earth, as soon as what's in the bag is enough to make one. With
@@ -303,6 +317,16 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sword_waits_only_while_an_axe_will_do() {
+        assert!(can_sword_wait(131, 6000, 0));
+        assert!(!can_sword_wait(0, 6000, 0), "nothing to fight with");
+        assert!(!can_sword_wait(10, 6000, 0), "the axe is nearly worn out");
+        assert!(!can_sword_wait(131, 11500, 0), "it's getting dark");
+        assert!(!can_sword_wait(131, 18000, 0), "it's night");
+        assert!(!can_sword_wait(131, 6000, 1), "there's a monster about");
+    }
 
     #[test]
     fn a_hole_on_a_slope_is_open_on_one_side() {
