@@ -148,6 +148,10 @@ Each chore is for one bot at a time, so the others don't all run after it. A bot
 
 It doesn't break anything it can tell was built, and puts torches only on natural ground and rock. It does harvest your crops, so if you want a field left alone, add it to `keepAway`. To turn chores off, untick **Do chores around home** under **Settings**.
 
+### Trees
+
+A bot plants a tree again wherever it has cut one down. It does this once it has nothing else to do, so getting wood takes no longer, or as part of the job for `area chop` and for a `farm` without a number. If it has no sapling, it picks leaves until one drops. It doesn't plant within three blocks of its own buildings or on land it was told to clear, and it leaves out mangroves.
+
 ### Keeping animals
 
 Stand in a pen that has a fence and a gate all the way round, and say `Rex, this is our pen`. All your bots look after it from then on:
@@ -241,7 +245,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Brings you things from the chests | Yes | |
 | Sorts items into different chests | Yes | |
 | Chops, harvests or clears land marked out on the map | Yes | |
-| Replants trees | No | |
+| Replants trees | Yes | |
 | Breeds the animals in a pen, and only eats what's over two grown ones of each | Yes | |
 | Tames wolves, cats, parrots, horses, donkeys, mules and llamas | Yes | |
 | **Building** | | |
@@ -295,6 +299,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `autoChores` | `false` to stop it doing chores around home when it has nothing to do. The console has this under **Settings**. |
+| `replantTrees` | `false` to stop it planting trees again where it has cut them |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |

@@ -522,7 +522,7 @@ impl Bot {
     }
 
     /// `cut`: dig away what's there first, rather than using an empty spot. `wet`: one under water will do.
-    async fn place_at(&self, p: Pos, name: Token, cut: bool, wet: bool) -> Outcome<Option<Pos>> {
+    pub(super) async fn place_at(&self, p: Pos, name: Token, cut: bool, wet: bool) -> Outcome<Option<Pos>> {
         let below = pos(p.x, p.y - 1, p.z);
         let Some(here) = self.kind(p).filter(|k| (wet || !k.water) && !k.danger) else { return Ok(None) };
         // Clicking on some blocks would open them, not build on them.

@@ -371,7 +371,7 @@ impl Bot {
 
     /// With nothing to do, keeps the larder stocked. Called every tick that there's no job.
     pub fn look_after_needs(self: &Rc<Self>) {
-        if self.turn_in() || self.keep_house() {
+        if self.turn_in() || self.tend_trees() || self.keep_house() {
             return;
         }
         // There are no farms or cows in the Nether, and looking for some there is a good way to die.

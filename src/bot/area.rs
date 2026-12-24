@@ -175,19 +175,27 @@ impl Bot {
 
     /// Chops the trees or harvests the crops on a piece of land.
     async fn gather_on(self: &Rc<Self>, work: Work, land: Cuboid, done: &Cell<i32>) -> Outcome {
-        let mut missed = 0;
+        let (mut missed, mut planted) = (0, 0);
         for piece in pieces(land, parts::WIDE) {
             if !self.go_to_land(piece, 40.0).await {
                 missed += 1;
                 continue;
             }
-            let _field = self.work.gather.keep_to(piece);
-            if work == Work::Chop { self.chop_trees(done).await? } else { self.harvest_all(done).await? }
+            {
+                let _field = self.work.gather.keep_to(piece);
+                if work == Work::Chop { self.chop_trees(done).await? } else { self.harvest_all(done).await? }
+            }
+            if work == Work::Chop {
+                planted += self.replant().await;
+            }
         }
         let more = if missed > 0 { " I couldn't get to all of it." } else { "" };
         self.say(match (work, done.get()) {
             (_, 0) if missed > 0 => return GiveUp::because("I can't get there"),
             (Work::Chop, 0) => format!("I see no trees there that I may chop.{more}"),
+            (Work::Chop, n) if planted > 0 => {
+                format!("I chopped {n} logs and planted {planted} new tree{}.{more}", if planted == 1 { "" } else { "s" })
+            }
             (Work::Chop, n) => format!("I chopped {n} logs.{more}"),
             (_, 0) => format!("I see no ripe crops there.{more}"),
             (_, n) => format!("Harvested {n} and planted again.{more}"),
@@ -214,6 +222,7 @@ impl Bot {
         if let Some((p, name)) = built {
             return GiveUp::because(format!("something is built there, such as {} at {}, {}, {}", spaced(name), p.x, p.y, p.z));
         }
+        self.work.stumps.forget_on(land.grown(1));
         let (mut stalls, mut fewest, mut picks_up, mut no_tool) = (0, usize::MAX, true, FxHashSet::default());
         loop {
             wait(1).await;

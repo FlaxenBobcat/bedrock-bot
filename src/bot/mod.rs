@@ -61,6 +61,7 @@ pub mod talk;
 mod tame;
 pub mod trade;
 pub mod travel;
+mod trees;
 pub mod walk;
 mod watch;
 pub mod work;

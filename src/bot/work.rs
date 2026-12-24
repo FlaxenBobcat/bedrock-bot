@@ -135,6 +135,7 @@ pub struct Work {
     pub(super) watch: super::watch::Watch,
     pub(super) house: super::housekeeping::House,
     pub(super) chores: super::chores::Chores,
+    pub(super) stumps: super::trees::Stumps,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,
     /// We're lighting a whole area, by a plan.

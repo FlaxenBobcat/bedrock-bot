@@ -66,6 +66,8 @@ pub struct Settings {
     pub auto_store: bool,
     /// Whether to harvest, light dark spots and restock the chests at home when there's nothing to do.
     pub auto_chores: bool,
+    /// Whether to plant trees again where we've cut them.
+    pub replant_trees: bool,
     /// Go only for ore that's been in view, as a player would, and dig a branch mine for the rest. Without it the bot
     /// walks straight to whatever ore is in the map it has, hidden or not.
     pub only_ore_in_sight: bool,
@@ -100,6 +102,7 @@ impl Default for Settings {
             auto_food: true,
             auto_store: true,
             auto_chores: true,
+            replant_trees: true,
             only_ore_in_sight: true,
             folder: PathBuf::from("."),
             scout: None,

@@ -265,6 +265,10 @@ impl Bot {
         let is_precious = ["diamond", "emerald", "gold"].iter().any(|w| token.contains(w));
         let some = i32::from(stack_size(token)).min(if is_precious { 8 } else { 32 }).min(left);
         self.obtain(token, self.count(token) + some).await?;
+        // Without a number nobody is waiting for it, and there would be no trees left in the end.
+        if left == i32::MAX {
+            self.replant().await;
+        }
         Ok(true)
     }
 

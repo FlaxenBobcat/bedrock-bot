@@ -20,6 +20,7 @@ const { values: opt } = parseArgs({
     pens: { type: 'boolean', default: false }, // only look after a pen of animals
     villagers: { type: 'boolean', default: false }, // only trade with villagers
     tame: { type: 'boolean', default: false }, // only tame animals
+    trees: { type: 'boolean', default: false }, // only cut trees, and see that they're planted again
     light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
     nether: { type: 'boolean', default: false }, // only build a portal, go to the Nether and come back
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
@@ -34,7 +35,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores ? 600000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -975,6 +976,60 @@ async function taming (server, bot) {
   })
 }
 
+// Trees on a lawn in the air. The bot is sent for wood, and has to plant what it cut, and nothing on land it clears.
+async function planting (server, bot) {
+  const [x, y, z] = [700, 150, 700]
+  const isSapling = async (kind, dx, dz) => /Successfully/.test((await server.ask(`testforblock ${x + dx} ${y} ${z + dz} ${kind}_sapling`, /Successfully found.*|The block at.*|.*[Ee]rror.*/))[0])
+  // The crown hangs low enough to reach, with about 140 leaves: the odds are 1 in 1,000 that no sapling is in it.
+  const grow = (kind, dx, dz, thick = 0) => {
+    const [a, b] = [x + dx, z + dz]
+    server.tell(`fill ${a - 3} ${y + 3} ${b - 3} ${a + 3 + thick} ${y + 5} ${b + 3 + thick} ${kind}_leaves ["persistent_bit"=false,"update_bit"=false]`)
+    server.tell(`fill ${a} ${y} ${b} ${a + thick} ${y + 4} ${b + thick} ${kind}_log`)
+  }
+  const doing = async (e) => { const s = await bot.state(); throw new Error(`${e.message} (${s.task}; ${JSON.stringify(s.position)})`) }
+  const ready = await check('trees on a lawn', async () => {
+    server.tell(`give ${bot.name} cooked_beef 20`)
+    server.tell(`give ${bot.name} iron_axe 1`)
+    server.tell(`give ${bot.name} iron_sword 1`)
+    server.tell(`tickingarea add ${x - 30} ${y} ${z - 30} ${x + 30} ${y} ${z + 30} trees true`)
+    await until('the lawn', 60, async () => {
+      const from = server.log.length
+      server.tell(`fill ${x - 30} ${y - 2} ${z - 30} ${x + 30} ${y - 1} ${z + 30} grass_block`)
+      await sleep(1500)
+      return /blocks filled/.test(server.log.slice(from))
+    })
+    grow('oak', 10, 0)
+    grow('birch', 10, 12)
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+    await until('the bot on it', 20, async () => (await bot.state()).position?.y === y)
+  })
+  if (!ready) return
+  await check('plants trees again when it has nothing to do', async () => {
+    await bot.order('mine', 'wood', '10')
+    await until('ten logs', 90, async () => await bot.has(/_log$/) >= 10).catch(doing)
+    await until('an oak and a birch sapling where they stood', 180, async () => await isSapling('oak', 10, 0) && await isSapling('birch', 10, 12)).catch(doing)
+  })
+  await check('plants the four saplings of a dark oak on marked land', async () => {
+    grow('dark_oak', -14, -14, 1)
+    await sleep(1000)
+    const from = bot.log.length
+    await bot.order('area', 'chop', ...[x - 20, z - 20, x - 6, z - 6].map(String))
+    const [said] = await until('its report', 240, () => /I chopped \d+ logs.*|I had to give up.*/.exec(bot.log.slice(from))).catch(doing)
+    for (const [dx, dz] of [[-14, -14], [-13, -14], [-14, -13], [-13, -13]]) if (!await isSapling('dark_oak', dx, dz)) throw new Error(`none at ${dx}, ${dz}; it said: ${said}`)
+    return said
+  })
+  await check('plants nothing on land it cleared', async () => {
+    grow('oak', -14, 14)
+    await sleep(1000)
+    const from = bot.log.length
+    await bot.order('area', 'clear', ...[x - 18, z + 10, x - 10, z + 18, y, y + 5].map(String))
+    const [said] = await until('its report', 240, () => /It's clear.*|I had to give up.*/.exec(bot.log.slice(from))).catch(doing)
+    await sleep(15000)
+    if (await isSapling('oak', -14, 14)) throw new Error('it planted a tree there')
+    return said
+  })
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
@@ -1101,7 +1156,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1117,6 +1172,7 @@ async function main () {
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.nether) await portals(server, bots[0])
   else if (joined && opt.chores) await choring(server, bots[0])
+  else if (joined && opt.trees) await planting(server, bots[0])
   else if (joined && opt.pens) await keeping(server, bots[0])
   else if (joined && opt.villagers) await trading(server, bots[0])
   else if (joined && opt.enchant) await enchanting(server, bots[0])
