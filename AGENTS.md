@@ -10,6 +10,7 @@ Run these in the repository's folder, with the newest stable [Rust](https://rust
 |---|---|---|
 | Test | `cargo test` | No server needed. The first time it also compiles all packages, which takes minutes. |
 | One test file | `cargo test --test reference` | |
+| Make the reference again | `cargo test --release --test reference -- --ignored make_reference` | Only after a change that's meant to alter how blocks, movement or routes work, or for a new version of the game. |
 | Lint | `cargo clippy --all-targets` | GitHub runs this too, on Windows. |
 | Run | `cargo run --release` | The console, at http://localhost:8440. With `-- bot` a single bot, as `config.json` says. Joins a real server. |
 | Try on a real server | `node tools/live-test.js --server <server folder>` | After `cargo build --release`. Uses a copy of the server with a new world. See [docs/live-test.md](docs/live-test.md). |
@@ -28,7 +29,7 @@ Change these only when a failing test shows a bug in them, and then change as li
 | `src/proto` | Reading and writing the game's messages |
 | `src/bot/run.rs` | Joining, the 20 ticks a second, and joining again |
 | `src/game/world.rs` | Reading the map, and sharing it between bots |
-| `tests/reference.json.gz` | Made with the older JavaScript version. It can't be made again just to get a test to pass. |
+| `tests/reference.json.gz` | The answers that `tests/reference.rs` compares with. Don't make it again just to get a test to pass. |
 
 ## Things that go wrong easily
 

@@ -17,7 +17,7 @@ To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
 
 You need a Bedrock Dedicated Server that you're allowed to bring bots to. In its `server.properties`:
 
-- `online-mode=false` lets bots join without a Microsoft account. Don't open a server like this to the internet, because anyone could join under any name.
+- `online-mode=false` lets bots join without a Microsoft account.
 - `player-idle-timeout=0` stops the server kicking bots that stand still.
 - `max-players` needs room for the bots as well as you.
 - If `allow-list=true`, add each bot's name to the allow list.
@@ -26,7 +26,9 @@ With `online-mode=true`, every bot needs its own Microsoft account, and the serv
 
 ## The console
 
-The console shows each bot's health, food, position and what it's doing. Click a bot to see its inventory, queue and log. To give a job, tick one or more bots, pick the job, then start it or add it to the queue.
+The console shows each bot's health, food, position and what it's doing. 
+Click a bot to see its inventory, queue and log. 
+To give a job, tick one or more bots, pick the job, then start it or add it to the queue.
 
 If you quit the console the bots leave the server. When you start it again they come back and carry on.
 
@@ -181,7 +183,6 @@ These environment variables move things: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG`
 
 - **"Can't join":** the server, your game and the bots all need matching versions. Check for a newer release after Minecraft updates.
 - **A bot can't rejoin (`server_id_conflict`):** the server still thinks it's online. Type `kick <bot name>` in the server's console.
-- **Coming from the old JavaScript version:** keep your `config.json`, `bots` and `auth-cache`, or the `data` folder of the Windows program. For Docker, read [this first](docs/docker.md#coming-from-the-javascript-version).
 
 ## Helping out
 
@@ -189,8 +190,12 @@ Anyone can send changes. Start from the `dev` branch and open your pull request 
 
 Every change to `dev` makes a test version, marked **Pre-release** on the [releases page](https://github.com/FlaxenBobcat/bedrock-bot/releases). Once it has been tried in the game, it goes into `main` and becomes a normal release.
 
+## Licence
+
+Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of the [GNU General Public License](LICENSE): you may use, change and share it, and if you pass on your own version, its code has to be open under the same terms.
+
 ## Credits
 
-This started as a JavaScript bot built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
