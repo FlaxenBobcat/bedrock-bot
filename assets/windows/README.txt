@@ -60,6 +60,10 @@ The bots never fight people who didn't ask. Only bring them to servers whose
 owner is happy with it.
 
 LICENCES
-This program uses the work of others. See the "licenses" folder. Not an
+Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. This is free software, under
+version 3 of the GNU General Public License, and comes without any warranty.
+The code is at https://github.com/FlaxenBobcat/bedrock-bot
+
+This program also uses the work of others. See the "licenses" folder. Not an
 official Minecraft product. Not approved by or associated with Mojang or
 Microsoft.

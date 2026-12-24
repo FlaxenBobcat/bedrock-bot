@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommunityApplications>
+  <Profile>I make Bedrock Bot: helper bots for your own Minecraft Bedrock server. If something doesn't work, open an issue on GitHub.</Profile>
+  <Icon>https://raw.githubusercontent.com/FlaxenBobcat/bedrock-bot/main/docker/unraid/icon.png</Icon>
+  <WebPage>https://github.com/FlaxenBobcat/bedrock-bot</WebPage>
+</CommunityApplications>

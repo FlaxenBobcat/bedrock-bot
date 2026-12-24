@@ -1,10 +1,27 @@
 # Running the bots in Docker
 
-The container runs the console and the bots. Your Minecraft server stays where it is. These steps are for Unraid; elsewhere only the folders differ.
+The container runs the console and the bots. Your Minecraft server stays where it is. There are two ways to run it: with the ready-made image, or built from the code with Docker Compose.
 
-## Set up
+## The ready-made image
 
-You need `docker compose`. On Unraid, that's the Compose Manager plugin.
+`ghcr.io/flaxenbobcat/bedrock-bot` has two versions: `latest` is the normal one, and `dev` is the test version. It's for 64-bit Intel and AMD processors.
+
+On Unraid:
+
+1. Open a terminal and run this, which adds the form for the bots:
+
+```
+wget -O /boot/config/plugins/dockerMan/templates-user/my-bedrock-bot.xml https://raw.githubusercontent.com/FlaxenBobcat/bedrock-bot/main/docker/unraid/bedrock-bot.xml
+```
+
+2. On the **Docker** tab, press **Add Container** and choose `bedrock-bot` under **Template**.
+3. Fill in your Minecraft server's address and the address of the Unraid server, then press **Apply**.
+
+Then open `http://<unraid>:8440`. To update, press **Check for Updates** on the Docker tab, then **apply update**.
+
+## Built from the code
+
+These steps are for Unraid; elsewhere only the folders differ. You need `docker compose`. On Unraid, that's the Compose Manager plugin.
 
 1. Put this whole repository somewhere on the server, such as `/mnt/user/appdata/bedrock-bot-source`.
 2. In its `docker` folder, copy `.env.example` to `.env` and fill in:
@@ -25,18 +42,12 @@ Then open `http://<unraid>:8440`.
 ## Good to know
 
 - **There's no password.** Anyone on your network can give the bots orders. Don't forward this port to the internet.
+- If the page only says **Wrong address**, add the address you typed to `PANEL_HOSTS`.
 - The server needs `online-mode=false`.
 - When the container stops, the bots leave the server. When it starts again, they come back and go on with what they were doing.
-- For more settings, put a `config.json` in `BOT_DIR`. The [README](../README.md#settings) lists them. The server's address always comes from `.env`.
+- For more settings, put a `config.json` in `BOT_DIR`. The [README](../README.md#settings) lists them. The server's address always comes from `MC_HOST` and `MC_PORT`.
 
-## Coming from the JavaScript version
-
-- The code and the bots' files are now in separate folders. Put the code in a new folder, as above, and let `BOT_DIR` name the old one. The bots keep their logs, queues and skins.
-- `MC_VERSION` is no longer needed.
-- Only port 8440 is used. Each bot's own page is behind it too.
-- Choose again in the console who may give orders in game chat. That list doesn't come along.
-
-## Updating
+## Updating a copy built from the code
 
 Replace the files with the new version, then run `docker compose up -d --build` in the `docker` folder.
 
