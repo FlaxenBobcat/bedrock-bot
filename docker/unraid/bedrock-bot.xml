@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Container version="2">
+  <Name>bedrock-bot</Name>
+  <Repository>ghcr.io/flaxenbobcat/bedrock-bot:latest</Repository>
+  <Registry>https://github.com/FlaxenBobcat/bedrock-bot/pkgs/container/bedrock-bot</Registry>
+  <DefaultTagDescription>The normal version</DefaultTagDescription>
+  <Branch>
+    <Tag>dev</Tag>
+    <TagDescription>The test version, with changes that may not have been tried in the game yet</TagDescription>
+  </Branch>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/FlaxenBobcat/bedrock-bot/issues</Support>
+  <Project>https://github.com/FlaxenBobcat/bedrock-bot</Project>
+  <Overview>Bots that join your Minecraft Bedrock server and help out. They gather, craft, build and farm, guard you from mobs, or fight you for practice. You control them from a web page or by typing in game chat.
+
+The web page has no password, so anyone on your network can give the bots orders. Don't open its port to the internet.
+
+Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</Overview>
+  <Requires>A Minecraft Bedrock Dedicated Server that you're allowed to bring bots to, with online-mode=false in its server.properties. Don't open a server like that to the internet. The project page lists which versions of the game work.</Requires>
+  <Category>GameServers: Tools:Utilities</Category>
+  <License>GPL-3.0-only</License>
+  <ExtraSearchTerms>minecraft bedrock bot bots helper npc</ExtraSearchTerms>
+  <WebUI>http://[IP]:[PORT:8440]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/FlaxenBobcat/bedrock-bot/main/docker/unraid/bedrock-bot.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/FlaxenBobcat/bedrock-bot/main/docker/unraid/icon.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <Config Name="Minecraft server address" Target="MC_HOST" Default="" Mode="" Description="The address of your Minecraft server on your network. Not localhost, even if it runs on this Unraid server." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Minecraft server port" Target="MC_PORT" Default="19132" Mode="" Description="The port of your Minecraft server." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Address of this Unraid server" Target="PANEL_HOSTS" Default="" Mode="" Description="What you type in the browser to reach this Unraid server, such as its IP address or tower.local, without http or a port. Separate several with commas. Under any other address the page only says: Wrong address." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Web page port" Target="8440" Default="8440" Mode="tcp" Description="The port of the page where you control the bots." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="Bots' files" Target="/data" Default="/mnt/user/appdata/bedrock-bot" Mode="rw" Description="Where the bots' settings, logs, queues and skins are kept." Type="Path" Display="advanced" Required="true" Mask="false"/>
+</Container>
