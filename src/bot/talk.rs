@@ -14,6 +14,7 @@ use super::handover::{any_of, kind_of};
 use super::pens::animal_named;
 use super::places::tidy_name;
 use super::planner::Token;
+use super::trade::enchantment_named;
 use crate::game::data::data;
 
 #[cfg(test)]
@@ -28,7 +29,7 @@ const MOST: i32 = 2304;
 
 const NO_IDEA: &str = "I don't know that one. Say help to hear what I can do.";
 const NO_TELEPORT: &str = "I can't teleport. Say \"come here\" and I'll walk.";
-const NO_TRADING: &str = "I can't trade. Ask me to get things or to hand you mine.";
+const NO_TRADING: &str = "Say what to trade: \"buy 6 bread\", or \"sell your wheat\".";
 const NO_ENCHANTING: &str = "I can't enchant yet. I can make gear, though: say \"gear up\".";
 const NO_ATTACKING: &str = "I only fight what comes near. Try \"guard me\".";
 const TOO_MUCH: &str = "That's a lot at once. Give me two or three things.";
@@ -88,7 +89,7 @@ pub fn is_question(order: &[String]) -> bool {
 /// about a place.
 pub fn is_passing(order: &[String]) -> bool {
     is_question(order)
-        || order.first().is_some_and(|name| name == "stock")
+        || order.first().is_some_and(|name| name == "stock" || name == "trades")
         || order.first().is_some_and(|name| name == "place") && order.get(1).is_none_or(|what| what != "go")
 }
 
@@ -262,7 +263,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
-    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around";
+    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around \
+    sell buy sells buys villager villagers trades";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -274,7 +276,10 @@ const COMMON: &str = "about after again also always am an around as at back bad 
     were will wish won word work works would year yet attacked attacking lost dead dying died hurt soon later being coming stopped \
     stops waiting working worked left lets ready sorry weather rain cold hot fire lava call called name town city castle camp spawn \
     portal tower bridge library barn stable garden forest lake river hill mountain beach island temple outpost school church market \
-    arena harbor port field cave shop";
+    arena harbor port field cave shop \
+    mending silk touch unbreaking fortune sharpness smite protection feather falling thorns respiration depth strider aqua affinity \
+    knockback aspect looting efficiency power punch flame infinity luck lure frost walker impaling riptide loyalty channeling \
+    multishot piercing quick charge soul speed swift sneak burst density breach lunge";
 
 /// The words that the game's names are made of: "sugar cane".
 static IN_ITEM_NAMES: LazyLock<HashSet<&str>> = LazyLock::new(|| data().items.iter().flat_map(|i| i.name.split('_')).collect());
@@ -549,6 +554,29 @@ fn stock_question(words: &[String], ears: &Ears) -> Option<Order> {
     item_of(starts_with_article(thing), ears).filter(|_| is_ours).map(|token| order(&["stock", token]))
 }
 
+/// "what do the villagers sell", "who sells bread": the order for it.
+fn trade_question(words: &[String], ears: &Ears) -> Option<Order> {
+    const ALL: [&str; 9] = [
+        "what do the villagers sell",
+        "what do the villagers buy",
+        "what do the villagers have",
+        "what do the villagers trade",
+        "what can we buy",
+        "what can you buy",
+        "what can i buy",
+        "what are the trades",
+        "trades",
+    ];
+    const ABOUT: [&str; 6] = ["who sells", "who buys", "does anyone sell", "do the villagers sell", "does anyone buy", "trades"];
+    let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
+    if is_any(words, &ALL) {
+        return Some(order(&["trades"]));
+    }
+    let thing = ABOUT.iter().find_map(|p| after(words, p)).map(starts_with_article)?;
+    let thing = after(thing, "any").unwrap_or(thing);
+    enchantment_named(&thing.join(" ")).or_else(|| item_of(thing, ears)).map(|token| order(&["trades", token]))
+}
+
 fn question(words: &[String]) -> Option<Question> {
     use Question::{Bag, Doing, Help, How, Places, Where, Why};
     let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
@@ -720,6 +748,9 @@ enum Verb {
     Teleport,
     Build,
     Trade,
+    Buy,
+    Sell,
+    LookAtVillagers,
     Enchant,
     Attack,
     Shear,
@@ -734,7 +765,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 40] = [
+const VERBS: [(Verb, &str); 43] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -804,7 +835,13 @@ const VERBS: [(Verb, &str); 40] = [
     ),
     (Verb::Teleport, "teleport|tp"),
     (Verb::Build, "build|build me"),
-    (Verb::Trade, "trade|sell|buy"),
+    (Verb::Trade, "trade"),
+    (Verb::Buy, "buy|go buy|go and buy|buy me|buy us|go buy me"),
+    (Verb::Sell, "sell|go sell|go and sell"),
+    (
+        Verb::LookAtVillagers,
+        "look at the villagers|check the villagers|check the trades|look at the trades|trade with the villagers|trade with villagers|visit the villagers|villagers",
+    ),
     (Verb::Enchant, "enchant"),
     (Verb::Attack, "attack"),
     (Verb::Shear, "shear"),
@@ -1286,6 +1323,8 @@ impl Plan {
             }
             Verb::Teleport => return cannot(NO_TELEPORT),
             Verb::Trade => return cannot(NO_TRADING),
+            Verb::Buy | Verb::Sell => self.trade(verb == Verb::Sell, phrase, rest, ears)?,
+            Verb::LookAtVillagers => self.push(order(&["villagers"])),
             Verb::Enchant => return cannot(NO_ENCHANTING),
             Verb::Attack => return cannot(NO_ATTACKING),
             Verb::Shear => {
@@ -1605,6 +1644,44 @@ impl Plan {
         Ok(())
     }
 
+    /// "buy me 6 bread", "sell all your wheat to the villagers", "buy a mending book"
+    fn trade(&mut self, is_sale: bool, phrase: &str, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        const WHERE: [&str; 9] = [
+            "from the villagers",
+            "from the villager",
+            "from a villager",
+            "from villagers",
+            "to the villagers",
+            "to the villager",
+            "to a villager",
+            "to villagers",
+            "for emeralds",
+        ];
+        let rest = WHERE.iter().find_map(|w| before(rest, w)).unwrap_or(rest);
+        let for_me = before(rest, "for me").or_else(|| before(rest, "for us"));
+        let to_hand_over = !is_sale && (for_me.is_some() || phrase.ends_with(" me") || phrase.ends_with(" us"));
+        let (amount, rest) = amount_at(for_me.unwrap_or(rest)).unwrap_or((Amount::Usual, for_me.unwrap_or(rest)));
+        let magic = enchantment_named(&starts_with_article(rest).join(" ")).filter(|_| !is_sale);
+        let Some(token) = magic.or_else(|| item_of(rest, ears)) else {
+            let (question, template) = if is_sale { ("Sell what?", "sell {}") } else { ("Buy what?", "buy {}") };
+            return ask(question, template, Slot::Item, None);
+        };
+        let count = match amount {
+            Amount::Exactly(n) => Some(n),
+            _ if to_hand_over && magic.is_none() => Some(usual(token)),
+            _ => None,
+        };
+        let count = count.map(|n| n.to_string());
+        let mut trade = order(&[if is_sale { "sell" } else { "buy" }, token]);
+        trade.extend(count.clone());
+        self.push(trade);
+        if to_hand_over {
+            let what = if magic.is_some() { "enchanted_book" } else { token };
+            self.owed.push(order(&["give", what, count.as_deref().unwrap_or("1"), "@me"]));
+        }
+        Ok(())
+    }
+
     /// "breed two pairs of cows", "breed the animals"
     fn breed(&mut self, rest: &[String]) -> Result<(), Trouble> {
         const SMALL: &str = "a the some our my your more of pair pairs animals animal livestock in pen for food them me us";
@@ -1758,7 +1835,7 @@ pub fn understand(text: &str, ears: &Ears) -> Heard {
         }
         // "you ok" is a question before it loses the "ok".
         let plain = without_politeness(clause);
-        if let Some(order) = stock_question(clause, ears).or_else(|| stock_question(plain, ears)) {
+        if let Some(order) = [clause, plain].into_iter().find_map(|c| stock_question(c, ears).or_else(|| trade_question(c, ears))) {
             plan.push(order);
             continue;
         }
@@ -1840,7 +1917,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         !words.is_empty() && (ears.item)(&words.join("_").to_lowercase()).is_some()
     };
     match name.to_lowercase().as_str() {
-        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" => args.is_empty(),
+        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
         "say" | "move" | "area" => true,
         "skill" => matches!(args, [] | ["on" | "off"]),
         "come" | "follow" | "guard" | "deposit" => match args {
@@ -1868,7 +1945,12 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             words.eq_ignore_ascii_case("home") || tidy_name(&words).is_ok_and(|name| ears.places.contains(&name))
         }),
         "stock" => args.is_empty() || counted(args),
-        "get" | "take" | "plan" | "mine" | "farm" | "plant" => counted(args),
+        "trades" => args.is_empty() || enchantment_named(&args.join(" ")).is_some() || counted(args),
+        "buy" => {
+            let words = args.split_last().filter(|(n, rest)| number(n) && !rest.is_empty()).map_or(args, |a| a.1);
+            enchantment_named(&words.join(" ")).is_some() || counted(args)
+        }
+        "get" | "take" | "sell" | "plan" | "mine" | "farm" | "plant" => counted(args),
         "fish" => match args {
             [] => true,
             [n] => number(n),

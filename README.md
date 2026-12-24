@@ -85,6 +85,9 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `bring <item> [count] [player]` | Takes something out of the chests at home and hands it over |
 | `store` | Puts away what it doesn't need, in the chests at home |
 | `chests` | Looks in all the chests at home again |
+| `villagers` | Goes round the villagers nearby and remembers what each of them buys and sells |
+| `trades [item]` | Says who sells or buys what. `trades mending` finds an enchanted book. |
+| `buy <item> [count]`, `sell <item> [count]` | Trades with the villager that has the best price. Without a number it buys one lot, or sells all it carries. |
 | `take <item> [count]`, `deposit` | Takes items from the nearest chest, or empties its bag into it |
 | `give <item> [count] [player]` | Hands over items. `give gear` gives spare gear, `give all` nearly everything. |
 | `return [player]` | Hands back what it picked up when you died |
@@ -106,6 +109,14 @@ Once a bot has a home chest, it keeps track of every chest and barrel within 16 
 It keeps its tools, weapons, armour, some food, torches, a stack of building blocks and anything it's holding for a player. It leaves trapped chests alone, puts nothing in a chest that touches a hopper, and never digs or builds to reach a chest. Your home chest is the exception: it uses that one whatever kind it is.
 
 Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
+
+### Trading with villagers
+
+Take a bot to a village and say `Rex, look at the villagers`. It walks up to each one within 48 blocks and remembers what they buy and sell. Your other bots know it too, as long as they run from the same console.
+
+Then say "buy 12 bread", "buy me a mending book" or "sell your wheat". The bot goes to the villager with the best price, and on to the next one if that one runs out. It pays with what it carries, and fetches the rest from the chests at home. It never uses anything enchanted or renamed as payment, or anything it's holding for a player. On its way to a villager's side it doesn't dig or build.
+
+Villagers don't trade while they sleep, and a baby or one without work has nothing to sell.
 
 ### Keeping animals
 
@@ -199,7 +210,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Hands you items | Yes | |
 | Brings back your things after you die | Yes | |
 | Offers food, a totem or a spare tool | Yes | |
-| Trades with villagers | No | |
+| Buys from villagers and sells to them, at the best price it knows | Yes | |
 | Warns you about danger | No | |
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
@@ -255,6 +266,6 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of t
 
 ## Credits
 
-The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory and for breeding animals come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The 3D view is drawn with [three.js](https://threejs.org), and the idea for it comes from [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) by PrismarineJS. The ten skins were drawn for this project and have the same licence as the code.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory, for breeding animals and for trading with villagers come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The 3D view is drawn with [three.js](https://threejs.org), and the idea for it comes from [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) by PrismarineJS. The ten skins were drawn for this project and have the same licence as the code.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

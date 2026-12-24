@@ -16,14 +16,14 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 34] = [
+pub const FROM_PANEL: [&str; 38] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
-    "breed", "light",
+    "breed", "light", "trades", "villagers", "buy", "sell",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
-const QUESTIONS: [&str; 7] = ["help", "pos", "map", "status", "say", "plan", "stock"];
+const QUESTIONS: [&str; 8] = ["help", "pos", "map", "status", "say", "plan", "stock", "trades"];
 
 const MOST: i32 = 2304;
 
@@ -222,6 +222,10 @@ impl Bot {
             "stock" => self.order_stock(args),
             "chests" => self.order_chests(),
             "store" => self.order_store(),
+            "trades" => self.order_trades(args),
+            "villagers" => self.order_villagers(),
+            "buy" => self.order_trade(args, false),
+            "sell" => self.order_trade(args, true),
             "bring" => self.order_bring(args, sender),
             "fetch" => self.order_fetch(args),
             "harvest" => {
@@ -294,6 +298,10 @@ impl Bot {
             "stock [item]",
             "bring <item> [count] [player]",
             "store",
+            "trades [item]",
+            "villagers",
+            "buy <item> [count]",
+            "sell <item> [count]",
             "chests",
             "harvest",
             "fish [count]",

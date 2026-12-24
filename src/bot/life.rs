@@ -17,6 +17,7 @@ use super::course::Plans;
 use super::places::Places;
 use super::stores::Stores;
 use super::survey::Scout;
+use super::trade::Traders;
 use super::work::Again;
 use crate::net::identity::Passport;
 use crate::path::router::Own;
@@ -167,6 +168,11 @@ impl Settings {
     /// And so is what's in the chests.
     pub fn stores_file(&self) -> PathBuf {
         self.names_file_or_own().with_file_name("chests.json")
+    }
+
+    /// And what villagers sell.
+    pub fn traders_file(&self) -> PathBuf {
+        self.names_file_or_own().with_file_name("traders.json")
     }
 }
 
@@ -363,6 +369,7 @@ pub struct Life {
     pub own: RefCell<Own>,
     pub buildings: Register,
     pub stores: Stores,
+    pub traders: Traders,
     /// Pens whose animals we breed and may eat.
     pub(super) pens: Watched<Places>,
     /// The chest to fill.
@@ -393,6 +400,7 @@ impl Life {
             friends: Friends::new(Some(names_file)),
             buildings: Register::new(settings.buildings_file.clone().unwrap_or_else(|| settings.folder.join("buildings.json"))),
             stores: Stores::new(settings.stores_file()),
+            traders: Traders::new(settings.traders_file()),
             listeners: Listeners::new(settings.listen_file.clone()),
             pens: Watched::new(Some(settings.pens_file())),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),

@@ -128,6 +128,7 @@ pub struct Work {
     pub(super) cause: RefCell<String>,
     pub gather: super::gather::Memory,
     pub(super) pens: super::pens::Memory,
+    pub(super) trading: super::trade::Memory,
     /// What building has taught about which click gives which block.
     pub lessons: RefCell<super::build::aim::Lessons>,
     pub(super) watch: super::watch::Watch,
