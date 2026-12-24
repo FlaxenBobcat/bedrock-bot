@@ -14,8 +14,13 @@ use crate::skin::Skin;
 use crate::web::{Ask, Reply};
 
 pub const LONGEST_ORDER: usize = 2000;
-/// The longest thing a bot's page sends is a building plan.
-pub const LONGEST: usize = plans::LONGEST_UPLOAD;
+/// The longest thing a page sends other than a building plan is a skin.
+const LONGEST: usize = 1 << 20;
+
+/// The most that may be sent to an address.
+pub fn longest(path: &str) -> usize {
+    if path.ends_with("/plan") { plans::LONGEST_UPLOAD } else { LONGEST }
+}
 
 /// An order as a page sends it.
 #[derive(Debug, Deserialize)]
@@ -57,7 +62,7 @@ impl Handle {
 }
 
 /// Answers the page of one bot. `path` starts after the address of the page itself.
-pub async fn answer(bot: &Handle, pictures: &Pictures, path: &str, ask: &Ask) -> Reply {
+pub async fn answer(bot: &Handle, pictures: &Pictures, path: &str, ask: Ask) -> Reply {
     match (ask, path) {
         (Ask::Get(..), "") => Reply::text("text/html", include_str!("../assets/pages/panel.html")),
         (Ask::Get(..), "panel.css") => Reply::text("text/css", include_str!("../assets/pages/panel.css")),
@@ -76,15 +81,15 @@ pub async fn answer(bot: &Handle, pictures: &Pictures, path: &str, ask: &Ask) ->
         },
         (Ask::Get(..), path) if let Some(reply) = pictures.answer(path).await => reply,
         (Ask::Post(_, body), "plan") => {
-            let Ok(wish) = serde_json::from_slice(body) else { return Reply::error(400, "Not understood") };
             let Some(report) = bot.state().await else { return Reply::error(503, GONE) };
-            match plans::take(&report.plans_folder, wish) {
-                Ok(told) => Reply::json(&told),
-                Err(why) => Reply::error(400, why),
+            match plans::answer(report.plans_folder, body).await {
+                Some(Ok(told)) => Reply::json(&told),
+                Some(Err(why)) => Reply::error(400, why),
+                None => Reply::error(400, "Not understood"),
             }
         }
         (Ask::Post(_, body), "command") if body.len() <= LONGEST_ORDER => {
-            let Ok(Command { name, args }) = serde_json::from_slice(body) else { return Reply::error(400, "Bad command") };
+            let Ok(Command { name, args }) = serde_json::from_slice(&body) else { return Reply::error(400, "Bad command") };
             let args = args
                 .into_iter()
                 .map(|a| match a {

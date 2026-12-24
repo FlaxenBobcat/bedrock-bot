@@ -102,12 +102,17 @@ $('surface').onclick = () => command('surface')
 
 // ---- Building plans ----
 const plans = $('build').elements.plan
-async function showPlan (data) {
-  const name = data?.name || plans.value
+async function showPlan (file) {
+  const name = file?.name || plans.value
   if (!name) { $('plan-text').textContent = 'No plans yet. Choose a .schem, .schematic, .litematic or .mcstructure file.'; return }
+  $('plan-text').textContent = `Reading ${name}. A big one takes a while.`
+  // A new file goes along as it is, on the line after its name.
+  const parts = [JSON.stringify({ name }), ...(file ? ['\n', file] : [])]
   try {
-    const r = await fetch('plan', { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(data || { name }) })
+    const r = await fetch('plan', { method: 'POST', headers: { 'x-panel': '1' }, body: new Blob(parts) })
     const j = await r.json()
+    // Another may have been chosen meanwhile.
+    if (!file && plans.value !== name) return
     $('plan-text').textContent = j.text || j.error
     return j.error ? undefined : j
   } catch { $('plan-text').textContent = "Couldn't reach the bot." }
@@ -126,9 +131,8 @@ $('plan-file').onchange = async () => {
   const file = $('plan-file').files[0]
   $('plan-file').value = '' // so the same file can be chosen again
   if (!file) return
-  if (file.size > 4 * 1024 * 1024) { $('plan-text').textContent = 'That file is too big for a plan. It may be 4 MB at most.'; return }
-  const url = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(file) })
-  const told = await showPlan({ name: file.name, data: url.slice(url.indexOf(',') + 1) })
+  if (file.size > 256 * 1024 * 1024) { $('plan-text').textContent = 'That file is too big for a plan. It may be 256 MB at most.'; return }
+  const told = await showPlan(file)
   if (told) showPlans(told.name)
 }
 $('build').onsubmit = (e) => {

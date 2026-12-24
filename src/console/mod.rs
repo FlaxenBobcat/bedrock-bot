@@ -833,8 +833,9 @@ impl Console {
     }
 
     /// Keeps a plan from the page, or tells about one.
-    fn take_plan(&self, wish: plans::Wish) -> Reply {
-        plans::take(&self.plans_folder(), wish).or_else(|why| refuse(400, why))
+    async fn take_plan(&self, sent: Vec<u8>) -> Reply {
+        let told = plans::answer(self.plans_folder(), sent).await;
+        told.unwrap_or_else(|| Err("Not understood".into())).or_else(|why| refuse(400, why))
     }
 
     // ---- The map ----

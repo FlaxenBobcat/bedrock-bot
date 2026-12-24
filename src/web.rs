@@ -120,7 +120,7 @@ async fn read_body(mut body: Incoming, most: usize) -> Option<Vec<u8>> {
 
 /// Other websites open in the same browser can reach this PC's ports. The check of the address stops them reading a page
 /// under another name, and the custom header can't be sent from another site, so they can't give orders.
-async fn understand(request: Request<Incoming>, names: &Names, most: usize) -> Result<Ask, Reply> {
+async fn understand(request: Request<Incoming>, names: &Names, longest: fn(&str) -> usize) -> Result<Ask, Reply> {
     if !names.include(request.headers().get(HOST).and_then(|h| h.to_str().ok()).unwrap_or_default()) {
         return Err(Reply::error(403, "Wrong address"));
     }
@@ -134,6 +134,7 @@ async fn understand(request: Request<Incoming>, names: &Names, most: usize) -> R
     if request.headers().get("x-panel").is_none_or(|v| v != "1") {
         return Err(Reply::error(403, "Not from our own page"));
     }
+    let most = longest(&path);
     read_body(request.into_body(), most).await.map(|body| Ask::Post(path, body)).ok_or_else(|| Reply::error(413, "Too long"))
 }
 
@@ -170,8 +171,9 @@ impl Names {
     }
 }
 
-/// Answers pages for good. `outside`: see `Names`; without it only this PC can open them. Needs a `LocalSet` around it.
-pub async fn serve<F>(listener: TcpListener, outside: Option<Vec<String>>, most: usize, answer: impl Fn(Ask) -> F + Clone + 'static)
+/// Answers pages for good. `outside`: see `Names`; without it only this PC can open them. `longest`: the
+/// most that may be sent to an address. Needs a `LocalSet` around it.
+pub async fn serve<F>(listener: TcpListener, outside: Option<Vec<String>>, longest: fn(&str) -> usize, answer: impl Fn(Ask) -> F + Clone + 'static)
 where
     F: Future<Output = Reply> + 'static,
 {
@@ -185,7 +187,7 @@ where
         let service = service_fn(move |request| {
             let (answer, names) = (answer.clone(), names.clone());
             async move {
-                let reply = match understand(request, &names, most).await {
+                let reply = match understand(request, &names, longest).await {
                     Ok(ask) => answer(ask).await,
                     Err(refusal) => refusal,
                 };

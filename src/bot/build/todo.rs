@@ -128,6 +128,17 @@ pub fn bill(cells: impl IntoIterator<Item = u16>) -> BTreeMap<&'static str, u32>
     all
 }
 
+/// All that a plan takes.
+pub fn bill_of(plan: &Blueprint) -> BTreeMap<&'static str, u32> {
+    let mut all = BTreeMap::new();
+    for (&state, &cells) in plan.tally() {
+        if let Some((item, count)) = needs(state) {
+            *all.entry(item).or_insert(0) += count * cells;
+        }
+    }
+    all
+}
+
 /// Leaves these materials for later, as long as there's anything else to place. Only for what stands or hangs on other
 /// blocks: nothing gets built on it, so the rest can't miss it. True if there's nothing else left.
 pub fn put_off(place: &mut Vec<(Pos, u16)>, later: &[&str]) -> bool {

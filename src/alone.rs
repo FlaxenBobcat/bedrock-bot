@@ -22,10 +22,11 @@ async fn serve_page(port: u16, bot: Handle, pictures: Rc<Pictures>) {
                 let (bot, pictures) = (bot.clone(), pictures.clone());
                 async move {
                     let (Ask::Get(path, _) | Ask::Post(path, _)) = &ask;
-                    panel::answer(&bot, &pictures, path.trim_start_matches('/'), &ask).await
+                    let path = path.trim_start_matches('/').to_string();
+                    panel::answer(&bot, &pictures, &path, ask).await
                 }
             };
-            web::serve(listener, None, panel::LONGEST, answer).await;
+            web::serve(listener, None, panel::longest, answer).await;
         }
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => journal.log(format!("Control panel not available: port {port} is already in use")),
         Err(e) => journal.log(format!("Control panel not available: {e}")),

@@ -77,7 +77,6 @@ impl Console {
     async fn obey(self: &Rc<Self>, what: &str, body: &[u8]) -> Result<Value, Refusal> {
         match what {
             "skin" => return self.set_skin(read(body)?),
-            "plan" => return self.take_plan(read(body)?),
             "test" => {
                 let Server { host, port, offline } = read::<Setup>(body)?.server()?;
                 return Ok(json!(check(&host, port, offline).await));
@@ -118,8 +117,8 @@ impl Console {
     }
 
     async fn answer(self: Rc<Self>, ask: Ask) -> Reply {
-        let result = match &ask {
-            Ask::Get(path, query) => {
+        let result = match ask {
+            Ask::Get(ref path, ref query) => {
                 let name = query.strip_prefix("name=").unwrap_or_default();
                 match path.as_str() {
                     "/" => return Reply::text("text/html", include_str!("../../assets/pages/console.html")),
@@ -142,12 +141,13 @@ impl Console {
                         // Its address changes along with it.
                         return self.land_picture(which).await.map_or_else(Reply::not_found, |png| Reply::text("image/png", png).to_keep());
                     }
-                    path => return self.answer_other(path, &ask).await,
+                    path => return self.answer_other(path, Ask::Get(path.into(), String::new())).await,
                 }
             }
             Ask::Post(path, body) => match path.strip_prefix("/api/") {
-                Some(what) => self.obey(what, body).await,
-                None => return self.answer_other(path, &ask).await,
+                Some("plan") => self.take_plan(body).await,
+                Some(what) => self.obey(what, &body).await,
+                None => return self.answer_other(&path.clone(), Ask::Post(path, body)).await,
             },
         };
         match result {
@@ -157,7 +157,7 @@ impl Console {
     }
 
     /// Each bot's own page is at /bot/<name>/.
-    async fn answer_other(&self, path: &str, ask: &Ask) -> Reply {
+    async fn answer_other(&self, path: &str, ask: Ask) -> Reply {
         if let Ask::Get(..) = ask
             && let Some(reply) = self.pictures.answer(path.trim_start_matches('/')).await
         {
@@ -179,5 +179,5 @@ impl Console {
 
 /// Serves the page for good. `outside`: as in `Setup`.
 pub async fn serve(console: Rc<Console>, listener: TcpListener, outside: Option<Vec<String>>) {
-    web::serve(listener, outside, panel::LONGEST, move |ask| console.clone().answer(ask)).await;
+    web::serve(listener, outside, panel::longest, move |ask| console.clone().answer(ask)).await;
 }

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use flate2::read::GzDecoder;
 use rustc_hash::FxHashMap;
@@ -12,17 +12,20 @@ use serde::Deserialize;
 use super::cuboid::Cuboid;
 use super::data::data;
 use super::kind::kind_of;
-use crate::proto::buf::Reader;
+use crate::proto::buf::{Broken, Reader};
 use crate::proto::nbt::{self, Form, Tag};
 use crate::proto::{Pos, pos};
 
 static PACKED: &[u8] = include_bytes!("../../assets/data/java.json.gz");
 
-/// The longest side of a plan, and the most cells in all.
-const LONGEST: i64 = 512;
-const MOST_CELLS: i64 = 4_000_000;
+/// The longest side of a plan, how high it may go, and the most cells in all, which take two bytes each.
+const LONGEST: i64 = 2048;
+const HIGHEST: i64 = 512;
+const MOST_CELLS: i64 = 200_000_000;
 /// The most that a packed file may grow to.
-const MOST_BYTES: u64 = 64 << 20;
+const MOST_BYTES: u64 = 512 << 20;
+/// A cell the plan says nothing about.
+const NOTHING: u16 = u16::MAX;
 
 /// The properties that somebody chose when building. The server sees to the others, such as how a fence connects.
 pub const CHOSEN: [&str; 17] = [
@@ -165,23 +168,29 @@ pub fn item_for(state: u16) -> Option<(&'static str, u32)> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blueprint {
     pub size: Pos,
-    /// A state for each cell, by y, z and x. None: whatever is there may stay.
-    cells: Vec<Option<u16>>,
+    /// A state for each cell, by y, z and x, or `NOTHING`: whatever is there may stay.
+    cells: Vec<u16>,
+    /// How many cells there are of each state, once that's been asked for.
+    tally: OnceLock<BTreeMap<u16, u32>>,
     /// What we can't make sense of, and how many of each.
     pub unknown: BTreeMap<String, u32>,
 }
 
 impl Blueprint {
     pub fn new(size: Pos) -> Blueprint {
-        Blueprint { size, cells: vec![None; size.x as usize * size.y as usize * size.z as usize], unknown: BTreeMap::new() }
+        let cells = vec![NOTHING; size.x as usize * size.y as usize * size.z as usize];
+        Blueprint { size, cells, tally: OnceLock::new(), unknown: BTreeMap::new() }
     }
 
     fn sized(x: i64, y: i64, z: i64) -> Result<Blueprint, String> {
         if [x, y, z].iter().any(|&n| n < 1) {
             return Err("the plan is empty".into());
         }
-        if [x, y, z].iter().any(|&n| n > LONGEST) || x * y * z > MOST_CELLS {
-            return Err(format!("the plan is too big: {x} x {y} x {z}"));
+        if [x, y, z].iter().any(|&n| n > LONGEST) || y > HIGHEST || x * y * z > MOST_CELLS {
+            return Err(format!(
+                "the plan is too big: {x} x {y} x {z}. I can take {LONGEST} blocks long and wide and {HIGHEST} high, and {} million blocks of space in all",
+                MOST_CELLS / 1_000_000
+            ));
         }
         Ok(Blueprint::new(pos(x as i32, y as i32, z as i32)))
     }
@@ -192,26 +201,29 @@ impl Blueprint {
     }
 
     pub fn at(&self, p: Pos) -> Option<u16> {
-        self.cells[self.place(p)?]
+        Some(self.cells[self.place(p)?]).filter(|&s| s != NOTHING)
     }
 
     pub fn set(&mut self, p: Pos, state: u16) {
         if let Some(i) = self.place(p) {
-            self.cells[i] = Some(state);
+            self.cells[i] = state;
+            self.tally.take();
         }
     }
 
     /// Leaves whatever is in a cell.
     pub fn unset(&mut self, p: Pos) {
         if let Some(i) = self.place(p) {
-            self.cells[i] = None;
+            self.cells[i] = NOTHING;
+            self.tally.take();
         }
     }
 
     /// Every cell that has something to say, from the bottom up.
     pub fn cells(&self) -> impl Iterator<Item = (Pos, u16)> {
         let (x, z) = (self.size.x as usize, self.size.z as usize);
-        self.cells.iter().enumerate().filter_map(move |(i, s)| Some((pos((i % x) as i32, (i / x / z) as i32, (i / x % z) as i32), (*s)?)))
+        let known = self.cells.iter().enumerate().filter(|c| *c.1 != NOTHING);
+        known.map(move |(i, &s)| (pos((i % x) as i32, (i / x / z) as i32, (i / x % z) as i32), s))
     }
 
     /// The same, of the cells in a box of the plan.
@@ -221,20 +233,42 @@ impl Blueprint {
 
     /// How many blocks there are to put down.
     pub fn count(&self) -> usize {
-        self.cells().filter(|c| kind_of(c.1).name != "air").count()
+        self.tally().iter().filter(|t| kind_of(*t.0).name != "air").map(|t| *t.1 as usize).sum()
+    }
+
+    /// How many cells there are of each state. Counted once: a big plan has millions.
+    pub fn tally(&self) -> &BTreeMap<u16, u32> {
+        self.tally.get_or_init(|| {
+            let mut counts = vec![0; usize::from(NOTHING) + 1];
+            self.cells.iter().for_each(|&s| counts[usize::from(s)] += 1);
+            (0..NOTHING).zip(counts).filter(|c| c.1 > 0).collect()
+        })
     }
 
     /// Without the empty space around it.
-    fn trimmed(self) -> Result<Blueprint, String> {
-        let built = || self.cells().filter(|c| kind_of(c.1).name != "air").map(|c| c.0);
-        let ends = |axis: fn(Pos) -> i32| Some((built().map(axis).min()?, built().map(axis).max()?));
-        let (Some(x), Some(y), Some(z)) = (ends(|p| p.x), ends(|p| p.y), ends(|p| p.z)) else { return Err("the plan is empty".into()) };
-        let mut new = Blueprint::new(pos(x.1 - x.0 + 1, y.1 - y.0 + 1, z.1 - z.0 + 1));
-        for (p, state) in self.cells() {
-            new.set(pos(p.x - x.0, p.y - y.0, p.z - z.0), state);
+    fn trimmed(mut self) -> Result<Blueprint, String> {
+        let mut built = self.cells().filter(|c| kind_of(c.1).name != "air").map(|c| c.0);
+        let first = built.next().ok_or("the plan is empty")?;
+        let (min, max) =
+            built.fold((first, first), |(a, b), p| (pos(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z)), pos(b.x.max(p.x), b.y.max(p.y), b.z.max(p.z))));
+        let size = pos(max.x - min.x + 1, max.y - min.y + 1, max.z - min.z + 1);
+        if size == self.size {
+            return Ok(self);
         }
-        new.unknown = self.unknown;
-        Ok(new)
+        // Moved up within the list, row by row, as a second one might not fit in memory.
+        let (wide, mut end) = (size.x as usize, 0);
+        for y in min.y..=max.y {
+            for z in min.z..=max.z {
+                let row = self.place(pos(min.x, y, z)).expect("it lies within the plan");
+                self.cells.copy_within(row..row + wide, end);
+                end += wide;
+            }
+        }
+        self.cells.truncate(end);
+        self.cells.shrink_to_fit();
+        self.tally.take();
+        self.size = size;
+        Ok(self)
     }
 
     /// Reads a file of any of the kinds we know.
@@ -245,10 +279,16 @@ impl Blueprint {
             GzDecoder::new(bytes).take(MOST_BYTES).read_to_end(&mut open).map_err(|_| "the file is damaged")?;
         }
         let bytes = if is_packed { &open[..] } else { bytes };
-        let tree = |form| nbt::read(&mut Reader::new(bytes), form).ok();
+        let mut is_too_full = false;
         // Only the files of the Java edition are packed, as a rule.
         for form in if is_packed { [Form::Big, Form::Fixed] } else { [Form::Fixed, Form::Big] } {
-            let Some(tree) = tree(form) else { continue };
+            let tree = match nbt::read(&mut Reader::new(bytes), form) {
+                Ok(tree) => tree,
+                Err(Broken(why)) => {
+                    is_too_full |= why == "a tree holds too much";
+                    continue;
+                }
+            };
             let read = if tree.get("structure").is_some() {
                 from_structure(&tree)
             } else if tree.get("Regions").is_some() {
@@ -263,7 +303,11 @@ impl Blueprint {
             } else {
                 continue;
             };
+            drop(tree);
             return read?.trimmed();
+        }
+        if is_too_full {
+            return Err("it holds too much besides blocks, such as what's in its chests. Save it again without that".into());
         }
         Err("it isn't a building I can read. I know .schem, .schematic, .litematic and .mcstructure files".into())
     }
@@ -346,7 +390,7 @@ fn from_litematic(tree: &Tag) -> Result<Blueprint, String> {
             Ok([number(v, "x")?, number(v, "y")?, number(v, "z")?])
         };
         let (at, size) = (three("Position")?, three("Size")?);
-        if size.iter().any(|n| n.abs() > LONGEST) || at.iter().any(|n| n.abs() > 1 << 24) {
+        if size.iter().any(|n| n.unsigned_abs() > LONGEST as u64) || at.iter().any(|n| n.abs() > 1 << 24) {
             return Err("the plan is too big".into());
         }
         // A side can point backwards.
@@ -459,6 +503,50 @@ mod tests {
                 assert!(is_same, "{name} at {p:?}: {} and {}", kind_of(state).name, kind_of(found).name);
             }
         }
+    }
+
+    #[test]
+    fn empty_space_around_a_plan_is_cut_off() {
+        let (stone, air) = (data().block("stone").unwrap().state, data().block("air").unwrap().state);
+        let mut plan = Blueprint::new(pos(6, 5, 7));
+        for (y, z, x) in in_layers(plan.size) {
+            plan.set(pos(x, y, z), air);
+        }
+        plan.set(pos(1, 1, 2), stone);
+        plan.set(pos(4, 3, 5), stone);
+        plan.unset(pos(2, 2, 3));
+        let plan = plan.trimmed().unwrap();
+        assert_eq!((plan.size, plan.count(), plan.cells().count()), (pos(4, 3, 4), 2, 4 * 3 * 4 - 1));
+        assert_eq!([pos(0, 0, 0), pos(3, 2, 3), pos(1, 1, 1), pos(2, 1, 1)].map(|p| plan.at(p)), [Some(stone), Some(stone), None, Some(air)]);
+        assert!(Blueprint::new(pos(3, 3, 3)).trimmed().is_err());
+    }
+
+    /// The front of a `.schem` that says how big it is.
+    fn sized(sides: [u16; 3]) -> Vec<u8> {
+        let mut file = vec![10, 0, 0];
+        for (name, side) in ["Width", "Height", "Length"].into_iter().zip(sides) {
+            file.extend([2, 0, name.len() as u8]);
+            file.extend(name.as_bytes());
+            file.extend(side.to_be_bytes());
+        }
+        file
+    }
+
+    #[test]
+    fn a_plan_that_is_too_big_is_turned_down_before_any_memory_goes_to_it() {
+        for sides in [[2049, 1, 1], [1, 513, 1], [2048, 512, 2048]] {
+            let file = [&sized(sides)[..], &[7, 0, 9], b"BlockData", &[0; 5]].concat();
+            let why = Blueprint::read(&file).unwrap_err();
+            assert!(why.starts_with("the plan is too big"), "{why}");
+        }
+    }
+
+    #[test]
+    fn says_so_when_the_chests_are_too_full() {
+        // Millions of empty compounds, as a list of what's in the chests can be.
+        let count = 3_000_000_u32;
+        let file = [&[10, 0, 0, 9, 0, 1, b'a', 10][..], &count.to_be_bytes(), &vec![0; count as usize + 1]].concat();
+        assert!(Blueprint::read(&file).unwrap_err().contains("chests"));
     }
 
     #[test]
