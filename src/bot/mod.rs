@@ -507,6 +507,7 @@ impl Bot {
         self.tick.set(self.tick.get() + 1);
         self.world.borrow_mut().check(self.tick.get(), &mut self.out.borrow_mut());
         self.mind_bag();
+        self.note_bag();
         self.mind_respawn();
         self.resume();
         self.mind_agenda();

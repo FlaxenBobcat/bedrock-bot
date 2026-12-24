@@ -9,6 +9,7 @@ use std::time::Instant;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
+use super::hands::GONE_AFTER;
 use super::life::End;
 use super::planner::Token;
 use super::script::{Next, Script, Step, until, wait};
@@ -81,6 +82,22 @@ fn is_deadly(deaths: &[(Pos, i64)], place: Pos) -> bool {
     deaths.iter().filter(|d| apart(d.0, place) < 32.0).count() > 1
 }
 
+/// The ticks between the bag being emptied and our hearing of the death that did it, at the very most.
+const JUST_NOW: i64 = 100;
+
+/// Whether there was anything to drop when we died: the bag may have been emptied already.
+fn had_things(last_carried: i64, now: i64) -> bool {
+    last_carried > 0 && now - last_carried <= JUST_NOW
+}
+
+/// About how far we get in a tick, with the odd detour.
+const PACE: f64 = 0.15;
+
+/// Whether things dropped `ago` ticks ago can still lie there by the time we've walked `away` blocks.
+fn can_still_be_there(ago: i64, away: f64) -> bool {
+    (ago as f64) + away / PACE < GONE_AFTER as f64
+}
+
 /// What jobs remember.
 #[derive(Default)]
 pub struct Work {
@@ -92,6 +109,8 @@ pub struct Work {
     pub lost: RefCell<FxHashMap<u64, i64>>,
     /// So many of the blocks we carry aren't for building with just now.
     pub(super) keep: Cell<u32>,
+    /// The last tick there was anything in the bag. The server empties it before it says that we've died.
+    carried: Cell<i64>,
     /// The crafting table we've put down ourselves.
     pub table: Cell<Option<Pos>>,
     /// Baby animals, by their unique ids.
@@ -222,6 +241,13 @@ impl Bot {
         *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });
     }
 
+    /// Called every tick.
+    pub fn note_bag(&self) {
+        if self.bag.items().iter().any(|i| !i.is_empty()) {
+            self.work.carried.set(self.tick.get());
+        }
+    }
+
     /// After dying everything has changed: begins the job again from the top.
     pub fn restart_job(self: &Rc<Self>, died_at: Vec3) {
         self.work.table.set(None);
@@ -229,7 +255,9 @@ impl Bot {
         self.work.deaths.borrow_mut().push((place, self.tick.get()));
         let Some(job) = self.work.job.take() else { return };
         let make = job.again.make.clone();
-        let lost = self.bag.items().iter().any(|i| !i.is_empty()).then_some(place);
+        self.note_bag();
+        let lost = had_things(self.work.carried.get(), self.tick.get()).then_some(place);
+        let died = self.tick.get();
         let bot = self.clone();
         drop(job.run);
         let run = Script::new(async move {
@@ -239,15 +267,15 @@ impl Bot {
             if let Some(place) = lost
                 && bot.bag.items().iter().all(Item::is_empty)
             {
-                bot.go_back_for(place).await;
+                bot.go_back_for(place, died).await;
             }
             make(bot).await
         });
         *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });
     }
 
-    /// Fetches what we lost when we died, but doesn't walk into the same thing again.
-    async fn go_back_for(self: &Rc<Self>, place: Pos) {
+    /// Fetches what we lost when we died, but doesn't walk into the same thing again, nor after things that are gone.
+    async fn go_back_for(self: &Rc<Self>, place: Pos, died: i64) {
         let cause = self.work.cause.borrow().clone();
         // Nothing is left of what fell into lava.
         if cause.contains("lava") {
@@ -260,6 +288,9 @@ impl Bot {
         self.work.deaths.borrow_mut().retain(|d| now - d.1 < LATELY);
         if self.is_night() && is_deadly(&self.work.deaths.borrow(), place) {
             return self.log("Not going back for my things in the dark: I've died there twice");
+        }
+        if !can_still_be_there(self.tick.get() - died, apart(self.feet(), place)) {
+            return self.say("My things will be gone by now, so I don't go back for them.");
         }
         self.recover(place).await;
     }
@@ -339,6 +370,21 @@ impl Bot {
 mod tests {
     use super::*;
     use crate::proto::pos;
+
+    #[test]
+    fn a_bag_emptied_by_the_death_still_counts_as_full() {
+        assert!(had_things(1000, 1000), "not emptied yet");
+        assert!(had_things(999, 1001), "emptied just before we heard of it");
+        assert!(!had_things(1000, 5000), "we had nothing for a long time");
+        assert!(!had_things(0, 50), "we never had anything");
+    }
+
+    #[test]
+    fn dropped_things_are_only_worth_going_for_in_time() {
+        assert!(can_still_be_there(100, 200.0));
+        assert!(!can_still_be_there(100, 2000.0), "too far off");
+        assert!(!can_still_be_there(6000, 0.0), "gone");
+    }
 
     #[test]
     fn a_place_is_deadly_the_second_time() {

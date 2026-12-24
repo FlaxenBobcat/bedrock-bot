@@ -102,6 +102,7 @@ Give a bot a plan and it builds it in survival. Plans are `.schem`, `.schematic`
 
 - The bot says what it needs, gets it, clears trees and hills out of the way and builds from the bottom up.
 - Give the same order again and it repairs what's broken or blown up.
+- If it dies on the way, it goes back for its things while they're still there, and goes on building.
 - It won't build into something you built, and once a building stands no bot digs into it.
 - It leaves out blocks nobody can get in survival, and tells you which.
 - Several bots with the same plan share the work.
