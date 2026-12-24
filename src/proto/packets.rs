@@ -121,6 +121,12 @@ pub mod entity_event {
     pub const TOTEM: u8 = 65;
 }
 
+/// What `Event::Link` can be about.
+pub mod link {
+    /// The rider got off, or was thrown.
+    pub const OFF: u8 = 0;
+}
+
 /// What `Event::Animate` shows.
 pub mod animate {
     pub const SWING: u8 = 1;
@@ -267,6 +273,7 @@ pub enum Event<'a> {
     MobEquipment { id: u64, item: Item, slot: u8, window: i32 },
     MobArmour { id: u64, worn: [Item; 4] },
     Animate { id: u64, action: u8 },
+    Link { ridden: i64, rider: i64, kind: u8 },
     Respawn { position: Vec3, state: u8, id: u64 },
     Health(i32),
     DeathInfo { cause: String },
@@ -373,6 +380,8 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         32 => Event::MobArmour { id: r.varint64()?, worn: [Item::read(r)?, Item::read(r)?, Item::read(r)?, Item::read(r)?] },
         39 => Event::SetEntityData { id: r.varint64()?, metadata: metadata(r)? },
         40 => Event::SetEntityMotion { id: r.varint64()?, velocity: r.vec3()? },
+        // Someone got on something, or off it. These are unique ids.
+        41 => Event::Link { ridden: r.zigzag64()?, rider: r.zigzag64()?, kind: r.u8()? },
         42 => Event::Health(r.zigzag32()?),
         44 => {
             let action = r.u8()?;

@@ -78,6 +78,8 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `harvest`, `plant <crop> [count]` | Harvests ripe crops and replants them, or plants new ones |
 | `pen` | Marks the fenced pen you're standing in as one to look after. `pen forget` undoes it. |
 | `breed [animal] [pairs]` | Feeds pairs of animals in the pen, so they have young |
+| `tame [animal] [count]` | Tames a wolf, cat, parrot, horse, donkey, mule or llama, or whichever of them is nearest |
+| `pets stay`, `pets follow` | Has the bot's own pets sit down where they are, or come along again |
 | `fish [count]` | Fishes nearby |
 | `sleep` | Sleeps until morning |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
@@ -116,6 +118,16 @@ Stand in a pen that has a fence and a gate all the way round, and say `Rex, this
 - It waits until no animal is by the gate before it opens it, and shuts it again.
 
 Animals in any other pen are left alone.
+
+### Taming animals
+
+Say `Rex, tame a wolf`. The bot looks for one if there's none in sight.
+
+- Wolves take bones, cats take raw cod or salmon, and parrots take seeds. The bot uses what's in its bag or the chests at home, and otherwise goes and gets some.
+- Horses, donkeys, mules and llamas take no food. The bot gets on until they stop throwing it off. After that anyone can ride a horse, donkey or mule with a saddle.
+- A wolf, cat or parrot belongs to the bot that tamed it, and the game has no way to pass it on to you. It follows that bot. Say `Rex, tell your pets to stay` to leave them somewhere.
+
+It leaves alone animals that are tame already, have a name, or are on a lead.
 
 ### Building from a plan
 
@@ -181,7 +193,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Chops, harvests or clears land marked out on the map | Yes | |
 | Replants trees | No | |
 | Breeds the animals in a pen, and only eats what's over two grown ones of each | Yes | |
-| Tames animals | No | |
+| Tames wolves, cats, parrots, horses, donkeys, mules and llamas | Yes | |
 | **Building** | | |
 | Builds from a schematic | Yes | |
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |

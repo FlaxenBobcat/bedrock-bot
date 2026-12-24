@@ -14,6 +14,7 @@ use super::handover::{any_of, kind_of};
 use super::pens::animal_named;
 use super::places::tidy_name;
 use super::planner::Token;
+use super::tame::tameable_named;
 use crate::game::data::data;
 
 #[cfg(test)]
@@ -262,7 +263,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
-    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around";
+    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around \
+    tame pet pets wolf wolves dog dogs cat cats parrot parrots horse horses donkey donkeys mule mules llama llamas";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -713,6 +715,9 @@ enum Verb {
     Pen,
     ForgetPen,
     Breed,
+    Tame,
+    PetsStay,
+    PetsFollow,
     Duel,
     Hunt,
     Hungry,
@@ -734,7 +739,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 40] = [
+const VERBS: [(Verb, &str); 43] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -795,6 +800,15 @@ const VERBS: [(Verb, &str); 40] = [
         "forget the pen|forget this pen|forget our pen|forget about the pen|leave this pen alone|leave the pen alone|leave these animals alone",
     ),
     (Verb::Breed, "breed|go breed|start breeding|mate"),
+    (Verb::Tame, "tame|tame me|tame us|go tame|find and tame|go and tame"),
+    (
+        Verb::PetsStay,
+        "pets stay|pets sit|tell your pets to stay|tell your pets to sit|make your pets stay|make your pets sit|leave your pets here|keep your pets here",
+    ),
+    (
+        Verb::PetsFollow,
+        "pets follow|pets come|tell your pets to follow|tell your pets to come|make your pets follow|bring your pets|take your pets|take your pets along|bring your pets along",
+    ),
     (Verb::Duel, "fight me|i want to fight|duel|duel me|spar|spar with me|practice fight|1v1|1v1 me|pvp|pvp me|fight"),
     (Verb::Hunt, "kill|hunt|slay"),
     (Verb::Hungry, "feed me|get me something to eat|bring me something to eat|i need something to eat|i am hungry|i am starving|hungry"),
@@ -1275,6 +1289,9 @@ impl Plan {
             Verb::Pen => self.push(order(&["pen"])),
             Verb::ForgetPen => self.push(order(&["pen", "forget"])),
             Verb::Breed => self.breed(rest)?,
+            Verb::Tame => self.tame(rest)?,
+            Verb::PetsStay => self.push(order(&["pets", "stay"])),
+            Verb::PetsFollow => self.push(order(&["pets", "follow"])),
             Verb::Duel => self.duel(rest, ears)?,
             Verb::Hunt => self.hunt(rest)?,
             Verb::Hungry => self.hand_over("cooked_meat", 8, "@me"),
@@ -1623,6 +1640,26 @@ impl Plan {
         Ok(())
     }
 
+    /// "tame a wolf", "tame two of those horses for me"
+    fn tame(&mut self, rest: &[String]) -> Result<(), Trouble> {
+        const SMALL: &str = "a an the some that this those these wild stray of for me us here animal animals one pet";
+        let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
+        let left: Vec<&String> = rest.iter().filter(|w| !SMALL.split(' ').any(|s| s == *w)).collect();
+        let mut tame = order(&["tame"]);
+        match left[..] {
+            [] => {}
+            [one] if let Some(kind) = tameable_named(one) => {
+                tame.push(kind.into());
+                if let Amount::Exactly(n) = amount {
+                    tame.push(n.clamp(1, super::tame::MOST as i32).to_string());
+                }
+            }
+            _ => return cannot("I can tame wolves, cats, parrots, horses, donkeys, mules and llamas, one kind at a time."),
+        }
+        self.push(tame);
+        Ok(())
+    }
+
     fn fish(&mut self, rest: &[String]) -> Result<(), Trouble> {
         let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
         let is_fish = rest.first().is_none_or(|w| matches!(w.as_str(), "fish" | "fishes" | "for" | "cod" | "salmon" | "a" | "some"));
@@ -1856,6 +1893,13 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             [kind, n] => animal_named(kind).is_some() && number(n),
             _ => false,
         },
+        "tame" => match args {
+            [] => true,
+            [kind] => tameable_named(kind).is_some(),
+            [kind, n] => tameable_named(kind).is_some() && number(n),
+            _ => false,
+        },
+        "pets" => matches!(args, ["stay" | "sit" | "follow" | "come"]),
         "build" => {
             !args.iter().any(|a| matches!(*a, "me" | "us" | "a" | "an" | "the" | "some" | "by" | "of" | "long" | "high" | "wide" | "tall" | "deep"))
         }

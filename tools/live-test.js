@@ -18,6 +18,7 @@ const { values: opt } = parseArgs({
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     pens: { type: 'boolean', default: false }, // only look after a pen of animals
+    tame: { type: 'boolean', default: false }, // only tame animals
     light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
@@ -28,7 +29,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.light ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
+const RUN_LIMIT = (opt.light ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0) + (opt.tame ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -445,6 +446,78 @@ async function keeping (server, bot) {
   })
 }
 
+// A fenced field in the air with wild animals in it. What the server lets a pet do shows whose it is.
+async function taming (server, bot) {
+  const [x, y, z, half] = [800, 150, 800, 14]
+  const near = async (kind, r) => {
+    const [text] = await server.ask(`execute as ${bot.name} at @s run testfor @e[type=${kind},r=${r}]`, /Found .*|No targets matched.*/)
+    return text.startsWith('Found') ? text.replace(/^Found /, '').split(',').length : 0
+  }
+  const doing = async (e) => { const s = await bot.state(); throw new Error(`${e.message} (${s.task}; ${JSON.stringify(s.position)}; ${bot.log.slice(-600)})`) }
+  const back = async () => {
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+    await until('the bot in the field', 20, async () => (await bot.state()).position?.y === y)
+  }
+  const ready = await check('fences a field', async () => {
+    server.tell(`effect ${bot.name} resistance 1000 255 true`)
+    server.tell(`tickingarea add ${x - 25} ${y} ${z - 25} ${x + 25} ${y} ${z + 25} field true`)
+    await until('the ground', 60, async () => {
+      const from = server.log.length
+      server.tell(`fill ${x - 25} ${y - 1} ${z - 25} ${x + 25} ${y - 1} ${z + 25} grass_block`)
+      await sleep(1500)
+      return /blocks filled/.test(server.log.slice(from))
+    })
+    server.tell(`fill ${x - half} ${y} ${z - half} ${x + half} ${y} ${z + half} oak_fence`)
+    server.tell(`fill ${x - half + 1} ${y} ${z - half + 1} ${x + half - 1} ${y} ${z + half - 1} air`)
+    await back()
+  })
+  if (!ready) return
+
+  // Tames so many, and says how long it took.
+  const tame = async (kind, n, food) => {
+    await back()
+    server.tell('kill @e[type=!player]')
+    server.tell(`clear ${bot.name}`)
+    if (food) {
+      server.tell(`give ${bot.name} ${food} 40`)
+      await until('its food', 10, () => bot.has(new RegExp(`^${food}$`)))
+    }
+    for (let i = 0; i < n; i++) server.tell(`summon ${kind} ${x + 9} ${y} ${z - 4 + i * 4} 0 0 ${food ? 'minecraft:entity_spawned' : 'minecraft:ageable_grow_up'}`)
+    await until('the animals', 10, async () => await near(kind, 40) === n)
+    const from = bot.log.length
+    await bot.order('tame', kind, String(n))
+    const [said] = await until('its report', 200, () => /(I tamed|I had to give up).*/.exec(bot.log.slice(from))).catch(doing)
+    if (!said.startsWith(`I tamed ${n === 1 ? 'a' : n} `)) throw new Error(said)
+    return food ? `${said} ${40 - await bot.has(new RegExp(`^${food}$`))} ${food} used` : said
+  }
+  // Only its owner can have a pet sit down. A tame one that's up comes along, also over a fence.
+  const minds = async (kind) => {
+    server.tell(`tp ${bot.name} ${x + 22} ${y + 1} ${z + 22}`)
+    await until('it coming along', 30, async () => await near(kind, 12) === 1 && (await bot.state()).position?.x > x + 18).catch(doing)
+    const reply = bot.log.length
+    await bot.order('pets', 'stay')
+    await until('sitting down', 40, () => /1 of my pets will stay/.test(bot.log.slice(reply))).catch(doing)
+    await back()
+    await sleep(6000)
+    if (await near(kind, 12)) throw new Error('it came along after it was told to stay')
+  }
+  for (const [kind, food] of [['wolf', 'bone'], ['cat', 'cod'], ['parrot', 'wheat_seeds']]) {
+    if (await check(`tames a ${kind}`, () => tame(kind, 1, food))) await check(`the ${kind} comes along, and stays when told to`, () => minds(kind))
+  }
+  await check('tames two horses', () => tame('horse', 2))
+  await check('is off the horse again, where the server has it', async () => {
+    const from = await server.where(bot.name)
+    await bot.order('goto', String(x), String(z))
+    await until('walking away', 30, async () => apart(await server.where(bot.name), { x: x + 0.5, z: z + 0.5 }) < 2)
+    await agree(server, bot)
+    return `${apart(from, { x, z }).toFixed(0)} blocks`
+  })
+  for (const kind of ['donkey', 'llama']) await check(`tames a ${kind}`, () => tame(kind, 1))
+  await check('leaves a tame one alone', async () => {
+    if (/I'll tame/.test(await bot.order('tame'))) throw new Error('it wants to tame it again')
+  })
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
@@ -571,7 +644,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.tame ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -586,6 +659,7 @@ async function main () {
   else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.pens) await keeping(server, bots[0])
+  else if (joined && opt.tame) await taming(server, bots[0])
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots
