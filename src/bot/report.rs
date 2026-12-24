@@ -132,6 +132,7 @@ impl Bot {
             (Some(name), _) if plans.ward.as_ref() == Some(&name) => format!("Guarding {name}"),
             (Some(name), Some(_)) => format!("Following {name}"),
             (Some(name), None) => format!("Staying close to {name}"),
+            (None, Some(target)) if plans.leading.is_some() => format!("Showing {} the way to {}", plans.leading.unwrap_or_default(), target.label),
             (None, Some(target)) => format!("Walking to {}", target.label),
             (None, None) => "Standing by".into(),
         }

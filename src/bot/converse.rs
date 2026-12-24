@@ -130,7 +130,7 @@ fn is_first(me: &str, bots: &[String], sender: &str) -> bool {
     me == "helperbot" || !bots.iter().map(|b| b.to_lowercase()).any(|b| b < me && b != "helperbot" && b != sender)
 }
 
-fn clipped(text: String) -> String {
+pub(super) fn clipped(text: String) -> String {
     if text.chars().count() <= MOST_SAID {
         return text;
     }
@@ -144,7 +144,7 @@ impl Bot {
         let planner = self.planner();
         let item = |words: &str| planner.as_ref().and_then(|p| p.token_for(words));
         let players: Vec<String> = self.roster.borrow().iter().map(|r| r.1.clone()).filter(|n| !self.is_my_name(n)).collect();
-        hear(&Ears { item: &item, players: &players })
+        hear(&Ears { item: &item, players: &players, places: &self.place_names() })
     }
 
     fn is_my_name(&self, name: &str) -> bool {
@@ -224,6 +224,19 @@ impl Bot {
         self.log(format!("Said by {by}: {message}"));
         self.life.quiet.set(quiet);
         match heard {
+            // Noting a place takes no time, so whatever else was to be done stays to be done.
+            Heard::Do(orders) if orders.iter().all(|o| talk::is_passing(o)) => {
+                for step in &orders {
+                    match todo(step, by, |token| self.count(token)) {
+                        Todo::Order(words, whom) => {
+                            let Some((name, args)) = words.split_first() else { continue };
+                            self.order(name, &args.iter().map(String::as_str).collect::<Vec<_>>(), &whom);
+                        }
+                        Todo::Answer(question) => self.reply_to(question, by),
+                        Todo::Nothing => {}
+                    }
+                }
+            }
             Heard::Do(orders) => {
                 let (orders, note) = if by.is_empty() { without_me(orders, self.home().is_some()) } else { (orders, None) };
                 if orders.is_empty() {
@@ -331,6 +344,7 @@ impl Bot {
             Question::Doing => self.doing(),
             Question::How => self.status_text(false),
             Question::Bag => clipped(self.bag.describe(true)),
+            Question::Places => clipped(self.places_text()),
             Question::Why => self.why_stopped(),
             Question::Where => {
                 let at = self.feet();

@@ -16,9 +16,9 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 24] = [
+pub const FROM_PANEL: [&str; 26] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
-    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build",
+    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -152,7 +152,7 @@ impl Bot {
     }
 
     /// "!" for people in the game, nothing on the page.
-    fn usage(&self, text: &str) {
+    pub(super) fn usage(&self, text: &str) {
         self.refuse(format!("Usage: {}{text}", self.life.settings.command_prefix));
     }
 
@@ -168,7 +168,8 @@ impl Bot {
     }
 
     pub(super) fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
-        if QUESTIONS.contains(&name) || name == "skill" {
+        let is_note = name == "place" && args.first() != Some(&"go");
+        if QUESTIONS.contains(&name) || name == "skill" || is_note {
             return self.carry_out(name, args, sender);
         }
         self.life.unfinished.take();
@@ -192,6 +193,8 @@ impl Bot {
             "say" => {}
             "move" => self.order_move_of(args, sender),
             "goto" => self.order_goto(args),
+            "place" => self.order_place(args, sender),
+            "lead" => self.order_lead(args, sender),
             "come" => match self.find_player(sender) {
                 Some(p) => {
                     self.say(format!("Coming, {sender}!"));
@@ -275,6 +278,8 @@ impl Bot {
             "farm <item> [count]",
             "plan <item> [count]",
             "home",
+            "place [add|go|forget <name>]",
+            "lead <place> [player]",
             "take <item> [count]",
             "harvest",
             "fish [count]",

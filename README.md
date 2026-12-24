@@ -46,7 +46,7 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 |---|---|
 | `help` | Lists the commands |
 | `come` | Comes to you |
-| `follow [player]` | Follows you or another player |
+| `follow [player]` | Follows you or another player. Out of sight, it goes to where it last saw them and looks around. |
 | `goto <x> <z>` or `goto <x> <y> <z>` | Goes to a place. `~` counts from where the bot is. |
 | `surface` | Digs up to open sky |
 | `stop` | Stops what it's doing |
@@ -55,6 +55,10 @@ Start a command with `#`, like `#come`. To talk to one bot, put its name first, 
 | `mine <block> [count]` | Mines anything that can be dug |
 | `farm <item> [count]` | Keeps collecting an item and storing it in the home chest. With a count it stops after that many. |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
+| `place add <name>` | Remembers where you stand by that name, such as `village` |
+| `place` | Lists the places it knows |
+| `place go <name>` or `place forget <name>` | Goes there, or forgets it |
+| `lead <place> [player]` | Shows you the way to a place or `home`, and waits when you fall behind |
 | `harvest` | Harvests ripe crops and replants them |
 | `sleep` | Sleeps until morning, in a bed close by or in its own |
 | `plant <crop> [count]` | Plants wheat, carrots, potatoes or beetroot |
@@ -85,6 +89,7 @@ The box under **Give a job** in the console takes the same sentences for the bot
 - They know the things the commands above do, small typing mistakes, and two or three things in a row, which they do one after the other.
 - "Get me wood" brings it to you. "Get wood" keeps it.
 - "The house" and "home" mean the chest you set with `home`. Stand by it and say "this is home".
+- Name other places the same way: "this is the village" or "remember this place as mine". Then "go to the village", "lead me to the village", "what places do you know?" and "forget the village". The bots of one console share them.
 - If something isn't clear they ask one short question. Just answer it, for example "oak" or "yes".
 - Only the bot you name answers. Without a name one of them does.
 - Ask "why did you stop?", "where are you?" or "what do you have?" and they'll tell you. "Get 4 dirt and then tell me where you are" works too.

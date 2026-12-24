@@ -138,6 +138,16 @@ impl Settings {
     pub fn server(&self) -> String {
         format!("{}:{}", self.host, self.port)
     }
+
+    /// Where the bots of this program are listed.
+    fn names_file_or_own(&self) -> PathBuf {
+        self.names_file.clone().unwrap_or_else(|| self.folder.join("bots").join("names.json"))
+    }
+
+    /// The places that have names are for every bot of the program, so they're kept with the bots' names.
+    pub fn places_file(&self) -> PathBuf {
+        self.names_file_or_own().with_file_name("places.json")
+    }
 }
 
 // ---- The log ----
@@ -355,7 +365,7 @@ pub struct Life {
 
 impl Life {
     pub fn new(settings: Settings, journal: Arc<Journal>) -> Life {
-        let names_file = settings.names_file.clone().unwrap_or_else(|| settings.folder.join("bots").join("names.json"));
+        let names_file = settings.names_file_or_own();
         Life {
             friends: Friends::new(Some(names_file)),
             buildings: Register::new(settings.buildings_file.clone().unwrap_or_else(|| settings.folder.join("buildings.json"))),

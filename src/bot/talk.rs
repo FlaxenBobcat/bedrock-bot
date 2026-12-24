@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use super::build::shapes;
 use super::handover::{any_of, kind_of};
+use super::places::tidy_name;
 use super::planner::Token;
 use crate::game::data::data;
 
@@ -38,6 +39,8 @@ pub struct Ears<'a> {
     pub item: &'a dyn Fn(&str) -> Option<Token>,
     /// The players we know of, as their names are written.
     pub players: &'a [String],
+    /// The places that have names.
+    pub places: &'a [String],
 }
 
 pub type Order = Vec<String>;
@@ -50,16 +53,18 @@ pub enum Question {
     Bag,
     Why,
     Where,
+    Places,
     Help,
 }
 
 impl Question {
-    const WORDS: [(Question, &'static str); 6] = [
+    const WORDS: [(Question, &'static str); 7] = [
         (Question::Doing, "doing"),
         (Question::How, "how"),
         (Question::Bag, "bag"),
         (Question::Why, "why"),
         (Question::Where, "where"),
+        (Question::Places, "places"),
         (Question::Help, "help"),
     ];
 
@@ -76,6 +81,11 @@ impl Question {
 /// Whether an order only asks something.
 pub fn is_question(order: &[String]) -> bool {
     order.first().is_some_and(|name| name == "ask")
+}
+
+/// Whether an order is over at once and leaves alone whatever we're doing: a question, or a note about a place.
+pub fn is_passing(order: &[String]) -> bool {
+    is_question(order) || order.first().is_some_and(|name| name == "place") && order.get(1).is_none_or(|what| what != "go")
 }
 
 /// What kind of answer a question of ours is after.
@@ -247,7 +257,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     shovel sword hoe bow arrow arrows shield torch torches furnace table crafting boat door bucket string cod salmon leather \
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
-    wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving";
+    wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
+    show way forget places village";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -257,7 +268,9 @@ const COMMON: &str = "about after again also always am an around as at back bad 
     really right said same say says see seen she should show small so still such stuck stuff take tell than that the their them \
     then these they thing think those three through time tired to today too try two under until up us use very was way we went \
     were will wish won word work works would year yet attacked attacking lost dead dying died hurt soon later being coming stopped \
-    stops waiting working worked left lets ready sorry weather rain cold hot fire lava";
+    stops waiting working worked left lets ready sorry weather rain cold hot fire lava call called name town city castle camp spawn \
+    portal tower bridge library barn stable garden forest lake river hill mountain beach island temple outpost school church market \
+    arena harbor port field cave shop";
 
 /// The words that the game's names are made of: "sugar cane".
 static IN_ITEM_NAMES: LazyLock<HashSet<&str>> = LazyLock::new(|| data().items.iter().flat_map(|i| i.name.split('_')).collect());
@@ -296,6 +309,7 @@ fn corrected(word: &str, ears: &Ears) -> String {
         || IN_ITEM_NAMES.contains(word)
         || !word.chars().all(char::is_alphabetic)
         || ears.players.iter().any(|p| p.split(' ').any(|part| part.eq_ignore_ascii_case(word)))
+        || ears.places.iter().any(|p| p.split(' ').any(|part| part == word))
         || (ears.item)(word).is_some();
     if is_known {
         return word.into();
@@ -474,7 +488,7 @@ fn small_talk(words: &[String]) -> Option<&'static str> {
 }
 
 fn question(words: &[String]) -> Option<Question> {
-    use Question::{Bag, Doing, Help, How, Where, Why};
+    use Question::{Bag, Doing, Help, How, Places, Where, Why};
     // "tell me where you are"
     const ASKING: [&str; 4] = ["tell me", "let me know", "say", "report"];
     let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
@@ -486,7 +500,7 @@ fn question(words: &[String]) -> Option<Question> {
     if CARRIED.iter().any(|p| after(words, p).is_some()) || after(words, "got").is_some_and(|r| r.len() == 1) {
         return Some(Bag);
     }
-    const ASKED: [(Question, &[&str]); 6] = [
+    const ASKED: [(Question, &[&str]); 7] = [
         (
             Doing,
             &[
@@ -574,6 +588,21 @@ fn question(words: &[String]) -> Option<Question> {
             ],
         ),
         (
+            Places,
+            &[
+                "places",
+                "what places do you know",
+                "which places do you know",
+                "what places do you remember",
+                "which places do you remember",
+                "what places are there",
+                "what places have you got",
+                "where do you know",
+                "list places",
+                "list the places",
+            ],
+        ),
+        (
             Help,
             &[
                 "help",
@@ -599,6 +628,11 @@ enum Verb {
     Goto,
     Home,
     SetHome,
+    Remember,
+    /// "this is the village".
+    Here,
+    Forget,
+    Lead,
     Follow,
     Guard,
     /// Get something, and hand it over if asked for.
@@ -632,7 +666,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 30] = [
+const VERBS: [(Verb, &str); 34] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -641,11 +675,18 @@ const VERBS: [(Verb, &str); 30] = [
         Verb::Come,
         "come|come here|come to me|come over|come over here|get over here|over here|come back|walk to me|here|meet me|meet|come and find me|come find me|come get me|come and get me",
     ),
-    (Verb::Goto, "go|go to|goto|walk to|head to|travel to|run to|get to|meet me at|take me to|lead me to"),
+    (Verb::Goto, "go|go to|goto|walk to|head to|travel to|run to|get to|meet me at"),
     (
-        Verb::Home,
-        "go home|go back home|come home|return home|head home|go back to base|go back to the house|come back home|walk home|run home|take me home|lead me home",
+        Verb::Lead,
+        "lead me|guide me|lead me to|take me to|guide me to|bring me to|walk me to|take us to|lead us to|guide us to|show me the way|show me the way to|show us the way to|lead the way|lead the way to|lead me home|take me home|guide me home|walk me home|lead us home|take us home",
     ),
+    (
+        Verb::Remember,
+        "remember this place as|remember this spot as|remember this as|remember here as|remember it as|call this place|call this spot|call this|name this place|name this spot|save this place as|save this spot as|save this as|mark this place as|mark this spot as|mark this as",
+    ),
+    (Verb::Here, "this is|here is"),
+    (Verb::Forget, "forget|forget about|forget the place|forget the spot|remove the place|delete the place"),
+    (Verb::Home, "go home|go back home|come home|return home|head home|go back to base|go back to the house|come back home|walk home|run home"),
     (
         Verb::SetHome,
         "this is home|set home|set this as home|set this chest as home|this chest is home|remember this chest|home is here|this is the house|this is our house|this is my house|this is your home|remember this place|use this chest",
@@ -893,6 +934,20 @@ enum Place {
     Bed,
     Coordinates(Vec<String>),
     Player(String),
+    Named(String),
+}
+
+/// The last word of what's plainly a place.
+const PLACE_WORDS: &str = "village farm base mine house castle camp port harbor town city shop spawn portal field cave tower bridge library \
+    barn stable garden forest lake river hill mountain beach island temple outpost school church market arena spot quarry station dock";
+
+fn unknown_place(words: &[String]) -> String {
+    match tidy_name(&words.join(" ")) {
+        Ok(name) => {
+            format!("I don't know where \"{name}\" is. Stand there and say \"remember this place as {name}\", or give me coordinates.")
+        }
+        Err(_) => "I don't know where that is. Give me coordinates, or say \"come here\".".into(),
+    }
 }
 
 fn place_of(mut words: &[String], ears: &Ears) -> Option<Place> {
@@ -917,7 +972,11 @@ fn place_of(mut words: &[String], ears: &Ears) -> Option<Place> {
     } else if (2..=3).contains(&words.len()) && words.iter().all(|w| is_number(w)) {
         Some(Place::Coordinates(words.to_vec()))
     } else {
-        player_named(words, ears).map(Place::Player)
+        // A player by their whole name, then a place, then the start of a player's name.
+        let text = words.join(" ");
+        let exact = ears.players.iter().find(|p| p.to_lowercase() == text).cloned().map(Place::Player);
+        let named = || tidy_name(&text).ok().filter(|name| ears.places.contains(name)).map(Place::Named);
+        exact.or_else(named).or_else(|| player_named(words, ears).map(Place::Player))
     }
 }
 
@@ -1089,6 +1148,11 @@ impl Plan {
         match verb {
             Verb::Stop => self.push(order(&["stop"])),
             Verb::SetHome => self.push(order(&["home"])),
+            Verb::Remember => self.note("add", rest, "Say what to call it, such as \"remember this place as the village\".")?,
+            Verb::Here => self.here_is(rest)?,
+            Verb::Forget if is_any(rest, &["it", "that", "about it"]) => self.push(order(&["stop"])),
+            Verb::Forget => self.note("forget", rest, "Forget what? Say \"forget the village\".")?,
+            Verb::Lead => self.lead(phrase, rest, ears)?,
             Verb::Harvest => self.push(order(&["harvest"])),
             Verb::Deposit => self.push(order(&["deposit"])),
             Verb::Sleep => self.push(order(&["sleep"])),
@@ -1150,11 +1214,50 @@ impl Plan {
             Some(Place::Bed) => order(&["sleep"]),
             Some(Place::Coordinates(at)) => std::iter::once("goto".into()).chain(at).collect(),
             Some(Place::Player(name)) => come(&name),
+            Some(Place::Named(name)) => order(&["place", "go", &name]),
             None if verb == Verb::Come || phrase == "meet me at" && rest.is_empty() => come("@me"),
             None if rest.is_empty() => return ask(WHERE_TO, "go to {}", Slot::Place, None),
-            None => return cannot(format!("I don't know where \"{}\" is. Give me coordinates, or say \"come here\".", rest.join(" "))),
+            None => return cannot(unknown_place(rest)),
         };
         self.push(order);
+        Ok(())
+    }
+
+    fn lead(&mut self, phrase: &str, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        let place = if phrase.ends_with("home") { Some(Place::Home) } else { place_of(rest, ears) };
+        let to = match place {
+            Some(Place::Home) => "@home".to_owned(),
+            Some(Place::Named(name)) => name,
+            Some(Place::There) => return ask(WHERE_TO, "lead me to {}", Slot::Place, None),
+            None if rest.is_empty() => return ask(WHERE_TO, "lead me to {}", Slot::Place, None),
+            None => return cannot(unknown_place(rest)),
+            Some(_) => return cannot("I can show you the way home or to a place I know, such as \"lead me to the village\"."),
+        };
+        self.push(order(&["lead", &to, "@me"]));
+        Ok(())
+    }
+
+    /// Notes or forgets a place by the name in the words.
+    fn note(&mut self, what: &str, words: &[String], without_a_name: &str) -> Result<(), Trouble> {
+        if words.is_empty() {
+            return cannot(without_a_name);
+        }
+        // A name that will not do goes on as it is, so that the order can say why.
+        let said = words.join(" ");
+        self.push(order(&["place", what, &tidy_name(&said).unwrap_or(said)]));
+        Ok(())
+    }
+
+    /// "this is the village": only for what sounds like a place, since people say "this is ..." about all sorts.
+    fn here_is(&mut self, rest: &[String]) -> Result<(), Trouble> {
+        let name = tidy_name(&rest.join(" ")).unwrap_or_default();
+        let words: Vec<&str> = name.split(' ').collect();
+        let sounds_like_one = words.len() <= 3 && words.last().is_some_and(|last| PLACE_WORDS.split_whitespace().any(|p| p == *last));
+        // "this is mine" says whose something is.
+        if !sounds_like_one || rest == ["mine"] {
+            return cannot(NO_IDEA);
+        }
+        self.push(order(&["place", "add", &name]));
         Ok(())
     }
 
@@ -1602,6 +1705,11 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         }
         "goto" => args.len() >= 2 && args.iter().all(coordinate),
         "home" => matches!(args, [] | ["new"]) || args.len() == 3 && args.iter().all(coordinate),
+        "place" => matches!(args, [] | ["list"] | ["add" | "go" | "forget", _, ..]),
+        "lead" => (1..=args.len()).any(|n| {
+            let words = args[..n].join(" ");
+            words.eq_ignore_ascii_case("home") || tidy_name(&words).is_ok_and(|name| ears.places.contains(&name))
+        }),
         "get" | "take" | "plan" | "mine" | "farm" | "plant" => counted(args),
         "fish" => match args {
             [] => true,

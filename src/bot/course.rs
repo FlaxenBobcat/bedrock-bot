@@ -5,10 +5,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::Bot;
-use super::entities::Player;
+use super::entities::{LONG_AGO, Player};
 use super::life::End;
 use super::mover::{State, Trip};
 use super::script::Step;
+use super::seek::Search;
 use super::walk::{distance, feet_of, flat, middle};
 use crate::path::router::{Goal, STEP, step_into};
 use crate::path::{goal_near, guess_to};
@@ -63,6 +64,8 @@ pub struct Plans {
     pub target: Option<Target>,
     pub following: Option<String>,
     pub ward: Option<String>,
+    /// Who we're showing the way to the target.
+    pub leading: Option<String>,
 }
 
 #[derive(Default)]
@@ -78,10 +81,17 @@ pub struct Course {
     spot: Cell<Option<(Pos, i64)>>,
     planned: Cell<i64>,
     /// The order the target came with, and how often we've died on the way.
-    order: Cell<u64>,
+    pub(super) order: Cell<u64>,
     deaths: Cell<u32>,
     /// When we last said that there's no way.
     stuck: Cell<Option<i64>>,
+    /// Showing someone the way: since when, since when we've stood waiting, and when we last said so.
+    pub(super) led_since: Cell<i64>,
+    pub(super) waiting: Cell<Option<i64>>,
+    pub(super) said_wait: Cell<i64>,
+    /// The way whoever we follow was going, and the search for them once they're out of sight.
+    pub(super) heading: Cell<(f64, f64)>,
+    pub(super) search: Cell<Option<Search>>,
 }
 
 impl Course {
@@ -99,6 +109,29 @@ impl Course {
 
     pub fn ward(&self) -> Option<String> {
         self.plans.borrow().ward.clone()
+    }
+
+    pub fn leading(&self) -> Option<String> {
+        self.plans.borrow().leading.clone()
+    }
+
+    /// Shows someone the way to wherever we're walking.
+    pub(super) fn lead(&self, name: String, tick: i64) {
+        self.plans.borrow_mut().leading = Some(name);
+        self.led_since.set(tick);
+        self.waiting.set(None);
+        self.said_wait.set(LONG_AGO);
+    }
+
+    /// Walks there next, whatever else the plans say.
+    pub(super) fn head_for(&self, target: Target, tick: i64) {
+        self.plans.borrow_mut().target = Some(target);
+        self.planned.set(tick);
+        self.misses.set(0);
+    }
+
+    pub(super) fn drop_target(&self) {
+        self.plans.borrow_mut().target = None;
     }
 
     pub fn is_idle(&self) -> bool {
@@ -142,11 +175,13 @@ impl Bot {
     pub fn follow(&self, name: String) {
         let mut plans = self.course.plans.borrow_mut();
         plans.target = None;
+        plans.leading = None;
         plans.following = Some(name);
         drop(plans);
         self.mover.stop();
         self.course.misses.set(0);
         self.course.settled.set(false);
+        self.course.search.set(None);
     }
 
     pub fn stop_walking(&self, reason: &str) {
@@ -157,6 +192,7 @@ impl Bot {
         let mut plans = self.course.plans.borrow_mut();
         plans.target = None;
         plans.following = None;
+        plans.leading = None;
         drop(plans);
         self.mover.stop();
     }
@@ -239,7 +275,7 @@ impl Bot {
         self.mover.go(self, trip);
     }
 
-    fn is_at(&self, t: &Target) -> bool {
+    pub(super) fn is_at(&self, t: &Target) -> bool {
         let f = self.feet();
         if t.y.is_some_and(|y| (f.y - y).abs() > 1) {
             return false;
@@ -263,7 +299,8 @@ impl Bot {
     }
 
     fn arrive(&self, t: &Target) {
-        self.say(format!("Arrived at {}.", t.label));
+        let arrived = if self.course.leading().is_some() { "Here we are:" } else { "Arrived at" };
+        self.say(format!("{arrived} {}.", t.label));
         self.life.talk.stopped.replace(format!("I arrived at {}.", t.label));
         self.life.conclude(self.course.order.get(), End::Done("Arrived.".into()));
         self.stop_walking("arrived");
@@ -272,6 +309,9 @@ impl Bot {
     /// This tick's step to the target.
     pub fn walk_step(self: &Rc<Self>) -> Option<Step> {
         let t = self.course.target()?;
+        if let Some(wait) = self.wait_for_them(&t) {
+            return Some(wait);
+        }
         let is_following = self.course.following().is_some();
         if !self.is_mid_jump() && self.is_at(&t) {
             if !is_following {
@@ -332,15 +372,23 @@ impl Bot {
 
     /// This tick's step after whoever we follow.
     pub fn follow_step(self: &Rc<Self>) -> Option<Step> {
-        // Out of sight: wait until they're seen again.
         let p = self.find_player(&self.course.following()?)?;
+        if !p.gone {
+            self.course.search.set(None);
+        } else if let Some(step) = self.seek(&p) {
+            return step;
+        }
         let course = &self.course;
         let place = self.place_in_ring(&p);
         let want = place.clone().unwrap_or_else(|| Target::beside(&p));
         let me = self.position.get();
         let was_settled = course.settled.get();
-        if flat(p.pos, course.moved.get().0) > 0.5 {
+        let was = course.moved.get().0;
+        if flat(p.pos, was) > 0.5 {
             course.moved.set((p.pos, self.tick.get()));
+            let (dx, dz, far) = (p.pos.x - was.x, p.pos.z - was.z, flat(p.pos, was));
+            // A jump of many blocks is no walking.
+            course.heading.set(if far < 8.0 { (dx / far, dz / far) } else { (0.0, 0.0) });
         }
         // They get a longer lead while they walk, so that we don't stop and start all the way.
         let lead = if self.tick.get() - course.moved.get().1 < 20 { 2.0 } else { 1.0 };
