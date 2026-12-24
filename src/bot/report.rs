@@ -63,6 +63,8 @@ pub struct Report {
     pub skilled: bool,
     pub roster: Vec<String>,
     pub position: Option<Place>,
+    /// 0 the overworld, 1 the Nether, 2 the End.
+    pub dimension: i32,
     pub health: f64,
     pub absorption: f64,
     pub hunger: f64,
@@ -178,6 +180,7 @@ impl Bot {
             skilled: self.is_skilled.get(),
             roster: names,
             position: Some(feet_of(me).into()),
+            dimension: self.world.borrow().dimension,
             health: self.health.get(),
             absorption: self.absorption.get(),
             hunger: self.hunger.get(),

@@ -6,6 +6,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bot::area;
 use crate::bot::build::plans;
 use crate::bot::lighting::MOST_RADIUS;
 use crate::bot::report::{Place, Report, Thing};
@@ -84,6 +85,34 @@ pub struct Wish {
     x: Value,
     y: Value,
     z: Value,
+    /// For land marked out on the map: what to do there, its corners, and the heights to clear.
+    work: String,
+    pub land: Option<Land>,
+}
+
+/// Two corners, and two heights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct Land {
+    pub x: [i32; 2],
+    pub z: [i32; 2],
+    #[serde(default)]
+    pub y: Option<[i32; 2]>,
+}
+
+impl Land {
+    /// The strip that's for one of several bots, across the longer side. With more bots than there are strips, some share one.
+    pub fn strip(self, number: i32, bots: i32) -> Land {
+        let sorted = |s: [i32; 2]| [s[0].min(s[1]), s[0].max(s[1])];
+        let (x, z) = (sorted(self.x), sorted(self.z));
+        // (page numbers can be anything, so nothing here may overflow)
+        let long = |s: [i32; 2]| i64::from(s[1]) - i64::from(s[0]) + 1;
+        let cut = |s: [i32; 2]| {
+            let strips = i64::from(bots.max(1)).min(long(s));
+            let i = i64::from(number) % strips;
+            [(i64::from(s[0]) + i * long(s) / strips) as i32, (i64::from(s[0]) + (i + 1) * long(s) / strips - 1) as i32]
+        };
+        if long(x) >= long(z) { Land { x: cut(x), z, ..self } } else { Land { x, z: cut(z), ..self } }
+    }
 }
 
 fn whole(value: &Value, what: &str, least: i32, most: i32) -> Result<i32, String> {
@@ -176,6 +205,27 @@ impl Wish {
                 };
                 args.extend(["at".into(), x.to_string(), y.to_string(), z.to_string()]);
                 once(format!("Build {plan} at {x}, {y}, {z}"), vec![Step::Order { name: "build".into(), args }])
+            }
+            "area" => {
+                let Land { x, z, y } = self.land.ok_or("Mark out some land on the map first.")?;
+                let mut args = vec![self.work.clone()];
+                args.extend([x[0], z[0], x[1], z[1]].iter().map(i32::to_string));
+                if self.work == "clear" {
+                    args.extend(y.ok_or("Say between which heights to clear it.")?.iter().map(i32::to_string));
+                }
+                let words: Vec<&str> = args.iter().map(String::as_str).collect();
+                let (work, land) = area::read(&words)?;
+                let what = match work {
+                    area::Work::Look => "Look over",
+                    area::Work::Chop => "Chop the trees on",
+                    area::Work::Harvest => "Harvest",
+                    area::Work::Clear => "Clear",
+                };
+                let mut label = format!("{what} the land from {}, {} to {}, {}", land.min.x, land.min.z, land.max.x, land.max.z);
+                if work == area::Work::Clear {
+                    label += &format!(", between heights {} and {}", land.min.y, land.max.y);
+                }
+                once(label, vec![Step::Order { name: "area".into(), args }])
             }
             "gear" => match self.tier.as_str() {
                 tier @ ("iron" | "diamond") => once(format!("Make {tier} gear"), vec![Step::order("gear", &[tier])]),
@@ -372,6 +422,27 @@ mod tests {
     }
 
     #[test]
+    fn land_from_the_map_becomes_an_order() {
+        let look = plan(json!({ "type": "area", "work": "look", "land": { "x": [40, -8], "z": [3, 9] } })).unwrap();
+        assert_eq!(look.steps, [Step::order("area", &["look", "40", "3", "-8", "9"])]);
+        assert_eq!(look.label, "Look over the land from -8, 3 to 40, 9");
+        let clear = plan(json!({ "type": "area", "work": "clear", "land": { "x": [0, 5], "z": [0, 5], "y": [64, 70] } })).unwrap();
+        assert_eq!(clear.steps, [Step::order("area", &["clear", "0", "0", "5", "5", "64", "70"])]);
+    }
+
+    #[test]
+    fn several_bots_get_a_strip_each() {
+        let land = Land { x: [9, 0], z: [0, 4], y: None };
+        let strips: Vec<[i32; 2]> = (0..3).map(|i| land.strip(i, 3).x).collect();
+        assert_eq!(strips, [[0, 2], [3, 5], [6, 9]]);
+        assert_eq!(land.strip(0, 3).z, [0, 4]);
+        let dot = Land { x: [7, 7], z: [2, 2], y: None };
+        assert_eq!(dot.strip(4, 5), dot);
+        let all = Land { x: [i32::MIN, i32::MAX], z: [0, 0], y: None };
+        assert_eq!(all.strip(1, 2).x, [0, i32::MAX]);
+    }
+
+    #[test]
     fn wishes_that_make_no_sense_are_turned_down() {
         for value in [
             json!({ "type": "farm", "item": "nonsense", "count": 1 }),
@@ -385,6 +456,9 @@ mod tests {
             json!({ "type": "dance" }),
             json!({ "type": "light", "radius": 99 }),
             json!({ "type": "light", "radius": 9, "x": 1 }),
+            json!({ "type": "area", "work": "chop" }),
+            json!({ "type": "area", "work": "chop", "land": { "x": [0, 500], "z": [0, 5] } }),
+            json!({ "type": "area", "work": "clear", "land": { "x": [0, 5], "z": [0, 5] } }),
             json!({ "type": "build", "plan": "../config.json" }),
             json!({ "type": "build", "plan": "hut.schem", "x": 1 }),
         ] {
