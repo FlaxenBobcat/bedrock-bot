@@ -1,5 +1,8 @@
 # Bedrock Bot
 
+> [!IMPORTANT]
+> **Not an official Minecraft product.** Not approved by or associated with Mojang or Microsoft.
+
 Bots that join your Minecraft Bedrock server and help out. They gather, craft, build and farm, guard you from mobs, or fight you for practice. You control them from a web page on your PC or by typing in game chat.
 
 Works with Bedrock 1.26.70 and 1.26.71.

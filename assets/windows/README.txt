@@ -1,6 +1,9 @@
 BOT CONSOLE
 Runs helper bots on a Minecraft Bedrock server, from a page on your own PC.
 
+NOT AN OFFICIAL MINECRAFT PRODUCT.
+NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
 STARTING
 1. Unpack the whole zip (right-click it, "Extract All"). Don't run it from
    inside the zip. Nothing is installed, and no admin rights are needed.
@@ -64,6 +67,4 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. This is free software, under
 version 3 of the GNU General Public License, and comes without any warranty.
 The code is at https://github.com/FlaxenBobcat/bedrock-bot
 
-This program also uses the work of others. See the "licenses" folder. Not an
-official Minecraft product. Not approved by or associated with Mojang or
-Microsoft.
+This program also uses the work of others. See the "licenses" folder.
