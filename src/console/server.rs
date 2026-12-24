@@ -105,7 +105,8 @@ impl Console {
             "wipe-map" => self.wipe_map().await,
             "preview" => self.preview(order.name).await,
             "listen" => self.set_listener(&order.name, order.on),
-            "ore" => self.set_ore(order.on),
+            "ore" => self.set_choice("onlyOreInSight", order.on),
+            "chores" => self.set_choice("autoChores", order.on),
             "quit" if self.is_outside => refuse(409, "This program is started and stopped from outside."),
             "quit" => {
                 self.log("Closing.");

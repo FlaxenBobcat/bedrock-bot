@@ -131,6 +131,8 @@ struct Ground {
     /// How far apart cells that are next to each other are in the list, along z and y.
     row: usize,
     layer: usize,
+    /// Torches go only on ground and rock, not on what somebody may have built.
+    only_natural: bool,
 }
 
 impl Ground {
@@ -138,7 +140,15 @@ impl Ground {
         let whole = area.grown(MARGIN);
         let row = (whole.max.x - whole.min.x + 1) as usize;
         let layer = row * (whole.max.z - whole.min.z + 1) as usize;
-        Ground { whole, area, cells: Vec::with_capacity(layer * (whole.max.y - whole.min.y + 1) as usize), lost: Vec::new(), row, layer }
+        Ground {
+            whole,
+            area,
+            cells: Vec::with_capacity(layer * (whole.max.y - whole.min.y + 1) as usize),
+            lost: Vec::new(),
+            row,
+            layer,
+            only_natural: false,
+        }
     }
 
     fn index(&self, p: Pos) -> Option<usize> {
@@ -253,7 +263,9 @@ impl Ground {
             return None;
         }
         let sides = SIDES.into_iter().chain(is_low.then_some(1));
-        sides.map(|side| (beyond(p, side ^ 1), side)).find(|&(on, _)| self.is(on, holds_torch))
+        sides
+            .map(|side| (beyond(p, side ^ 1), side))
+            .find(|&(on, _)| self.is(on, |k| holds_torch(k) && (!self.only_natural || k.natural && !k.maybe_built)))
     }
 
     /// Everywhere that we could put a torch: at our feet, or on a wall a block above them. How well it looks there is the
@@ -466,7 +478,7 @@ impl Bot {
         for round in 0.. {
             self.go_to_area(area, centre).await?;
             self.now("Looking for dark spots");
-            let plan = self.plan_torches(area, &not).await?;
+            let plan = self.plan_torches(area, &not, false).await?;
             // In a hollow, or on an island: most of the area is somewhere else.
             if plan.left.len() * 2 > plan.dark && moved.len() < MOVES {
                 let away = |p: &Pos| distance(middle(*p), middle(centre));
@@ -511,6 +523,36 @@ impl Bot {
         Ok(())
     }
 
+    /// Lights what's dark on the ground about home, unasked: only with the torches there are, and on nothing that's built.
+    /// `not`: where to put none. Returns where the new ones are.
+    pub(super) async fn light_natural_ground(self: &Rc<Self>, home: Pos, mut not: FxHashSet<Pos>) -> Outcome<Vec<Pos>> {
+        const AT_ONCE: usize = 24;
+        let r = USUAL_RADIUS;
+        let area = Cuboid { min: pos(home.x - r, home.y - DOWN, home.z - r), max: pos(home.x + r, home.y + DOWN, home.z + r) };
+        let come = async || apart(self.feet(), home) <= 8.0 || self.tread(Goal::near(home, 8.0, 4)).await;
+        if !come().await || !until(100, || self.is_mapped(area)).await {
+            return GiveUp::because("I can't get home on foot");
+        }
+        let plan = self.plan_torches(area, &not, true).await?;
+        let mut torches = plan.torches;
+        torches.sort_by_key(|t| std::cmp::Reverse(t.lights));
+        torches.truncate(AT_ONCE);
+        let have = self.count("torch");
+        let short = torches.len() as i32 - have;
+        if short > 0 && self.life.settings.auto_store && self.in_stock("torch") > 0 {
+            self.take_from_stock("torch", short).await;
+        }
+        torches.truncate(self.count("torch").max(0) as usize);
+        if torches.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut places: Vec<Pos> = torches.iter().map(|t| t.at).filter(|&p| self.block_name(p) == "air").collect();
+        not.clear(); // from here on it counts the torches that couldn't be placed
+        self.place_torches(torches, &Rc::new(plan.ways), &mut not).await;
+        places.retain(|&p| self.block_name(p) == "torch");
+        Ok(places)
+    }
+
     /// Goes near enough to see all of an area, and into it. We may dig on the way there, but not near what's built.
     async fn go_to_area(self: &Rc<Self>, area: Cuboid, centre: Pos) -> Outcome {
         if !area.contains(self.feet()) {
@@ -527,8 +569,8 @@ impl Bot {
 
     /// Copies the area over a few ticks and has another thread work out the torches: it can take a second or more, and
     /// other bots share ours.
-    async fn plan_torches(&self, area: Cuboid, not: &FxHashSet<Pos>) -> Outcome<Plan> {
-        let mut ground = Ground::new(area);
+    async fn plan_torches(&self, area: Cuboid, not: &FxHashSet<Pos>, only_natural: bool) -> Outcome<Plan> {
+        let mut ground = Ground { only_natural, ..Ground::new(area) };
         let whole = ground.whole;
         let mut cells = whole.cells();
         loop {
@@ -663,6 +705,24 @@ mod tests {
         assert_eq!((plan.dark, plan.torches.len(), plan.left.len(), plan.is_partial), (49, 1, 0, false));
         assert_ne!(plan.torches[0].side, 1, "{:?}", plan.torches);
         assert_eq!(after(ground(area, inside), &plan, pos(3, 0, 3)).dark, 0);
+    }
+
+    #[test]
+    fn unasked_no_torch_goes_on_what_is_built() {
+        let area = room(7);
+        for (floor, most) in [("oak_planks", 0), ("cobblestone", 0), ("grass_block", 1)] {
+            let on = move |p: Pos| {
+                Some(if area.contains(p) {
+                    "air"
+                } else if p.y < 0 {
+                    floor
+                } else {
+                    "oak_planks"
+                })
+            };
+            let plan = Ground { only_natural: true, ..ground(area, on) }.plan(pos(3, 0, 3), &none());
+            assert_eq!((plan.torches.len().min(1), plan.torches.iter().all(|t| t.side == 1)), (most, true), "{floor}");
+        }
     }
 
     #[test]

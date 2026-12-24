@@ -53,6 +53,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 - `--chests` sends one bot into a storeroom for a minute or two. It has to look in the chests by itself, put its loot away, bring things to a player, and notice a chest that has gone.
 - `--enchant` sends one bot into a room with an enchanting table and bookshelves. It has to take the best and the cheapest offer, enchant what it wears, fetch things from a chest, and lose nothing when it's told to stop halfway.
 - `--brew` sends one bot into a room with a brewing stand and some water. It has to say what's missing, fill bottles, brew potions, have a meal while it waits, take its bottles back when it's told to stop, and leave a stand alone that's in use. It takes about three minutes.
+- `--chores` sends one bot to a home with a ripe field and a dark garden, and tells it nothing. It has to harvest, put up torches, fetch wood from farther off, drop that for an order, and leave what's built alone. It takes about seven minutes.
 - `--restart` only tries the restart of the server, in under a minute.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.

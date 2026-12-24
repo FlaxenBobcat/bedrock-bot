@@ -176,6 +176,7 @@ impl Bot {
         }
         self.life.unfinished.take();
         self.life.begin_order();
+        self.life.stays_put.set(name == "stop");
         self.ordering.set(Some(self.life.order()));
         self.carry_out(name, args, sender);
         self.ordering.set(None);

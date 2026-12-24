@@ -1180,6 +1180,7 @@ impl Console {
             "host": or("host", "".into()), "port": or("port", 19132.into()), "offline": or("offline", true.into()),
             "ready": is_ready, "version": GAME_VERSION,
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
+            "autoChores": or("autoChores", Settings::default().auto_chores.into()),
         })
     }
 
@@ -1205,10 +1206,11 @@ impl Console {
         Ok(json!({ "done": 1 }))
     }
 
-    /// Whether the bots only mine ore they've seen. Those already running keep to what they started with.
-    fn set_ore(&self, on: bool) -> Reply {
+    /// A setting that's on or off, such as whether the bots only mine ore they've seen. Those already running keep to what
+    /// they started with.
+    fn set_choice(&self, key: &str, on: bool) -> Reply {
         let mut settings = self.settings()?;
-        settings.insert("onlyOreInSight".into(), on.into());
+        settings.insert(key.into(), on.into());
         self.save_settings(&settings)?;
         Ok(json!({ "done": 1, "restart": !self.running().is_empty() }))
     }
@@ -1355,8 +1357,10 @@ mod tests {
         let server = Server { host: "other.test".into(), port: 19132, offline: true };
         assert!(console.change_settings(server).is_ok());
         assert_eq!(is_on(), (false, false), "another server doesn't change it");
-        assert!(console.set_ore(true).is_ok());
+        assert!(console.set_choice("onlyOreInSight", true).is_ok());
         assert_eq!(is_on(), (true, true));
+        assert!(console.shown_settings()["autoChores"] == true && console.set_choice("autoChores", false).is_ok());
+        assert!(!console.settings_for("Rex").unwrap().auto_chores);
         assert_eq!(console.settings().ok().unwrap()["autoFood"], false, "the rest stays");
         let _ = fs::remove_dir_all(folder);
     }

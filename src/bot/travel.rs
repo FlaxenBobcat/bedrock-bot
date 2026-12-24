@@ -107,6 +107,7 @@ impl Bot {
             trip.impatient = true;
             trip.options.place_penalty = 20.0;
             choose(&mut trip);
+            trip.options.careful |= self.work.chores.is_careful();
             if self.work.pens.is_gentle() {
                 (trip.options.dig, trip.build) = (false, false);
             }
