@@ -6,10 +6,11 @@ use std::rc::Rc;
 
 use super::Bot;
 use super::entities::LONG_AGO;
-use super::fight::{SWING_TICKS, is_too_strong, shoots};
+use super::fight::{Foe, REACH, SWING_TICKS, is_too_strong, shoots};
 use super::hands::beyond;
 use super::script::{Step, turn};
 use super::senses::effect;
+use super::survive::MEAL_ROOM;
 use super::walk::{WALK_SPEED, flat, middle};
 use crate::proto::{Pos, pos, vec3};
 
@@ -30,6 +31,8 @@ const BREAK_OUT_TICKS: f64 = 40.0;
 const HEAD_START: f64 = 9.0;
 /// Two ticks for every block of ten, and some more in case a mob is in the way.
 const BUILD_TURNS: usize = 80;
+/// A hole that takes longer than this to dig is no use with something after us.
+const QUICK_DIG: f64 = 100.0;
 /// Comes out again with so much health, or when nothing has been about for so long and it wouldn't get any better.
 const RECOVERED: f64 = 14.0;
 /// The same with something waiting for us this close by.
@@ -37,10 +40,16 @@ const FIT: f64 = 17.0;
 const WAITING: f64 = 8.0;
 const QUIET: i64 = 100;
 const PATIENCE: i64 = 3600;
+/// The same with nothing to eat, when waiting does no good.
+const HOPELESS: i64 = 600;
+/// With no more health than this, one more hit of anything may be the end.
+const HARDLY_ANY: f64 = 6.0;
 
 pub(super) struct Retreat {
     /// Till when we don't try again.
     stand: Cell<i64>,
+    /// Till when we don't try to hide, and only run.
+    no_hiding: Cell<i64>,
     /// When we began to run.
     ran: Cell<i64>,
     /// When we last ran.
@@ -50,7 +59,8 @@ pub(super) struct Retreat {
 
 impl Default for Retreat {
     fn default() -> Self {
-        Retreat { stand: Cell::new(LONG_AGO), ran: Cell::new(LONG_AGO), last: Cell::new(LONG_AGO), is_hiding: Cell::default() }
+        let long_ago = || Cell::new(LONG_AGO);
+        Retreat { stand: long_ago(), no_hiding: long_ago(), ran: long_ago(), last: long_ago(), is_hiding: Cell::default() }
     }
 }
 
@@ -60,9 +70,11 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
         return f64::INFINITY;
     }
     // A witch is weak up close, and getting away from her costs more than going at her.
-    let weight: u32 = kinds.iter().map(|&k| if shoots(k) && k != "witch" { 2 } else { 1 }).sum();
+    let weight: u32 = kinds.iter().map(|&k| if (shoots(k) || k == "trident") && k != "witch" { 2 } else { 1 }).sum();
     match weight {
         0 => 0.0,
+        // It takes 7 with a blow and can stand 40. Without armour it's only to be kept out, and walls do that.
+        _ if is_bare && kinds.contains(&"enderman") => 14.0,
         // One bottle of hers can take 6.
         1 if !is_unarmed => {
             if kinds.contains(&"witch") {
@@ -71,24 +83,76 @@ fn too_little(kinds: &[&str], is_unarmed: bool, is_bare: bool) -> f64 {
                 4.0
             }
         }
+        // A thrown trident takes 9 and it throws from afar, and in the water, where they are, we're slow.
+        _ if is_bare && kinds.contains(&"trident") => 20.0,
+        // Bare hands lose even to a single zombie.
+        _ if is_bare && is_unarmed => 14.0,
         _ if is_bare => 9.0,
         _ => 7.0,
     }
+}
+
+/// Whether to wait behind walls although nothing is after us: left this weak, as after a witch's poison, a bot with no
+/// armour that goes on working in the dark is as good as dead. Only with something to eat does the waiting help.
+fn had_better_lie_low(health: f64, is_night: bool, is_bare: bool, can_heal: bool) -> bool {
+    health <= HARDLY_ANY && is_night && is_bare && can_heal
+}
+
+/// Whether to stay behind the walls a while longer. Without food health won't come back, so then it's only till it's
+/// quiet, and by day, when we can see where to run, not for long in any case.
+fn is_waiting_worth_it(can_heal: bool, quiet: i64, waited: i64, is_night: bool) -> bool {
+    let patience = if can_heal { PATIENCE } else { HOPELESS };
+    (can_heal || quiet <= QUIET) && (is_night || waited <= patience)
+}
+
+/// The cells around the one at `at`, those of `sides` in turn, and then the lid with what holds it up. Where the ground
+/// falls away there's nothing to put a wall on, so a block goes under it first.
+fn shell_of(at: Pos, sides: [Pos; 4], is_solid: impl Fn(Pos) -> bool) -> Vec<Pos> {
+    let up = |p: Pos, n: i32| pos(p.x, p.y + n, p.z);
+    let mut all = Vec::new();
+    for p in sides {
+        if !is_solid(p) && !(0..6).any(|side| is_solid(beyond(p, side))) {
+            all.push(up(p, -1));
+        }
+        all.extend([p, up(p, 1)]);
+    }
+    let lid = up(at, 2);
+    if !is_solid(lid) {
+        if !(1..6).any(|side| is_solid(beyond(lid, side))) {
+            all.push(up(sides[3], 2));
+        }
+        all.push(lid);
+    }
+    all
 }
 
 impl Bot {
     /// Away from a fight that we're losing.
     pub(super) fn retreat(self: &Rc<Self>) -> Option<Step> {
         let (retreat, tick) = (&self.survival.retreat, self.tick.get());
-        if tick < retreat.stand.get() || self.course.ward().is_some() {
+        if self.course.ward().is_some() {
             return None;
         }
+        // (Some of the drowned have a trident to throw.)
+        let as_foe = |f: &Foe| if f.held == "trident" { "trident" } else { f.kind };
         let mut foes = self.crowd(FAR);
-        foes.retain(|f| f.far < NEAR || is_too_strong(f.kind) || shoots(f.kind) && self.can_see(f.at));
+        foes.retain(|f| f.far < NEAR || is_too_strong(f.kind) || (shoots(f.kind) || as_foe(f) == "trident") && self.can_see(f.at));
+        // Standing is for when we're cornered. With nothing close, going at what shoots from afar is the worst we could do.
+        let is_cornered = foes.iter().any(|f| f.far < NEAR);
+        if tick < retreat.stand.get() && is_cornered {
+            return None;
+        }
         let health = self.health.get() + self.absorption.get();
-        let kinds: Vec<&str> = foes.iter().map(|f| f.kind).collect();
+        let kinds: Vec<&str> = foes.iter().map(as_foe).collect();
         let has_run = tick - retreat.last.get() < BREATHER;
-        if health > too_little(&kinds, self.is_unarmed(), self.is_poorly_equipped()).max(if has_run { SPENT } else { 0.0 }) {
+        // What shoots and can't be got at is only to be got away from.
+        let is_pinned = foes.iter().any(|f| {
+            let is_shooter = shoots(f.kind) || as_foe(f) == "trident";
+            is_shooter && f.far > REACH + 0.5 && self.entities.borrow().get(&f.id).is_some_and(|e| tick < e.dull)
+        });
+        let limit = too_little(&kinds, self.is_unarmed(), self.is_poorly_equipped()).max(if has_run { SPENT } else { 0.0 });
+        let is_badly_off = health <= limit;
+        if !is_pinned && !is_badly_off {
             return None;
         }
         // In a hole, whoever shoots needs only get to the edge of it, also if we can't see them just now.
@@ -96,27 +160,19 @@ impl Bot {
         let walls = self.walls_to_build(self.feet());
         let hide = self.on_ground() && self.is_solid(beyond(self.feet(), 0)) && !self.in_water();
         // A warden's cry goes through walls.
-        let hide = hide && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
+        let hide = hide && tick >= retreat.no_hiding.get() && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
+        // Fit, there's nothing to wait for in a hole: an archer that's out of reach then only needs getting away from.
+        let hide = hide && is_badly_off && health < RECOVERED;
         let can_build = hide && walls <= self.wall_count() as usize;
-        if can_build || hide && has_time && self.can_dig_in() {
+        if can_build || hide && has_time && self.can_dig_in() && self.dig_in_ticks() <= QUICK_DIG {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
-            let bot = self.clone();
-            self.begin_escape(async move {
-                let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
-                if is_in {
-                    bot.heal_up().await;
-                } else {
-                    bot.survival.retreat.stand.set(bot.tick.get() + STAND);
-                }
-                is_in
-            });
-            return self.go_on_escaping();
+            return self.hide(can_build);
         }
         // Runs. After a while without getting anywhere it may as well fight.
         if tick - retreat.last.get() > STAND {
             retreat.ran.set(tick);
         }
-        if tick - retreat.ran.get() > RUN {
+        if tick - retreat.ran.get() > RUN && is_cornered {
             retreat.stand.set(tick + STAND);
             return None;
         }
@@ -125,29 +181,61 @@ impl Bot {
         retreat.last.set(tick);
         let me = self.position.get();
         let look = self.face(vec3(me.x + push.0 * 50.0, me.y, me.z + push.1 * 50.0));
-        Some(Step { sprint: true, look: Some(look), ..step })
+        // Health only comes back with food in us, and chewing leaves the legs free. There's no sprinting with a mouth full.
+        let has_room = foes.iter().all(|f| f.far > MEAL_ROOM);
+        let chew = (has_room && self.should_eat() || self.survival.is_eating()).then(|| self.eat(None, false)).flatten();
+        let using = chew.is_some_and(|c| c.using);
+        Some(Step { sprint: !using, using, look: Some(look), ..step })
+    }
+
+    /// Walls itself in while nothing is after us yet, when anything at all would finish us off.
+    pub(super) fn lie_low(self: &Rc<Self>) -> Option<Step> {
+        let health = self.health.get() + self.absorption.get();
+        let can_heal = self.hunger.get() >= 18.0 || self.bag.last_resort().is_some();
+        // What a witch throws comes through walls.
+        let is_busy = self.is_working() && self.course.ward().is_none() && !self.is_witch_near();
+        if !is_busy || !had_better_lie_low(health, self.is_night(), self.is_poorly_equipped(), can_heal) {
+            return None;
+        }
+        let can_stand = self.on_ground() && self.is_solid(beyond(self.feet(), 0)) && !self.in_water();
+        let can_build = self.tick.get() >= self.survival.retreat.no_hiding.get() && self.walls_to_build(self.feet()) <= self.wall_count() as usize;
+        if !can_stand || !can_build {
+            return None;
+        }
+        self.log(format!("Too hurt to go on (health {}): walling up", health.ceil()));
+        self.hide(true)
+    }
+
+    /// Puts up walls, or digs in, and waits there until we're better.
+    fn hide(self: &Rc<Self>, can_build: bool) -> Option<Step> {
+        let bot = self.clone();
+        self.begin_escape(async move {
+            let is_in = if can_build { bot.wall_in().await } else { bot.dig_in().await };
+            if is_in {
+                bot.heal_up().await;
+                // The walls took blocks, and the next time there have to be enough again.
+                bot.work.gather.next.blocks.set(0);
+            }
+            // Never straight back in, whatever ended it: walls that turn out not to be there (the server takes no block
+            // where something stands), a witch's poison, or nothing to eat, which won't come to us here.
+            let is_hopeless = bot.hunger.get() < 18.0 && bot.bag.last_resort().is_none();
+            bot.survival.retreat.no_hiding.set(bot.tick.get() + if is_hopeless { HOPELESS } else { STAND });
+            is_in
+        });
+        self.go_on_escaping()
     }
 
     fn is_witch_near(&self) -> bool {
         self.crowd(WITCH_RANGE).iter().any(|f| f.kind == "witch")
     }
 
-    /// The cells around the one we're in, those towards the nearest mob first, and then the lid with what holds it up.
+    /// What it takes to wall in the cell we're in, what's towards the nearest mob first.
     fn shell(&self, at: Pos) -> Vec<Pos> {
         let mobs = self.crowd(FAR);
         let near = |p: Pos| mobs.iter().map(|m| flat(m.at, middle(p))).fold(f64::INFINITY, f64::min);
-        let mut sides: Vec<Pos> = [2, 3, 4, 5].map(|side| beyond(at, side)).to_vec();
+        let mut sides = [2, 3, 4, 5].map(|side| beyond(at, side));
         sides.sort_by(|&a, &b| near(a).total_cmp(&near(b)));
-        let up = |p: Pos, n: i32| pos(p.x, p.y + n, p.z);
-        let mut all: Vec<Pos> = sides.iter().flat_map(|&p| [p, up(p, 1)]).collect();
-        let lid = up(at, 2);
-        if !self.is_solid(lid) {
-            if ![1, 2, 3, 4, 5].iter().any(|&side| self.is_solid(beyond(lid, side))) {
-                all.push(up(*sides.last().unwrap_or(&at), 2));
-            }
-            all.push(lid);
-        }
-        all
+        shell_of(at, sides, |p| self.is_solid(p))
     }
 
     fn walls_to_build(&self, at: Pos) -> usize {
@@ -237,14 +325,23 @@ impl Bot {
                 break;
             }
             let (health, hunger) = (self.health.get(), self.hunger.get());
-            // Anything will do now, raw or not.
-            let food = self.bag.food(hunger, health, |_| false).or_else(|| self.bag.any_food());
-            let heals = hunger >= 18.0 || food.is_some();
-            if !heals && tick - busy > QUIET || !self.is_night() && tick - began > PATIENCE {
+            // Anything will do now: raw, or rotten. Without it we may sit here all night and be no better for it.
+            let food = self.bag.food(hunger, health, |_| false).or_else(|| self.bag.last_resort());
+            if !is_waiting_worth_it(hunger >= 18.0 || food.is_some(), tick - busy, tick - began, self.is_night()) {
                 break;
             }
             let meal = if self.survival.is_eating() || hunger < 18.0 && food.is_some() && self.may_eat() { self.eat(food, false) } else { None };
-            turn(meal.unwrap_or_default()).await;
+            let mut step = meal.unwrap_or_default();
+            // What got in with us, or reaches us through a gap, gets hit.
+            let at_us = self.crowd(REACH).into_iter().find(|m| m.can_be_hurt(tick) && self.can_see(m.at));
+            if let Some(m) = at_us
+                && !self.survival.is_eating()
+                && tick - self.survival.fight.last_attack.get() >= SWING_TICKS
+            {
+                step.look = Some(self.face(m.chest()));
+                self.attack(&m, None);
+            }
+            turn(step).await;
         }
         retreat.is_hiding.set(false);
         self.log(format!("Coming out again (health {})", self.health.get().ceil()));
@@ -262,6 +359,42 @@ mod tests {
         assert!(limit(&["zombie"]) < limit(&["zombie", "zombie"]));
         assert_eq!(limit(&["skeleton"]), limit(&["zombie", "zombie"]), "one that shoots is as bad as two that don't");
         assert!(limit(&["iron_golem"]) > 20.0);
-        assert!(too_little(&["zombie"], true, true) > limit(&["zombie"]), "bare hands are no use");
+        assert!(too_little(&["trident"], false, true) > too_little(&["drowned"], false, true), "one that throws from afar");
+        assert!(too_little(&["trident"], true, true) >= 20.0, "and bare hands don't change that");
+        assert!(too_little(&["zombie"], true, true) > too_little(&["zombie"], false, true), "bare hands are no use");
+        assert!(too_little(&["enderman"], false, true) >= 14.0, "hits too hard to stay with");
+    }
+
+    #[test]
+    fn hardly_alive_in_the_dark_it_waits_even_with_nothing_about() {
+        assert!(had_better_lie_low(2.0, true, true, true));
+        assert!(!had_better_lie_low(9.0, true, true, true), "can take a hit");
+        assert!(!had_better_lie_low(2.0, false, true, true), "by day there's little to run into");
+        assert!(!had_better_lie_low(2.0, true, false, true), "armour does its share");
+        assert!(!had_better_lie_low(2.0, true, true, false), "without food it wouldn't get any better");
+    }
+
+    #[test]
+    fn with_nothing_to_eat_it_does_not_sit_behind_walls_for_long() {
+        assert!(is_waiting_worth_it(true, 0, 3000, false), "healing");
+        assert!(!is_waiting_worth_it(true, 0, 4000, false), "long enough");
+        assert!(is_waiting_worth_it(true, 4000, 4000, true), "the night is waited out");
+        assert!(!is_waiting_worth_it(false, 0, 700, false), "nothing gets better");
+        assert!(is_waiting_worth_it(false, 0, 700, true), "but out there in the dark it could get worse");
+        assert!(!is_waiting_worth_it(false, 200, 200, true), "unless all has gone quiet");
+    }
+
+    #[test]
+    fn walls_stand_on_something_where_the_ground_falls_away() {
+        let at = pos(0, 64, 0);
+        let sides = [2, 3, 4, 5].map(|side| beyond(at, side));
+        let flat = shell_of(at, sides, |p| p.y < 64);
+        assert_eq!(flat.len(), 10, "two on each side, the lid and what holds it up");
+        assert!(flat.iter().all(|p| p.y >= 64));
+        // Nothing at all beyond +x: the block below goes first, against the floor we stand on.
+        let ledge = shell_of(at, sides, |p| p.y < 64 && p.x <= 0);
+        let below = ledge.iter().position(|&p| p == pos(1, 63, 0)).expect("something to build on");
+        assert!(below < ledge.iter().position(|&p| p == pos(1, 64, 0)).expect("the wall itself"));
+        assert_eq!(ledge.len(), 11);
     }
 }

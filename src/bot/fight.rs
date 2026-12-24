@@ -21,7 +21,7 @@ use crate::proto::{Vec3, pos, vec3};
 
 /// The game's full reach.
 pub(super) const SKILLED_REACH: f64 = 3.0;
-const REACH: f64 = 2.9;
+pub(super) const REACH: f64 = 2.9;
 /// Goes after mobs this close, and further for those that shoot, above all when it's at us.
 const FIGHT_RANGE: f64 = 7.0;
 const UNNOTICED_RANGE: f64 = 4.5;
@@ -29,6 +29,10 @@ const RANGED_FIGHT_RANGE: f64 = 12.0;
 const SHOT_AT_RANGE: f64 = 16.0;
 /// Goes after a mob for so many ticks without reaching it, and then leaves it alone for so many.
 const CHASE_TICKS: i64 = 120;
+/// The same for one that shoots, which hits us all that time: counted from when we last got a block closer.
+const SHOOTER_TICKS: i64 = 60;
+/// After so long away from one, going at it again is a new try.
+const NEW_TRY: i64 = 100;
 const DULL_TICKS: i64 = 400;
 /// Goes on after a mob for so many ticks once it's out of sight.
 const LOSE_SIGHT_TICKS: i64 = 40;
@@ -120,6 +124,20 @@ fn is_neutral(kind: &str) -> bool {
             | "dolphin"
             | "iron_golem"
     )
+}
+
+/// For how long we've been after one that's out of reach, and how close we've got. With one that shoots, getting a block
+/// closer starts the count again. A fight that breaks off for a moment, as when it's out of sight, goes on counting
+/// where it was: `away` is for how long we haven't been at it.
+fn chase(away: i64, chased: i64, closest: f64, far: f64, is_shooter: bool) -> (i64, f64) {
+    let closest = if away > NEW_TRY { f64::INFINITY } else { closest };
+    if far <= REACH {
+        (0, f64::INFINITY)
+    } else if is_shooter && far < closest - 1.0 {
+        (0, far)
+    } else {
+        (chased + 1, closest)
+    }
 }
 
 pub(super) fn shoots(kind: &str) -> bool {
@@ -345,7 +363,7 @@ impl Bot {
             at: e.pos,
             far: self.reach_to(e.pos),
             hit: e.hit,
-            held: "",
+            held: self.senses.other(id).map_or("", |o| o.held),
             using: None,
             blocking: false,
             swung: LONG_AGO,
@@ -496,8 +514,11 @@ impl Bot {
         self.ready_weapon();
         self.hold_weapon();
         if let Some(e) = self.entities.borrow_mut().get_mut(&foe.id) {
-            e.chased = if foe.far <= REACH { 0 } else { e.chased + 1 };
-            if e.chased > CHASE_TICKS {
+            let is_shooter = shoots(e.kind) || foe.held == "trident";
+            let tick = self.tick.get();
+            (e.chased, e.closest) = chase(tick - e.fought, e.chased, e.closest, foe.far, is_shooter);
+            e.fought = tick;
+            if e.chased > if is_shooter { SHOOTER_TICKS } else { CHASE_TICKS } {
                 (e.chased, e.dull) = (0, self.tick.get() + DULL_TICKS);
                 fight.with.set(None);
             }
@@ -849,6 +870,17 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shooter_we_get_no_closer_to_is_given_up_sooner() {
+        assert_eq!(chase(1, 30, f64::INFINITY, 12.0, true), (0, 12.0), "the first look");
+        assert_eq!(chase(1, 30, 12.0, 10.5, true), (0, 10.5), "a block closer");
+        assert_eq!(chase(1, 30, 10.5, 10.0, true), (31, 10.5), "not a whole block");
+        assert_eq!(chase(40, 30, 10.5, 10.0, true), (31, 10.5), "it was out of sight for two seconds");
+        assert_eq!(chase(600, 30, 10.5, 10.0, true), (0, 10.0), "a new try");
+        assert_eq!(chase(1, 30, 10.5, 2.0, true), (0, f64::INFINITY), "in reach");
+        assert_eq!(chase(1, 30, f64::INFINITY, 12.0, false).0, 31, "one that doesn't shoot costs nothing while it's out of reach");
+    }
 
     #[test]
     fn throws_land_where_they_are_meant_to() {

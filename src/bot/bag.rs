@@ -136,12 +136,25 @@ pub(super) fn is_raw(name: &str) -> bool {
     matches!(name, "beef" | "porkchop" | "rabbit" | "mutton" | "cod" | "salmon" | "potato")
 }
 
+/// Starving, or hurt with nothing healing by itself: then even rotten flesh is better than none.
+fn takes_risks(hunger: f64, health: f64) -> bool {
+    hunger <= 6.0 || health <= 10.0 && hunger < 18.0
+}
+
 /// Things that can make you ill, for when there's nothing else. What's poisonous isn't in here.
 fn risky_food(name: &str) -> f64 {
     match name {
         "rotten_flesh" => 4.0,
         "chicken" => 2.0,
         _ => 0.0,
+    }
+}
+
+/// What's safe comes first, and what could make us ill counts for far less, but for more than nothing.
+fn last_resort_points(name: &str) -> f64 {
+    match food_points(name) {
+        0.0 => risky_food(name) / 10.0,
+        safe => safe,
     }
 }
 
@@ -396,6 +409,11 @@ impl Bag {
         self.best(food_points)
     }
 
+    /// The same, and with nothing safe, what could make us ill.
+    pub fn last_resort(&self) -> Option<Best> {
+        self.best(last_resort_points)
+    }
+
     /// The best thing to eat now. `keep`: what we've been told to bring, so not that.
     pub fn food(&self, hunger: f64, health: f64, keep: impl Fn(&str) -> bool) -> Option<Best> {
         let healing = || self.healing_food();
@@ -409,7 +427,7 @@ impl Bag {
         self.best(|n| if keep(n) { 0.0 } else { meal_points(n) })
             .or_else(|| hungry.then(|| self.best(food_points)).flatten())
             .or_else(healing)
-            .or_else(|| hungry.then(|| self.best(risky_food)).flatten())
+            .or_else(|| takes_risks(hunger, health).then(|| self.best(risky_food)).flatten())
     }
 
     // ---- What the server tells us ----
@@ -798,6 +816,20 @@ impl Bag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotten_flesh_is_for_when_there_is_nothing_else() {
+        assert!(takes_risks(4.0, 20.0), "starving");
+        assert!(takes_risks(14.0, 7.0), "hurt, and it won't heal");
+        assert!(!takes_risks(14.0, 16.0) && !takes_risks(18.0, 7.0));
+    }
+
+    #[test]
+    fn behind_walls_whatever_fills_will_do() {
+        assert!(last_resort_points("potato") > last_resort_points("rotten_flesh"), "safe food first");
+        assert!(last_resort_points("rotten_flesh") > 0.0);
+        assert_eq!(last_resort_points("spider_eye"), 0.0, "poison is never food");
+    }
 
     #[test]
     fn worth_is_told_from_the_name() {

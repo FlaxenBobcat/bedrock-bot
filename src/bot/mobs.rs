@@ -151,9 +151,10 @@ impl Bot {
             };
             // A blast is worse than an arrow, and the closest of either comes first.
             let order = if threat == Some(Threat::Blast) { far } else { 100.0 + far };
+            // A creeper is heard hissing, also from where it can't be seen.
             if let Some(threat) = threat
                 && worst.as_ref().is_none_or(|w| order < w.0)
-                && self.can_see(e.pos)
+                && (threat == Threat::Blast || self.can_see(e.pos))
             {
                 worst = Some((order, threat, e.pos));
             }

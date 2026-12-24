@@ -72,6 +72,15 @@ pub struct Kind {
     /// Gives way when a block is placed in it.
     pub replaceable: bool,
     pub web: bool,
+    /// A bubble column that pulls down, as over magma. Nobody gets up one.
+    pub drags: bool,
+}
+
+impl Kind {
+    /// Water that's worth swimming into.
+    pub fn swims(&self) -> bool {
+        self.water && !self.drags
+    }
 }
 
 static KINDS: LazyLock<Vec<Kind>> = LazyLock::new(|| {
@@ -184,6 +193,7 @@ fn learn(state: u16, n: &Names) -> Kind {
     // Whether it's broad enough to stand on.
     let wide = boxes.iter().any(|b| b[0] <= 0.1 && b[2] <= 0.1 && b[3] >= 0.9 && b[5] >= 0.9);
     let stairs = n.stairs && boxes.len() > 1;
+    let drags = name == "bubble_column" && on("drag_down");
     let tall = n.tall || top > 1.0;
     let floor = !n.danger && !tall && n.half.is_none();
     Kind {
@@ -216,6 +226,7 @@ fn learn(state: u16, n: &Names) -> Kind {
         maybe_built: n.maybe_built,
         replaceable: n.replaceable,
         web: n.web,
+        drags,
     }
 }
 

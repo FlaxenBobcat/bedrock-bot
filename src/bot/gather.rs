@@ -209,7 +209,7 @@ fn has_berries(name: &str) -> bool {
 }
 
 /// Whether water is on top of a block, or of the few above it.
-fn is_on_sea_bed(world: &World, p: Pos) -> bool {
+pub(super) fn is_on_sea_bed(world: &World, p: Pos) -> bool {
     (1..5).any(|up| world.kind(p.x, p.y + up, p.z).is_some_and(|k| k.water))
 }
 

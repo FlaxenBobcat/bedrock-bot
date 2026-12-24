@@ -26,6 +26,9 @@ pub struct Entity {
     pub seen: i64,
     /// Ticks we've been after it without getting to it, and till when we leave it alone because of that.
     pub chased: i64,
+    /// How close to it we've got while at it, for one that shoots, and the last tick we were at it.
+    pub closest: f64,
+    pub fought: i64,
     pub dull: i64,
     pub mind: Mind,
 }
@@ -93,6 +96,8 @@ impl Bot {
                         hit: LONG_AGO,
                         seen: LONG_AGO,
                         chased: 0,
+                        closest: f64::INFINITY,
+                        fought: LONG_AGO,
                         dull: LONG_AGO,
                         mind,
                     },
@@ -116,6 +121,8 @@ impl Bot {
                         hit: LONG_AGO,
                         seen: LONG_AGO,
                         chased: 0,
+                        closest: f64::INFINITY,
+                        fought: LONG_AGO,
                         dull: LONG_AGO,
                         mind: Mind::default(),
                     },

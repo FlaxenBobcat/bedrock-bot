@@ -26,6 +26,8 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// Eating takes 32 ticks. This leaves a margin.
 const EAT_TICKS: i64 = 40;
+/// A meal that's begun goes on with a mob this far off.
+pub(super) const MEAL_ROOM: f64 = 5.0;
 const PICKUP_RANGE: f64 = 8.0;
 /// Something we couldn't get to in so many ticks isn't tried again for so many.
 const PICKUP_PATIENCE: i64 = 160;
@@ -162,13 +164,20 @@ impl Bot {
             return Some(step);
         }
         let needs_rescue = self.needs_rescue();
-        if !needs_rescue && let Some(step) = self.retreat() {
+        if !needs_rescue && let Some(step) = self.retreat().or_else(|| self.lie_low()) {
             return Some(step);
         }
         if let Some(foe) = self.danger() {
             // Badly hurt: eats a golden apple while backing away.
             if needs_rescue && let Some(chew) = self.eat(None, true) {
                 return Some(Step { using: chew.using, ..self.back_away() });
+            }
+            // A meal goes on while it's still a way off: chewing takes under two seconds, and starting over never ends.
+            if survival.is_eating()
+                && foe.far > MEAL_ROOM
+                && let Some(chew) = self.eat(None, false)
+            {
+                return Some(chew);
             }
             return Some(self.fight_mob(foe));
         }
@@ -298,7 +307,7 @@ impl Bot {
         self.tick.get() >= self.survival.next_meal.get()
     }
 
-    fn should_eat(&self) -> bool {
+    pub(super) fn should_eat(&self) -> bool {
         let (health, hunger) = (self.health.get(), self.hunger.get());
         // Health only comes back by itself with hunger at 18 or more.
         self.may_eat() && hunger < 20.0 && (hunger <= 14.0 || health < 19.0 && hunger < 18.0 || health <= 8.0)
