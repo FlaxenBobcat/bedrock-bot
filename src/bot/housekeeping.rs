@@ -182,7 +182,7 @@ impl Bot {
     // ---- Going there ----
 
     /// Gets to where the chests at home are.
-    async fn go_to_chests(self: &Rc<Self>) -> Outcome {
+    pub(super) async fn go_to_chests(self: &Rc<Self>) -> Outcome {
         let Some(home) = self.home() else { return GiveUp::because(NO_HOME) };
         let dimension = self.world.borrow().dimension;
         if self.chests_at_home().iter().any(|c| c.covers(home) && c.dimension != dimension) {

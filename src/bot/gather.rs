@@ -8,7 +8,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
-use super::bag::{spaced, weapon_score};
+use super::bag::{food_points, spaced, weapon_score};
 use super::entities::{Entity, LONG_AGO};
 use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
@@ -164,6 +164,8 @@ pub struct Quarry {
     /// To be shorn instead of killed.
     pub shear: bool,
     pub away: f64,
+    /// In a pen that we look after.
+    pub penned: bool,
 }
 
 /// A block we've found.
@@ -196,6 +198,10 @@ fn pick_for(job: &PlanStep) -> u8 {
 /// Picked up along the way to other things.
 fn is_common(token: &str) -> bool {
     matches!(token, "rock" | "cobblestone" | "cobbled_deepslate" | "dirt" | "netherrack")
+}
+
+fn is_meat(token: &str) -> bool {
+    food_points(token) > 0.0 || matches!(token, "raw_meat" | "cooked_meat")
 }
 
 fn is_wood(job: &PlanStep) -> bool {
@@ -425,7 +431,7 @@ impl Bot {
                 continue;
             }
             let shear = clip && e.kind == "sheep";
-            if shear && self.work.shorn.borrow().contains(&id) || is_animal(e.kind) && self.is_kept(id, e) {
+            if shear && self.work.shorn.borrow().contains(&id) || is_animal(e.kind) && (self.is_kept(id, e) || self.is_in_pen(e.pos)) {
                 continue;
             }
             // Nothing here can swim down after a fish.
@@ -434,7 +440,7 @@ impl Bot {
                 continue;
             }
             let away = distance(vec3(e.pos.x, e.pos.y + 1.0, e.pos.z), me);
-            list.push(Quarry { id, kind: e.kind, pos: e.pos, shear, away });
+            list.push(Quarry { id, kind: e.kind, pos: e.pos, shear, away, penned: false });
         }
         list.sort_by(|a, b| a.away.total_cmp(&b.away));
         if !list.is_empty() && !self.is_starving() {
@@ -645,7 +651,11 @@ impl Bot {
             Act::Gather { blocks, .. } => blocks,
             Act::Hunt { mobs } => {
                 let way = |q: &Quarry| q.away * 10.0 + if q.kind == "rabbit" { 400.0 } else { 0.0 }; // they outrun us
-                let prey = self.prey(Some(mobs), job.token.ends_with("wool"));
+                let mut prey = self.prey(Some(mobs), job.token.ends_with("wool"));
+                // The animals we look after are for eating, and for nothing else.
+                if is_meat(job.token) {
+                    prey.extend(self.livestock(mobs));
+                }
                 let (way, quarry) = prey.into_iter().map(|q| (way(&q), q)).min_by(|a, b| a.0.total_cmp(&b.0))?;
                 return Some((way, Choice::Hunt(job.clone(), quarry)));
             }
@@ -900,6 +910,11 @@ impl Bot {
             // Topping up isn't worth a long walk.
             return Err(GiveUp::OutOf { why: format!("there is no {names} close by. Show me some"), gather: tokens(false), hunt: tokens(true) });
         }
+        // Our own animals before a walk into the wild.
+        if jobs.iter().any(|j| matches!(j.act, Act::Hunt { .. }) && is_meat(j.token)) && self.visit_pen().await {
+            memory.census.take();
+            return Ok(());
+        }
         // A field that's still growing is worth waiting for.
         let crops: Vec<&'static str> = jobs.iter().flat_map(blocks_of).copied().filter(|b| crop(b).is_some()).collect();
         let only_crops = jobs.iter().all(|j| blocks_of(j).first().is_some_and(|b| crop(b).is_some()));
@@ -998,6 +1013,16 @@ impl Bot {
 
     async fn hunt(self: &Rc<Self>, token: Token, quarry: Quarry) -> Outcome {
         let id = quarry.id;
+        // One bot at a time takes from a pen, or two of them would each take the last one to spare.
+        let turn_there = if quarry.penned { self.take_turn_with(id) } else { None };
+        if quarry.penned && (turn_there.is_none() || !self.may_take(id)) {
+            self.work.gather.skip_mob(id, self.tick.get() + 200);
+            return Ok(());
+        }
+        if quarry.penned {
+            self.come_near_pen(quarry.pos).await;
+        }
+        let _gently = quarry.penned.then(|| self.work.pens.gently());
         self.work.watch.aim_at_mob(id);
         let had = self.count(token);
         if quarry.away > 14.0 {
@@ -1037,6 +1062,9 @@ impl Bot {
                     break;
                 }
                 let now = self.tick.get();
+                if quarry.penned && !self.may_take(id) {
+                    break; // someone else has taken one meanwhile
+                }
                 if now - hit >= 10 {
                     hit = now;
                     if let Some(e) = self.entities.borrow_mut().get_mut(&id) {

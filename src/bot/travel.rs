@@ -107,6 +107,9 @@ impl Bot {
             trip.impatient = true;
             trip.options.place_penalty = 20.0;
             choose(&mut trip);
+            if self.work.pens.is_gentle() {
+                (trip.options.dig, trip.build) = (false, false);
+            }
             let is_gentle = !trip.build;
             self.mover.stop();
             self.mover.go(self, trip);

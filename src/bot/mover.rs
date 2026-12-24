@@ -574,6 +574,10 @@ impl Mover {
                     let want = n.more.want_open.unwrap_or(true);
                     let ready = || bot.kind(n.at).is_some_and(|k| k.is_open == want);
                     if !ready() {
+                        let still = || self.settle(&bot, from, Step::default());
+                        if want && !bot.wait_at_gate(n.at, still).await {
+                            return self.lost(&bot, Why::Other("there are animals at the gate"));
+                        }
                         // Wait between clicks: a second one would undo the first.
                         for i in 0..48 {
                             if ready() {

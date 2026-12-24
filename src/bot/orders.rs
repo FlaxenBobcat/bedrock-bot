@@ -16,9 +16,10 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 32] = [
+pub const FROM_PANEL: [&str; 34] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
-    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "light", "stock", "bring", "store", "chests", "area",
+    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
+    "breed", "light",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -168,7 +169,7 @@ impl Bot {
     }
 
     pub(super) fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
-        let is_note = name == "place" && args.first() != Some(&"go");
+        let is_note = name == "place" && args.first() != Some(&"go") || name == "pen";
         if QUESTIONS.contains(&name) || name == "skill" || is_note {
             return self.carry_out(name, args, sender);
         }
@@ -228,6 +229,8 @@ impl Bot {
                 self.start_job("harvesting", true, |bot| async move { bot.harvest().await });
             }
             "plant" => self.order_plant(args),
+            "pen" => self.order_pen(args, sender),
+            "breed" => self.order_breed(args),
             "fish" => self.order_fish(args),
             "build" => self.order_build(args, sender),
             "light" => self.order_light(args, sender),
@@ -295,6 +298,8 @@ impl Bot {
             "harvest",
             "fish [count]",
             "plant <crop>",
+            "pen [forget]",
+            "breed [animal] [pairs]",
             "build [plan] [at x y z]",
             "light [how far] [home]",
             "area look|chop|harvest|clear <x> <z> <x> <z>",

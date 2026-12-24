@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use super::build::shapes;
 use super::handover::{any_of, kind_of};
+use super::pens::animal_named;
 use super::places::tidy_name;
 use super::planner::Token;
 use crate::game::data::data;
@@ -261,7 +262,7 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
-    show way forget places village chests storage stock loot light area around";
+    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -709,6 +710,9 @@ enum Verb {
     Deposit,
     Harvest,
     Plant,
+    Pen,
+    ForgetPen,
+    Breed,
     Duel,
     Hunt,
     Hungry,
@@ -730,7 +734,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 37] = [
+const VERBS: [(Verb, &str); 40] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -782,6 +786,15 @@ const VERBS: [(Verb, &str); 37] = [
     ),
     (Verb::Harvest, "harvest|pick the crops|collect the crops"),
     (Verb::Plant, "plant|sow|grow"),
+    (
+        Verb::Pen,
+        "this is the pen|this is our pen|this is my pen|this is your pen|this is a pen|remember this pen|use this pen|look after this pen|look after these animals|look after the animals here",
+    ),
+    (
+        Verb::ForgetPen,
+        "forget the pen|forget this pen|forget our pen|forget about the pen|leave this pen alone|leave the pen alone|leave these animals alone",
+    ),
+    (Verb::Breed, "breed|go breed|start breeding|mate"),
     (Verb::Duel, "fight me|i want to fight|duel|duel me|spar|spar with me|practice fight|1v1|1v1 me|pvp|pvp me|fight"),
     (Verb::Hunt, "kill|hunt|slay"),
     (Verb::Hungry, "feed me|get me something to eat|bring me something to eat|i need something to eat|i am hungry|i am starving|hungry"),
@@ -1259,6 +1272,9 @@ impl Plan {
             Verb::Fish => self.fish(rest)?,
             Verb::Gear => self.gear(phrase, rest, ears)?,
             Verb::Plant => self.plant(rest)?,
+            Verb::Pen => self.push(order(&["pen"])),
+            Verb::ForgetPen => self.push(order(&["pen", "forget"])),
+            Verb::Breed => self.breed(rest)?,
             Verb::Duel => self.duel(rest, ears)?,
             Verb::Hunt => self.hunt(rest)?,
             Verb::Hungry => self.hand_over("cooked_meat", 8, "@me"),
@@ -1589,6 +1605,24 @@ impl Plan {
         Ok(())
     }
 
+    /// "breed two pairs of cows", "breed the animals"
+    fn breed(&mut self, rest: &[String]) -> Result<(), Trouble> {
+        const SMALL: &str = "a the some our my your more of pair pairs animals animal livestock in pen for food them me us";
+        let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
+        let left: Vec<&String> = rest.iter().filter(|w| !SMALL.split(' ').any(|s| s == *w)).collect();
+        let mut breed = order(&["breed"]);
+        match left[..] {
+            [] => {}
+            [one] if let Some(kind) = animal_named(one) => breed.push(kind.into()),
+            _ => return cannot("I can breed cows, sheep, pigs, chickens and rabbits, one kind at a time."),
+        }
+        if let Amount::Exactly(n) = amount {
+            breed.push(n.clamp(1, 20).to_string());
+        }
+        self.push(breed);
+        Ok(())
+    }
+
     fn fish(&mut self, rest: &[String]) -> Result<(), Trouble> {
         let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
         let is_fish = rest.first().is_none_or(|w| matches!(w.as_str(), "fish" | "fishes" | "for" | "cod" | "salmon" | "a" | "some"));
@@ -1815,6 +1849,13 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             _ => false,
         },
         "gear" => matches!(args, [] | ["iron" | "diamond"]),
+        "pen" => matches!(args, [] | ["forget"]),
+        "breed" => match args {
+            [] => true,
+            [one] => number(one) || animal_named(one).is_some(),
+            [kind, n] => animal_named(kind).is_some() && number(n),
+            _ => false,
+        },
         "build" => {
             !args.iter().any(|a| matches!(*a, "me" | "us" | "a" | "an" | "the" | "some" | "by" | "of" | "long" | "high" | "wide" | "tall" | "deep"))
         }

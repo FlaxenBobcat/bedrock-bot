@@ -46,7 +46,7 @@ const CHEST: f64 = 100.0;
 const WATERSIDE: f64 = 32.0;
 
 /// So many of each kind of animal are left, to have more of them later.
-const PAIR: usize = 2;
+pub(super) const PAIR: usize = 2;
 /// So much is cooked at a time, to have something to show for it if we're interrupted.
 const BATCH: i32 = 10;
 /// Orders may be waiting, so it's over after this many ticks.
@@ -71,6 +71,10 @@ const DISHES: [Dish; 5] = [
 
 /// Peaceful animals that are food, and the points in one of them once it's cooked.
 const GAME: [(&str, f64); 6] = [("cow", 16.0), ("mooshroom", 16.0), ("pig", 16.0), ("sheep", 9.0), ("chicken", 6.0), ("rabbit", 2.5)];
+
+pub(super) fn is_game(kind: &str) -> bool {
+    GAME.iter().any(|g| g.0 == kind)
+}
 
 /// Plants that are food, and the points in one block of them.
 const PLANTS: [(&str, Token, f64); 6] = [
@@ -142,11 +146,11 @@ impl Need {
 
 /// Leaves out the last pair of each kind of animal, the ones farthest away. They're in order of distance.
 pub(super) fn spare_pairs(list: &mut Vec<Quarry>) {
-    let is_game = |q: &Quarry| !q.shear && GAME.iter().any(|g| g.0 == q.kind);
+    let counts = |q: &Quarry| !q.shear && is_game(q.kind);
     let mut left: FxHashMap<&str, usize> = FxHashMap::default();
-    list.iter().filter(|q| is_game(q)).for_each(|q| *left.entry(q.kind).or_default() += 1);
+    list.iter().filter(|q| counts(q)).for_each(|q| *left.entry(q.kind).or_default() += 1);
     list.retain(|q| {
-        let Some(n) = left.get_mut(q.kind).filter(|_| is_game(q)) else { return true };
+        let Some(n) = left.get_mut(q.kind).filter(|_| counts(q)) else { return true };
         *n -= 1;
         *n >= PAIR
     });
@@ -179,7 +183,7 @@ impl Bot {
     /// What we could make a meal of, and how many meals.
     fn dishes(&self) -> impl Iterator<Item = (&'static Dish, i32)> {
         let is_ours = |d: &&Dish| !self.is_ordered(d.raw) && !self.is_ordered(d.meal);
-        DISHES.iter().filter(is_ours).map(|d| (d, self.count(d.raw) / d.takes)).filter(|d| d.1 > 0)
+        DISHES.iter().filter(is_ours).map(|d| (d, (self.count(d.raw) - self.kept_feed(d.raw)).max(0) / d.takes)).filter(|d| d.1 > 0)
     }
 
     fn need(&self) -> Need {
@@ -230,7 +234,8 @@ impl Bot {
             let (away, n, ticks) = match &choice {
                 Choice::Hunt(_, q) => {
                     let Act::Hunt { mobs } = &job.act else { return None };
-                    let herd = self.prey(Some(mobs), false).iter().filter(|o| flat(o.pos, q.pos) < 12.0).count();
+                    let animals = if q.penned { self.livestock(mobs) } else { self.prey(Some(mobs), false) };
+                    let herd = animals.iter().filter(|o| flat(o.pos, q.pos) < 12.0).count();
                     (q.away, herd, CATCH_TICKS + COOK_TICKS * each / 8.0)
                 }
                 Choice::Dig { vein, need, .. } => (vein[0].away, vein.len().min(*need), HARVEST_TICKS),
@@ -244,11 +249,11 @@ impl Bot {
     /// Whether a trip would lead anywhere.
     fn is_worth_it(&self, trip: Trip) -> bool {
         if trip.range <= HANDY {
-            let is_near = |q: &Quarry| q.away <= HANDY && GAME.iter().any(|g| g.0 == q.kind);
+            let is_near = |q: &Quarry| q.away <= HANDY && is_game(q.kind);
             return self.prey(None, false).iter().any(is_near) && self.next_food(trip.points, trip.range).is_some();
         }
         trip.far
-            || trip.cook && (self.dishes().next().is_some() || self.chest_with_food().is_some() || self.can_fish())
+            || trip.cook && (self.dishes().next().is_some() || self.chest_with_food().is_some() || self.can_fish() || self.pen_to_visit().is_some())
             || self.next_food(trip.points, trip.range).is_some()
     }
 
@@ -296,6 +301,11 @@ impl Bot {
 
     /// Gets food until there's enough, and cooks it if that's asked for.
     async fn stock_up(self: &Rc<Self>, trip: Trip) {
+        self.lay_in(trip).await;
+        self.leave_pen().await;
+    }
+
+    async fn lay_in(self: &Rc<Self>, trip: Trip) {
         let began = self.tick.get();
         let memory = &self.work.gather;
         let _errand = memory.spare();
@@ -319,6 +329,11 @@ impl Bot {
                 }
                 let result = match self.next_food(short, trip.range) {
                     Some(job) => self.fetch(vec![job]).await,
+                    // Our own animals before a walk into the wild.
+                    None if trip.cook && to_cook == 0 && self.pen_to_visit().is_some() => {
+                        self.visit_pen().await;
+                        continue;
+                    }
                     // No other meal around, and water right here.
                     None if trip.cook && !has_fished && self.can_fish() => {
                         has_fished = true;
@@ -349,6 +364,7 @@ impl Bot {
 
     /// Makes meals of everything raw that we have.
     async fn cook(self: &Rc<Self>) -> Outcome {
+        self.leave_pen().await;
         let meals: Vec<(Token, i32)> = self.dishes().map(|(d, n)| (d.meal, self.count(d.meal) + n)).collect();
         self.obtain_all(meals).await
     }
@@ -360,6 +376,9 @@ impl Bot {
         }
         let next = &self.work.gather.next.larder;
         let t = self.tick.get();
+        if self.life.settings.auto_food && self.look_after_pens() {
+            return;
+        }
         if !self.life.settings.auto_food || t < next.get() {
             return;
         }
@@ -432,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_pair_of_each_kind_is_left() {
-        let animal = |id, kind, away, shear| Quarry { id, kind, pos: vec3(0.0, 0.0, 0.0), shear, away };
+        let animal = |id, kind, away, shear| Quarry { id, kind, pos: vec3(0.0, 0.0, 0.0), shear, away, penned: false };
         let mut list = vec![
             animal(1, "cow", 1.0, false),
             animal(2, "pig", 2.0, false),
