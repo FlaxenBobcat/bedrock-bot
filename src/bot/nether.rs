@@ -18,6 +18,7 @@ use super::hands::{PLACE_SLOT, REACH};
 use super::orders::{NO_NUMBERS, coordinate};
 use super::places::Spot;
 use super::script::{Step, turn, until, wait};
+use super::survive::Passage;
 use super::travel::apart;
 use super::walk::{distance, feet_of};
 use super::work::{GiveUp, Outcome};
@@ -56,6 +57,22 @@ pub struct Portal {
     at: Spot,
     /// Where we came out when we last went through.
     to: Option<Spot>,
+}
+
+/// Keeps us from going off to fight for as long as it's there, however the trip ends.
+struct OnTheWay(Rc<Bot>);
+
+impl OnTheWay {
+    fn start(bot: &Rc<Bot>) -> Self {
+        bot.survival.passage.set(Passage::Going);
+        OnTheWay(bot.clone())
+    }
+}
+
+impl Drop for OnTheWay {
+    fn drop(&mut self) {
+        self.0.survival.passage.set(Passage::No);
+    }
 }
 
 /// The portals of each server.
@@ -305,7 +322,7 @@ impl Bot {
         self.block_name(p) == "portal"
     }
 
-    fn is_in_portal(&self) -> bool {
+    pub(super) fn is_in_portal(&self) -> bool {
         self.is_portal(feet_of(self.position.get()))
     }
 
@@ -344,6 +361,7 @@ impl Bot {
         if tries.get() > MOST_TRIES {
             return GiveUp::because("I keep dying on the way");
         }
+        let _passage = OnTheWay::start(self);
         for at in self.portals_here() {
             self.now(format!("Going to the portal at {}, {}, {}", at.x, at.y, at.z));
             let Some(at) = self.walk_to_portal(at).await else { continue };
@@ -353,8 +371,10 @@ impl Bot {
                 }
                 self.now("Waiting in the portal");
                 let _patient = self.work.watch.patiently();
-                // A fight may take us out of it.
+                self.survival.passage.set(Passage::Waiting);
+                // A rival or a blow may take us out of it.
                 until(PATIENCE, || self.world.borrow().dimension == to || !self.is_in_portal()).await;
+                self.survival.passage.set(Passage::Going);
                 if self.world.borrow().dimension == to {
                     return self.come_out(at, to).await;
                 }
@@ -416,8 +436,10 @@ impl Bot {
     async fn come_out(self: &Rc<Self>, from: Pos, to: i32) -> Outcome {
         self.mover.stop();
         self.now(format!("Looking around in {}", name_of(to)));
+        self.survival.passage.set(Passage::Waiting);
         until(LOADING, || self.portal_near(self.position.get(), 16.0).is_some()).await;
         wait(20).await;
+        self.survival.passage.set(Passage::Going);
         let from = Spot { x: from.x, y: from.y, z: from.z, dimension: if to == NETHER { OVERWORLD } else { NETHER } };
         let me = self.feet();
         let Some(out) = self.portal_near(self.position.get(), 16.0) else {
