@@ -24,6 +24,8 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 pub const REACH: f64 = 4.5;
 /// The slot of the hotbar for blocks to place.
 pub const PLACE_SLOT: usize = 5;
+/// The ticks things lie about before they're gone: five minutes.
+pub const GONE_AFTER: i64 = 6000;
 
 /// The other tools have their own.
 fn tool_slot(name: &str) -> usize {
@@ -609,9 +611,34 @@ impl Bot {
             return if self.bag.free_slots() > 0 { Ok(()) } else { Err(GiveUp::Full) };
         };
         let count = self.bag.items()[slot].count;
-        self.drop_from(slot, count, format!("dropped {}", names[slot])).await;
-        self.close_screen();
+        self.throw_away(slot, count, names[slot]).await;
         Ok(())
+    }
+
+    /// Throws something out of the bag where there's the most room, and leaves it lying: with a full bag we'd otherwise
+    /// pick it straight up again.
+    async fn throw_away(&self, slot: usize, count: u16, name: &str) {
+        let f = self.feet();
+        let ways = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+        let (dx, dz) = {
+            let world = self.world.borrow();
+            let is_free = |x: i32, z: i32| world.passable(x, f.y, z) && world.passable(x, f.y + 1, z);
+            let room = |&(dx, dz): &(i32, i32)| (1..=5).take_while(|i| is_free(f.x + dx * i, f.z + dz * i)).count();
+            ways.into_iter().max_by_key(room).expect("there are eight")
+        };
+        let eyes = self.position.get();
+        let away = self.face(vec3(eyes.x + f64::from(dx) * 4.0, eyes.y, eyes.z + f64::from(dz) * 4.0));
+        for _ in 0..3 {
+            turn(Step::look(away)).await;
+        }
+        self.drop_from(slot, count, format!("dropped {name}")).await;
+        self.close_screen();
+        wait(8).await;
+        let t = self.tick.get();
+        let entities = self.entities.borrow();
+        let mine = entities.iter().filter(|(_, e)| e.item.as_ref().is_some_and(|i| self.bag.name_of(i) == name));
+        let close = mine.filter(|(_, e)| distance(e.pos, self.position.get()) < 8.0).map(|(&id, _)| (id, t + GONE_AFTER));
+        self.work.lost.borrow_mut().extend(close);
     }
 
     /// Keeps a couple of slots free, throwing away rubbish we have no use for.
