@@ -1,12 +1,14 @@
 {
   "name": "bedrock-bot-tools",
   "private": true,
-  "description": "Only for a new version of the game: what gen-data.js, gen-pictures.js and compare-protocol.js need",
+  "description": "Only for a new version of the game or of three.js: what gen-data.js, gen-pictures.js, compare-protocol.js and gen-three.js need",
   "license": "GPL-3.0-only",
   "dependencies": {
+    "esbuild": "0.28.2",
     "minecraft-data": "3.120.0",
     "pngjs": "7.0.0",
     "prismarine-block": "1.23.0",
-    "prismarine-registry": "1.12.0"
+    "prismarine-registry": "1.12.0",
+    "three": "0.188.0"
   }
 }
