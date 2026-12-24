@@ -40,7 +40,7 @@ const mine = (what, count, item, limit, kit = TOOLS) => ({ order: ['mine', what,
 const JOBS = {
   wood: mine('wood', 16, /_(log|stem)$/, 240),
   cobble: mine('cobble', 32, /^cobble(stone|d_deepslate)$/, 240),
-  coal: mine('coal', 16, /^coal$/, 300),
+  coal: mine('coal', 16, /^(char)?coal$/, 300),
   iron: mine('iron', 8, /^raw_iron$/, 420),
   diamond: mine('diamond', 2, /^diamond$/, 600, IRON_TOOLS),
   pickaxe: { order: ['get', 'iron_pickaxe'], item: /^iron_pickaxe$/, want: 1, limit: 600, kit: {} }, // from nothing
