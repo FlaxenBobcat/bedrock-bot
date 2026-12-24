@@ -23,7 +23,7 @@ use base64::Engine;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, Notify, oneshot};
+use tokio::sync::{Mutex, Notify, Semaphore, oneshot};
 use tokio::task::LocalSet;
 use tokio::time::{interval, sleep, timeout};
 
@@ -43,8 +43,12 @@ const USUAL_PORT: u16 = 8440;
 
 const MOST_BOTS: usize = 48;
 const LONGEST_QUEUE: usize = 30;
-/// The next bot joins when this one is in the game, or after so long at the latest.
-const START_GAP: Duration = Duration::from_secs(4);
+/// So many bots may be on their way into the game at once: the server sends each of them the world around it.
+const JOINING_AT_ONCE: usize = 4;
+/// Between one bot starting and the next.
+const START_GAP: Duration = Duration::from_millis(250);
+/// A bot that isn't in the game by then no longer counts as on its way.
+const JOINING_TIME: Duration = Duration::from_secs(10);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// A bot that doesn't answer for so long is looked at again the next time.
 const PATIENCE: Duration = Duration::from_millis(2500);
@@ -186,7 +190,8 @@ pub struct Console {
     members: RefCell<BTreeMap<String, Rc<Member>>>,
     max_players: Cell<u32>,
     next_id: Cell<u64>,
-    /// One bot joins at a time, so that the server can keep up.
+    /// A place for each of the bots that may be joining, and the turn to start the next one.
+    joining: Semaphore,
     launching: Mutex<()>,
     is_saving: Cell<bool>,
     is_closing: Cell<bool>,
@@ -249,6 +254,7 @@ impl Console {
             members: RefCell::default(),
             max_players: Cell::default(),
             next_id: Cell::default(),
+            joining: Semaphore::new(JOINING_AT_ONCE),
             launching: Mutex::default(),
             is_saving: Cell::default(),
             is_closing: Cell::default(),
@@ -438,30 +444,37 @@ impl Console {
 
     /// Lets a bot join when it's its turn. One that `comes back` keeps trying, for the server may only just be starting too.
     async fn launch(self: Rc<Self>, member: Rc<Member>, comes_back: bool) {
-        let _turn = self.launching.lock().await;
+        let _place = self.joining.acquire().await;
+        let turn = self.launching.lock().await;
         // It may have been told to leave while it was waiting.
         if self.is_closing.get() || !member.state.borrow().is_starting {
             return;
         }
         let result = self.launch_now(&member, comes_back).await;
         member.state.borrow_mut().is_starting = false;
-        match result {
+        let is_started = match result {
             Ok(ended) => {
                 self.log(format!("Started {}", member.name));
                 tokio::task::spawn_local(self.clone().look_after(member.clone(), ended));
-                let _ = timeout(START_GAP, async {
-                    while member.state.borrow().running.is_some() && !member.state.borrow().is_online() {
-                        sleep(Duration::from_millis(100)).await;
-                    }
-                })
-                .await;
+                true
             }
             Err(why) => {
                 self.log(format!("{} did not start: {why}", member.name));
                 member.state.borrow_mut().failed = Some(why);
+                false
             }
-        }
+        };
         self.save();
+        if is_started {
+            sleep(START_GAP).await;
+            drop(turn);
+            let _ = timeout(JOINING_TIME, async {
+                while member.state.borrow().running.is_some() && !member.state.borrow().is_online() {
+                    sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await;
+        }
     }
 
     async fn launch_now(&self, member: &Member, comes_back: bool) -> Result<oneshot::Receiver<()>, String> {
