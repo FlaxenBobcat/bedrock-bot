@@ -164,7 +164,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Fills buckets and makes obsidian | Yes | |
 | Lights the tunnels it works in | Yes | |
 | Lights an area so mobs can't spawn | Yes | |
-| Mines only ore it has seen | Yes, off by default | |
+| Mines only ore it has seen | Yes | |
 | Enchants, repairs gear or brews potions | No | |
 | **Farming and storage** | | |
 | Harvests and plants crops | Yes | |
@@ -228,7 +228,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `plansFolder` | Where the building plans are |
-| `onlyOreInSight` | `true` to only mine ore it has seen, as a player has to. This is slower. |
+| `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 These environment variables move things: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`). `CONSOLE_OUTSIDE=1`, which the Docker image sets, lets other computers on your network open the page.

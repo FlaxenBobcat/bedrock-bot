@@ -1083,6 +1083,7 @@ impl Console {
         json!({
             "host": or("host", "".into()), "port": or("port", 19132.into()), "offline": or("offline", true.into()),
             "max": self.max_players.get(), "ready": is_ready, "version": GAME_VERSION,
+            "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
         })
     }
 
@@ -1106,6 +1107,14 @@ impl Console {
         settings.insert("listenTo".into(), json!(names));
         self.save_settings(&settings)?;
         Ok(json!({ "done": 1 }))
+    }
+
+    /// Whether the bots only mine ore they've seen. Those already running keep to what they started with.
+    fn set_ore(&self, on: bool) -> Reply {
+        let mut settings = self.settings()?;
+        settings.insert("onlyOreInSight".into(), on.into());
+        self.save_settings(&settings)?;
+        Ok(json!({ "done": 1, "restart": !self.running().is_empty() }))
     }
 
     fn change_settings(self: &Rc<Self>, server: Server, max: Option<f64>) -> Reply {
@@ -1216,5 +1225,28 @@ mod tests {
         let saved: Saved = serde_json::from_str(text).unwrap();
         assert_eq!((saved.max_players, saved.next_id, saved.bots[0].queue.len(), saved.bots[0].history.len()), (30, 7, 0, 1));
         assert!(!saved.bots[0].wanted);
+    }
+
+    #[test]
+    fn a_choice_about_ore_is_kept() {
+        let folder = std::env::temp_dir().join(format!("bedrock-bot-ore-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let paths = Paths { config: folder.join("config.json"), bots: folder.join("bots"), sign_in: folder.join("sign-in") };
+        let write = |text: &str| fs::write(folder.join("config.json"), text).unwrap();
+        write(r#"{ "host": "mc.test" }"#);
+        let console = Console::new(paths, None, false);
+        let is_on = || (console.shown_settings()["onlyOreInSight"] == true, console.settings_for("Rex").unwrap().only_ore_in_sight);
+        assert_eq!(is_on(), (true, true), "on for whoever never chose");
+        write(r#"{ "host": "mc.test", "onlyOreInSight": false, "autoFood": false }"#);
+        assert_eq!(is_on(), (false, false), "an older choice counts");
+        let server = Server { host: "other.test".into(), port: 19132, offline: true };
+        // (it also saves the number of players, which takes a runtime)
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        LocalSet::new().block_on(&runtime, async { assert!(console.change_settings(server, Some(10.0)).is_ok()) });
+        assert_eq!(is_on(), (false, false), "another server doesn't change it");
+        assert!(console.set_ore(true).is_ok());
+        assert_eq!(is_on(), (true, true));
+        assert_eq!(console.settings().ok().unwrap()["autoFood"], false, "the rest stays");
+        let _ = fs::remove_dir_all(folder);
     }
 }
