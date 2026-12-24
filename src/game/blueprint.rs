@@ -383,7 +383,7 @@ fn from_litematic(tree: &Tag) -> Result<Blueprint, String> {
 
 /// `.mcstructure`, from this edition's own structure blocks.
 fn from_structure(tree: &Tag) -> Result<Blueprint, String> {
-    let size: Vec<i64> = tree.get("size").map_or(&[][..], Tag::items).iter().filter_map(Tag::int).collect();
+    let size = tree.get("size").map_or_else(Vec::new, Tag::numbers);
     let [x, y, z] = size[..] else { return Err(BROKEN.into()) };
     let mut new = Blueprint::sized(x, y, z)?;
     let inside = tree.get("structure").ok_or(BROKEN)?;
@@ -401,10 +401,10 @@ fn from_structure(tree: &Tag) -> Result<Blueprint, String> {
             (name, data().state_with(name.strip_prefix("minecraft:").unwrap_or(name), &wanted))
         })
         .collect();
-    let cells = inside.get("block_indices").and_then(|l| l.items().first()).ok_or(BROKEN)?.items();
-    for (i, cell) in cells.iter().enumerate().take((x * y * z) as usize) {
+    let cells = inside.get("block_indices").and_then(|l| l.items().first()).ok_or(BROKEN)?.numbers();
+    for (i, &cell) in cells.iter().enumerate().take((x * y * z) as usize) {
         // -1: the structure leaves this one as it is.
-        let Ok(n) = usize::try_from(cell.int().unwrap_or(-1)) else { continue };
+        let Ok(n) = usize::try_from(cell) else { continue };
         let &(name, state) = names.get(n).ok_or(BROKEN)?;
         if name == "minecraft:structure_void" {
             continue;
