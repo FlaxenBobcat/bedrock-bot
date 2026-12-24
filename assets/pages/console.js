@@ -187,6 +187,7 @@ const TYPES = [
   { id: 'buy', name: 'Buy from villagers', fields: ['item', 'count'], hint: 'Goes to the villager that asks the least. It pays with what it carries, and with what’s in the chests at home.' },
   { id: 'sell', name: 'Sell to villagers', fields: ['item', 'count'], hint: 'Goes to the villager that pays the most.' },
   { id: 'villagers', name: 'See what villagers sell', fields: [], hint: 'Goes round the villagers nearby and remembers what each of them buys and sells.' },
+  { id: 'enchant', name: 'Enchant', fields: ['item', 'offer'], hint: 'Uses an enchanting table nearby or at home. The item and the lapis lazuli come out of its bag or the chests at home, and the levels are its own.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }
 ]
@@ -286,6 +287,7 @@ function readJob () {
   }
   if (t.id === 'give' && $('what').value === 'gear') job.item = 'gear'
   if (t.id === 'gear') job.tier = $('tier').value
+  if (t.id === 'enchant') job.offer = $('offer').value
   if (t.id === 'light') {
     job.radius = Number($('radius').value)
     if (!Number.isInteger(job.radius) || job.radius < 1 || job.radius > 48) return complain('radius', 'It has to be from 1 to 48 blocks.')

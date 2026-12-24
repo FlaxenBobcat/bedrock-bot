@@ -30,7 +30,7 @@ const MOST: i32 = 2304;
 const NO_IDEA: &str = "I don't know that one. Say help to hear what I can do.";
 const NO_TELEPORT: &str = "I can't teleport. Say \"come here\" and I'll walk.";
 const NO_TRADING: &str = "Say what to trade: \"buy 6 bread\", or \"sell your wheat\".";
-const NO_ENCHANTING: &str = "I can't enchant yet. I can make gear, though: say \"gear up\".";
+const ENCHANT_WHAT: &str = "Enchant what? Say something like \"enchant your pickaxe with fortune\".";
 const NO_ATTACKING: &str = "I only fight what comes near. Try \"guard me\".";
 const TOO_MUCH: &str = "That's a lot at once. Give me two or three things.";
 const WHERE_TO: &str = "Where to? Say coordinates, \"here\" or \"home\".";
@@ -264,7 +264,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
     show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around \
-    sell buy sells buys villager villagers trades";
+    sell buy sells buys villager villagers trades \
+    efficiency unbreaking fortune silk touch protection sharpness smite power mending looting knockback thorns";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -1346,7 +1347,8 @@ impl Plan {
             Verb::Trade => return cannot(NO_TRADING),
             Verb::Buy | Verb::Sell => self.trade(verb == Verb::Sell, phrase, rest, ears)?,
             Verb::LookAtVillagers => self.push(order(&["villagers"])),
-            Verb::Enchant => return cannot(NO_ENCHANTING),
+            Verb::Enchant if without_article(rest).is_empty() => return cannot(ENCHANT_WHAT),
+            Verb::Enchant => self.push([order(&["enchant"]), rest.to_vec()].concat()),
             Verb::Attack => return cannot(NO_ATTACKING),
             Verb::Shear => {
                 let count = if let Some((Amount::Exactly(n), _)) = amount_at(rest) { n } else { usual("wool") };
@@ -1947,6 +1949,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
     match name.to_lowercase().as_str() {
         "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
         "say" | "move" | "area" => true,
+        "enchant" => !args.is_empty(),
         "skill" => matches!(args, [] | ["on" | "off"]),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,

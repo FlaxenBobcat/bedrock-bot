@@ -140,6 +140,7 @@ pub mod screen {
     pub const CONTAINER: i32 = 0;
     pub const WORKBENCH: i32 = 1;
     pub const FURNACE: i32 = 2;
+    pub const ENCHANTING: i32 = 3;
     pub const TRADING: i32 = 15;
     pub const BLAST_FURNACE: i32 = 27;
     pub const SMOKER: i32 = 28;
@@ -239,6 +240,17 @@ pub struct ResponseSlot {
     pub stack_id: Option<i32>,
 }
 
+/// What an enchanting table offers for the item on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    /// The level it takes. What it costs is another matter: one level for the first offer, two for the second, three for the third.
+    pub level: i32,
+    /// Ids and levels.
+    pub enchantments: Vec<(u8, u8)>,
+    /// What to call it when choosing it.
+    pub id: u32,
+}
+
 #[derive(Debug)]
 pub enum Event<'a> {
     NetworkSettings,
@@ -289,6 +301,7 @@ pub enum Event<'a> {
     InventoryChanged,
     ItemRegistry(Vec<(String, i32)>),
     Crafting(Vec<Recipe>),
+    Offers(Vec<Offer>),
     Responses(Vec<Response>),
     PlayerList(Vec<PlayerRecord>),
     PlayerLocation { unique_id: i64, position: Option<Vec3> },
@@ -422,6 +435,7 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         115 => Event::Latency { timestamp: r.lu64()?, needs_response: r.bool()? },
         123 => Event::Sound { sound: r.string()?, position: r.vec3()?, data: r.zigzag32()?, kind: r.string()? },
         143 => Event::NetworkSettings,
+        146 => Event::Offers(r.list(offer)?),
         148 => Event::Responses(r.list(response)?),
         161 => {
             let vehicle = r.u8()? != 0;
@@ -649,6 +663,18 @@ fn response(r: &mut Reader) -> Read<Response> {
     Ok(Response { status, request_id, containers: containers.unwrap_or_default() })
 }
 
+fn offer(r: &mut Reader) -> Read<Offer> {
+    let level = r.varint()? as i32;
+    r.li32()?;
+    // Those that work when worn, when held, and by themselves.
+    let mut enchantments = Vec::new();
+    for _ in 0..3 {
+        enchantments.extend(r.list(|r| Ok((r.u8()?, r.u8()?)))?);
+    }
+    r.sized()?;
+    Ok(Offer { level, enchantments, id: r.varint()? })
+}
+
 fn clocks(r: &mut Reader) -> Read<Vec<Clock>> {
     const TIMES: u32 = 0;
     const ALL: u32 = 1;
@@ -830,6 +856,14 @@ mod tests {
         let Ok(Some(Event::Trades { window, level, who, title, offers })) = read(&packet) else { panic!("no offers") };
         assert_eq!((window, level, who, title.as_str()), (3, 1, -2, "entity.villager.librari"));
         assert_eq!(offers, Tag::Compound(Vec::new()));
+    }
+
+    #[test]
+    fn an_enchanting_table_says_what_it_offers() {
+        // Level 16 for silk touch and unbreaking 2, which work when held, and efficiency 1, which works by itself.
+        let packet = [&[146, 1, 1, 16, 0, 4, 0, 0, 0, 2, 16, 1, 17, 2, 1, 15, 1, 4][..], b"wet ", &[169, 37]].concat();
+        let Ok(Some(Event::Offers(offers))) = read(&packet) else { panic!("no offers") };
+        assert_eq!(offers, [Offer { level: 16, enchantments: vec![(16, 1), (17, 2), (15, 1)], id: 4777 }]);
     }
 
     #[test]

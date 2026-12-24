@@ -82,6 +82,8 @@ pub struct Wish {
     clear_all: bool,
     then: String,
     tier: String,
+    /// Which offer of the enchanting table to take.
+    offer: String,
     /// How far to light up.
     radius: Value,
     x: Value,
@@ -278,6 +280,14 @@ impl Wish {
                 once(format!("{what} {count} {label}"), vec![Step::order(kind, &[id, &count.to_string()])])
             }
             "villagers" => once("See what the villagers sell".into(), vec![Step::order("villagers", &[])]),
+            "enchant" => {
+                let (id, label) = self.item(items)?;
+                match self.offer.as_str() {
+                    "best" => once(format!("Enchant {label}"), vec![Step::order("enchant", &[id])]),
+                    "cheap" => once(format!("Enchant {label}, as cheaply as it can"), vec![Step::order("enchant", &[id, "cheap"])]),
+                    _ => Err("Choose the best or the cheapest.".into()),
+                }
+            }
             "surface" => once("Dig up to the surface".into(), vec![Step::order("surface", &[])]),
             "spar" => {
                 let foe = self.player()?;
@@ -432,6 +442,7 @@ mod tests {
         );
         assert_eq!(steps(json!({ "type": "goto", "x": "-12", "y": "", "z": "7" })), [Step::order("goto", &["-12", "7"])]);
         assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
+        assert_eq!(steps(json!({ "type": "enchant", "item": "dirt", "offer": "cheap" })), [Step::order("enchant", &["dirt", "cheap"])]);
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
         assert_eq!(steps(json!({ "type": "sell", "item": "wheat", "count": 40 })), [Step::order("sell", &["wheat", "40"])]);

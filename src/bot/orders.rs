@@ -16,10 +16,10 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 41] = [
+pub const FROM_PANEL: [&str; 42] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
-    "breed", "light", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
+    "breed", "light", "enchant", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -243,6 +243,7 @@ impl Bot {
             "nether" => self.order_cross(super::nether::NETHER),
             "overworld" => self.order_cross(super::nether::OVERWORLD),
             "portal" => self.order_portal(args, sender),
+            "enchant" => self.order_enchant(args),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -318,6 +319,7 @@ impl Bot {
             "overworld",
             "portal [at x y z|go|list]",
             "area look|chop|harvest|clear <x> <z> <x> <z>",
+            "enchant <item> [with <enchantment>]",
             "sleep",
             "gear iron|diamond",
             "guard [player]",

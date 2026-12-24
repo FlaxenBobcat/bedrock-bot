@@ -16,6 +16,7 @@ pub mod converse;
 pub mod course;
 pub mod craft;
 pub mod duel;
+mod enchant;
 pub mod entities;
 mod escape;
 mod fight;
@@ -349,6 +350,7 @@ impl Bot {
             Event::ContainerOpen { window, kind, .. } => self.on_screen(Screen { window, kind }),
             Event::Trades { window, level, who, title, offers } => self.on_trades(window, level, who, &title, &offers),
             Event::ContainerClose { .. } => self.bag.screen.set(None),
+            Event::Offers(offers) => self.bag.on_offers(offers),
             Event::Responses(all) => all.iter().for_each(|r| self.on_response(r)),
             Event::MovePlayer { id, position, .. } if id == self.me.get() => self.put_at(position),
             Event::Corrected { vehicle: false, position, delta, on_ground, tick } => self.on_correction(position, delta, on_ground, tick as i64),

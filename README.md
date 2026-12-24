@@ -99,6 +99,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `light [blocks] [home]` | Puts torches wherever mobs could spawn, up to 16 blocks away or as far as you say (48 at most). Add `at x y z` for another place. |
 | `nether`, `overworld` | Goes through a portal to the Nether, or back |
 | `portal [at x y z]` | Builds a Nether portal near you, or near a place, and lights it. `portal go` goes through the nearest one, and `portal list` says which it knows. |
+| `enchant <item> [with <enchantment>]` | Enchants an item at a table nearby or at home, with the best offer it has the levels for. Say `cheap` for the cheapest instead. |
 | `guard [player]` | Protects a player from mobs |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
@@ -119,6 +120,12 @@ Take a bot to a village and say `Rex, look at the villagers`. It walks up to eac
 Then say "buy 12 bread", "buy me a mending book" or "sell your wheat". The bot goes to the villager with the best price, and on to the next one if that one runs out. It pays with what it carries, and fetches the rest from the chests at home. It never uses anything enchanted or renamed as payment, or anything it's holding for a player. On its way to a villager's side it doesn't dig or build.
 
 Villagers don't trade while they sleep, and a baby or one without work has nothing to sell.
+
+### Enchanting
+
+Say `Rex, enchant your pickaxe with fortune`, or just `enchant your pickaxe` for the best offer. The bot uses an enchanting table within 48 blocks, or one near its home chest. It takes the item and up to 3 lapis lazuli from its bag or the chests at home, and pays with its own levels. It can enchant tools, weapons, armour and books, also armour it's wearing.
+
+The table decides what's on offer. If it doesn't have the enchantment you asked for, the bot says what it does have. Enchanting something else first, such as a book with `enchant book cheap`, changes the offers.
 
 ### Keeping animals
 
@@ -192,7 +199,8 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Lights the tunnels it works in | Yes | |
 | Lights an area so mobs can't spawn | Yes | |
 | Mines only ore it has seen | Yes | |
-| Enchants, repairs gear or brews potions | No | |
+| Enchants gear at an enchanting table | Yes | |
+| Repairs gear or brews potions | No | |
 | **Farming and storage** | | |
 | Harvests and plants crops | Yes | |
 | Collects an item and stores it in its chest | Yes | |
@@ -277,6 +285,6 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of t
 
 ## Credits
 
-The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory, for breeding animals and for trading with villagers come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The 3D view is drawn with [three.js](https://threejs.org), and the idea for it comes from [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) by PrismarineJS. The ten skins were drawn for this project and have the same licence as the code.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory, for breeding animals, for enchanting and for trading with villagers come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The 3D view is drawn with [three.js](https://threejs.org), and the idea for it comes from [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) by PrismarineJS. The ten skins were drawn for this project and have the same licence as the code.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
