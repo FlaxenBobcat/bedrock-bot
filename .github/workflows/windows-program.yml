@@ -23,11 +23,11 @@ permissions:
 env:
   BOT_VERSION: 2.0.${{ github.run_number }}${{ github.ref != 'refs/heads/main' && (github.ref == 'refs/heads/dev' && '-beta' || '-test') || '' }}
 
-# A newer change to a pull request replaces the build that's running. Builds of
-# main take turns, and so do those of dev, so that the last one is always the newest code.
+# A newer change to a pull request or to dev replaces the build that's running. Builds of
+# main take turns instead, so that a release is never cut off halfway.
 concurrency:
   group: windows-program-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
