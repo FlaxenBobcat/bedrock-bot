@@ -105,6 +105,7 @@ impl Console {
             "remove" => self.remove(&bots()?).await,
             "places" => self.set_places(order.max),
             "wipe-map" => self.wipe_map().await,
+            "preview" => self.preview(order.name).await,
             "listen" => self.set_listener(&order.name, order.on),
             "quit" if self.is_outside => refuse(409, "This program is started and stopped from outside."),
             "quit" => {
@@ -140,6 +141,9 @@ impl Console {
                     path if let Some(which) = path.strip_prefix("/land/") => {
                         // Its address changes along with it.
                         return self.land_picture(which).await.map_or_else(Reply::not_found, |png| Reply::text("image/png", png).to_keep());
+                    }
+                    path if let Some(which) = path.strip_prefix("/plan/") => {
+                        return self.plan_picture(which).await.map_or_else(Reply::not_found, |png| Reply::text("image/png", png).to_keep());
                     }
                     path => return self.answer_other(path, Ask::Get(path.into(), String::new())).await,
                 }

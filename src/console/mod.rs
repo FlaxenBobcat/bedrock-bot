@@ -7,6 +7,7 @@ pub mod check;
 pub mod jobs;
 mod map;
 pub mod member;
+mod preview;
 mod server;
 
 use std::cell::{Cell, RefCell};
@@ -32,6 +33,7 @@ use self::check::check;
 use self::jobs::{Items, Job, Wish};
 use self::map::Atlas;
 use self::member::{Finished, Member, Result as Ending, Running};
+use self::preview::Previews;
 use crate::bot::build::plans;
 use crate::bot::life::{Journal, Line, MOST_LISTENED, Settings, change_listened, is_usual_name, listened_to, player_trouble};
 use crate::bot::report::{Place, Thing};
@@ -196,6 +198,7 @@ pub struct Console {
     items: Items,
     pictures: Pictures,
     atlas: Arc<Atlas>,
+    previews: Arc<Previews>,
     members: RefCell<BTreeMap<String, Rc<Member>>>,
     max_players: Cell<u32>,
     next_id: Cell<u64>,
@@ -258,6 +261,7 @@ impl Console {
         let console = Rc::new(Console {
             pictures: Pictures::new(&paths.bots),
             atlas: Atlas::new(&paths.bots),
+            previews: Arc::default(),
             paths,
             fixed,
             is_outside,
@@ -838,6 +842,21 @@ impl Console {
         told.unwrap_or_else(|| Err("Not understood".into())).or_else(|why| refuse(400, why))
     }
 
+    /// Gets a plan ready to be shown on the map.
+    async fn preview(&self, name: String) -> Reply {
+        let (previews, folder) = (self.previews.clone(), self.plans_folder());
+        let told = tokio::task::spawn_blocking(move || previews.open(&folder, &name)).await;
+        told.unwrap_or_else(|_| Err("reading that plan went wrong".into())).or_else(|why| refuse(400, format!("I can't show that: {why}.")))
+    }
+
+    /// A picture of a plan from above: "123/all.png", or "123/7.png" for the layer that has 7 under it.
+    async fn plan_picture(&self, path: &str) -> Option<Vec<u8>> {
+        let (id, layer) = path.strip_suffix(".png")?.split_once('/')?;
+        let (id, layer) = (id.parse().ok()?, if layer == "all" { None } else { Some(layer.parse().ok()?) });
+        let previews = self.previews.clone();
+        tokio::task::spawn_blocking(move || previews.picture(id, layer)).await.ok()?
+    }
+
     // ---- The map ----
 
     /// Takes in what the bots see, for as long as the console runs.
@@ -845,6 +864,7 @@ impl Console {
         let mut has_failed = false;
         loop {
             sleep(MAP_EVERY).await;
+            self.previews.tidy();
             has_failed = self.keep_up_map(false).await.is_err_and(|why| {
                 if !has_failed {
                     self.log(why);

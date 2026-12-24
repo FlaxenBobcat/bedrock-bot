@@ -37,3 +37,17 @@ button[aria-pressed=true] { background: var(--accent); border-color: var(--accen
 @media (max-width: 600px) {
   #map { height: 400px; }
 }
+
+/* The building that's about to be placed */
+#ghost { display: grid; gap: 6px; margin-top: 12px; }
+#ghost h3 { margin: 0; overflow-wrap: anywhere; }
+#ghost-text { font-size: 14px; min-height: 2.8em; }
+#ghost-height { display: flex; gap: 10px; align-items: center; }
+#ghost-layer { flex: 1; padding: 0; accent-color: var(--accent); }
+#ghost-shown { min-width: 11em; font-variant-numeric: tabular-nums; }
+#ghost .buttons button { padding: 3px 9px; font-size: 13px; }
+#ghost-picture { position: absolute; image-rendering: pixelated; pointer-events: none; opacity: .85; }
+#ghost-picture.loose { opacity: .5; }
+#map.placing { cursor: crosshair; }
+#map .site { fill: light-dark(rgb(255 255 255 / .2), rgb(255 255 255 / .1)); stroke: var(--accent); stroke-width: 2; }
+#map .site.loose { stroke-dasharray: 6 4; }
