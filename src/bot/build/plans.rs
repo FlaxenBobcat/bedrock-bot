@@ -2,8 +2,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::SystemTime;
 
-use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -14,19 +15,29 @@ use crate::game::blueprint::Blueprint;
 /// The kinds of file that hold a building.
 pub const KINDS: [&str; 4] = ["schem", "litematic", "mcstructure", "schematic"];
 /// The biggest file we read.
-pub const LARGEST: u64 = 4 << 20;
+pub const LARGEST: u64 = 256 << 20;
 
-/// The most a page sends: a plan written as text.
-pub const LONGEST_UPLOAD: usize = LARGEST as usize / 3 * 4 + 1000;
+/// The most a page sends: a plan, with its name in front.
+pub const LONGEST_UPLOAD: usize = LARGEST as usize + 1000;
 
-/// What a page sends: a new plan, or just the name of one to hear about.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub struct Wish {
+/// What a page sends: the name of a plan to hear about, or a new one. Then the file follows on the next line as it is.
+/// Written as text it would take a third more, and be in memory several times over.
+#[derive(Deserialize)]
+struct Wish {
     name: String,
-    /// The file, in base64.
-    data: Option<String>,
 }
+
+/// A plan that's in use, and the file it was read from.
+struct Known {
+    file: PathBuf,
+    saved: SystemTime,
+    size: u64,
+    plan: Weak<Blueprint>,
+}
+
+/// The plans in use, so that bots with the same one share it. Held while reading a file too: a big one takes so much
+/// memory for a moment that only one is read at a time.
+static IN_USE: Mutex<Vec<Known>> = Mutex::new(Vec::new());
 
 /// A name of a file in the folder, and nowhere else.
 pub fn is_plain(name: &str) -> bool {
@@ -71,7 +82,7 @@ pub fn parse(bytes: &[u8]) -> Result<Blueprint, String> {
 
 /// What a page shows of a plan: how big it is, and what it takes.
 fn summary(name: &str, plan: &Blueprint) -> Value {
-    let bill = todo::bill(plan.cells().map(|c| c.1));
+    let bill = todo::bill_of(plan);
     let materials: Vec<String> = bill.iter().map(|(item, n)| format!("{n} {}", spaced(item))).collect();
     let s = plan.size;
     let mut text = format!("{} x {} x {}, {} blocks. It takes {}.", s.x, s.y, s.z, plan.count(), materials.join(", "));
@@ -82,32 +93,49 @@ fn summary(name: &str, plan: &Blueprint) -> Value {
     json!({ "name": name, "blocks": plan.count(), "size": [s.x, s.y, s.z], "text": text })
 }
 
-/// Keeps a plan that a page sends, once it reads as one, and tells about it. Without data, tells about one we have.
-pub fn take(folder: &Path, wish: Wish) -> Result<Value, String> {
-    let Some(data) = wish.data else {
-        let (name, plan) = read(folder, &wish.name).map_err(|why| format!("I can't read that: {why}."))?;
-        return Ok(summary(&name, &plan));
+/// Does what a page asks, away from the thread that asks for it: a big plan takes seconds. None: the page makes no sense.
+pub async fn answer(folder: PathBuf, sent: Vec<u8>) -> Option<Result<Value, String>> {
+    let end = sent.iter().position(|&b| b == b'\n');
+    let wish: Wish = serde_json::from_slice(&sent[..end.unwrap_or(sent.len())]).ok()?;
+    let work = move || match end {
+        Some(end) => keep(&folder, wish.name.trim(), &sent[end + 1..]),
+        None => {
+            let (name, plan) = read(&folder, &wish.name).map_err(|why| format!("I can't read that: {why}."))?;
+            Ok(summary(&name, &plan))
+        }
     };
-    let name = wish.name.trim();
+    Some(tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| Err("Reading that plan went wrong.".into())))
+}
+
+/// Keeps a new plan, once it reads as one, and tells about it.
+fn keep(folder: &Path, name: &str, bytes: &[u8]) -> Result<Value, String> {
     if !is_plain(name) || kind_of_name(name).is_none() {
         return Err("Choose a .schem, .schematic, .litematic or .mcstructure file.".into());
     }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "That file didn't arrive whole.")?;
-    let plan = parse(&bytes).map_err(|why| format!("I can't read {name}: {why}."))?;
-    let saved = fs::create_dir_all(folder).and_then(|()| crate::replace_file(&folder.join(name), &bytes));
+    let _one_at_a_time = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+    let plan = parse(bytes).map_err(|why| format!("I can't read {name}: {why}."))?;
+    let saved = fs::create_dir_all(folder).and_then(|()| crate::replace_file(&folder.join(name), bytes));
     saved.map_err(|e| format!("I can't keep {name}: {e}"))?;
     Ok(summary(name, &plan))
 }
 
-/// Reads the plan of a name in a folder. Returns its full name too.
-pub fn read(folder: &Path, name: &str) -> Result<(String, Blueprint), String> {
+/// Reads the plan of a name in a folder, unless a bot has it already. Returns its full name too.
+pub fn read(folder: &Path, name: &str) -> Result<(String, Arc<Blueprint>), String> {
     let (name, file) = find(folder, name).ok_or_else(|| format!("there's no plan called {name}"))?;
-    let size = fs::metadata(&file).map_err(|e| format!("{name} can't be read: {e}"))?.len();
+    let mut in_use = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+    let about = fs::metadata(&file).map_err(|e| format!("{name} can't be read: {e}"))?;
+    let (size, saved) = (about.len(), about.modified().unwrap_or(SystemTime::UNIX_EPOCH));
     if size > LARGEST {
         return Err(format!("{name} is bigger than {} MB", LARGEST >> 20));
     }
+    in_use.retain(|k| k.plan.strong_count() > 0);
+    let known = in_use.iter().find(|k| k.file == file && k.saved == saved && k.size == size);
+    if let Some(plan) = known.and_then(|k| k.plan.upgrade()) {
+        return Ok((name, plan));
+    }
     let bytes = fs::read(&file).map_err(|e| format!("{name} can't be read: {e}"))?;
-    let plan = parse(&bytes).map_err(|why| format!("{name}: {why}"))?;
+    let plan = Arc::new(parse(&bytes).map_err(|why| format!("{name}: {why}"))?);
+    in_use.push(Known { file, saved, size, plan: Arc::downgrade(&plan) });
     Ok((name, plan))
 }
 
@@ -123,18 +151,21 @@ mod tests {
         assert!(is_plain("My house (2).schem"));
     }
 
-    #[test]
-    fn keeps_only_what_reads_as_a_plan() {
+    #[tokio::test]
+    async fn keeps_only_what_reads_as_a_plan() {
         let folder = std::env::temp_dir().join(format!("bot-plans-{}", std::process::id()));
         let hut = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hut-2.schem")).unwrap();
-        let sent = |name: &str, bytes: &[u8]| Wish { name: name.into(), data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)) };
-        let told = take(&folder, sent("My hut.schem", &hut)).unwrap();
+        let ask = |name: &str| json!({ "name": name }).to_string().into_bytes();
+        let send = |name: &str, bytes: &[u8]| answer(folder.clone(), [&ask(name), &b"\n"[..], bytes].concat());
+        let told = send("My hut.schem", &hut).await.unwrap().unwrap();
         assert_eq!((told["blocks"].as_u64(), told["size"][0].as_u64()), (Some(28), Some(4)));
         assert_eq!(names(&folder), ["My hut.schem"]);
-        for bad in [sent("../hut.schem", &hut), sent("hut.txt", &hut), sent("junk.schem", b"junk")] {
-            assert!(take(&folder, bad).is_err());
+        assert_eq!(fs::read(folder.join("My hut.schem")).unwrap(), hut);
+        for (name, bytes) in [("../hut.schem", &hut[..]), ("hut.txt", &hut), ("junk.schem", b"junk"), ("none.schem", b"")] {
+            assert!(send(name, bytes).await.unwrap().is_err(), "{name}");
         }
-        assert_eq!(take(&folder, Wish { name: "my hut".into(), data: None }).unwrap()["name"], "My hut.schem");
+        assert_eq!(answer(folder.clone(), ask("my hut")).await.unwrap().unwrap()["name"], "My hut.schem");
+        assert!(answer(folder.clone(), b"junk".to_vec()).await.is_none());
         fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -145,5 +176,19 @@ mod tests {
         let (name, plan) = read(&folder, "HUT-2").unwrap();
         assert_eq!((name.as_str(), plan.count()), ("hut-2.schem", 28));
         assert!(read(&folder, "no-such-plan").is_err() && read(&folder, "../../Cargo.toml").is_err());
+    }
+
+    #[test]
+    fn bots_with_the_same_plan_share_it() {
+        let folder = std::env::temp_dir().join(format!("bot-shared-plans-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        fs::copy(fixtures.join("hut-2.schem"), folder.join("hut.schem")).unwrap();
+        let (first, second) = (read(&folder, "hut").unwrap().1, read(&folder, "hut.schem").unwrap().1);
+        assert!(Arc::ptr_eq(&first, &second));
+        // A new file under the old name is another plan.
+        fs::write(folder.join("hut.schem"), fs::read(fixtures.join("hut-3.schem")).unwrap()).unwrap();
+        assert!(!Arc::ptr_eq(&first, &read(&folder, "hut").unwrap().1));
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

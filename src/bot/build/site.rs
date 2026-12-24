@@ -13,6 +13,11 @@ use crate::proto::{Pos, Vec3, pos};
 /// How far from the usual spot we look for a better one, each way.
 const SEARCH: i32 = 16;
 
+/// How far off ground is looked at. The server shows little beyond it, and a plan can go on for far longer.
+const VIEW: i32 = 160;
+/// Columns in view that are enough to go by: a piece of ground of a wide plan.
+const ENOUGH: usize = (parts::WIDE * parts::WIDE) as usize;
+
 /// Ground that a plan may have in its lowest layers, which then go into the ground rather than onto it.
 fn is_ground(name: &str) -> bool {
     matches!(
@@ -110,7 +115,7 @@ impl Survey {
         survey
     }
 
-    /// How many blocks would have to be dug out of a box in it.
+    /// How many blocks would have to be dug out of a box, as far as it's in it.
     fn in_the_way(&self, area: Cuboid) -> i32 {
         let r = self.region;
         let (deep, high) = (r.max.z - r.min.z + 1, r.max.y - r.min.y + 2);
@@ -118,7 +123,8 @@ impl Survey {
             let column = (x - r.min.x) * deep + (z - r.min.z);
             i32::from(self.under[(column * high + (y - r.min.y).clamp(0, high - 1)) as usize])
         };
-        let columns = (area.min.x..=area.max.x).flat_map(|x| (area.min.z..=area.max.z).map(move |z| (x, z)));
+        let deep = area.min.z.max(r.min.z)..=area.max.z.min(r.max.z);
+        let columns = (area.min.x.max(r.min.x)..=area.max.x.min(r.max.x)).flat_map(|x| deep.clone().map(move |z| (x, z)));
         columns.map(|(x, z)| below(x, z, area.max.y + 1) - below(x, z, area.min.y)).sum()
     }
 }
@@ -162,6 +168,10 @@ impl Search {
             min: pos(usual.x - SEARCH - 1, stands.y - 16 - sunk, usual.z - SEARCH - 1),
             max: pos(usual.x + size.x + SEARCH, stands.y + size.y + 12, usual.z + size.z + SEARCH),
         };
+        let seen = Cuboid {
+            min: pos(region.min.x.max(stands.x - VIEW), region.min.y, region.min.z.max(stands.z - VIEW)),
+            max: pos(region.max.x.min(stands.x + VIEW), region.max.y, region.max.z.min(stands.z + VIEW)),
+        };
         Search {
             size,
             sunk,
@@ -169,7 +179,7 @@ impl Search {
             stands,
             usual,
             may_be_unseen: size.x.max(size.z) > parts::WIDE,
-            survey: Survey::new(region),
+            survey: Survey::new(seen),
             heights: FxHashMap::default(),
             tried: 0,
             best: None,
@@ -189,7 +199,7 @@ impl Search {
         while spent < budget && self.tried < PER_SIDE * PER_SIDE {
             self.try_place(world, self.tried / PER_SIDE * APART - SEARCH, self.tried % PER_SIDE * APART - SEARCH);
             self.tried += 1;
-            spent += (self.size.x * self.size.z) as usize;
+            spent += ((self.size.x * self.size.z) as usize).min(self.survey.columns());
         }
         (self.tried == PER_SIDE * PER_SIDE).then(|| self.result())
     }
@@ -199,11 +209,13 @@ impl Search {
         let (size, stands) = (self.size, self.stands);
         let (x, z) = (self.usual.x + dx, self.usual.z + dz);
         let heights = &mut self.heights;
-        let columns = (x..x + size.x).flat_map(|x| (z..z + size.z).map(move |z| (x, z)));
+        let seen = self.survey.region;
+        let deep = z.max(seen.min.z)..(z + size.z).min(seen.max.z + 1);
+        let columns = (x.max(seen.min.x)..(x + size.x).min(seen.max.x + 1)).flat_map(|x| deep.clone().map(move |z| (x, z)));
         let mut under: Vec<(i32, bool)> = columns.filter_map(|c| *heights.entry(c).or_insert_with(|| ground(world, c.0, c.1, stands.y))).collect();
         let all = (size.x * size.z) as usize;
         let unseen = all - under.len();
-        if under.is_empty() || unseen > 0 && (!self.may_be_unseen || under.len() < all / 8) {
+        if under.is_empty() || unseen > 0 && (!self.may_be_unseen || under.len() < ENOUGH.min(all / 8)) {
             self.unknown = true;
             return;
         }
@@ -318,6 +330,20 @@ mod tests {
         assert_eq!(Survey::of(&w, there).in_the_way(there), 0, "{at:?}");
         let tree = Cuboid::new(pos(-3, 64, 4), pos(7, 3, 5));
         assert_eq!(Survey::of(&w, tree.grown(3)).in_the_way(tree), 70);
+    }
+
+    #[test]
+    fn finds_a_place_for_a_plan_far_wider_than_what_is_in_view() {
+        let w = meadow();
+        let mut search = Search::new(pos(1500, 40, 1500), 0, EYES, Some(0.0), &[]);
+        let found = loop {
+            if let Some(found) = search.step(&w, 40_000_000) {
+                break found.unwrap();
+            }
+        };
+        assert_eq!(found.y, 64);
+        assert!(found.z > 0 && found.x < 0, "{found:?}");
+        assert!(search.survey.under.len() < 20_000_000);
     }
 
     #[test]

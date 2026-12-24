@@ -14,6 +14,7 @@ pub mod todo;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 
@@ -168,7 +169,7 @@ impl Bot {
 
     /// Builds a plan with its lowest corner at `origin`. It's written down as `record`, which for a shape goes on after
     /// a "|" with what it's made of. A big plan is built a piece at a time.
-    pub async fn build(self: &Rc<Self>, plan: Rc<Blueprint>, record: String, origin: Pos, turn: u8) -> Outcome {
+    pub async fn build(self: &Rc<Self>, plan: Arc<Blueprint>, record: String, origin: Pos, turn: u8) -> Outcome {
         let name = record.split('|').next().unwrap_or(&record).to_string();
         let area = self.building_at(&plan, &record, origin, turn).0.area();
         let pieces = parts::split(plan.size);
@@ -190,11 +191,8 @@ impl Bot {
         }
         // What we can see of it says what's still missing. Of a wide one we go by the whole plan.
         let is_exact = pieces.len() == 1;
-        let bill = if is_exact {
-            todo::bill(todo::compare(&plan, origin, |p| self.state_at(p)).place.iter().map(|c| c.1))
-        } else {
-            self.bill_of(&plan).await
-        };
+        let bill =
+            if is_exact { todo::bill(todo::compare(&plan, origin, |p| self.state_at(p)).place.iter().map(|c| c.1)) } else { todo::bill_of(&plan) };
         let mut making = Making {
             plan: &plan,
             origin,
@@ -474,22 +472,6 @@ impl Bot {
         let can_go = |k: &Kind| !k.water && !k.lava && k.block.hardness.is_some_and(|h| h >= 0.0);
         todo.dig.retain(|&p| !(own.contains(&p) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
         todo
-    }
-
-    /// All that a plan takes, counted over a few ticks: a big one has millions of cells.
-    async fn bill_of(&self, plan: &Blueprint) -> Bill {
-        let mut all = Bill::new();
-        let whole = Cuboid::new(pos(0, 0, 0), plan.size);
-        for y in whole.min.y..=whole.max.y {
-            let layer = Cuboid::new(pos(0, y, 0), pos(plan.size.x, 1, plan.size.z));
-            for (item, n) in todo::bill(plan.cells_in(layer).map(|c| c.1)) {
-                *all.entry(item).or_insert(0) += n;
-            }
-            if y % 4 == 3 {
-                wait(1).await;
-            }
-        }
-        all
     }
 
     /// Materials there is no way for us to get. `is_exact`: whether the bill says what's still missing, and not what the

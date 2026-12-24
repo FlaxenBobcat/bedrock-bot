@@ -308,16 +308,21 @@ async function showPlans (choose) {
   showPlan()
 }
 
-async function showPlan (data) {
-  const name = data?.name || $('plan').value
+async function showPlan (file) {
+  const name = file?.name || $('plan').value
   if (!name) return put($('plan-text'), 'No plans yet. Choose a .schem, .schematic, .litematic or .mcstructure file.')
+  put($('plan-text'), `Reading ${name}. A big one takes a while.`)
+  // A new file goes along as it is, on the line after its name.
+  const parts = [JSON.stringify({ name }), ...(file ? ['\n', file] : [])]
   try {
-    const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(data || { name }) })
+    const r = await fetch('/api/plan', { method: 'POST', headers: { 'x-panel': '1' }, body: new Blob(parts) })
     const j = await r.json()
+    // Another may have been chosen meanwhile.
+    if (!file && $('plan').value !== name) return
+    put($('plan-text'), j.error || j.text)
     if (j.error) return toast(j.error, true)
-    put($('plan-text'), j.text)
     return j
-  } catch { toast('The console program is not answering. Is it still running?', true) }
+  } catch { put($('plan-text'), ''); toast('The console program is not answering. Is it still running?', true) }
 }
 
 $('plan').onchange = () => showPlan()
@@ -326,9 +331,8 @@ $('plan-file').onchange = async () => {
   const file = $('plan-file').files[0]
   $('plan-file').value = '' // so the same file can be chosen again
   if (!file) return
-  if (file.size > 4 * 1024 * 1024) return toast('That file is too big for a plan. It may be 4 MB at most.', true)
-  const url = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsDataURL(file) })
-  const told = await showPlan({ name: file.name, data: url.slice(url.indexOf(',') + 1) })
+  if (file.size > 256 * 1024 * 1024) return toast('That file is too big for a plan. It may be 256 MB at most.', true)
+  const told = await showPlan(file)
   if (told) showPlans(told.name)
 }
 

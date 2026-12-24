@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::{self, TryRecvError};
 
 use super::shapes::{self, Shape};
@@ -23,6 +24,9 @@ const WOODS: [&str; 9] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oa
 const WOOD_ENOUGH: i32 = 32;
 /// Glass for the windows is worth it if there's sand this close. Further off it takes minutes to fetch five blocks of it.
 const SAND_NEARBY: f64 = 32.0;
+
+/// Ticks that reading a plan may take. The biggest take seconds, and bots with other plans wait for each other.
+const READ_TIME: u32 = 6000;
 
 /// The words before `at x y z`, and those three.
 fn split_off_place<'a, 'b>(args: &'a [&'b str]) -> (&'a [&'b str], Option<&'a [&'b str]>) {
@@ -151,7 +155,7 @@ impl Bot {
         }
         let what = if was_known.is_some() { "Going on with" } else { "Building" };
         self.say(format!("{what} {name} at {}, {}, {}.", origin.x, origin.y, origin.z));
-        self.build(Rc::new(plan), name, origin, 0).await
+        self.build(plan, name, origin, 0).await
     }
 
     /// Looks for a place over as many ticks as it takes.
@@ -235,7 +239,7 @@ impl Bot {
         if !is_known {
             self.note_early(&plan, &record, origin, turn);
         }
-        let plan = Rc::new(plan);
+        let plan = Arc::new(plan);
         self.stand_down("starting a job");
         let what = if is_known { "Going on with" } else { "Building" };
         self.say(format!("{what} {name} at {}, {}, {}.", origin.x, origin.y, origin.z));
@@ -248,16 +252,18 @@ impl Bot {
 
 /// Reads a plan on a thread of its own: a big file takes far longer than a tick. Also gives how many of its layers go into
 /// the ground.
-async fn read_plan(folder: PathBuf, name: String) -> Result<(String, Blueprint, i32), String> {
+async fn read_plan(folder: PathBuf, name: String) -> Result<(String, Arc<Blueprint>, i32), String> {
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
         _ = send.send(plans::read(&folder, &name).map(|(name, plan)| {
             let sunk = site::sunk_layers(&plan);
+            // Counted here, so that no tick has to.
+            plan.tally();
             (name, plan, sunk)
         }));
     });
     let mut answer = None;
-    until(1200, || match receive.try_recv() {
+    until(READ_TIME, || match receive.try_recv() {
         Ok(read) => {
             answer = Some(read);
             true

@@ -100,7 +100,7 @@ Ask "what's in the chests?" or "how much iron do we have?". When you say "get me
 
 ### Building from a plan
 
-Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. The bot gets the materials, clears the site and builds it in survival. Give the same order again to repair the building or carry on with it.
+Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. A file may be up to 256 MB, and a plan up to 2048 blocks long and wide, 512 high, and 200 million blocks of space in all, counting the empty ones. The bot gets the materials, clears the site and builds it in survival. Give the same order again to repair the building or carry on with it.
 
 ## Features
 
