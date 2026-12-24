@@ -1181,7 +1181,10 @@ impl Planning<'_> {
         let (coal, wood) = (burn(8.0), burn(1.5));
         let spare = self.held("fuel");
         let mut fuel = ("fuel", coal);
-        if spare < coal {
+        // Charcoal is made with wood: burning a piece for every piece we make would go on for ever.
+        if self.draft.steps.iter().any(|s| is_smelt(&s) && is_coal(s.token)) {
+            fuel = ("planks", wood);
+        } else if spare < coal {
             let each = |token| self.cost.get(token).copied().unwrap_or(f64::INFINITY);
             let lacking = wood - self.held("planks");
             let wood_cost = if lacking > 0 { f64::from(lacking) * each("planks") } else { 0.0 };
@@ -1367,5 +1370,14 @@ mod tests {
         let have = vec![("raw_iron", 3), ("raw_iron_block", 1), ("coal", 4), ("furnace", 4)];
         let plan = planner.plan(&[("iron_pickaxe", 1), ("iron_chestplate", 1)], &Means { have, ..Default::default() }).expect("a plan");
         assert_all_before_the_fire(&plan, "raw_iron");
+    }
+
+    #[test]
+    fn charcoal_is_not_made_by_burning_charcoal() {
+        let planner = knows(&[("charcoal", true, &[("log", 1)], 1), ("planks", false, &[("log", 1)], 4)]);
+        let mut means = means(&[("charcoal", 15), ("furnace", 4)], None);
+        means.furnaces = 4;
+        let plan = planner.plan(&[("charcoal", 16)], &means).expect("a plan");
+        assert_eq!(describe(&plan), "gather 2 logs; smelt 1 charcoal; craft 1 planks");
     }
 }

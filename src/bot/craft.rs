@@ -240,7 +240,7 @@ impl Bot {
         self.now(format!("Smelting {total} {names} in {} furnace{}", loads.len(), if loads.len() > 1 { "s" } else { "" }));
         let mut running: Vec<Running> = Vec::new();
         for mut load in loads {
-            let Some(fuel) = self.fuel_for(load.count) else {
+            let Some(fuel) = self.fuel_for(load.kind, load.count) else {
                 if running.is_empty() {
                     return GiveUp::because("I have nothing to burn. Give me coal or wood");
                 }
@@ -317,11 +317,14 @@ impl Bot {
     }
 
     /// What to burn for so many items: enough of one kind.
-    fn fuel_for(&self, count: i32) -> Option<Fuel> {
+    fn fuel_for(&self, load: &str, count: i32) -> Option<Fuel> {
         let have = self.belongings();
+        let is_for_charcoal = is_log(load);
         let kinds: [(Test, f64); 4] = [(is_coal, 8.0), (is_planks, 1.5), (is_log, 1.5), (|n| n == "stick", 0.5)];
         for (test, each) in kinds {
-            let Some(&(name, n)) = have.iter().filter(|b| test(b.0)).max_by_key(|b| b.1) else { continue };
+            // Coal burnt to make charcoal gets us nowhere, and the logs are what goes in.
+            let will_do = |name: &str| test(name) && !(is_for_charcoal && (is_coal(name) || is_log(name)));
+            let Some(&(name, n)) = have.iter().filter(|b| will_do(b.0)).max_by_key(|b| b.1) else { continue };
             let enough = (f64::from(count) / each).ceil() as i32;
             // A little coal is better kept than used up on part of a load.
             if f64::from(n) * each >= 1.0 && (n >= enough || each < 8.0) {
