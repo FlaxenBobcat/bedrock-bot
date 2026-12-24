@@ -1,7 +1,5 @@
 *
 !Cargo.toml
 !Cargo.lock
-!build.rs
 !src
-!pages
-!data
+!assets

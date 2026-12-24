@@ -6,16 +6,17 @@ The container runs the console and the bots. Your Minecraft server stays where i
 
 You need `docker compose`. On Unraid, that's the Compose Manager plugin.
 
-1. Put this folder somewhere on the server, such as `/mnt/user/appdata/bedrock-bot-source`.
-2. In it, copy `.env.example` to `.env` and fill in:
+1. Put this whole repository somewhere on the server, such as `/mnt/user/appdata/bedrock-bot-source`.
+2. In its `docker` folder, copy `.env.example` to `.env` and fill in:
    - `MC_HOST` and `MC_PORT`: your Minecraft server's address on your network, not `localhost`.
    - `PANEL_HOSTS`: the name or address you type in the browser to reach this server. Separate several with commas.
    - `BOT_DIR`: where logs, queues and skins are kept.
-3. Give that folder to the user the container runs as, and start it:
+3. Give `BOT_DIR` to the user the container runs as, and start it from the `docker` folder:
 
 ```
 mkdir -p /mnt/user/appdata/bedrock-bot
 chown -R 99:100 /mnt/user/appdata/bedrock-bot
+cd /mnt/user/appdata/bedrock-bot-source/docker
 docker compose up -d --build
 ```
 
@@ -37,6 +38,8 @@ Then open `http://<unraid>:8440`.
 
 ## Updating
 
-Replace the files with the new version, then run `docker compose up -d --build`.
+Replace the files with the new version, then run `docker compose up -d --build` in the `docker` folder.
 
-To stop everything, run `docker compose down`.
+If `docker-compose.yml` was still at the top of your copy, run `docker compose down` there before you update. Then move your `.env` into the `docker` folder and delete the old `docker-compose.yml`. Your bots' files stay where they are.
+
+To stop everything, run `docker compose down` in the `docker` folder.

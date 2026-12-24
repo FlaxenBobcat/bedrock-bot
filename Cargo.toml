@@ -2,6 +2,7 @@
 name = "bedrock-bot"
 version = "2.0.0"
 edition = "2024"
+build = "assets/windows/build.rs"
 license = "ISC"
 description = "Bots that join a Minecraft Bedrock server and do jobs"
 

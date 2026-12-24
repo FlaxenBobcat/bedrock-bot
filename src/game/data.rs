@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-static PACKED: &[u8] = include_bytes!("../../data/game.json.gz");
+static PACKED: &[u8] = include_bytes!("../../assets/data/game.json.gz");
 
 #[derive(Deserialize)]
 struct File {

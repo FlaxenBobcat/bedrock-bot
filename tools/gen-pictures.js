@@ -1,6 +1,6 @@
-// Works out which of Mojang's pictures shows which item, and packs that into data/pictures.json.gz. The pictures themselves
+// Works out which of Mojang's pictures shows which item, and packs that into assets/data/pictures.json.gz. The pictures themselves
 // are Mojang's and stay out of here: the program gets those it needs from the same place, see src/pictures.rs.
-// It reads data/game.json.gz, so make that first: node tools/gen-data.js && node tools/gen-pictures.js
+// It reads assets/data/game.json.gz, so make that first: node tools/gen-data.js && node tools/gen-pictures.js
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
@@ -8,7 +8,7 @@ const zlib = require('zlib')
 const VERSION = 'v1.26.70.3'
 const REPO = 'Mojang/bedrock-samples'
 const RAW = `https://raw.githubusercontent.com/${REPO}/${VERSION}/resource_pack/`
-const DATA = path.join(__dirname, '..', 'data')
+const DATA = path.join(__dirname, '..', 'assets', 'data')
 
 const get = async (url) => { const r = await fetch(url, { headers: { 'user-agent': 'gen-pictures' } }); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.text() }
 // Theirs has comments, and commas too many.
