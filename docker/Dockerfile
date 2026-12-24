@@ -15,6 +15,8 @@ RUN cd "$CARGO_HOME"/registry/src/* \
 FROM gcr.io/distroless/cc-debian12
 COPY --from=build /build/target/release/bedrock-bot /bedrock-bot
 COPY --from=build /licenses /licenses
+# Other computers open the page, and Docker starts and stops the program.
+ENV CONSOLE_OUTSIDE=1
 ENV CONSOLE_DATA=/data/bots CONSOLE_CONFIG=/data/config.json CONSOLE_SIGN_IN=/data/auth-cache
 VOLUME /data
 EXPOSE 8440

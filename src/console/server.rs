@@ -107,7 +107,7 @@ impl Console {
             "places" => self.set_places(order.max),
             "wipe-map" => self.wipe_map().await,
             "listen" => self.set_listener(&order.name, order.on),
-            "quit" if self.fixed.is_some() => refuse(409, "This program is started and stopped from outside."),
+            "quit" if self.is_outside => refuse(409, "This program is started and stopped from outside."),
             "quit" => {
                 self.log("Closing.");
                 self.close().await;
@@ -177,7 +177,7 @@ impl Console {
     }
 }
 
-/// Serves the page for good. `hosts`: names other than this PC's own that it may be reached under.
-pub async fn serve(console: Rc<Console>, listener: TcpListener, hosts: Vec<String>) {
-    web::serve(listener, hosts, panel::LONGEST, move |ask| console.clone().answer(ask)).await;
+/// Serves the page for good. `outside`: as in `Setup`.
+pub async fn serve(console: Rc<Console>, listener: TcpListener, outside: Option<Vec<String>>) {
+    web::serve(listener, outside, panel::LONGEST, move |ask| console.clone().answer(ask)).await;
 }

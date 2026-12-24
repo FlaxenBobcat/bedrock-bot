@@ -87,7 +87,7 @@ fn start() -> Result<(), String> {
     let console = thread::spawn({
         let shared = shared.clone();
         let paths = Paths { config: data.join("settings.json"), bots: data.join("bots"), sign_in: data.join("sign-in") };
-        let setup = Setup { paths, ports: PORTS, fixed: None, hosts: Vec::new() };
+        let setup = Setup { paths, ports: PORTS, fixed: None, outside: None };
         move || {
             console::run(setup, |console, port| {
                 tokio::task::spawn_local(look_after(console.clone(), shared));

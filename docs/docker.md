@@ -15,9 +15,10 @@ wget -O /boot/config/plugins/dockerMan/templates-user/my-bedrock-bot.xml https:/
 ```
 
 2. On the **Docker** tab, press **Add Container** and choose `bedrock-bot` under **Template**.
-3. Fill in your Minecraft server's address and the address of the Unraid server, then press **Apply**.
+3. Press **Apply**.
+4. Open `http://<unraid>:8440` and enter your Minecraft server's address. Use its address on your network, not `127.0.0.1`, even if it runs on the same machine.
 
-Then open `http://<unraid>:8440`. To update, press **Check for Updates** on the Docker tab, then **apply update**.
+To update, press **Check for Updates** on the Docker tab, then **apply update**.
 
 ## Built from the code
 
@@ -25,9 +26,8 @@ These steps are for Unraid; elsewhere only the folders differ. You need `docker 
 
 1. Put this whole repository somewhere on the server, such as `/mnt/user/appdata/bedrock-bot-source`.
 2. In its `docker` folder, copy `.env.example` to `.env` and fill in:
-   - `MC_HOST` and `MC_PORT`: your Minecraft server's address on your network, not `localhost`.
-   - `PANEL_HOSTS`: the name or address you type in the browser to reach this server. Separate several with commas.
    - `BOT_DIR`: where logs, queues and skins are kept.
+   - `MC_HOST` and `MC_PORT`: your Minecraft server's address on your network. Leave `MC_HOST` empty to set it in the console instead.
 3. Give `BOT_DIR` to the user the container runs as, and start it from the `docker` folder:
 
 ```
@@ -42,10 +42,10 @@ Then open `http://<unraid>:8440`.
 ## Good to know
 
 - **There's no password.** Anyone on your network can give the bots orders. Don't forward this port to the internet.
-- If the page only says **Wrong address**, add the address you typed to `PANEL_HOSTS`.
+- The page opens under addresses on a home network, such as `192.168.1.5`, `tower` or `tower.local`. If it only says **Wrong address**, put the name you typed in a variable called `PANEL_HOSTS`.
 - The server needs `online-mode=false`.
 - When the container stops, the bots leave the server. When it starts again, they come back and go on with what they were doing.
-- For more settings, put a `config.json` in `BOT_DIR`. The [README](../README.md#settings) lists them. The server's address always comes from `MC_HOST` and `MC_PORT`.
+- For more settings, put a `config.json` in `BOT_DIR`. The [README](../README.md#settings) lists them. If `MC_HOST` is set, the server's address comes from there and can't be changed in the console.
 
 ## Updating a copy built from the code
 
