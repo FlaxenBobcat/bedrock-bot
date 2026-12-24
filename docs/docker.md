@@ -6,18 +6,16 @@ The container runs the console and the bots. Your Minecraft server stays where i
 
 `ghcr.io/flaxenbobcat/bedrock-bot` has two versions: `latest` is the normal one, and `dev` is the test version. It's for 64-bit Intel and AMD processors.
 
-On Unraid, open the **Docker** tab, press **Add Container** and switch on the advanced view. Then fill in:
+On Unraid:
 
-| Field | Value |
-|---|---|
-| Repository | `ghcr.io/flaxenbobcat/bedrock-bot:latest` |
-| WebUI | `http://[IP]:[PORT:8440]/` |
-| Extra Parameters | `--user 99:100` |
-| A port | Container port `8440`, host port `8440` |
-| A path | Container path `/data`, host path `/mnt/user/appdata/bedrock-bot` |
-| A variable `MC_HOST` | Your Minecraft server's address on your network, not `localhost` |
-| A variable `MC_PORT` | Your Minecraft server's port, usually `19132` |
-| A variable `PANEL_HOSTS` | The name or address you type in the browser to reach the Unraid server, with commas between several |
+1. Open a terminal and run this, which adds the form for the bots:
+
+```
+wget -O /boot/config/plugins/dockerMan/templates-user/my-bedrock-bot.xml https://raw.githubusercontent.com/FlaxenBobcat/bedrock-bot/main/docker/unraid/bedrock-bot.xml
+```
+
+2. On the **Docker** tab, press **Add Container** and choose `bedrock-bot` under **Template**.
+3. Fill in your Minecraft server's address and the address of the Unraid server, then press **Apply**.
 
 Then open `http://<unraid>:8440`. To update, press **Check for Updates** on the Docker tab, then **apply update**.
 

@@ -77,6 +77,7 @@ Write-Text (Join-Path $out 'licenses\packages.txt') ("The packages Bot Console u
 $rust = Join-Path $sysroot 'share\doc\rust\COPYRIGHT-library.html'
 if (-not (Test-Path $rust)) { Stop-Build "$rust is missing. It comes with Rust." }
 Copy-Item $rust (Join-Path $out 'licenses\rust.html')
+Write-Text (Join-Path $out 'licenses\bedrock-bot.txt') ([IO.File]::ReadAllText((Join-Path $root 'LICENSE')))
 
 # ---- Nothing personal may go along ----
 $words = @($env:USERNAME, $env:COMPUTERNAME, $env:USERPROFILE, $root, (& git -C $root config user.name), (& git -C $root config user.email)) | Where-Object { $_ -and $_.Length -gt 3 } | Select-Object -Unique
