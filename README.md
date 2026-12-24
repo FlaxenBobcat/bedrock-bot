@@ -148,11 +148,11 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | **Farming and storage** | | |
 | Harvests and plants crops | Yes | |
 | Collects an item and stores it in its chest | Yes | |
-| Chops, harvests or clears land marked out on the map | Yes | |
 | Remembers what's in the chests at home | Yes | |
 | Puts its loot away by itself | Yes | |
 | Brings you things from the chests | Yes | |
 | Sorts items into different chests | Yes | |
+| Chops, harvests or clears land marked out on the map | Yes | |
 | Replants trees | No | |
 | Breeds or tames animals | No | |
 | **Building** | | |

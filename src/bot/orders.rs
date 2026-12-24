@@ -18,7 +18,7 @@ use crate::proto::{Pos, pos, vec3};
 /// Those that can be given on the bot's page.
 pub const FROM_PANEL: [&str; 32] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
-    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "light", "area", "stock", "bring", "store", "chests",
+    "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "light", "stock", "bring", "store", "chests", "area",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.

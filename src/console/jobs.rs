@@ -463,10 +463,10 @@ mod tests {
             json!({ "type": "dance" }),
             json!({ "type": "light", "radius": 99 }),
             json!({ "type": "light", "radius": 9, "x": 1 }),
+            json!({ "type": "bring", "item": "torch", "count": 5 }),
             json!({ "type": "area", "work": "chop" }),
             json!({ "type": "area", "work": "chop", "land": { "x": [0, 500], "z": [0, 5] } }),
             json!({ "type": "area", "work": "clear", "land": { "x": [0, 5], "z": [0, 5] } }),
-            json!({ "type": "bring", "item": "torch", "count": 5 }),
             json!({ "type": "build", "plan": "../config.json" }),
             json!({ "type": "build", "plan": "hut.schem", "x": 1 }),
         ] {
