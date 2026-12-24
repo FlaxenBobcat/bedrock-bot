@@ -26,6 +26,7 @@ pub mod hands;
 pub mod helping;
 pub mod life;
 mod light;
+pub mod lighting;
 mod mace;
 mod mine;
 mod mobs;

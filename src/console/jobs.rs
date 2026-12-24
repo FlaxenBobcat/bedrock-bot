@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bot::build::plans;
+use crate::bot::lighting::MOST_RADIUS;
 use crate::bot::report::{Place, Report, Thing};
 use crate::game::data::data;
 
@@ -78,6 +79,8 @@ pub struct Wish {
     plan: String,
     then: String,
     tier: String,
+    /// How far to light up.
+    radius: Value,
     x: Value,
     y: Value,
     z: Value,
@@ -106,6 +109,16 @@ impl Wish {
 
     fn item(&self, items: &Items) -> Result<(&'static str, &'static str), String> {
         items.get_key_value(self.item.as_str()).map(|(id, label)| (*id, *label)).ok_or("Choose an item from the list.".into())
+    }
+
+    /// The place it's for. None: nobody gave one.
+    fn place(&self) -> Result<Option<[i32; 3]>, String> {
+        let is_blank = |v: &Value| v.is_null() || v == "";
+        if [&self.x, &self.y, &self.z].into_iter().all(is_blank) {
+            return Ok(None);
+        }
+        let far = 30_000_000;
+        Ok(Some([whole(&self.x, "X", -far, far)?, whole(&self.y, "The height", -64, 320)?, whole(&self.z, "Z", -far, far)?]))
     }
 
     pub fn total(&self) -> Result<i32, String> {
@@ -158,13 +171,9 @@ impl Wish {
                     return Err("Choose a plan.".into());
                 }
                 let mut args = vec![plan.to_string()];
-                let is_blank = |v: &Value| v.is_null() || v == "";
-                if [&self.x, &self.y, &self.z].into_iter().all(is_blank) {
+                let Some([x, y, z]) = self.place()? else {
                     return once(format!("Build {plan}"), vec![Step::Order { name: "build".into(), args }]);
-                }
-                let x = whole(&self.x, "X", -30_000_000, 30_000_000)?;
-                let y = whole(&self.y, "The height", -64, 320)?;
-                let z = whole(&self.z, "Z", -30_000_000, 30_000_000)?;
+                };
                 args.extend(["at".into(), x.to_string(), y.to_string(), z.to_string()]);
                 once(format!("Build {plan} at {x}, {y}, {z}"), vec![Step::Order { name: "build".into(), args }])
             }
@@ -184,6 +193,16 @@ impl Wish {
                 Some(near) => once(format!("Empty the bag into a chest near {near}"), vec![Step::order("deposit", &[near])]),
                 None => once("Empty the bag into a chest nearby".into(), vec![Step::order("deposit", &[])]),
             },
+            "light" => {
+                let radius = whole(&self.radius, "How far", 1, MOST_RADIUS)?.to_string();
+                match self.place()? {
+                    None => once(format!("Light up {radius} blocks around it"), vec![Step::order("light", &[&radius])]),
+                    Some([x, y, z]) => {
+                        let args = [radius.clone(), "at".into(), x.to_string(), y.to_string(), z.to_string()].to_vec();
+                        once(format!("Light up {radius} blocks around {x}, {y}, {z}"), vec![Step::Order { name: "light".into(), args }])
+                    }
+                }
+            }
             "surface" => once("Dig up to the surface".into(), vec![Step::order("surface", &[])]),
             "spar" => {
                 let foe = self.player()?;
@@ -345,6 +364,11 @@ mod tests {
             steps(json!({ "type": "build", "plan": "hut.schem", "x": 1, "y": "64", "z": -3 })),
             [Step::order("build", &["hut.schem", "at", "1", "64", "-3"])]
         );
+        assert_eq!(steps(json!({ "type": "light", "radius": 12, "x": "", "y": "", "z": "" })), [Step::order("light", &["12"])]);
+        assert_eq!(
+            steps(json!({ "type": "light", "radius": "12", "x": 1, "y": 64, "z": -3 })),
+            [Step::order("light", &["12", "at", "1", "64", "-3"])]
+        );
     }
 
     #[test]
@@ -359,6 +383,8 @@ mod tests {
             json!({ "type": "gear", "tier": "gold" }),
             json!({ "type": "spar", "player": "Somebody" }),
             json!({ "type": "dance" }),
+            json!({ "type": "light", "radius": 99 }),
+            json!({ "type": "light", "radius": 9, "x": 1 }),
             json!({ "type": "build", "plan": "../config.json" }),
             json!({ "type": "build", "plan": "hut.schem", "x": 1 }),
         ] {

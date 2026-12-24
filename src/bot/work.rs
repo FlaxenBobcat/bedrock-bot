@@ -132,6 +132,8 @@ pub struct Work {
     pub(super) watch: super::watch::Watch,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,
+    /// We're lighting a whole area, by a plan.
+    pub(super) lighting: Cell<bool>,
 }
 
 impl Bot {

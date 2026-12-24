@@ -39,7 +39,7 @@ fn tool_slot(name: &str) -> usize {
 }
 
 /// Blocks that a click opens or uses.
-fn opens(name: &str) -> bool {
+pub(super) fn opens(name: &str) -> bool {
     name_is!(
         name,
         r"crafting_table|furnace|smoker|chest|barrel|door|gate|anvil|_table$|hopper|dispenser|dropper|bed$|lever|button|stonecutter|loom|shulker"

@@ -258,7 +258,7 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
-    show way forget places village";
+    show way forget places village light area around";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -660,13 +660,14 @@ enum Verb {
     Enchant,
     Attack,
     Shear,
+    Light,
 }
 
 const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 34] = [
+const VERBS: [(Verb, &str); 35] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -731,6 +732,10 @@ const VERBS: [(Verb, &str); 34] = [
     (Verb::Enchant, "enchant"),
     (Verb::Attack, "attack"),
     (Verb::Shear, "shear"),
+    (
+        Verb::Light,
+        "light|light up|lighten up|put torches|put up torches|put down torches|put some torches|place torches|place some torches|put torches down",
+    ),
 ];
 
 fn verb_of(words: &[String]) -> Option<(Verb, &str, &[String])> {
@@ -1130,6 +1135,10 @@ impl Plan {
         {
             found = Some(next);
         }
+        // "light blue wool please"
+        if found.is_some_and(|f| f.0 == Verb::Light) && clause.len() > 1 && item_of(clause, ears).is_some() {
+            found = None;
+        }
         let (verb, phrase, rest) = match found {
             Some(found) => found,
             // "get wood and stone", "8 torches, 4 bread"
@@ -1169,6 +1178,7 @@ impl Plan {
                 done => done?,
             },
             Verb::Build => self.build(rest, ears),
+            Verb::Light => self.light(rest, ears)?,
             Verb::GiveOwn => self.give_own(rest, "@me", ears)?,
             Verb::Take => self.take(rest, ears)?,
             Verb::Mine => self.mine(rest, ears)?,
@@ -1539,6 +1549,30 @@ impl Plan {
         }
     }
 
+    /// "the area", "20 blocks around the village"
+    fn light(&mut self, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        const SMALL: &str =
+            " in at to of on up all blocks block within around about everything area place spot this that dark so no monsters mobs spawn can ";
+        let far = rest.iter().find(|w| is_number(w));
+        let is_small = |w: &&String| far == Some(*w) || SMALL.contains(&format!(" {w} "));
+        let words: Vec<String> = rest.iter().filter(|w| !is_small(w)).cloned().collect();
+        let place = without_article(&words);
+        let mut light = order(&["light"]);
+        light.extend(far.cloned());
+        match place_of(place, ears) {
+            Some(Place::Home) => light.push("home".into()),
+            Some(Place::Named(name)) => {
+                self.push(order(&["place", "go", &name]));
+                light.push("there".into());
+            }
+            None if !place.is_empty() => return cannot(unknown_place(place)),
+            None | Some(Place::Me | Place::There) => {}
+            Some(_) => return cannot(NO_IDEA),
+        }
+        self.push(light);
+        Ok(())
+    }
+
     fn plant(&mut self, rest: &[String]) -> Result<(), Trouble> {
         const WHICH: &str = "Plant what: wheat, carrots, potatoes or beetroot?";
         let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
@@ -1703,6 +1737,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         "build" => {
             !args.iter().any(|a| matches!(*a, "me" | "us" | "a" | "an" | "the" | "some" | "by" | "of" | "long" | "high" | "wide" | "tall" | "deep"))
         }
+        "light" => super::lighting::is_order(args),
         "goto" => args.len() >= 2 && args.iter().all(coordinate),
         "home" => matches!(args, [] | ["new"]) || args.len() == 3 && args.iter().all(coordinate),
         "place" => matches!(args, [] | ["list"] | ["add" | "go" | "forget", _, ..]),

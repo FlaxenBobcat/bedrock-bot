@@ -165,6 +165,7 @@ const TYPES = [
   { id: 'come', name: 'Go to a player', fields: ['player'] },
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
   { id: 'build', name: 'Build', fields: ['plan', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Leave the place empty and they pick free ground.' },
+  { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
@@ -266,9 +267,15 @@ function readJob () {
   }
   if (t.id === 'give' && $('what').value === 'gear') job.item = 'gear'
   if (t.id === 'gear') job.tier = $('tier').value
+  if (t.id === 'light') {
+    job.radius = Number($('radius').value)
+    if (!Number.isInteger(job.radius) || job.radius < 1 || job.radius > 48) return complain('radius', 'It has to be from 1 to 48 blocks.')
+  }
   if (t.id === 'build') {
     job.plan = $('plan').value
     if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
+  }
+  if (t.id === 'build' || t.id === 'light') {
     if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
       for (const k of ['x', 'y', 'z']) {
         job[k] = $(k).value.trim()
