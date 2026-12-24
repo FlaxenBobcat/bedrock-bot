@@ -82,6 +82,29 @@ const SENTENCES: &[(&str, &str)] = &[
     ("stop following me", "stop"),
     ("this is home", "home"),
     ("remember this chest", "home"),
+    ("remember this place", "home"),
+    // Places with names.
+    ("this is the village", "place add village"),
+    ("this is our farm", "place add farm"),
+    ("here is the old mine", "place add old mine"),
+    ("remember this place as mine", "place add mine"),
+    ("remember this spot as the lookout", "place add lookout"),
+    ("call this place bobsville", "place add bobsville"),
+    ("this is mine", "unknown I don't know that one. Say help to hear what I can do."),
+    ("this is a nice day", "unknown I don't know that one. Say help to hear what I can do."),
+    ("go to the village", "place go village"),
+    ("go to old mine", "place go old mine"),
+    ("come to the village", "place go village"),
+    ("what places do you know?", "?places"),
+    ("forget the village", "place forget village"),
+    ("forget about the old mine", "place forget old mine"),
+    ("forget it", "stop"),
+    ("lead me to the village", "lead village @me"),
+    ("take me to the village", "lead village @me"),
+    ("show me the way to the old mine", "lead old mine @me"),
+    ("lead me home", "lead @home @me"),
+    ("take me home", "lead @home @me"),
+    ("get some wood and lead me to the village", "get log 16; lead village @me"),
     // Jobs.
     ("go fishing", "fish"),
     ("catch 5 fish", "fish 5"),
@@ -150,7 +173,6 @@ const SENTENCES: &[(&str, &str)] = &[
     ("hand over the diamonds", "give diamond 2304 @me"),
     ("meet me at home with some wood", "fetch log 16; goto @home; give log 16 @me"),
     ("bring me wood at the house", "fetch log 16; goto @home; give log 16 @me"),
-    ("take me home", "goto @home"),
     ("catch me some fish", "fetch cod 5; give cod 5 @me"),
     ("lets go to bed", "sleep"),
     ("why are you just standing there", "?why"),
@@ -241,18 +263,22 @@ fn said(heard: &Heard) -> String {
     }
 }
 
+fn places() -> Vec<String> {
+    vec!["village".into(), "old mine".into()]
+}
+
 fn hear(text: &str) -> String {
     let planner = planner();
     let item = |words: &str| planner.token_for(words);
     let players = ["Alex".to_owned(), "Steve Two".to_owned()];
-    said(&understand(text, &Ears { item: &item, players: &players }))
+    said(&understand(text, &Ears { item: &item, players: &players, places: &places() }))
 }
 
 fn answer_to(first: &str, then: &str) -> Option<String> {
     let planner = planner();
     let item = |words: &str| planner.token_for(words);
     let players = ["Alex".to_owned()];
-    let ears = Ears { item: &item, players: &players };
+    let ears = Ears { item: &item, players: &players, places: &places() };
     let Heard::Unclear(doubt) = understand(first, &ears) else { panic!("{first:?} is clear") };
     answer(&doubt, then, &ears).map(|h| said(&h))
 }
@@ -287,7 +313,7 @@ fn an_answer_finishes_the_question() {
 fn an_offer_is_taken_or_turned_down() {
     let planner = planner();
     let item = |words: &str| planner.token_for(words);
-    let ears = Ears { item: &item, players: &[] };
+    let ears = Ears { item: &item, players: &[], places: &[] };
     let give: Order = ["give", "bread", "8", "Alex"].map(String::from).to_vec();
     let offer = Doubt::offer("Want some food?", give.clone());
     for yes in ["yes", "yes please", "sure", "ok", "please"] {
@@ -332,7 +358,7 @@ fn exact_commands_are_told_from_sentences() {
     let planner = planner();
     let item = |words: &str| planner.token_for(words);
     let players = ["Alex".to_owned()];
-    let ears = Ears { item: &item, players: &players };
+    let ears = Ears { item: &item, players: &players, places: &places() };
     let is = |text: &str| {
         let words: Vec<&str> = text.split_whitespace().collect();
         is_exact(words[0], &words[1..], &ears)
@@ -352,6 +378,12 @@ fn exact_commands_are_told_from_sentences() {
         "say hello there",
         "home new",
         "duel Alex death",
+        "place",
+        "place add old farm",
+        "place go village",
+        "lead village",
+        "lead the old mine Alex",
+        "lead home",
     ] {
         assert!(is(text), "{text}");
     }
