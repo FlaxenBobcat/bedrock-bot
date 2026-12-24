@@ -32,12 +32,12 @@ pub struct Farm {
 }
 
 /// What came of filling a chest: stacks that went in, and those that didn't.
-struct Stored {
-    stacks: i32,
-    left: i32,
+pub(super) struct Stored {
+    pub stacks: i32,
+    pub left: i32,
 }
 
-fn is_chest(name: &str) -> bool {
+pub(super) fn is_chest(name: &str) -> bool {
     matches!(name, "chest" | "trapped_chest" | "barrel" | "copper_chest")
 }
 
@@ -87,6 +87,11 @@ impl Bot {
         if !self.travel(Goal::beside(chest), 12).await {
             return GiveUp::because("I can't get to the chest. Clear the way, or show me another one");
         }
+        self.look_inside(chest).await
+    }
+
+    /// Opens a chest we're standing at.
+    pub(super) async fn look_inside(self: &Rc<Self>, chest: Pos) -> Outcome<u8> {
         let name = self.block_name(chest);
         if !is_chest(name) {
             return GiveUp::because("the chest is gone. Show me another and say this is home");
@@ -97,7 +102,7 @@ impl Bot {
     }
 
     /// Puts the contents of our slots into an open chest, except those to keep.
-    async fn store(&self, kind: u8, keep: impl Fn(usize) -> bool) -> Stored {
+    pub(super) async fn store(&self, kind: u8, keep: impl Fn(usize) -> bool) -> Stored {
         let mut result = Stored { stacks: 0, left: 0 };
         for slot in (0..super::bag::BAG_SIZE).filter(|&s| !keep(s)) {
             for _ in 0..4 {
@@ -147,12 +152,12 @@ impl Bot {
         Ok(got)
     }
 
-    fn name_in_chest(&self, slot: usize) -> &'static str {
+    pub(super) fn name_in_chest(&self, slot: usize) -> &'static str {
         self.bag.container().get(slot).map_or("", |i| self.bag.name_of(i))
     }
 
     /// Takes up to so many of what's in a slot of the open chest. Returns how many.
-    async fn take_out(&self, kind: u8, slot: usize, most: i32) -> i32 {
+    pub(super) async fn take_out(&self, kind: u8, slot: usize, most: i32) -> i32 {
         let Some(item) = self.bag.container().get(slot).cloned() else { return 0 };
         let n = item.count.min(most.clamp(0, 64) as u16);
         let Some(to) = self.room_for(&item, n).filter(|_| n > 0) else { return 0 };
@@ -180,22 +185,10 @@ impl Bot {
         Ok(())
     }
 
-    /// Closes a chest. We remember what's in it if it's our own.
-    fn leave_chest(&self, chest: Pos) {
-        if self.home() == Some(chest) {
-            let mut stock: Vec<(&'static str, i32)> = Vec::new();
-            for item in self.bag.container().iter().filter(|i| !i.is_empty()) {
-                stock.push((self.bag.name_of(item), item.count.into()));
-            }
-            self.work.gather.stock.replace(Some((chest, self.tick.get(), stock)));
-        }
+    /// Closes a chest. We remember what's in it if it's one of those at home.
+    pub(super) fn leave_chest(&self, chest: Pos) {
+        self.note_chest(chest);
         self.close_screen();
-    }
-
-    /// What was in our chest, if we've seen that lately.
-    pub(super) fn stock_at(&self, chest: Pos) -> Option<Vec<(&'static str, i32)>> {
-        let stock = self.work.gather.stock.borrow();
-        stock.as_ref().filter(|s| s.0 == chest && self.tick.get() - s.1 < 24000).map(|s| s.2.clone())
     }
 
     /// Puts everything except our armour and best sword into the chest nearest to a player, or to us.
@@ -284,12 +277,19 @@ impl Bot {
         let keep = self.slots_to_keep();
         let stored = self.store(kind, |slot| keep.contains(&slot) && !fits(token, self.bag.name_in(Slot::Bag(slot)))).await;
         self.leave_chest(chest);
+        // The rest goes in the other chests at home, if there are any.
+        let mut has_room = stored.left == 0;
+        if !has_room {
+            self.look_in_chests(0).await;
+            self.put_away(Some(token)).await;
+            has_room = self.loot(Some(token)).is_empty();
+        }
         self.refresh_bag();
         wait(22).await;
         farm.trips.set(farm.trips.get() + 1);
         farm.items.set(farm.items.get() + have - self.count(token));
         self.log(format!("Farm: trip {}, {} {} in the chest so far", farm.trips.get(), farm.items.get(), spaced(token)));
-        Ok(stored.left == 0)
+        Ok(has_room)
     }
 
     /// Puts what we've gathered into a chest, and keeps what we need.
@@ -333,7 +333,7 @@ impl Bot {
 
     /// What to hang on to when emptying the bag: the best of each tool, our food, and what it takes to replace a tool on
     /// the spot.
-    fn slots_to_keep(&self) -> Vec<usize> {
+    pub(super) fn slots_to_keep(&self) -> Vec<usize> {
         let mut keep: Vec<Option<usize>> = ["sword", "pickaxe", "axe", "shovel", "hoe"].iter().map(|k| self.best_tool_of(k)).collect();
         let points = |slot: usize| meal_points(self.bag.name_in(Slot::Bag(slot))) * f64::from(self.bag.item(Slot::Bag(slot)).count);
         let mut meals: Vec<(usize, f64)> = (0..super::bag::BAG_SIZE).map(|slot| (slot, points(slot))).filter(|m| m.1 > 0.0).collect();

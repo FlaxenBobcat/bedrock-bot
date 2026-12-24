@@ -168,6 +168,8 @@ const TYPES = [
   { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
+  { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
+  { id: 'bring', name: 'Bring from the chests', fields: ['item', 'count', 'player'], hint: 'Takes it out of the chests at home and hands it over.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }
 ]
@@ -205,7 +207,7 @@ function showFields () {
   if (t.id === 'chest' && $('near').value === 'player') on.add('player')
   if (on.has('player') && $('player').value === '') on.add('other')
   for (const f of document.querySelectorAll('[data-for]')) f.hidden = !on.has(f.dataset.for)
-  $('count').max = t.id === 'give' ? 2304 : 640
+  $('count').max = t.id === 'give' || t.id === 'bring' ? 2304 : 640
 
   let hint = t.hint || ''
   if (t.id === 'farm') {

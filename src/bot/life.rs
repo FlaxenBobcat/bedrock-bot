@@ -14,6 +14,7 @@ use super::buildings::Register;
 use super::chests::read_home;
 use super::converse;
 use super::course::Plans;
+use super::stores::Stores;
 use super::survey::Scout;
 use super::work::Again;
 use crate::net::identity::Passport;
@@ -59,6 +60,8 @@ pub struct Settings {
     pub panel_port: Option<u16>,
     pub keep_away: Vec<Area>,
     pub auto_food: bool,
+    /// Whether to keep track of the chests around home and put things away there when there's nothing to do.
+    pub auto_store: bool,
     /// Go only for ore that's been in view, as a player would, and dig a branch mine for the rest. Without it the bot
     /// walks straight to whatever ore is in the map it has, hidden or not.
     pub only_ore_in_sight: bool,
@@ -91,6 +94,7 @@ impl Default for Settings {
             panel_port: Some(8420),
             keep_away: Vec::new(),
             auto_food: true,
+            auto_store: true,
             only_ore_in_sight: false,
             folder: PathBuf::from("."),
             scout: None,
@@ -152,6 +156,11 @@ impl Settings {
     /// The places that have names are for every bot of the program, so they're kept with the bots' names.
     pub fn places_file(&self) -> PathBuf {
         self.names_file_or_own().with_file_name("places.json")
+    }
+
+    /// And so is what's in the chests.
+    pub fn stores_file(&self) -> PathBuf {
+        self.names_file_or_own().with_file_name("chests.json")
     }
 }
 
@@ -347,6 +356,7 @@ pub struct Life {
     /// Blocks we've put down ourselves on the way.
     pub own: RefCell<Own>,
     pub buildings: Register,
+    pub stores: Stores,
     /// The chest to fill.
     pub home: Cell<Option<Pos>>,
     /// Orders came from the panel: that's where the answers go too, rather than into the game's chat.
@@ -374,6 +384,7 @@ impl Life {
         Life {
             friends: Friends::new(Some(names_file)),
             buildings: Register::new(settings.buildings_file.clone().unwrap_or_else(|| settings.folder.join("buildings.json"))),
+            stores: Stores::new(settings.stores_file()),
             listeners: Listeners::new(settings.listen_file.clone()),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
             journal,

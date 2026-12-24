@@ -231,12 +231,22 @@ impl Bot {
         if self.distance_to(p) <= REACH && self.view(p).is_ok() {
             return true;
         }
+        self.pop_over(self.in_view(p), 1).await && self.view(p).is_ok()
+    }
+
+    /// The same, but without digging or building anything on the way.
+    pub async fn stroll_into_view(self: &Rc<Self>, p: Pos) -> bool {
+        self.distance_to(p) <= REACH && self.view(p).is_ok() || self.stroll(self.in_view(p)).await && self.view(p).is_ok()
+    }
+
+    /// Anywhere that a block is within reach and in view from.
+    fn in_view(self: &Rc<Self>, p: Pos) -> Goal {
         let bot = self.clone();
         let sees = move |f: Pos| {
             let eyes = vec3(f64::from(f.x) + 0.5, f64::from(f.y) + EYE, f64::from(f.z) + 0.5);
             distance(eyes, middle(p)) <= REACH - 0.4 && bot.world.borrow().view(eyes, p).is_ok()
         };
-        self.pop_over(Goal::around(p, sees), 1).await && self.view(p).is_ok()
+        Goal::around(p, sees)
     }
 
     /// Breaks a block. Nobody can hit one through another, so what's in front of it goes first, if we may dig that.
