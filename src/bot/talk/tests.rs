@@ -139,6 +139,10 @@ const SENTENCES: &[(&str, &str)] = &[
     ("light up the village", "place go village; light there"),
     ("put torches around the base", "light home"),
     ("place some torches", "light"),
+    ("enchant your pickaxe", "enchant your pickaxe"),
+    ("can you enchant my sword with fire aspect please", "enchant my sword with fire aspect"),
+    ("enchant the diamond pickaxe with silk touch and come here", "enchant the diamond pickaxe with silk touch; come @me"),
+    ("enchant", "unknown Enchant what? Say something like \"enchant your pickaxe with fortune\"."),
     // The chests at home.
     ("bring me 20 iron from the chests", "bring iron_ingot 20 @me"),
     ("get me some torches from the chest", "bring torch 16 @me"),

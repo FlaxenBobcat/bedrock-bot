@@ -213,6 +213,8 @@ pub mod container {
     pub const ARMOUR: u8 = 6;
     pub const CONTAINER: u8 = 7;
     pub const HOTBAR_AND_INVENTORY: u8 = 12;
+    pub const ENCHANTING_INPUT: u8 = 22;
+    pub const ENCHANTING_LAPIS: u8 = 23;
     pub const FURNACE_FUEL: u8 = 24;
     pub const FURNACE_INGREDIENT: u8 = 25;
     pub const FURNACE_OUTPUT: u8 = 26;
@@ -255,6 +257,10 @@ pub enum Change {
         times: u8,
         squares: Vec<(String, u16)>,
     },
+    /// Takes one of the offers of an enchanting table.
+    Enchant {
+        offer: u32,
+    },
 }
 
 pub fn item_request(id: i32, changes: &[Change]) -> Writer {
@@ -289,6 +295,9 @@ pub fn item_request(id: i32, changes: &[Change]) -> Writer {
                 for (name, count) in squares {
                     w.varint(1).u8(1).string(name).zigzag32(0).bytes(&count.to_le_bytes());
                 }
+            }
+            Change::Enchant { offer } => {
+                w.varint(10).u8(12).varint(*offer).u8(1);
             }
         }
     }

@@ -105,6 +105,8 @@ pub struct Senses {
     pub hurt: Cell<i64>,
     pub blocked: Cell<i64>,
     pub tally: RefCell<Tally>,
+    /// Our experience level.
+    pub level: Cell<i32>,
 }
 
 impl Default for Senses {
@@ -115,6 +117,7 @@ impl Default for Senses {
             hurt: Cell::new(LONG_AGO),
             blocked: Cell::new(LONG_AGO),
             tally: RefCell::default(),
+            level: Cell::default(),
         }
     }
 }
@@ -232,6 +235,7 @@ impl Bot {
                 "minecraft:health" => self.set_health(value),
                 "minecraft:absorption" => self.note_harm(self.absorption.replace(value) - value),
                 "minecraft:player.hunger" => self.hunger.set(value),
+                "minecraft:player.level" => self.senses.level.set(value as i32),
                 _ => {}
             }
         }

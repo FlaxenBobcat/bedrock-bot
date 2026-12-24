@@ -170,6 +170,7 @@ const TYPES = [
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
   { id: 'bring', name: 'Bring from the chests', fields: ['item', 'count', 'player'], hint: 'Takes it out of the chests at home and hands it over.' },
+  { id: 'enchant', name: 'Enchant', fields: ['item', 'offer'], hint: 'Uses an enchanting table nearby or at home. The item and the lapis lazuli come out of its bag or the chests at home, and the levels are its own.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }
 ]
@@ -269,6 +270,7 @@ function readJob () {
   }
   if (t.id === 'give' && $('what').value === 'gear') job.item = 'gear'
   if (t.id === 'gear') job.tier = $('tier').value
+  if (t.id === 'enchant') job.offer = $('offer').value
   if (t.id === 'light') {
     job.radius = Number($('radius').value)
     if (!Number.isInteger(job.radius) || job.radius < 1 || job.radius > 48) return complain('radius', 'It has to be from 1 to 48 blocks.')
