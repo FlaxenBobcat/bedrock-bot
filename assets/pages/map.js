@@ -33,6 +33,10 @@ const liveMap = (tools) => {
   let guessed = null // the height we filled in ourselves
   let site = null // what's known of the land under it: { key, ground }
 
+  let solid = null // the 3D view, while it's open
+  let isOpening = false
+  let isClear = null // whether to see through the ground there. Null: nobody has said
+
   const X = (x) => box.clientWidth / 2 + (x - view.x) * view.scale
   const Y = (z) => box.clientHeight / 2 + (z - view.z) * view.scale
   const blockAt = (px, py) => [Math.floor(view.x + (px - box.clientWidth / 2) / view.scale), Math.floor(view.z + (py - box.clientHeight / 2) / view.scale)]
@@ -125,6 +129,7 @@ const liveMap = (tools) => {
     else if (view) view = { ...view, scale }
     if (view) mode = 'free'
     show()
+    solid?.aim()
   }
 
   function placeAt (block) {
@@ -168,7 +173,7 @@ const liveMap = (tools) => {
     const placed = corner()
     const n = layer()
     put($('ghost-title'), `${ghost.name}: ${w} by ${d} blocks, ${h} high`)
-    put($('ghost-shown'), n === null ? 'All of it, from above' : `Layer ${n + 1} of ${h}${placed?.y != null ? `, height ${placed.y + n}` : ''}`)
+    put($('ghost-shown'), n === null ? (solid ? 'All of it' : 'All of it, from above') : `Layer ${n + 1} of ${h}${placed?.y != null ? `, height ${placed.y + n}` : ''}`)
     const lines = []
     const land = site?.ground
     if (!placed) lines.push('Click the map where its middle should go.')
@@ -191,6 +196,51 @@ const liveMap = (tools) => {
     const width = Math.round(X(at.x + w)) - left, height = Math.round(Y(at.z + d)) - top
     Object.assign(img.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
     svg.append(draw('rect', { class: `site${placed ? '' : ' loose'}`, x: left, y: top, width, height }))
+  }
+
+  // ---- The 3D view ----
+
+  /** A colour of the page as plain numbers, light or dark as it is now. */
+  function ink (name) {
+    box.style.outlineColor = `var(--${name})`
+    const colour = getComputedStyle(box).outlineColor
+    box.style.outlineColor = ''
+    return colour
+  }
+
+  async function openDeep () {
+    if (isOpening) return
+    isOpening = true
+    try {
+      const { openSolid } = await import('/solid.js')
+      solid = openSolid(box, ink, (why) => why ? toast(why, true) : readAgain())
+    } catch (e) {
+      console.warn(e)
+      toast('This browser can’t show the 3D view. It needs WebGL, which may be turned off in its settings.', true)
+    }
+    isOpening = false
+    if (solid) { mark(false); close() }
+    show()
+  }
+
+  function showDeep (all) {
+    box.classList.toggle('deep', !!solid)
+    $('in-3d').setAttribute('aria-pressed', !!solid)
+    $('see-through').hidden = !solid
+    for (const id of ['fit', 'follow', 'mark']) $(id).disabled = !!solid
+    if (!solid) return
+    const at = ghost && corner()
+    // Through the ground from the start, if there would be nothing to see otherwise.
+    const isUnder = at?.y != null && site?.ground?.seen > 0 && at.y + ghost.size[1] / 2 < site.ground.mid
+    $('clear-ground').checked = isClear ?? isUnder
+    solid.show({
+      dimension,
+      focus: { x: Math.floor(view.x), z: Math.floor(view.z) },
+      changed: landOf === dimension ? Math.max(0, ...land.values()) : 0,
+      isClear: $('clear-ground').checked,
+      ghost: ghost && { id: ghost.id, size: ghost.size, at, layer: layer() },
+      everyone: all.filter(d => d.in === dimension).map(d => ({ name: d.name, at: d.at, colour: ink(d.round ? 'person' : d.cls.includes('trouble') ? 'bad' : 'accent') }))
+    })
   }
 
   // ---- Everyone on it ----
@@ -242,7 +292,7 @@ const liveMap = (tools) => {
     const lost = state.people.filter(p => !p.at).map(p => p.name)
     const others = all.filter(d => d.in !== dimension)
     const where = DIMENSIONS.map((name, i) => [name, others.filter(d => d.in === i).map(d => d.name)]).filter(w => w[1].length)
-    const notes = [ghost ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click to place the building.' : dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
+    const notes = [solid ? `Drag to turn, scroll to zoom, and drag with the right button (or two fingers) to move.${ghost ? ' Click the ground to place the building.' : ' Choose “Build” and a plan to see it here.'} Only the top of the land is known, so trees look like pillars and caves don’t show.` : ghost ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click to place the building.' : dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
     if (where.length) notes.push(`${where.map(([name, who]) => `In ${name}: ${both(who)}`).join('. ')}.`)
     if (lost.length) notes.push(`Position not known: ${both(lost)}.`)
     put($('map-note'), notes.join(' '))
@@ -254,6 +304,7 @@ const liveMap = (tools) => {
     const [x0, z0] = blockAt(0, 0), [x1, z1] = blockAt(width, height)
     for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) svg.append(draw('line', { class: 'grid', x1: X(x), x2: X(x), y1: 0, y2: height }), draw('text', { class: 'scale', x: X(x) + 4, y: height - 6 }, `X ${x}`))
     for (let z = Math.ceil(z0 / step) * step; z <= z1; z += step) svg.append(draw('line', { class: 'grid', y1: Y(z), y2: Y(z), x1: 0, x2: width }), draw('text', { class: 'scale', x: 4, y: Y(z) - 4 }, `Z ${z}`))
+    showDeep(all)
     if (picked) {
       const at = [X(picked.x[0]), Y(picked.z[0])]
       const size = [(picked.x[1] - picked.x[0] + 1) * view.scale, (picked.z[1] - picked.z[0] + 1) * view.scale]
@@ -382,12 +433,14 @@ const liveMap = (tools) => {
   // ---- Moving about ----
   const held = new Map() // fingers or the mouse on the map
   let drag = null
+  let pressed = null // where the 3D view was pressed
   let frame = 0
   const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() }) }
   const spotOf = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
 
   /** Closer or further out, with what's at a point staying there. */
   function zoomBy (by, px = box.clientWidth / 2, py = box.clientHeight / 2) {
+    if (solid) return solid.zoom(by)
     if (!view) return
     const scale = Math.max(WIDEST, Math.min(CLOSEST, view.scale * by))
     if (mode === 'follow') view.scale = scale
@@ -407,12 +460,14 @@ const liveMap = (tools) => {
   box.addEventListener('pointerdown', (e) => {
     if (!view || e.button || e.target.closest('#spot')) return
     const at = spotOf(e)
+    if (solid) { pressed = at; return }
     held.set(e.pointerId, at)
     box.setPointerCapture(e.pointerId)
     if (held.size > 1) { drag = null; return }
     drag = { at, from: { ...view }, first: blockAt(...at), isLand: isMarking || e.shiftKey, bot: e.target.closest('[data-bot]')?.dataset.bot, moved: false }
   })
   box.addEventListener('pointermove', (e) => {
+    if (solid) return
     if (!held.has(e.pointerId)) {
       if (!ghost || e.pointerType === 'touch' || corner()) return
       hover = e.target.closest('#spot') ? null : blockAt(...spotOf(e))
@@ -443,6 +498,14 @@ const liveMap = (tools) => {
     soon()
   })
   const release = (e) => {
+    if (solid) {
+      const [from, at] = [pressed, spotOf(e)]
+      pressed = null
+      if (!from || !ghost || e.button || e.type === 'pointercancel' || Math.hypot(at[0] - from[0], at[1] - from[1]) > 5) return
+      const column = solid.columnAt(...at)
+      if (column) placeAt(column)
+      return
+    }
     if (!held.delete(e.pointerId) || !drag) return
     const { moved, isLand, bot, first } = drag
     drag = null
@@ -457,13 +520,13 @@ const liveMap = (tools) => {
   box.addEventListener('pointerup', release)
   box.addEventListener('pointercancel', release)
   box.addEventListener('wheel', (e) => {
-    if (e.target.closest('#spot')) return
+    if (solid || e.target.closest('#spot')) return
     e.preventDefault()
     zoomBy(Math.exp(-Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) / 400), ...spotOf(e))
   }, { passive: false })
   box.addEventListener('keydown', (e) => {
     if (e.target !== box || !view) return
-    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+    const way = !solid && { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
     if (way) { mode = 'free'; view = { ...view, x: view.x + way[0] * 60 / view.scale, z: view.z + way[1] * 60 / view.scale } }
     else if (e.key === '+' || e.key === '=') zoomBy(1.4)
     else if (e.key === '-') zoomBy(1 / 1.4)
@@ -481,11 +544,21 @@ const liveMap = (tools) => {
   let failed = 0
   $('ghost-picture').onerror = () => {
     $('ghost-picture').removeAttribute('src')
+    readAgain()
+  }
+  function readAgain () {
     if (Date.now() - failed < 10000) return
     failed = Date.now()
     asking = null
     soon()
   }
+  $('in-3d').onclick = () => {
+    if (!solid) return openDeep()
+    solid.close()
+    solid = null
+    show()
+  }
+  $('clear-ground').onchange = () => { isClear = $('clear-ground').checked; show() }
   $('ghost-find').onclick = find
   $('ghost-clear').onclick = () => { for (const k of ['x', 'y', 'z']) $(k).value = ''; hover = guessed = null; show() }
   $('ghost-level').onclick = () => { $('y').value = site.ground.mid - layer(); show() }

@@ -31,6 +31,8 @@ const IDLE: Duration = Duration::from_secs(60);
 const MARK: &[u8; 4] = b"BBM1";
 /// The widest piece of land that's asked about at once, each way.
 pub const WIDEST: i32 = 1024;
+/// The most columns of a piece of land for the 3D view, each way.
+pub const WIDEST_RELIEF: i32 = 640;
 
 /// The colour of each block on the map. Made by tools/gen-pictures.js.
 static COLOURS: LazyLock<Vec<[u8; 3]>> = LazyLock::new(|| {
@@ -339,6 +341,39 @@ impl Atlas {
         Some((0..ALL).map(|at| square.colour(at, north(at))).collect())
     }
 
+    /// The land as the 3D view needs it, row by row from the north west: for each column its height as two bytes, and its
+    /// colour as three. `step`: how far the columns are apart. `UNSEEN` is the height of those nobody has seen.
+    pub fn relief(&self, server: &str, dimension: i32, from: (i32, i32), size: (i32, i32), step: i32) -> Vec<u8> {
+        let server = folder_name(server);
+        let mut out = [UNSEEN.to_le_bytes()[0], UNSEEN.to_le_bytes()[1], 0, 0, 0].repeat((size.0 * size.1) as usize);
+        let place_of = |i: i32, from: i32| from + i * step;
+        self.look_through(&mut self.kept(), &server);
+        let mut done = 0;
+        while done < size.1 {
+            // As many rows as lie in the same squares. In between, whoever else wants the map gets a turn.
+            let row = place_of(done, from.1).div_euclid(WIDE);
+            let rows = (done..size.1).take_while(|&j| place_of(j, from.1).div_euclid(WIDE) == row).count() as i32;
+            let mut kept = self.kept();
+            let mut i = 0;
+            while i < size.0 {
+                let column = place_of(i, from.0).div_euclid(WIDE);
+                let columns = (i..size.0).take_while(|&i| place_of(i, from.0).div_euclid(WIDE) == column).count() as i32;
+                if let Some(square) = self.square(&mut kept, &(server.clone(), dimension, column, row)) {
+                    for (i, j) in (done..done + rows).flat_map(|j| (i..i + columns).map(move |i| (i, j))) {
+                        let at = place(place_of(i, from.0), place_of(j, from.1));
+                        // (as if the land were flat, since the view shades its slopes itself)
+                        let [r, g, b, _] = square.colour(at, i16::MIN + 1);
+                        let [low, high] = square.height[at].to_le_bytes();
+                        out[(j * size.0 + i) as usize * 5..][..5].copy_from_slice(&[low, high, r, g, b]);
+                    }
+                }
+                i += columns;
+            }
+            done += rows;
+        }
+        out
+    }
+
     /// What's at a place, or how high a piece of land is.
     pub fn ground(&self, server: &str, dimension: i32, from: (i32, i32), to: (i32, i32)) -> Value {
         let server = folder_name(server);
@@ -411,6 +446,19 @@ mod tests {
         next.wipe(SERVER).unwrap();
         assert_eq!((next.squares(SERVER, 0), next.folder.join("127.0.0.1_19132").exists()), (json!([]), false));
         let _ = fs::remove_dir_all(first.folder.parent().unwrap());
+    }
+
+    #[test]
+    fn tells_how_the_land_lies() {
+        let atlas = atlas("map-relief");
+        show(&atlas, -1, 0, flat("sand", 62));
+        show(&atlas, 0, 0, flat("stone", 70));
+        atlas.keep_up(false).unwrap();
+        let relief = atlas.relief(SERVER, 0, (-20, 0), (12, 2), 4);
+        let height = |i: usize| i16::from_le_bytes([relief[i * 5], relief[i * 5 + 1]]);
+        let heights: Vec<i16> = (0..12).map(height).collect();
+        assert_eq!(heights, [UNSEEN, 62, 62, 62, 62, 70, 70, 70, 70, UNSEEN, UNSEEN, UNSEEN]);
+        assert_eq!((relief.len(), &relief[7..10]), (12 * 2 * 5, &colour_of(data().block("sand").unwrap().state, 1.0)[..3]));
     }
 
     #[test]

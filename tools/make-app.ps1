@@ -74,7 +74,8 @@ $texts = foreach ($p in $used.Keys | ForEach-Object { $byId[$_] } | Sort-Object 
     "$line`n$($p.name) $($p.version)  ($($p.license))`n$($p.repository)`n$line`n`n$text`n"
 }
 $data = "$line`nminecraft-data 3  (MIT)`nhttps://github.com/PrismarineJS/minecraft-data`n$line`n`nCopyright (c) PrismarineJS`n`n$mit`n"
-Write-Text (Join-Path $out 'licenses\packages.txt') ("The packages Bot Console uses, with their licences.`n`n" + (($data, $texts | ForEach-Object { $_ }) -join "`n"))
+$three = "$line`nthree.js  (MIT)`nhttps://threejs.org`n$line`n`nCopyright (c) 2010-2026 three.js authors`n`n$mit`n"
+Write-Text (Join-Path $out 'licenses\packages.txt') ("The packages Bot Console uses, with their licences.`n`n" + (($data, $three, $texts | ForEach-Object { $_ }) -join "`n"))
 $rust = Join-Path $sysroot 'share\doc\rust\COPYRIGHT-library.html'
 if (-not (Test-Path $rust)) { Stop-Build "$rust is missing. It comes with Rust." }
 Copy-Item $rust (Join-Path $out 'licenses\rust.html')

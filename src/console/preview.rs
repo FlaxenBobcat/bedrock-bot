@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::map::{colour_of, png_of};
+use super::solid;
 use crate::bot::build::{plans, site};
 use crate::game::blueprint::Blueprint;
 use crate::game::kind::kind_of;
@@ -75,6 +76,11 @@ impl Previews {
         let found = held.iter_mut().find(|h| h.id == id)?;
         found.used = Instant::now();
         Some(found.plan.clone())
+    }
+
+    /// The outsides of a plan, or None in it if there's too much to it. None: we no longer hold that plan.
+    pub fn faces(&self, id: u64) -> Option<Option<Vec<u8>>> {
+        Some(solid::faces(&*self.plan(id)?))
     }
 
     /// The picture of a layer, counted from 0 at the bottom, or of the whole plan. None: we no longer hold that plan.
