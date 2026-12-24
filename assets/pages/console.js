@@ -133,11 +133,10 @@ function showBots () {
 
   const here = state.bots.filter(b => b.status === 'online').length
   const trouble = state.bots.filter(b => b.problem || b.warnings.some(w => w.level === 'bad')).length
-  const { used, max } = state.places
-  put($('summary'), `${here} ${here === 1 ? 'bot' : 'bots'} in the game${trouble ? `, ${trouble} in trouble` : ''}. ${used === null ? '' : `${used} of ${max} places on the server taken${used >= max ? ': it is full' : ''}.`}`)
-  $('summary').className = used !== null && used >= max ? 'warn' : 'dim'
+  put($('summary'), `${here} ${here === 1 ? 'bot' : 'bots'} in the game${trouble ? `, ${trouble} in trouble` : ''}.`)
+  $('summary').className = 'dim'
+  showPlayers(state.server)
   document.title = trouble ? `(${trouble}!) Bot console` : 'Bot console'
-  if (document.activeElement !== $('max')) $('max').value = max
   if (!shown) showButtons()
 
   const free = JSON.stringify(state.free)
@@ -148,11 +147,23 @@ function showBots () {
   $('add-button').disabled = state.bots.filter(b => b.status !== 'off').length >= state.maxBots
 }
 
+/** How many are playing on the server and how many it takes, as it says itself. */
+function showPlayers ({ state: now, used, max }) {
+  const isFull = now === 'on' && used !== null && max !== null && used >= max
+  const text = now === 'off' ? 'The server isn’t answering. Is it on?'
+    : now === 'looking' ? 'Looking for the server…'
+    : now !== 'on' ? ''
+    : used === null ? 'The server is on, but doesn’t say how many are playing.'
+    : max === null ? `${used} ${used === 1 ? 'player' : 'players'} on the server`
+    : `${used} of ${max} players on the server${isFull ? ': it’s full' : ''}`
+  put($('players'), text)
+  $('players').className = isFull || now === 'off' ? 'warn' : 'dim'
+}
+
 $('add').onsubmit = async (e) => {
   e.preventDefault()
   if (await startBot($('add-name').value.trim())) $('add-name').value = ''
 }
-$('max').onchange = () => order('places', { max: Number($('max').value) }, 'Saved.')
 $('all').onchange = () => { picked = new Set($('all').checked ? state.bots.map(b => b.name) : []); choose() }
 
 // ---- Giving jobs ----
@@ -593,7 +604,6 @@ async function openSetup () {
   const s = await (await fetch('/api/settings')).json()
   $('setup-host').value = s.host
   $('setup-port').value = s.port
-  $('setup-max').value = s.max
   $('ore-in-sight').checked = s.onlyOreInSight
   put($('setup-version'), s.version)
   $('setup-form').elements.signin.value = s.offline ? 'offline' : 'microsoft'
@@ -602,7 +612,7 @@ async function openSetup () {
   if (!$('setup').open) $('setup').showModal()
 }
 function setupResult (text, cls = '') { put($('setup-result'), text); $('setup-result').className = cls }
-const readSetup = () => ({ host: $('setup-host').value.trim(), port: Number($('setup-port').value), max: Number($('setup-max').value), offline: $('setup-form').elements.signin.value === 'offline' })
+const readSetup = () => ({ host: $('setup-host').value.trim(), port: Number($('setup-port').value), offline: $('setup-form').elements.signin.value === 'offline' })
 async function ask (what, body) {
   try {
     return await (await fetch(`/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(body) })).json()
@@ -628,7 +638,6 @@ $('setup-test').onclick = async () => {
   setupResult('Looking for the server…', 'dim')
   const r = await ask('test', readSetup())
   $('setup-test').disabled = false
-  if (r.max) $('setup-max').value = r.max
   setupResult(r.error || r.text, r.ok ? 'good' : 'bad')
 }
 $('setup-form').onsubmit = async (e) => {
@@ -667,6 +676,8 @@ async function refresh () {
   } catch {
     put($('summary'), 'The console program is not running. To go on, start it again.')
     $('summary').className = 'bad'
+    put($('players'), '')
+    $('players').className = 'dim'
     return
   }
   showBots()

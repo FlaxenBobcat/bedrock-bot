@@ -16,7 +16,7 @@
 <header>
   <h1>Bot console</h1>
   <span id="summary" class="dim">Connecting…</span>
-  <label id="places">Players allowed on the server <input id="max" type="number" min="1" max="200" value="10"></label>
+  <span id="players" class="dim"></span>
   <span id="app-buttons" class="buttons" hidden>
     <button type="button" id="settings">Settings</button>
     <button type="button" id="quit" hidden>Quit</button>
@@ -281,10 +281,6 @@
       </div>
     </div>
     <p class="dim" id="setup-same">For a server on this PC, use 127.0.0.1.</p>
-    <div class="field small">
-      <label for="setup-max">Players allowed on the server</label>
-      <input id="setup-max" type="number" min="1" max="200" required>
-    </div>
     <fieldset>
       <legend>How the bots sign in</legend>
       <label class="tick"><input type="radio" name="signin" value="offline" checked> Offline</label>
