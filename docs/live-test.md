@@ -41,6 +41,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 
 ## Other ways to run it
 
+- `--light` sends in one bot, puts it in a dark hall, counts the monsters that come up there, has it light the hall and counts again.
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
 - `--duels crystals,carts,mace,pearls` only fights: pairs of bots to the death, in the styles you name. It passes if the server let them use those things, whoever wins.
   - `--rounds 10 --pairs 6` is ten rounds with six pairs at a time, the styles shared out among the pairs. It counts who won.

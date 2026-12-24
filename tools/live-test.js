@@ -17,6 +17,7 @@ const { values: opt } = parseArgs({
     home: { type: 'string', default: HOME },
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
+    light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
@@ -26,7 +27,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000
+const RUN_LIMIT = (opt.light ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -185,6 +186,62 @@ async function stocking (server, bot) {
     }
     if (!points) throw new Error('nothing to eat in its bag at the end')
     return `${points} food points, ${(points / 20).toFixed(1)} full hunger bars`
+  })
+}
+
+// Lights a dark hall high up in the air, and counts the monsters that come up in it before and after.
+async function lighting (server, bot) {
+  const [x, y, z, half, seconds] = [1000, 150, 1000, 22, 45]
+  const inside = `x=${x - half},y=${y},z=${z - half},dx=${half * 2},dy=3,dz=${half * 2}`
+  const monsters = async () => {
+    server.tell('gamerule domobspawning false')
+    server.tell('kill @e[type=!player]')
+    await sleep(1000)
+    server.tell('gamerule domobspawning true')
+    const seen = new Set()
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(1000)) {
+      const from = server.log.length
+      server.tell(`tag @e[family=monster,${inside},tag=!seen] add seen`)
+      await sleep(300)
+      for (const m of server.log.slice(from).matchAll(/Added tag 'seen' to (?:(\d+) entities|\S+)/g)) for (let i = 0; i < (Number(m[1]) || 1); i++) seen.add(seen.size)
+    }
+    server.tell('gamerule domobspawning false')
+    server.tell('kill @e[type=!player]')
+    return seen.size
+  }
+  let before
+  const ready = await check('monsters come up in a dark hall', async () => {
+    server.tell(`effect ${bot.name} resistance 1000 255 true`)
+    await until('the hall', 60, async () => {
+      server.tell(`tp ${bot.name} ${x} ${y} ${z}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${x - half - 1} ${y - 1} ${z - half - 1} ${x + half + 1} ${y + 4} ${z + half + 1} stone`)
+      server.tell(`fill ${x - half} ${y} ${z - half} ${x + half} ${y + 3} ${z + half} air`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length === 2
+    })
+    for (const dx of [-11, 0, 11]) for (const dz of [-11, 11]) server.tell(`fill ${x + dx} ${y} ${z + dz} ${x + dx} ${y + 3} ${z + dz} stone`)
+    server.tell(`tp ${bot.name} ${x - half + 1} ${y} ${z - half + 1}`)
+    await until('standing in it', 15, async () => (await bot.state()).position?.y === y)
+    before = await monsters()
+    if (!before) throw new Error(`none in ${seconds} s, so this says nothing`)
+    return `${before} in ${seconds} s`
+  })
+  if (!ready) return
+  await check('lights it', async () => {
+    await server.ask(`give ${bot.name} torch 64`, /Gave|given/i)
+    await until('the torches in its bag', 10, () => bot.has(/^torch$/))
+    const from = bot.log.length
+    await bot.order('light', String(half), 'at', String(x), String(y), String(z))
+    const [said] = await until('its report', 150, () => /(Done: I put down|I put no torches|I had to give up).*/.exec(bot.log.slice(from)))
+    if (!/No dark spot is left/.test(said)) throw new Error(said)
+    return said
+  })
+  await check('monsters stay away', async () => {
+    const after = await monsters()
+    if (after) throw new Error(`${after} came up in ${seconds} s, and ${before} before`)
+    return `none in ${seconds} s, and ${before} before`
   })
 }
 
@@ -405,7 +462,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.chests ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -417,6 +474,7 @@ async function main () {
   })
 
   if (joined && opt.food) await stocking(server, bots[0])
+  else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {

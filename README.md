@@ -84,6 +84,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `build <plan> [at x y z]` | Builds from a plan file. `build` alone lists the plans. |
 | `build <shape> <size> [material] [at x y z]` | Builds a `wall`, `floor`, `tower`, `bridge`, `stairs` or `house`, such as `build wall 10 3` |
 | `build base` | Builds a starter house with a bed, a crafting table, furnaces and a home chest |
+| `light [blocks] [home]` | Puts torches wherever mobs could spawn, up to 16 blocks away or as far as you say (48 at most). Add `at x y z` for another place. |
 | `guard [player]` | Protects a player from mobs |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
@@ -141,6 +142,7 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | Fishes | Yes | |
 | Fills buckets and makes obsidian | Yes | |
 | Lights the tunnels it works in | Yes | |
+| Lights an area so mobs can't spawn | Yes | |
 | Mines only ore it has seen | Yes, off by default | |
 | Enchants, repairs gear or brews potions | No | |
 | **Farming and storage** | | |
@@ -158,7 +160,7 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |
 | Builds a starter base | Yes | |
 | Several bots build together | Yes | |
-| Guards and lights up a base | No | |
+| Guards a base | No | |
 | **Fighting** | | |
 | Fights mobs, and leaves a fight it's losing | Yes | |
 | Duels with a sword, a mace or crystals | Yes | |

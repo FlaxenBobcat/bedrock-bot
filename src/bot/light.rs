@@ -10,6 +10,7 @@ use super::hands::{PLACE_SLOT, beyond};
 use super::planner::{Token, is_coal, is_planks};
 use super::script::{Step, turn, until};
 use super::walk::middle;
+use crate::game::data::data;
 use crate::game::kind::Kind;
 use crate::proto::{Pos, pos, vec3};
 
@@ -37,13 +38,31 @@ pub fn emission(name: &str) -> u8 {
         "amethyst_cluster" => 5,
         "magma" => 3,
         "brown_mushroom" => 1,
+        name if name.ends_with("copper_lantern") => 15,
         _ => 0,
     }
 }
 
-/// Stops light.
-fn is_opaque(k: &Kind) -> bool {
-    k.full && k.bulk && !k.leaves && !k.name.contains("glass") && !k.name.ends_with("ice")
+/// The light this very block gives off: a campfire can be out.
+pub(super) fn gives_off(k: &Kind) -> u8 {
+    let is_out = || data().property(k.state, "extinguished").is_some_and(|v| v.as_i64() == Some(1) || v.as_bool() == Some(true));
+    if k.name.ends_with("campfire") && is_out() { 0 } else { emission(k.name) }
+}
+
+/// How much weaker light is once it's in this block. None: it doesn't get in. Slabs, stairs and the like let it through.
+pub(super) fn light_lost(k: &Kind) -> Option<u8> {
+    let is_low = || matches!(k.name, "farmland" | "grass_path" | "soul_sand" | "mud");
+    let is_whole = || k.full && k.under == 0.0 && k.door.is_none() && data().shape(k.state).len() <= 1;
+    if !k.bulk || !is_whole() && !is_low() {
+        return Some(1);
+    }
+    match k.name {
+        "tinted_glass" => None,
+        "ice" | "frosted_ice" => Some(3),
+        "slime" | "mob_spawner" | "beacon" => Some(1),
+        name if k.leaves || name.contains("glass") || name.ends_with("copper_grate") => Some(1),
+        _ => None,
+    }
 }
 
 /// Whether the block light at a place is at least `enough`, looking no further than a light could reach that far from.
@@ -54,10 +73,10 @@ pub fn is_lit(from: Pos, enough: u8, kind: impl Fn(Pos) -> Option<&'static Kind>
         let mut next = Vec::new();
         for p in edge {
             let Some(k) = kind(p) else { continue };
-            if emission(k.name) >= enough + far {
+            if gives_off(k) >= enough + far {
                 return true;
             }
-            if far > 0 && is_opaque(k) {
+            if far > 0 && light_lost(k).is_none() {
                 continue;
             }
             next.extend((0..6).map(|side| beyond(p, side)).filter(|&n| seen.insert(n)));
@@ -82,7 +101,7 @@ fn batches(coal: i32, sticks: i32) -> i32 {
 impl Bot {
     /// Whether to put a torch down where we stand: on a job or a trip, underground, in the dark and with nothing about.
     pub(super) fn wants_light(&self) -> bool {
-        if self.course.following().is_some() || !self.on_ground() || self.in_water() {
+        if self.work.lighting.get() || self.course.following().is_some() || !self.on_ground() || self.in_water() {
             return false;
         }
         let feet = self.footing();
@@ -163,7 +182,6 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::data::data;
     use crate::game::kind::kind_of;
 
     fn named(name: &str) -> &'static Kind {
@@ -193,6 +211,16 @@ mod tests {
         let with = [(pos(0, 0, 0), "torch"), (pos(3, 0, 0), "stone"), (pos(3, 1, 0), "stone")];
         assert!(is_lit(pos(2, 0, 0), 5, tunnel(&with)));
         assert!(!is_lit(pos(4, 0, 0), 1, tunnel(&with)));
+    }
+
+    #[test]
+    fn some_blocks_let_light_through() {
+        let with = |name| [(pos(0, 0, 0), "torch"), (pos(3, 0, 0), name), (pos(3, 1, 0), name)];
+        for (name, is_through) in
+            [("glass", true), ("oak_stairs", true), ("oak_slab", true), ("oak_leaves", true), ("tinted_glass", false), ("mud", false)]
+        {
+            assert_eq!(is_lit(pos(5, 0, 0), 5, tunnel(&with(name))), is_through, "{name}");
+        }
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub mod helping;
 mod housekeeping;
 pub mod life;
 mod light;
+pub mod lighting;
 mod mace;
 mod mine;
 mod mobs;
