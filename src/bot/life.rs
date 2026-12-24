@@ -63,6 +63,8 @@ pub struct Settings {
     pub auto_food: bool,
     /// Whether to keep track of the chests around home and put things away there when there's nothing to do.
     pub auto_store: bool,
+    /// Whether to harvest, light dark spots and restock the chests at home when there's nothing to do.
+    pub auto_chores: bool,
     /// Go only for ore that's been in view, as a player would, and dig a branch mine for the rest. Without it the bot
     /// walks straight to whatever ore is in the map it has, hidden or not.
     pub only_ore_in_sight: bool,
@@ -96,6 +98,7 @@ impl Default for Settings {
             keep_away: Vec::new(),
             auto_food: true,
             auto_store: true,
+            auto_chores: true,
             only_ore_in_sight: true,
             folder: PathBuf::from("."),
             scout: None,
@@ -369,6 +372,8 @@ pub struct Life {
     pub home: Cell<Option<Pos>>,
     /// Orders came from the panel: that's where the answers go too, rather than into the game's chat.
     pub quiet: Cell<bool>,
+    /// The last order was to stop, so we do no chores until the next one.
+    pub stays_put: Cell<bool>,
     pub last_reply: RefCell<String>,
     pub unfinished: RefCell<Option<Unfinished>>,
     pub progress: RefCell<Progress>,
@@ -399,6 +404,7 @@ impl Life {
             journal,
             own: RefCell::default(),
             quiet: Cell::default(),
+            stays_put: Cell::default(),
             last_reply: RefCell::default(),
             unfinished: RefCell::default(),
             progress: RefCell::default(),
@@ -462,6 +468,7 @@ mod tests {
         assert_eq!(s.keep_away[0].r, 50.0);
         assert_eq!(read(r#"{ "panelPort": 8431 }"#).panel_port, Some(8431));
         assert_eq!(read("{}").panel_port, Some(8420));
+        assert!(read("{}").auto_chores && !read(r#"{ "autoChores": false }"#).auto_chores);
         assert!(read("{}").only_ore_in_sight && !read(r#"{ "onlyOreInSight": false }"#).only_ore_in_sight);
     }
 

@@ -605,6 +605,7 @@ async function openSetup () {
   $('setup-host').value = s.host
   $('setup-port').value = s.port
   $('ore-in-sight').checked = s.onlyOreInSight
+  $('chores').checked = s.autoChores
   put($('setup-version'), s.version)
   $('setup-form').elements.signin.value = s.offline ? 'offline' : 'microsoft'
   $('setup-close').hidden = !s.ready
@@ -618,13 +619,16 @@ async function ask (what, body) {
     return await (await fetch(`/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(body) })).json()
   } catch { return { error: 'The console program is not answering. Close this window and start it again.' } }
 }
-$('ore-in-sight').onchange = async () => {
-  const box = $('ore-in-sight'), on = box.checked
-  box.disabled = true
-  const r = await ask('ore', { on })
-  box.disabled = false
-  if (r.error) { box.checked = !on; return toast(r.error, true) }
-  toast(r.restart ? 'Saved. Bots that are already playing change when you start them again.' : 'Saved.')
+for (const [id, what] of [['ore-in-sight', 'ore'], ['chores', 'chores']]) {
+  const box = $(id)
+  box.onchange = async () => {
+    const on = box.checked
+    box.disabled = true
+    const r = await ask(what, { on })
+    box.disabled = false
+    if (r.error) { box.checked = !on; return toast(r.error, true) }
+    toast(r.restart ? 'Saved. Bots that are already playing change when you start them again.' : 'Saved.')
+  }
 }
 // "address:port" in one go is fine too.
 $('setup-host').onchange = () => {

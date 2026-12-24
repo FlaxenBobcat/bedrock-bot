@@ -132,6 +132,7 @@ pub struct Work {
     pub lessons: RefCell<super::build::aim::Lessons>,
     pub(super) watch: super::watch::Watch,
     pub(super) house: super::housekeeping::House,
+    pub(super) chores: super::chores::Chores,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,
     /// We're lighting a whole area, by a plan.
@@ -303,6 +304,9 @@ impl Bot {
     pub fn work_step(self: &Rc<Self>) -> Option<Step> {
         if !self.is_working() {
             self.look_after_needs();
+        }
+        if !self.is_working() {
+            self.do_chores();
         }
         if self.is_working()
             && let Some(step) = self.watch_job()

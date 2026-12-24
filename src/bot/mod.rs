@@ -12,6 +12,7 @@ pub mod build;
 pub mod buildings;
 mod carts;
 pub mod chests;
+mod chores;
 pub mod converse;
 pub mod course;
 pub mod craft;

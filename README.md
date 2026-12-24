@@ -107,6 +107,18 @@ It keeps its tools, weapons, armour, some food, torches, a stack of building blo
 
 Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
 
+### Chores around home
+
+After two minutes with nothing to do, a bot within 48 blocks of its home chest looks for something useful to do there. It only does this by day, and only when it's healthy and has room in its bag:
+
+- **Crops:** harvests what's ripe within 32 blocks, plants it again and puts the harvest in the chests.
+- **Dark spots:** puts up to 24 torches at a time where mobs could spawn, up to 16 blocks from the chest. It uses the torches it has or finds in the chests. If you take one away, it won't put another there until the console is restarted.
+- **Running low:** gets more when the chests have fewer than 32 logs, 64 cobblestone or 16 torches. It gets those at least 40 blocks from home, so it leaves no holes in your garden.
+
+Each chore is for one bot at a time, so the others don't all run after it. A bot drops its chore as soon as you give it an order. Tell it to stop, and it does no chores until its next order.
+
+It doesn't break anything it can tell was built, and puts torches only on natural ground and rock. It does harvest your crops, so if you want a field left alone, add it to `keepAway`. To turn chores off, untick **Do chores around home** under **Settings**.
+
 ### Keeping animals
 
 Stand in a pen that has a fence and a gate all the way round, and say `Rex, this is our pen`. All your bots look after it from then on:
@@ -203,7 +215,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Warns you about danger | No | |
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
-| Finds its own jobs when idle | No, only food, sleep and gear | |
+| Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
 | Runs jobs on a schedule | No | |
 
 ## Run it from the code
@@ -232,6 +244,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
+| `autoChores` | `false` to stop it doing chores around home when it has nothing to do. The console has this under **Settings**. |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
