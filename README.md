@@ -17,7 +17,7 @@ To run the bots on a home server such as Unraid, see [Docker](docs/docker.md).
 
 You need a Bedrock Dedicated Server that you're allowed to bring bots to. In its `server.properties`:
 
-- `online-mode=false` lets bots join without a Microsoft account. Don't open a server like this to the internet, because anyone could join under any name.
+- `online-mode=false` lets bots join without a Microsoft account.
 - `player-idle-timeout=0` stops the server kicking bots that stand still.
 - `max-players` needs room for the bots as well as you.
 - If `allow-list=true`, add each bot's name to the allow list.
@@ -26,7 +26,9 @@ With `online-mode=true`, every bot needs its own Microsoft account, and the serv
 
 ## The console
 
-The console shows each bot's health, food, position and what it's doing. Click a bot to see its inventory, queue and log. To give a job, tick one or more bots, pick the job, then start it or add it to the queue.
+The console shows each bot's health, food, position and what it's doing. 
+Click a bot to see its inventory, queue and log. 
+To give a job, tick one or more bots, pick the job, then start it or add it to the queue.
 
 If you quit the console the bots leave the server. When you start it again they come back and carry on.
 
