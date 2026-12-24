@@ -56,6 +56,7 @@ pub mod survey;
 pub mod survive;
 pub mod tactics;
 pub mod talk;
+mod tame;
 pub mod trade;
 pub mod travel;
 pub mod walk;

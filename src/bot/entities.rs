@@ -130,8 +130,10 @@ impl Bot {
             }
             Event::RemoveEntity { unique_id } => {
                 self.entities.borrow_mut().retain(|_, e| e.unique != *unique_id);
+                self.work.pets.note_gone(*unique_id);
                 self.players.borrow_mut().iter_mut().filter(|p| p.unique == *unique_id).for_each(|p| p.gone = true);
             }
+            Event::Link { ridden, rider, kind } => self.work.pets.note_link(self.unique.get(), *ridden, *rider, *kind),
             Event::TakeItem { item, taker } => self.pickups.note(*item, *taker),
             Event::MoveEntity { id, position, .. } => {
                 if let Some(e) = self.entities.borrow_mut().get_mut(id) {
@@ -212,6 +214,9 @@ impl Bot {
                     self.work.pens.note_fed(unique, self.tick.get());
                 }
             }
+        }
+        if let Some(unique) = self.entities.borrow().get(&id).map(|e| e.unique) {
+            self.work.pets.note(unique, metadata);
         }
         let named = metadata.iter().any(|(key, value)| *key == meta::NAMETAG && matches!(value, MetaValue::Text(name) if !name.is_empty()));
         if named || flags.is_some_and(|f| f & (flag::TAMED | flag::LEASHED | flag::SADDLED) != 0) {
