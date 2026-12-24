@@ -612,7 +612,8 @@ impl Bot {
     async fn fetch_materials(self: &Rc<Self>, place: &[(Pos, u16)], area: Cuboid, without: &mut FxHashSet<&'static str>) -> Outcome {
         let batch = todo::batch(place, |item| u32::from(stack_size(item)), STACKS);
         let mut targets: Vec<(Token, i32)> = batch.into_iter().filter(|c| !without.contains(c.0) && self.count(c.0) < c.1).collect();
-        if area.max.y - area.min.y > 2 && self.count("dirt") < SCAFFOLD / 2 && !targets.iter().any(|t| t.0 == "dirt") {
+        let has_dirt = self.world.borrow().dimension == 0; // elsewhere it uses whatever blocks it carries
+        if has_dirt && area.max.y - area.min.y > 2 && self.count("dirt") < SCAFFOLD / 2 && !targets.iter().any(|t| t.0 == "dirt") {
             targets.push(("dirt", SCAFFOLD));
         }
         if targets.is_empty() {

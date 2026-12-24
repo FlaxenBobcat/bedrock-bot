@@ -12,7 +12,7 @@ use super::bag::{Best, Slot, spaced, weapon_score};
 use super::duel::Duel;
 use super::entities::LONG_AGO;
 use super::escape::Escapes;
-use super::fight::Fight;
+use super::fight::{Fight, REACH};
 use super::planner::fits;
 use super::potions::Throw;
 use super::retreat::Retreat;
@@ -74,6 +74,17 @@ pub(super) enum Errand {
     Water,
 }
 
+/// On the way through a portal: fighting only gets in the way of that.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Passage {
+    #[default]
+    No,
+    /// Walking there: only what comes close is worth a fight.
+    Going,
+    /// Standing in it: it only takes us if we don't step out.
+    Waiting,
+}
+
 struct Trip {
     errand: Errand,
     began: i64,
@@ -91,6 +102,8 @@ pub struct Survival {
     pub(super) eating: RefCell<Option<Meal>>,
     /// A splash potion about to go.
     pub(super) throwing: Cell<Option<Throw>>,
+    /// Whether we're on our way through a portal.
+    pub(super) passage: Cell<Passage>,
     /// Ticks to wait for before eating again, and before eating again to be healed.
     next_meal: Cell<i64>,
     pub(super) next_rescue: Cell<i64>,
@@ -112,6 +125,7 @@ impl Default for Survival {
             duel: RefCell::default(),
             eating: RefCell::default(),
             throwing: Cell::default(),
+            passage: Cell::default(),
             next_meal: Cell::default(),
             next_rescue: Cell::default(),
             resistance_until: Cell::new(LONG_AGO),
@@ -156,6 +170,9 @@ impl Bot {
         }
         if let Some(foe) = self.rival() {
             return Some(self.fight_rival(foe));
+        }
+        if survival.passage.get() == Passage::Waiting && self.is_in_portal() {
+            return self.stand_ground(self.needs_rescue());
         }
         if let Some(step) = self.breathe() {
             return Some(step);
@@ -209,6 +226,21 @@ impl Bot {
             self.hold_weapon();
         }
         self.pick_up_step()
+    }
+
+    /// Stays where we are, eats if need be and hits what's in reach.
+    fn stand_ground(self: &Rc<Self>, needs_rescue: bool) -> Option<Step> {
+        if (needs_rescue || self.survival.is_eating() || self.should_eat())
+            && let Some(chew) = self.eat(None, needs_rescue)
+        {
+            return Some(Step { using: chew.using, look: chew.look, ..Step::default() });
+        }
+        let foe = self.crowd(REACH).into_iter().find(|f| self.can_see(f.at))?;
+        self.begin_fight(&foe);
+        self.ready_weapon();
+        self.hold_weapon();
+        self.attack(&foe, None);
+        Some(Step::look(self.face(foe.chest())))
     }
 
     /// What's more urgent than our orders right now, in words.

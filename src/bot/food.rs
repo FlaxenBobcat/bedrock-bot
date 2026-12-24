@@ -374,6 +374,10 @@ impl Bot {
         if self.turn_in() || self.keep_house() {
             return;
         }
+        // There are no farms or cows in the Nether, and looking for some there is a good way to die.
+        if self.world.borrow().dimension != 0 {
+            return;
+        }
         let next = &self.work.gather.next.larder;
         let t = self.tick.get();
         if self.life.settings.auto_food && self.look_after_pens() {

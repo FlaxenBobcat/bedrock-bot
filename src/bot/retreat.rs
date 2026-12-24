@@ -10,7 +10,7 @@ use super::fight::{Foe, REACH, SWING_TICKS, is_too_strong, shoots};
 use super::hands::beyond;
 use super::script::{Step, turn};
 use super::senses::effect;
-use super::survive::MEAL_ROOM;
+use super::survive::{MEAL_ROOM, Passage};
 use super::walk::{WALK_SPEED, flat, middle};
 use crate::proto::{Pos, pos, vec3};
 
@@ -23,6 +23,8 @@ const STAND: i64 = 100;
 /// Goes into hiding when it has only just stopped running, still in a bad way.
 const BREATHER: i64 = 40;
 const SPENT: f64 = 9.0;
+/// On the way through a portal, we only stop to recover with less than this.
+const PASSING: f64 = 7.0;
 /// What a witch throws gets us from so far off, and through walls.
 const WITCH_RANGE: f64 = 14.0;
 /// Digs a way out of its walls if that takes no longer than this.
@@ -151,6 +153,9 @@ impl Bot {
             is_shooter && f.far > REACH + 0.5 && self.entities.borrow().get(&f.id).is_some_and(|e| tick < e.dull)
         });
         let limit = too_little(&kinds, self.is_unarmed(), self.is_poorly_equipped()).max(if has_run { SPENT } else { 0.0 });
+        // On the way through a portal, the other side is the better shelter while there's some health left.
+        let is_passing = self.survival.passage.get() != Passage::No;
+        let (limit, is_pinned) = if is_passing && limit.is_finite() { (limit.min(PASSING), false) } else { (limit, is_pinned) };
         let is_badly_off = health <= limit;
         if !is_pinned && !is_badly_off {
             return None;

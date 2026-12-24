@@ -1118,6 +1118,26 @@ fn without_article(words: &[String]) -> &[String] {
     &words[words.iter().take_while(|w| small(w)).count()..]
 }
 
+/// "to the nether", "back to the overworld", "through the portal": the order that goes there.
+fn other_side(words: &[String]) -> Option<&'static [&'static str]> {
+    let is_small = |w: &&String| matches!(w.as_str(), "to" | "into" | "in" | "back" | "the" | "a" | "again" | "from" | "please");
+    let left: Vec<&str> = words.iter().filter(|w| !is_small(w)).map(String::as_str).collect();
+    let is_leaving = words.iter().any(|w| w == "from");
+    match left[..] {
+        ["nether"] if is_leaving => Some(&["overworld"]),
+        ["nether"] => Some(&["nether"]),
+        ["overworld"] | ["normal", "world"] if !is_leaving => Some(&["overworld"]),
+        ["through", "portal"] | ["through", "nether", "portal"] => Some(&["portal", "go"]),
+        _ => None,
+    }
+}
+
+/// "me a nether portal here"
+fn is_a_portal(words: &[String]) -> bool {
+    let left: Vec<&String> = without_article(words).iter().filter(|w| !matches!(w.as_str(), "here" | "nether" | "for" | "me" | "us")).collect();
+    left.len() == 1 && left[0] == "portal"
+}
+
 /// "a tower 10 high and 5 wide out of oak": the order for a simple shape. None: there's more to it, or no shape.
 fn shape_in(words: &[String]) -> Option<Order> {
     // What comes after each of the two sizes, and the sizes if nobody says any.
@@ -1295,6 +1315,7 @@ impl Plan {
             // "help me fight this creeper": whatever it is, it's us who need the help.
             Verb::Guard if phrase.starts_with("help me") => self.push(order(&["guard", "@me"])),
             Verb::Guard => self.stay_with("guard", "Guard who?", rest, ears)?,
+            Verb::Get { .. } if phrase.starts_with("make") && is_a_portal(rest) => self.push(order(&["portal"])),
             Verb::Get { hand_over } => match self.get(hand_over, phrase, rest, ears) {
                 // "make me a house"
                 Err(why) if phrase.starts_with("make") => self.push(shape_in(rest).ok_or(why)?),
@@ -1341,6 +1362,10 @@ impl Plan {
         if let Some(at) = rest.iter().position(|w| w == "with") {
             self.get(true, "bring", &rest[at + 1..], ears)?;
             rest = &rest[..at];
+        }
+        if let Some(through) = other_side(rest) {
+            self.push(order(through));
+            return Ok(());
         }
         let place = place_of(rest, ears);
         let come = |who: &str| order(&["come", who]);
@@ -1729,6 +1754,9 @@ impl Plan {
         if let Some(shape) = shape_in(rest) {
             return self.push(shape);
         }
+        if is_a_portal(rest) {
+            return self.push(order(&["portal"]));
+        }
         let plan = without_article(rest);
         if plan.is_empty() || is_any(plan, &["something", "anything"]) {
             self.push(order(&["build"]));
@@ -1937,6 +1965,8 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             !args.iter().any(|a| matches!(*a, "me" | "us" | "a" | "an" | "the" | "some" | "by" | "of" | "long" | "high" | "wide" | "tall" | "deep"))
         }
         "light" => super::lighting::is_order(args),
+        "nether" | "overworld" => args.is_empty(),
+        "portal" => super::nether::is_order(args),
         "goto" => args.len() >= 2 && args.iter().all(coordinate),
         "home" => matches!(args, [] | ["new"]) || args.len() == 3 && args.iter().all(coordinate),
         "place" => matches!(args, [] | ["list"] | ["add" | "go" | "forget", _, ..]),

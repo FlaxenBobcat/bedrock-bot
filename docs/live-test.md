@@ -44,6 +44,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 - `--light` sends in one bot, puts it in a dark hall, counts the monsters that come up there, has it light the hall and counts again.
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
 - `--pens` sends in one bot and a pen of cows, and checks that it breeds them, shuts the gate, and leaves two grown ones however hungry it is. It takes about four minutes.
+- `--nether` sends in one bot, which builds a portal, goes to the Nether and back, and walks past lava there. It takes about two minutes.
 - `--duels crystals,carts,mace,pearls` only fights: pairs of bots to the death, in the styles you name. It passes if the server let them use those things, whoever wins.
   - `--rounds 10 --pairs 6` is ten rounds with six pairs at a time, the styles shared out among the pairs. It counts who won.
   - After each round it says how many of its 20 ticks a second the server managed. Below about 19, use fewer pairs, or lag decides the fights.

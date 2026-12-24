@@ -263,13 +263,14 @@ impl Bot {
         self.note_bag();
         let lost = had_things(self.work.carried.get(), self.tick.get()).then_some(place);
         let died = self.tick.get();
+        let dimension = self.world.borrow().dimension;
         let bot = self.clone();
         drop(job.run);
         let run = Script::new(async move {
             until(200, || bot.health.get() > 0.0).await;
             wait(20).await;
             // With "keep inventory" on there's nothing to go back for.
-            if let Some(place) = lost
+            if let Some(place) = lost.filter(|_| bot.world.borrow().dimension == dimension)
                 && bot.bag.items().iter().all(Item::is_empty)
             {
                 bot.go_back_for(place, died).await;

@@ -178,6 +178,9 @@ impl Bot {
 
     /// Makes so many blocks of obsidian and takes them: water over a pool of lava, then the pickaxe.
     pub(super) async fn make_obsidian(self: &Rc<Self>, count: i32) -> Outcome {
+        if self.is_in_nether() {
+            return GiveUp::because("water dries up in the Nether, so I can't make obsidian here");
+        }
         let target = self.count("obsidian") + count;
         let mut made: Vec<Pos> = Vec::new();
         let mut misses = 0;

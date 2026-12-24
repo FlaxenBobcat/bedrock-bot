@@ -16,10 +16,10 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 38] = [
+pub const FROM_PANEL: [&str; 41] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
-    "breed", "light", "trades", "villagers", "buy", "sell",
+    "breed", "light", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -79,8 +79,9 @@ pub(super) fn coordinate(text: &str, here: f64) -> Option<f64> {
 }
 
 pub const NOT_HERE: &str = "The bot is not in the game right now.";
+pub const HOME_ELSEWHERE: &str = "Home is on the other side of the portal. Tell me to go through it first.";
 pub const NO_HOME: &str = "I don't know where home is. Stand by your chest and say \"this is home\".";
-const NO_NUMBERS: &str = "Those coordinates aren't numbers. Say something like goto 100 -200.";
+pub(super) const NO_NUMBERS: &str = "Those coordinates aren't numbers. Say something like goto 100 -200.";
 
 impl Bot {
     /// What someone says in chat. "!duel" is for whoever has that prefix; "!Rex duel" or "#Rex duel" is for Rex only.
@@ -169,7 +170,7 @@ impl Bot {
     }
 
     pub(super) fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
-        let is_note = name == "place" && args.first() != Some(&"go") || name == "pen";
+        let is_note = name == "place" && args.first() != Some(&"go") || name == "pen" || name == "portal" && args.first() == Some(&"list");
         if QUESTIONS.contains(&name) || name == "skill" || is_note {
             return self.carry_out(name, args, sender);
         }
@@ -239,6 +240,9 @@ impl Bot {
             "build" => self.order_build(args, sender),
             "light" => self.order_light(args, sender),
             "area" => self.order_area(args),
+            "nether" => self.order_cross(super::nether::NETHER),
+            "overworld" => self.order_cross(super::nether::OVERWORLD),
+            "portal" => self.order_portal(args, sender),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -310,6 +314,9 @@ impl Bot {
             "breed [animal] [pairs]",
             "build [plan] [at x y z]",
             "light [how far] [home]",
+            "nether",
+            "overworld",
+            "portal [at x y z|go|list]",
             "area look|chop|harvest|clear <x> <z> <x> <z>",
             "sleep",
             "gear iron|diamond",
@@ -375,6 +382,9 @@ impl Bot {
         let Some(chest) = self.home() else {
             return self.refuse(NO_HOME);
         };
+        if self.is_home_elsewhere() {
+            return self.refuse(HOME_ELSEWHERE);
+        }
         self.say("On my way home.");
         self.stand_down("going somewhere else");
         self.go_to(Target::next_to(chest, "home"));

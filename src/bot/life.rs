@@ -165,6 +165,11 @@ impl Settings {
         self.names_file_or_own().with_file_name("places.json")
     }
 
+    /// The portals go with the places.
+    pub fn portals_file(&self) -> PathBuf {
+        self.places_file().with_file_name("portals.json")
+    }
+
     /// And so is what's in the chests.
     pub fn stores_file(&self) -> PathBuf {
         self.names_file_or_own().with_file_name("chests.json")

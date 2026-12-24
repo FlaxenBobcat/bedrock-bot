@@ -35,6 +35,7 @@ mod mobs;
 pub mod mover;
 pub mod moves;
 pub mod needs;
+mod nether;
 pub mod orders;
 mod outnumbered;
 mod pearls;
@@ -450,6 +451,12 @@ impl Bot {
     fn on_dimension(&self, dimension: i32, position: Vec3, screen: Option<u32>) {
         self.world.borrow_mut().enter(dimension);
         self.survey.forget();
+        self.survival.drop_errand();
+        self.mover.stop();
+        // These are places in the world we've left.
+        self.work.gather.shaft.set(None);
+        self.work.table.set(None);
+        self.work.skip.borrow_mut().clear();
         self.entities.borrow_mut().clear();
         self.players.borrow_mut().iter_mut().for_each(|p| p.gone = true);
         // After a death the respawn messages give our place, and the server kicks a player who shows a loading screen.

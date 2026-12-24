@@ -295,7 +295,7 @@ fn real_drops(block: &str) -> Option<&'static [Token]> {
 fn hopeless(token: &str) -> Option<&'static str> {
     static REASONS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         [
-            (r"^(blaze_|nether|quartz|glowstone|magma_cream|ghast_tear|soul_|crimson_|warped_|shroomlight|ancient_debris|wither_|crying_obsidian|polished_blackstone|blackstone|basalt|gilded|respawn_anchor|lodestone|potion|brewing_stand|piglin|weeping|twisting|netherite)", "it only comes from the Nether, and I stay in the Overworld"),
+            (r"^(blaze_|nether|quartz|glowstone|magma_cream|ghast_tear|soul_|crimson_|warped_|shroomlight|ancient_debris|wither_|crying_obsidian|polished_blackstone|blackstone|basalt|gilded|respawn_anchor|lodestone|potion|brewing_stand|piglin|weeping|twisting|netherite)", "it only comes from the Nether, and I can't gather things there yet"),
             (r"^(elytra|shulker|chorus|popped|purpur|end_|dragon)", "it only comes from the End"),
             (r"^(ice|packed_ice|blue_ice|grass_block|mycelium|podzol|\w+_ore|bee_nest|sculk\w*|\w*coral\w*|glass_pane_silk|turtle_egg)$", "it needs a silk touch tool"),
             (r"^(vine|\w+_leaves|seagrass|glow_lichen|hanging_roots|shears_only)$", "it has to be cut with shears, which I do not use"),

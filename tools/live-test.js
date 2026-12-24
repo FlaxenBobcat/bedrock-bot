@@ -20,6 +20,7 @@ const { values: opt } = parseArgs({
     pens: { type: 'boolean', default: false }, // only look after a pen of animals
     villagers: { type: 'boolean', default: false }, // only trade with villagers
     light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
+    nether: { type: 'boolean', default: false }, // only build a portal, go to the Nether and come back
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
@@ -29,7 +30,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.light ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
+const RUN_LIMIT = (opt.light ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -529,6 +530,85 @@ async function trading (server, bot) {
   })
 }
 
+// Builds a portal on a floor in the air, goes through it and comes back, and walks past lava on the other side.
+async function portals (server, bot) {
+  const [x, y, z] = [500, 150, 500]
+  const floor = async (dimension, at, orders) => {
+    let filled = 0
+    await until(`the floor in the ${dimension}`, 60, async () => {
+      server.tell(`execute in ${dimension} run tp ${bot.name} ${at}`)
+      await sleep(1500)
+      const from = server.log.length
+      for (const o of orders) server.tell(`execute as ${bot.name} at @s run ${o}`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      filled = (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length
+      return filled === orders.length
+    })
+    server.tell(`execute in ${dimension} run tp ${bot.name} ${at}`)
+    await until('standing on it', 20, async () => (await bot.state()).position?.y === Number(at.split(' ')[1]) && seesGround(bot))
+  }
+  const said = async (seconds, order, pattern) => {
+    const from = bot.log.length
+    await bot.order(...order)
+    const [text] = await until(`an answer to ${order.join(' ')}`, seconds, () => new RegExp(`(${pattern}|I had to give up).*`).exec(bot.log.slice(from)))
+    if (/give up/.test(text)) throw new Error(text)
+    return text
+  }
+  const ready = await check('a floor to build on', async () => {
+    server.tell(`effect ${bot.name} resistance 60 255 true`)
+    server.tell(`give ${bot.name} cooked_beef 20`)
+    await floor('overworld', `${x} ${y} ${z}`, [`fill ${x - 14} ${y - 2} ${z - 14} ${x + 14} ${y - 1} ${z + 14} stone`])
+    for (const [item, n] of [['obsidian', 10], ['flint_and_steel', 1], ['dirt', 32], ['iron_pickaxe', 1], ['golden_helmet', 1], ['iron_helmet', 1]]) await server.ask(`give ${bot.name} ${item} ${n}`, /Gave|given/i)
+    await until('the things in its bag', 10, async () => await bot.has(/^obsidian$/) === 10)
+  })
+  if (!ready) return
+  const portal = await check('builds a portal and lights it', async () => {
+    const text = await said(120, ['portal'], 'The portal is lit')
+    const at = /at (-?\d+), (-?\d+), (-?\d+)/.exec(text).slice(1).join(' ')
+    await server.ask(`testforblock ${at} portal`, /Successfully found/)
+    return text
+  })
+  if (!portal) return
+  await check('goes through it to the Nether', async () => {
+    const text = await said(90, ['nether'], "I'm in the Nether")
+    if ((await server.where(bot.name)).dimension !== 1) throw new Error('the server has it somewhere else')
+    await agree(server, bot)
+    await until('a golden helmet on its head', 10, async () => { await server.ask(`testfor @a[name=${bot.name},hasitem={item=golden_helmet,location=slot.armor.head}]`, /Found/); return true })
+    return text
+  })
+  await check('comes back the same way', async () => {
+    const text = await said(120, ['overworld'], "I'm in the Overworld")
+    const there = await server.where(bot.name)
+    if (there.dimension !== 0 || apart(there, { x, z }) > 30) throw new Error(`the server has it at ${JSON.stringify(there)}`)
+    await agree(server, bot)
+    return `${text} ${await bot.order('portal', 'list')}`
+  })
+  await check('keeps away from lava in the Nether', async () => {
+    // A hall with a pool of lava from wall to wall, but for a path one block wide in the middle and a broad one at the side.
+    const [a, b, c] = [200, 60, 200]
+    const box = (x0, y0, z0, x1, y1, z1, what) => `fill ${a + x0} ${b + y0} ${c + z0} ${a + x1} ${b + y1} ${c + z1} ${what}`
+    server.tell(`effect ${bot.name} fire_resistance 60 1 true`)
+    await floor('nether', `${a} ${b} ${c}`, [
+      box(-10, -3, -4, 14, 5, 24, 'bedrock'), box(-9, 0, -3, 13, 4, 23, 'air'), box(-9, -1, 5, 13, -1, 15, 'lava'),
+      box(0, -1, 5, 0, -1, 15, 'bedrock'), box(8, -1, 5, 13, -1, 15, 'bedrock')
+    ])
+    server.tell(`effect ${bot.name} clear`)
+    await sleep(1500)
+    const start = bot.log.length
+    await bot.order('goto', String(a), String(b), String(c + 20))
+    let wide = false
+    await until('the other side', 60, async () => {
+      const p = await server.where(bot.name)
+      wide ||= p.x > a + 8 && p.z > c + 5 && p.z < c + 16
+      return p.z > c + 19
+    })
+    const { health } = await bot.state()
+    if (health < 20 || /Died/.test(bot.log.slice(start))) throw new Error(`it got burnt: ${health} health`)
+    if (!wide) throw new Error('it took the narrow path between the lava')
+    return 'by the broad path, unhurt'
+  })
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
@@ -655,7 +735,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -669,6 +749,7 @@ async function main () {
   if (joined && opt.food) await stocking(server, bots[0])
   else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
+  else if (joined && opt.nether) await portals(server, bots[0])
   else if (joined && opt.pens) await keeping(server, bots[0])
   else if (joined && opt.villagers) await trading(server, bots[0])
   else if (joined && opt.duels) await duels(server, bots)
