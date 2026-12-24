@@ -110,7 +110,7 @@ Give a bot a plan and it builds it in survival. Plans are `.schem`, `.schematic`
 
 It also builds simple shapes and houses without a file. They face the way you're looking, and a bridge or stairs starts right in front of you. You can name a material such as `cobblestone`, `planks` or a kind of wood. Sentences work too: "build me a tower 12 high and 5 wide out of oak".
 
-`build base` gives a bot a home for its first night. At night it comes back to the bed from up to 150 blocks away. The bed needs three sheep, and the bot always leaves two alive. If there are fewer than five around, it leaves the bed out, and `build base` adds it later.
+`build base` gives a bot a home for its first night. At night it comes back to the bed from up to 150 blocks away. The bed needs three sheep, and the bot always leaves two alive. If it sees enough of them when it starts, it gets the wool first. If there are fewer than five around, it leaves the bed out, and `build base` adds it later.
 
 ## Good to know
 

@@ -205,6 +205,10 @@ impl Bot {
             built: Vec::new(),
         };
         self.tell_materials(&making, &bill);
+        // The base is for the first night, and the bed in it is the part that may not wait.
+        if name == "base" {
+            self.hunt_first(&bill, &making.without).await;
+        }
         let mut done = vec![false; pieces.len()];
         loop {
             let (mut stuck, mut got_further) = (None, false);
@@ -588,6 +592,20 @@ impl Bot {
         // One from each animal, unless there are shears to take more.
         let wanted = if self.count("shears") > 0 { 1 } else { drops as usize };
         self.prey(Some(mobs), true).len() >= wanted
+    }
+
+    /// Fetches what takes an animal before anything else, if there are enough of them about now.
+    async fn hunt_first(self: &Rc<Self>, bill: &Bill, without: &FxHashSet<&str>) {
+        for (&item, &n) in bill.iter().filter(|c| !without.contains(c.0)) {
+            if let Some((mobs, drops)) = self.animals_for(item, n)
+                && self.are_about(&mobs, drops)
+            {
+                self.now(format!("Getting {} first, while the {} are about", spaced(item), mobs[0]));
+                if let Err(why) = self.obtain(item, n as i32).await {
+                    self.log(format!("No {} yet: {why}", spaced(item)));
+                }
+            }
+        }
     }
 
     /// Gives up on materials that there aren't enough animals in sight for. Returns whether there were any.
