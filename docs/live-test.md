@@ -53,6 +53,10 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 
 A server accepts connections 2 to 3 seconds before it has finished starting. A bot that connects in that time gets no answer to its login. It gives up after `joinSeconds` and tries again.
 
+## On Linux
+
+The two checks that restart the server can fail there: Linux keeps the server's port for a minute after it stops, so the restarted server can't be reached.
+
 ## Not covered
 
 Microsoft sign-in, servers on another computer, the console, fights against people, and anything that takes hours.
