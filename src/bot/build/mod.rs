@@ -13,6 +13,7 @@ pub mod site;
 pub mod todo;
 mod yard;
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -35,7 +36,7 @@ use crate::game::cuboid::Cuboid;
 use crate::game::data::data;
 use crate::game::kind::{Kind, is_filler, kind_of};
 use crate::game::physics::EYE;
-use crate::path::router::Goal;
+use crate::path::router::{Goal, Opens};
 use crate::proto::send::UseOn;
 use crate::proto::{Pos, Vec3, pos, vec3};
 use aim::{Aim, Click};
@@ -65,6 +66,14 @@ const MOST_TO_DIG: usize = 4000;
 const PER_TICK: usize = 40_000;
 const SPOTS_PER_TICK: usize = 200;
 
+/// Blocks in a row that we can't get at before we look at the whole site again, and the ticks we leave those alone.
+const MOST_MISSED: u32 = 8;
+const NOT_AGAIN: i64 = 2400;
+/// Ticks we'd rather walk than dig through a block that isn't in the way of the building.
+const AROUND_ROOMS: f64 = 20.0;
+/// Pieces of a plan looked through in a tick, to count what's to do in them.
+const COUNTED_PER_TICK: usize = 8;
+
 /// How many of each item something takes.
 type Bill = BTreeMap<&'static str, u32>;
 
@@ -80,12 +89,20 @@ struct Making<'a> {
     tiles: usize,
     /// The blocks in place and the blocks there are, of each piece that's done.
     built: Vec<(usize, usize)>,
-    /// Pieces of ground where something of somebody's stands, which we leave alone.
-    taken: Vec<usize>,
     /// Stacks fetched at a time. Fewer once that turned out to be more than the bag has room for.
     stacks: u32,
     /// The tick from which we try again to put things in chests by the site.
     no_chests_until: i64,
+}
+
+/// What makes a block slow to dig out, the worst last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Trouble {
+    None,
+    /// There's no open space beside it, so we'd have to dig our way to it.
+    ShutIn,
+    /// There's water beside it, which comes in.
+    Wet,
 }
 
 /// How a piece came out.
@@ -97,6 +114,8 @@ enum Left {
     },
     /// Somebody has built something on that ground.
     Taken,
+    /// Our strip of it is done, or we can't get to it, and there's other ground to work on.
+    ToOthers,
 }
 
 /// What the placing of one block came to.
@@ -105,6 +124,29 @@ enum Put {
     /// We have none of it.
     Missing,
     Failed,
+}
+
+/// We may dig our way through the site for as long as this is around.
+struct Way<'a>(&'a RefCell<Option<Opens>>);
+
+impl Drop for Way<'_> {
+    fn drop(&mut self) {
+        self.0.take();
+    }
+}
+
+/// About how much there is to do in each piece, before anybody has been there: its blocks, and the space to dig out in the
+/// layers that go into the ground.
+async fn work_in(plan: &Blueprint, pieces: &[Part], below: i32) -> Vec<usize> {
+    let mut work = Vec::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        let to_do = |c: &(Pos, u16)| kind_of(c.1).name != "air" || c.0.y < below;
+        work.push(plan.cells_in(piece.fill).filter(to_do).count());
+        if i % COUNTED_PER_TICK == COUNTED_PER_TICK - 1 {
+            wait(1).await;
+        }
+    }
+    work
 }
 
 /// The first few things on a list, and how many more there are.
@@ -192,6 +234,12 @@ impl Bot {
         self.kept().iter().any(|b| b.contains(p))
     }
 
+    /// Whether a block is part of a building, and not in the way of the one we're at work on.
+    pub fn is_to_stay(&self, p: Pos) -> bool {
+        let is_open = || self.work.opens.borrow().as_ref().zip(self.state_at(p)).is_some_and(|(opens, state)| opens(p, state).is_some());
+        self.is_in_building(p) && !is_open()
+    }
+
     pub fn state_at(&self, p: Pos) -> Option<u16> {
         self.world.borrow().state(p.x, p.y, p.z)
     }
@@ -205,7 +253,10 @@ impl Bot {
         let area = self.building_at(&plan, &record, origin, turn).0.area();
         let pieces = parts::split(plan.size);
         let tiles = pieces.iter().map(|p| p.tile + 1).max().unwrap_or(1);
-        self.go_to_site(column(origin, plan.size, pieces[0])).await?;
+        // Of a wide one, we go straight to the ground that's ours.
+        if tiles == 1 {
+            self.go_to_site(area).await?;
+        }
         // Read again: another bot may have begun it while we were on the way.
         let (mut site, is_new) = self.building_at(&plan, &record, origin, turn);
         if is_new {
@@ -217,7 +268,11 @@ impl Bot {
         }
         site.ground = ground.or(site.ground);
         self.begin_building(&site)?;
-        let share = share::join(format!("{} {} {origin:?} {record}", site.server, site.dimension), &self.life.settings.username);
+        let what = format!("{} {} {origin:?} {record}", site.server, site.dimension);
+        let below = site.ground.map_or(0, |g| g - origin.y);
+        let work = if tiles == 1 || share::is_begun(&what) { Vec::new() } else { work_in(&plan, &pieces, below).await };
+        let share = share::join(what, &self.life.settings.username, &pieces, &work);
+        let _way = self.open_up(&plan, origin, below);
         if !until(200, || self.planner().is_some()).await {
             return GiveUp::because("I have not learned the recipes yet");
         }
@@ -233,7 +288,6 @@ impl Bot {
             said_stands: false,
             tiles,
             built: Vec::new(),
-            taken: Vec::new(),
             stacks: STACKS,
             no_chests_until: 0,
         };
@@ -242,56 +296,72 @@ impl Bot {
         if name == "base" {
             self.hunt_first(&bill, &making.without).await;
         }
-        let mut done = vec![false; pieces.len()];
-        loop {
-            let (mut stuck, mut got_further) = (None, false);
-            for (i, &piece) in pieces.iter().enumerate() {
-                // Bots that build together take pieces of ground of their own, or strips of one if there aren't enough.
-                if done[i] || !share::is_ours(piece.tile, tiles, share.part()) {
-                    continue;
+        // Ground we've left for now, the last piece we got stuck on, and whether anything got better since we last tried it all.
+        let (mut aside, mut stuck, mut got_further) = (Vec::new(), None, false);
+        while !share.is_all_done() {
+            let Some(i) = share.choose(&aside) else {
+                match stuck.take() {
+                    Some(piece) if !got_further => return GiveUp::because(self.what_is_left(&making, piece)),
+                    Some(_) => {}
+                    // The others are at the last of it.
+                    None => {
+                        self.now(format!("Waiting for the others to finish {name}"));
+                        let _patient = self.work.watch.patiently();
+                        wait(200).await;
+                    }
                 }
-                match self.work_on(&mut making, &mut site, piece, &share).await? {
-                    Left::Nothing => {
-                        done[i] = true;
-                        got_further = true;
+                got_further = false;
+                aside.clear();
+                continue;
+            };
+            let piece = pieces[i];
+            match self.work_on(&mut making, &mut site, i, piece, &share).await? {
+                Left::Nothing => {
+                    // Each piece counts once, for whoever sees first that it's done.
+                    if !share.is_done(i) {
                         making.built.push(self.count_done(&plan, origin, piece.fill));
                     }
-                    Left::Taken => {
-                        (0..pieces.len()).filter(|&k| pieces[k].tile == piece.tile).for_each(|k| done[k] = true);
-                        got_further = true;
-                        making.taken.push(piece.tile);
+                    share.note_done(i);
+                    got_further = true;
+                }
+                Left::Taken => {
+                    share.note_taken(piece.tile);
+                    got_further = true;
+                }
+                Left::ToOthers => aside.push(piece.tile),
+                Left::Stuck { better } => {
+                    if pieces.len() == 1 {
+                        return GiveUp::because(self.what_is_left(&making, piece));
                     }
-                    Left::Stuck { better } => {
-                        stuck = Some(piece);
-                        got_further |= better;
-                    }
+                    aside.push(piece.tile);
+                    stuck = Some(piece);
+                    got_further |= better;
                 }
             }
-            // Somebody may have left, and their pieces are ours now.
-            if !(0..pieces.len()).any(|i| !done[i] && share::is_ours(pieces[i].tile, tiles, share.part())) {
-                break;
-            }
-            if let Some(piece) = stuck
-                && (pieces.len() == 1 || !got_further)
-            {
-                return GiveUp::because(self.what_is_left(&making, piece));
-            }
         }
+        let taken = share.taken();
         let is_closed = self.step_out(&mut making, &mut site).await;
         self.take_table_back(site.area()).await;
-        site.done = done.iter().all(|&d| d) && making.taken.is_empty() && is_closed;
+        site.done = taken.is_empty() && is_closed;
         if let Some(yard) = self.life.buildings.latest(&site).and_then(|b| b.yard) {
             self.work.needed.take();
             self.put_by(&mut making, &site, Some(yard)).await;
         }
         self.write_down(&site);
-        let report = self.report_of(&making, &bill, &site, done.iter().all(|&d| d));
+        let report = self.report_of(&making, &bill, &site, making.built.len() == pieces.len(), taken.len());
         self.say(report);
         Ok(())
     }
 
     /// Builds one piece until nothing of it is left to do, or no more gets done.
-    async fn work_on(self: &Rc<Self>, making: &mut Making<'_>, site: &mut Building, piece: Part, share: &share::Share) -> Outcome<Left> {
+    async fn work_on(
+        self: &Rc<Self>,
+        making: &mut Making<'_>,
+        site: &mut Building,
+        number: usize,
+        piece: Part,
+        share: &share::Share,
+    ) -> Outcome<Left> {
         let (plan, origin) = (making.plan, making.origin);
         let area = column(origin, plan.size, piece);
         let (mut stalls, mut first, mut fewest) = (0, None, usize::MAX);
@@ -302,13 +372,23 @@ impl Bot {
         loop {
             // A round that finds nothing to do mustn't go on to the next within the same tick.
             wait(1).await;
-            self.go_to_site(area).await?;
+            // Another bot may have found out before us.
+            if share.is_done(number) {
+                return Ok(Left::Nothing);
+            }
+            if let Err(why) = self.go_to_site(area).await {
+                if !share.is_work_beside(piece.tile) {
+                    return Err(why);
+                }
+                return Ok(Left::Stuck { better: first.is_some_and(|at_first| fewest < at_first) });
+            }
             if !self.check_tile(making, site, piece.tile)? {
                 return Ok(Left::Taken);
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
             let wrong = todo.dig.len() + todo.place.len() + todo.unknown;
+            share.note_left(number, wrong);
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
                 if self.tidy(site, plan).await {
@@ -316,7 +396,7 @@ impl Bot {
                 }
                 return Ok(Left::Nothing);
             }
-            let (part, strips) = share::team(piece.tile, making.tiles, share.part());
+            let (part, strips) = share.team(piece.tile);
             if strips > 1 {
                 let whole = if making.tiles == 1 { site.area() } else { area };
                 let is_ours = |p: Pos| share::strip(p, whole, strips) == part;
@@ -325,6 +405,9 @@ impl Bot {
                     // To the others our scaffolding is in the way, and they'd wait for us to take it down.
                     if self.tidy(site, plan).await {
                         continue;
+                    }
+                    if share.is_work_beside(piece.tile) {
+                        return Ok(Left::ToOthers);
                     }
                     if waited.0 != wrong {
                         waited = (wrong, 0);
@@ -390,7 +473,12 @@ impl Bot {
                 }
             }
             let mut in_the_way = [todo.dig, self.leaves_above(area)].concat();
-            keep_first(&mut in_the_way, MOST_TO_DIG, |p| Reverse(p.y));
+            // What we couldn't get at a moment ago waits until there's nothing else.
+            if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
+                in_the_way.retain(|&p| !self.is_skipped(p));
+            }
+            let is_more = in_the_way.len() > MOST_TO_DIG;
+            keep_first(&mut in_the_way, MOST_TO_DIG, |&p| (self.trouble_with(p), Reverse(p.y)));
             self.work.needed.replace(self.next_batch(&todo.place, area, making));
             let (mut no_tool, mut picks_up) = (FxHashSet::default(), true);
             while !in_the_way.is_empty() {
@@ -402,6 +490,10 @@ impl Bot {
                     self.go_to_site(area).await?;
                     self.now(&*status);
                 }
+            }
+            // Nothing is put down while there's a lot to dig: we'd only be walking up and down in between.
+            if is_more {
+                continue;
             }
             self.fetch_materials(&todo.place, area, making, site).await;
             self.go_to_site(area).await?;
@@ -631,7 +723,7 @@ impl Bot {
     }
 
     /// `is_all`: whether we've seen the whole of it, and not only the pieces that were ours.
-    fn report_of(&self, making: &Making<'_>, bill: &Bill, site: &Building, is_all: bool) -> String {
+    fn report_of(&self, making: &Making<'_>, bill: &Bill, site: &Building, is_all: bool, taken: usize) -> String {
         let (done, all) = making.built.iter().fold((0, 0), |sum, b| (sum.0 + b.0, sum.1 + b.1));
         let whose = if is_all { "" } else { " of my pieces" };
         let mut text = format!("Done: {done} of {all} blocks{whose}.");
@@ -646,8 +738,8 @@ impl Bot {
         if !out.is_empty() {
             text += &format!(" Left out: {}.", list(out));
         }
-        if !making.taken.is_empty() {
-            text += &format!(" I left out {} pieces of the ground, as something is built there.", making.taken.len());
+        if taken > 0 {
+            text += &format!(" I left out {taken} pieces of the ground, as something is built there.");
         }
         if !site.temps.is_empty() {
             text += &format!(" I couldn't take away {} of my scaffolding blocks.", site.temps.len());
@@ -799,8 +891,12 @@ impl Bot {
     async fn tools_for_site(self: &Rc<Self>, cells: &[Pos], gave_up: &mut FxHashSet<&'static str>) {
         /// Ticks of digging a tool has to save to be worth going for wood.
         const WORTH_IT: f64 = 600.0;
-        /// How many blocks a wooden tool lasts for.
+        /// How many blocks a wooden tool lasts for, and one of stone.
         const WOOD_LASTS: usize = 59;
+        const STONE_LASTS: usize = 131;
+        /// Pickaxes made in one go for a big site. Down there it's a long way to the next tree.
+        const MOST_SPARE: usize = 4;
+        let status = self.job_status();
         for (kind, wooden, stone) in
             [("shovel", "wooden_shovel", "stone_shovel"), ("axe", "wooden_axe", "stone_axe"), ("pickaxe", "wooden_pickaxe", "stone_pickaxe")]
         {
@@ -814,21 +910,28 @@ impl Bot {
             };
             let saves: Vec<f64> = cells.iter().filter_map(saved).collect();
             if saves.iter().sum::<f64>() >= WORTH_IT {
-                self.try_for(if saves.len() > WOOD_LASTS { stone } else { wooden }, 1).await;
+                let count = if kind == "pickaxe" { (saves.len() / STONE_LASTS).clamp(1, MOST_SPARE) } else { 1 };
+                self.try_for(if saves.len() > WOOD_LASTS { stone } else { wooden }, count as i32).await;
                 if !has_one() {
                     gave_up.insert(kind);
                 }
+                self.now(&*status);
             }
         }
     }
 
     /// The highest block we can get at from where we stand, so that we walk as little as we can. Else the highest of all
-    /// of them, the closest first.
+    /// of them, the closest first, but those that are more trouble last.
     fn next_to_dig(&self, cells: &[Pos]) -> usize {
         let me = self.position.get();
-        let in_reach = |p: Pos| self.distance_to(p) <= REACH - 0.4 && self.keeps_footing(self.feet(), p) && self.view(p).is_ok();
+        let is_afloat = self.digs_slowly();
+        let in_reach = |p: Pos| {
+            let is_close = !is_afloat && self.distance_to(p) <= REACH - 0.4;
+            is_close && self.trouble_with(p) == Trouble::None && self.keeps_footing(self.feet(), p) && self.view(p).is_ok()
+        };
         let best = |only_reachable: bool| {
-            let key = |i: usize| (Reverse(cells[i].y), distance(me, middle(cells[i])));
+            let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
+            let key = |i: usize| ((trouble(i), Reverse(cells[i].y)), distance(me, middle(cells[i])));
             (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).min_by(|&a, &b| {
                 let (a, b) = (key(a), key(b));
                 a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
@@ -857,7 +960,7 @@ impl Bot {
     ) -> Vec<Pos> {
         let mut pending = cells.to_vec();
         let also: FxHashSet<Pos> = cells.iter().copied().collect();
-        let mut dug = 0;
+        let (mut dug, mut missed) = (0, 0);
         while !pending.is_empty() {
             // Again and again, as tools wear out.
             if dug % 24 == 0 {
@@ -866,8 +969,15 @@ impl Bot {
             let p = pending.swap_remove(self.next_to_dig(&pending));
             if !self.dig_cell(p, &also).await {
                 self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
+                self.skip(p, NOT_AGAIN);
+                missed += 1;
+                // The rest are likely behind the same rock. Time to look at it all again.
+                if missed >= MOST_MISSED {
+                    return Vec::new();
+                }
                 continue;
             }
+            missed = 0;
             dug += 1;
             if dug % 24 == 0 && picks_up {
                 self.collect(&|_| true, 5.0).await;
@@ -882,6 +992,51 @@ impl Bot {
         pending
     }
 
+    fn trouble_with(&self, p: Pos) -> Trouble {
+        let world = self.world.borrow();
+        let beside = || (0..6).map(|face| beyond(p, face));
+        if beside().any(|c| world.at(c).is_some_and(|k| k.water)) {
+            Trouble::Wet
+        } else if beside().any(|c| world.passable_at(c)) {
+            Trouble::None
+        } else {
+            Trouble::ShutIn
+        }
+    }
+
+    /// Whether we're afloat or have our head under water, where digging takes several times as long.
+    fn digs_slowly(&self) -> bool {
+        self.is_water(self.head()) || self.in_water() && !self.on_ground()
+    }
+
+    fn is_skipped(&self, p: Pos) -> bool {
+        self.work.skip.borrow().get(&p).is_some_and(|&until| until > self.tick.get())
+    }
+
+    /// Digs a way through the ground to within reach of a block in it. Only for a building that goes into the ground.
+    async fn dig_way_in(self: &Rc<Self>, p: Pos) -> bool {
+        self.work.opens.borrow().is_some() && self.travel(Goal::in_reach_of(p, REACH - 1.5), 2).await
+    }
+
+    /// Until the result is dropped, we may dig our way through the ground a building goes into, for the lowest `below` of
+    /// its layers. What's as planned stays, and rather through what's to go than through the rock around it.
+    fn open_up(&self, plan: &Arc<Blueprint>, origin: Pos, below: i32) -> Way<'_> {
+        if below > 0 {
+            let plan = plan.clone();
+            let opens = move |p: Pos, found: u16| {
+                let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
+                match plan.at(cell) {
+                    Some(wanted) if kind_of(wanted).name == "air" => Some(0.0),
+                    _ if cell.y >= below => None,
+                    None => Some(AROUND_ROOMS),
+                    Some(wanted) => (!todo::is_done(wanted, found)).then_some(AROUND_ROOMS),
+                }
+            };
+            self.work.opens.replace(Some(Rc::new(opens)));
+        }
+        Way(&self.work.opens)
+    }
+
     /// Whether digging a block from these feet won't drop us further than one block.
     fn keeps_footing(&self, feet: Pos, p: Pos) -> bool {
         p != pos(feet.x, feet.y - 1, feet.z) || self.is_solid(pos(p.x, p.y - 1, p.z))
@@ -892,7 +1047,8 @@ impl Bot {
         if self.block_name(p) == "air" {
             return true;
         }
-        if self.distance_to(p) > REACH || self.view(p).is_err() || !self.keeps_footing(self.feet(), p) {
+        let is_in_reach = self.distance_to(p) <= REACH && self.view(p).is_ok() && self.keeps_footing(self.feet(), p);
+        if self.digs_slowly() || !is_in_reach {
             let bot = self.clone();
             let good = move |f: Pos| {
                 let eyes = bot.eyes_in(f, false);
@@ -900,7 +1056,14 @@ impl Bot {
                     distance(eyes, middle(p)) <= REACH - 0.4 && bot.keeps_footing(f, p) && bot.world.borrow().view(eyes, p).is_ok()
                 })
             };
-            if !any_around(p, &good).await || !self.reach_spot(Goal::around(p, good)).await {
+            // In water it takes up to 25 times as long, so we'd rather stand where it's dry.
+            let (bot, on) = (self.clone(), good.clone());
+            let is_dry = move |f: Pos| !bot.is_water(f) && !bot.is_water(pos(f.x, f.y + 1, f.z)) && on(f);
+            let is_there = any_around(p, &is_dry).await && self.reach_spot(Goal::around(p, is_dry)).await
+                || is_in_reach
+                || any_around(p, &good).await && self.reach_spot(Goal::around(p, good)).await;
+            // With rock all round there's nowhere to stand yet, so we dig our way to it.
+            if !is_there && !self.dig_way_in(p).await {
                 return false;
             }
         }

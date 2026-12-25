@@ -156,6 +156,8 @@ pub struct Options {
     pub avoid: Vec<Pos>,
     /// Buildings: nothing in them is ever dug.
     pub keep: Rc<[Cuboid]>,
+    /// Apart from this.
+    pub opens: Option<Opens>,
     /// The land we're digging out: beside it we dig only if there's no other way.
     pub land: Option<Cuboid>,
     /// What players stand on: digging it away would drop them.
@@ -180,6 +182,7 @@ impl Default for Options {
             bad: FxHashMap::default(),
             avoid: Vec::new(),
             keep: Rc::default(),
+            opens: None,
             land: None,
             underfoot: FxHashSet::default(),
             wary: false,
@@ -189,6 +192,10 @@ impl Default for Options {
 
 /// How long the bot needs to dig a block with its best tool, in ticks.
 pub type DigTicks = Rc<dyn Fn(&'static Kind) -> f64>;
+
+/// What we may dig of a building we're at work on, by the cell and the block in it, and the ticks we'd rather walk than do
+/// it. None: that's to stay.
+pub type Opens = Rc<dyn Fn(Pos, u16) -> Option<f64>>;
 
 /// Blocks we've put down ourselves, which we may always take away.
 pub type Own = FxHashSet<Pos>;
@@ -332,7 +339,10 @@ impl Digging<'_> {
         }
         let o = self.options;
         // In a building only what we put up ourselves to stand on may go.
-        let kept = o.underfoot.contains(&pos(x, y, z)) || !self.own.contains(&pos(x, y, z)) && o.keep.iter().any(|b| b.contains(pos(x, y, z)));
+        let p = pos(x, y, z);
+        let in_building = !self.own.contains(&p) && o.keep.iter().any(|b| b.contains(p));
+        let opened = if in_building { o.opens.as_ref().and_then(|opens| opens(p, k.state)) } else { Some(0.0) };
+        let kept = o.underfoot.contains(&p) || opened.is_none();
         // Nobody can stand in powder snow, but it's quickly dug.
         let is_snow = k.danger && k.name == "powder_snow";
         if !o.dig || !k.natural && !is_snow || k.water || k.danger && !is_snow || k.web || kept {
@@ -349,7 +359,7 @@ impl Digging<'_> {
                 _ => return NEVER,
             }
         }
-        let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k)) * self.slower.get() + 4.0 + o.dig_penalty;
+        let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k)) * self.slower.get() + 4.0 + o.dig_penalty + opened.unwrap_or(0.0);
         if o.land.is_some_and(|l| !l.contains(pos(x, y, z))) {
             t += OFF_THE_LAND;
         }
@@ -1018,6 +1028,24 @@ mod tests {
         let steps = route(&world, pos(10, 45, 10), options, |p| p.y == 61);
         let roof = steps.iter().find(|s| s.at == pos(10, 48, 10)).expect("up to the roof");
         assert!(roof.need.iter().any(|p| p == pos(10, 49, 10)));
+    }
+
+    #[test]
+    fn digs_into_a_building_only_where_it_is_opened() {
+        // A room deep in the rock, and the site around it all counts as a building.
+        let world = rock(&[("air", [10, 45, 10], [12, 47, 12])]);
+        let search = |opens: Option<Opens>| {
+            let keep = Rc::from([Cuboid { min: pos(0, 40, 0), max: pos(31, 60, 31) }]);
+            let goal = Goal { reached: Rc::new(|p: Pos| p.y == 45), guess: Rc::new(|_| 0.0) };
+            let options = Options { dig: true, keep, opens, ..Default::default() };
+            let mut search = Search::new(pos(10, 61, 10), goal, options, Rc::new(|_| 12.0));
+            let Turn::Done(route) = search.run(&world, &Own::default(), Duration::from_secs(60)) else { panic!("still looking") };
+            route.filter(|r| !r.partial)
+        };
+        assert!(search(None).is_none());
+        // The column right under us stays.
+        let way = search(Some(Rc::new(|p: Pos, _| (p.x != 10 || p.z != 10).then_some(0.0)))).expect("a way in");
+        assert!(way.steps.iter().flat_map(|s| s.need.iter()).filter(|c| c.y <= 60).all(|c| (c.x, c.z) != (10, 10) || c.y <= 47));
     }
 
     #[test]

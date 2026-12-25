@@ -137,6 +137,8 @@ pub struct Work {
     pub(super) house: super::housekeeping::House,
     /// What we're building with next, and how many of it: not to be thrown away or put in a chest.
     pub(super) needed: RefCell<Vec<(Token, i32)>>,
+    /// What may be dug on the way in the building we're at work on.
+    pub(super) opens: RefCell<Option<crate::path::router::Opens>>,
     /// Where the chests by the building site are.
     pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,

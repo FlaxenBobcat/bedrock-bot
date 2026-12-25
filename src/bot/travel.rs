@@ -155,12 +155,15 @@ impl Bot {
         self.pop_over(goal, 1).await;
     }
 
-    /// Up in a tree the planner sees nowhere to go: it won't stand on leaves. Takes out the block under us and drops.
-    /// Returns whether we got lower.
+    /// Up in a tree the planner sees nowhere to go: it won't stand on leaves. Takes out the block under us and drops, or
+    /// steps off the edge if only the blocks beside us hold us up. Returns whether we got lower.
     async fn climb_down(self: &Rc<Self>) -> bool {
         let f = self.feet();
         let under = pos(f.x, f.y - 1, f.z);
-        if !self.kind(under).is_some_and(|k| k.leaves || k.name.ends_with("_log")) || self.is_in_building(under) {
+        let is_leaf_beside = (-1..=1).any(|dx| (-1..=1).any(|dz| self.kind(pos(under.x + dx, under.y, under.z + dz)).is_some_and(|k| k.leaves)));
+        let is_on_edge = is_leaf_beside && self.on_ground() && self.kind(under).is_some_and(|k| k.open && k.low == 0.0);
+        let is_tree = self.kind(under).is_some_and(|k| k.leaves || k.name.ends_with("_log"));
+        if !is_on_edge && (!is_tree || self.is_to_stay(under)) {
             return false;
         }
         let mut y = f.y - 2;
@@ -178,7 +181,7 @@ impl Bot {
             }
             turn(self.walk_to(f, f, None)).await;
         }
-        if !self.dig(under).await {
+        if !is_on_edge && !self.dig(under).await {
             return false;
         }
         until(40, || self.on_ground() && self.feet().y < f.y).await

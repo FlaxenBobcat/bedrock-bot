@@ -164,6 +164,7 @@ impl Mover {
     /// Heads for the goal of a trip. While already under way it keeps walking until the new route is ready.
     pub fn go(&self, bot: &Bot, mut trip: Trip) {
         trip.options.keep = bot.kept();
+        trip.options.opens = bot.work.opens.borrow().clone();
         trip.options.wary = true;
         let tick = bot.tick.get();
         let moving = self.is_going() && tick - self.last_tick.get() < 5;
