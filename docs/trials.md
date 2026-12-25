@@ -48,6 +48,7 @@ A trial is an entry in `tools/trials.js`, or in a file of your own that you name
 | `after` | Runs once it's done, and throws if something was lost or broken |
 | `seconds` | How long it may take, 120 unless you say so |
 | `team` | How many bots work together at each place |
+| `person` | `true` if the last of the team plays a player. The bots don't take it for one of theirs. Its name starts with `Walker`. |
 | `long` | `true` if it isn't over when the bot has nothing more to do |
 | `higher` | `true` or `false`: whether a higher `score` is better. The score is compared instead of the time. |
 | `world` | `{ time, rules, properties }` for a server of its own, such as one at night with monsters |
