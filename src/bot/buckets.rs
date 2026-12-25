@@ -95,7 +95,8 @@ impl Bot {
 
     /// Walks on until there's some of it in sight.
     async fn find_liquid(self: &Rc<Self>, liquid: Liquid) -> Result<(), GiveUp> {
-        if self.roam(liquid.name(), &[], || self.source_of(liquid, |_| true).is_some()).await? {
+        // Where we've only just come, the map may still be on its way.
+        if until(40, || self.source_of(liquid, |_| true).is_some()).await || self.roam(liquid.name(), &[], || self.source_of(liquid, |_| true).is_some()).await? {
             return Ok(());
         }
         GiveUp::because(format!("I explored and found no {}", liquid.name()))

@@ -15,7 +15,21 @@ const outfit = (material) => async (c) => {
   return { ok: worn === 4 && tools === 4, score: worn + tools + 1, note: `${worn} worn, ${tools} tools, ${n(`raw_${material}`) + n(material) + n(`${material}_ingot`)} ${material} more, at height ${Math.round(p.at.y)}` }
 }
 
+// Diamond ore shut in a block of stone, and one in the open further off. Going by what's in sight, only that one is taken.
+const hidden = {
+  kit: { iron_pickaxe: 1 }, seconds: 60, order: ['get', 'diamond', '1'],
+  prepare: async (c) => {
+    await c.fill([4, 0, -4], [10, 5, 4], 'stone')
+    for (const [y, z] of [[2, -2], [2, 0], [2, 2]]) await c.put(6, y, z, 'diamond_ore')
+    await c.put(-12, 0, 0, 'diamond_ore')
+  },
+  check: has('diamond'),
+  after: async (c) => { const b = await c.blocks([4, 0, -4], [10, 5, 4]); if (b.diamond_ore !== 3) throw new Error(`it dug out ${3 - (b.diamond_ore || 0)} it could not see`) }
+}
+
 module.exports = {
+  onlyseen: { about: 'Takes the diamond ore in the open, not the nearer ones shut in stone', ...hidden },
+  allore: { about: 'The same with onlyOreInSight off, to show that the trial can tell: this one should be spoiled', settings: { onlyOreInSight: false }, ...hidden },
   shears: { about: 'Shears from nothing', land: true, order: ['get', 'shears'], seconds: 600, check: has('shears') },
   bucket: { about: 'A bucket from nothing', land: true, order: ['get', 'bucket'], seconds: 600, check: has('bucket') },
   bow: { about: 'A bow from sticks and string', land: true, kit: { string: 3 }, order: ['get', 'bow'], seconds: 180, check: has('bow') },
@@ -62,6 +76,11 @@ module.exports = {
       }
       return { ok: told, score: dark.size + 1, note: `${dark.size} dark of ${c.way.size} cells it walked${told ? '' : ', but the server cannot tell'}, ${await c.count('torch')} torches left` }
     }
+  },
+  lowland: {
+    about: 'Sent for lava on flat land at height 1, with a pool 45 blocks off: two obsidian',
+    kit: { diamond_pickaxe: 1, water_bucket: 1, cobblestone: 32 }, seconds: 200, order: ['get', 'obsidian', '2'], most: 2,
+    ready: async (c) => { for (const [x, z] of [[45, 0], [-45, 0], [0, 45], [0, -45]]) { await c.fill([x - 4, -3, z - 4], [x + 4, -1, z + 4], 'stone'); await c.fill([x - 3, -1, z - 3], [x + 3, -1, z + 3], 'lava') } }, check: has('obsidian', 2), after: alive
   },
   mendtwo: {
     about: 'Two worn iron pickaxes and nothing else: one with less wear than either',

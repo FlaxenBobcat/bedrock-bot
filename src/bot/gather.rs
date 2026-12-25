@@ -971,8 +971,9 @@ impl Bot {
             }
             let (dx, dz) = (ahead.cos(), ahead.sin());
             let along = move |p: Pos| f64::from(p.x - f.x) * dx + f64::from(p.z - f.z) * dz;
+            let lowest = 50.min(f.y - 6); // over the land, wherever that is, and not down in its caves
             let goal =
-                Goal { reached: Rc::new(move |p| along(p) >= 32.0 && p.y >= 50), guess: Rc::new(move |p| (32.0 - along(p)).max(0.0) * STEP * 1.1) };
+                Goal { reached: Rc::new(move |p| along(p) >= 32.0 && p.y >= lowest), guess: Rc::new(move |p| (32.0 - along(p)).max(0.0) * STEP * 1.1) };
             let ok = self.travel(goal, 1).await;
             memory.census.take();
             if is_found() || self.choose(jobs).is_some() || self.look_after(jobs).await? {
