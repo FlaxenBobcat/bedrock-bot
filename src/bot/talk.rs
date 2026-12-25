@@ -272,7 +272,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     efficiency unbreaking fortune silk touch protection sharpness smite power mending looting knockback thorns \
     tame pet pets wolf wolves dog dogs cat cats parrot parrots horse horses donkey donkeys mule mules llama llamas \
     brew potion potions splash strong healing regeneration swiftness strength poison weakness leaping harming invisibility \
-    ride horse minecart";
+    ride horse minecart \
+    raid raids raiders wither dragon ender boss summon fight off attack kill";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -776,13 +777,17 @@ enum Verb {
     Store,
     /// Look in the chests at home again.
     LookInChests,
+    /// Against the raiders of a village.
+    Raid,
+    StartRaid,
+    SummonWither,
 }
 
 const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 50] = [
+const VERBS: [(Verb, &str); 53] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -808,7 +813,7 @@ const VERBS: [(Verb, &str); 50] = [
         "this is home|set home|set this as home|set this chest as home|this chest is home|remember this chest|home is here|this is the house|this is our house|this is my house|this is your home|remember this place|use this chest",
     ),
     (Verb::Follow, "follow|come with me|walk with me|stick with me|come along|tag along|stay with me|come with|walk with|stick with|stay with"),
-    (Verb::Guard, "guard|protect|defend|watch my back|keep me safe|cover me|help me|come help me|i am being attacked|i am under attack"),
+    (Verb::Guard, "guard|protect|defend|watch my back|keep me safe|cover me|help me|help us|come help me|i am being attacked|i am under attack"),
     (GET, "pick up|get|grab|fetch|collect|gather|find|make|craft|getting|smelt|cook"),
     (
         BRING,
@@ -896,6 +901,12 @@ const VERBS: [(Verb, &str); 50] = [
         Verb::LookInChests,
         "check the chests|check the chest|check our chests|check my chests|check your chests|check all the chests|look in the chests|look in the chest|look in all the chests|look through the chests|chests|count the chests|check the storage",
     ),
+    (
+        Verb::Raid,
+        "raid|fight the raid|fight off the raid|fight the raiders|fight off the raiders|kill the raiders|stop the raid|stop the raiders|beat the raid|defend the village|protect the village|guard the village|save the village|help the village|defend the villagers|protect the villagers|save the villagers|defend against the raid",
+    ),
+    (Verb::StartRaid, "start a raid|start the raid|start raid|raid start|begin a raid|begin the raid|bring on a raid|set off a raid"),
+    (Verb::SummonWither, "summon the wither|summon a wither|summon wither|spawn the wither|spawn a wither|make a wither|make the wither|build a wither|build the wither"),
 ];
 
 fn verb_of(words: &[String]) -> Option<(Verb, &str, &[String])> {
@@ -1171,6 +1182,17 @@ fn other_side(words: &[String]) -> Option<&'static [&'static str]> {
     }
 }
 
+/// "the ender dragon with me"
+fn boss_in(words: &[String]) -> Option<&'static str> {
+    let is_small = |w: &str| matches!(w, "the" | "a" | "that" | "this" | "ender" | "boss" | "with" | "for" | "me" | "us" | "now");
+    let left: Vec<&str> = words.iter().map(String::as_str).filter(|w| !is_small(w)).collect();
+    match left[..] {
+        ["wither"] => Some("wither"),
+        ["dragon" | "enderdragon"] => Some("dragon"),
+        _ => None,
+    }
+}
+
 /// "me a nether portal here"
 fn is_a_portal(words: &[String]) -> bool {
     let left: Vec<&String> = without_article(words).iter().filter(|w| !matches!(w.as_str(), "here" | "nether" | "for" | "me" | "us")).collect();
@@ -1315,6 +1337,14 @@ impl Plan {
         {
             found = Some(next);
         }
+        // "help me kill the wither"
+        if let Some((Verb::Guard, phrase, rest)) = found
+            && phrase.starts_with("help ")
+            && let Some(next) = verb_of(rest)
+            && (next.0 == Verb::Raid || matches!(next.0, Verb::Duel | Verb::Hunt) && boss_in(next.2).is_some())
+        {
+            found = Some(next);
+        }
         // "light blue wool please"
         if found.is_some_and(|f| f.0 == Verb::Light) && clause.len() > 1 && item_of(clause, ears).is_some() {
             found = None;
@@ -1359,7 +1389,7 @@ impl Plan {
             Verb::Come | Verb::Goto => self.go(verb, phrase, rest, ears)?,
             Verb::Follow => self.stay_with("follow", "Follow who?", rest, ears)?,
             // "help me fight this creeper": whatever it is, it's us who need the help.
-            Verb::Guard if phrase.starts_with("help me") => self.push(order(&["guard", "@me"])),
+            Verb::Guard if phrase.starts_with("help ") => self.push(order(&["guard", "@me"])),
             Verb::Guard => self.stay_with("guard", "Guard who?", rest, ears)?,
             Verb::Get { .. } if phrase.starts_with("make") && is_a_portal(rest) => self.push(order(&["portal"])),
             // "make me a healing potion"
@@ -1386,8 +1416,12 @@ impl Plan {
             Verb::Tame => self.tame(rest)?,
             Verb::PetsStay => self.push(order(&["pets", "stay"])),
             Verb::PetsFollow => self.push(order(&["pets", "follow"])),
+            Verb::Duel | Verb::Hunt | Verb::Attack if let Some(boss) = boss_in(rest) => self.push(order(&["boss", boss])),
             Verb::Duel => self.duel(rest, ears)?,
             Verb::Hunt => self.hunt(rest)?,
+            Verb::Raid => self.push(order(&["raid"])),
+            Verb::StartRaid => self.push(order(&["raid", "start"])),
+            Verb::SummonWither => self.push(order(&["boss", "wither", "summon"])),
             Verb::Hungry => self.hand_over("cooked_meat", 8, "@me"),
             Verb::Plan => {
                 let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
@@ -2094,6 +2128,8 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         "light" => super::lighting::is_order(args),
         "nether" | "overworld" => args.is_empty(),
         "portal" => super::nether::is_order(args),
+        "raid" => matches!(args, [] | ["start"]),
+        "boss" => super::boss::is_order(args),
         "ride" => match args {
             [vehicle, to @ ..] if vehicle_named(vehicle).is_some() => {
                 let there = to.join(" ");

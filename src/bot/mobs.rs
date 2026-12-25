@@ -30,6 +30,9 @@ const BLAST: f64 = 7.0;
 /// Without a shield, runs from a creeper with so much of its fuse left. That's enough to get clear.
 const RUN: i64 = 22;
 
+/// Which detail counts down until a new wither can be hurt.
+const GROWING: u32 = 48;
+
 /// What a mob is up to.
 #[derive(Clone, Copy, Debug)]
 pub struct Mind {
@@ -42,11 +45,15 @@ pub struct Mind {
     is_loaded: bool,
     /// When it goes off, if it's a creeper with a burning fuse.
     blast: Option<i64>,
+    /// What's left of its health, if the server has told.
+    pub health: Option<f64>,
+    /// Ticks until a wither that has only just appeared can be hurt.
+    pub growing: i64,
 }
 
 impl Default for Mind {
     fn default() -> Self {
-        Mind { after: None, shot: LONG_AGO, loaded: LONG_AGO, is_loaded: false, blast: None }
+        Mind { after: None, shot: LONG_AGO, loaded: LONG_AGO, is_loaded: false, blast: None, health: None, growing: 0 }
     }
 }
 
@@ -55,6 +62,9 @@ impl Mind {
         if let Some(whom) = detail(metadata, meta::TARGET) {
             let since = self.after.filter(|a| a.0 == whom).map_or(tick, |a| a.1);
             self.after = (whom != 0).then_some((whom, since));
+        }
+        if let Some(ticks) = detail(metadata, GROWING) {
+            self.growing = ticks;
         }
         if let Some(fuse) = detail(metadata, meta::FUSE) {
             self.blast = Some(tick + fuse + 1);

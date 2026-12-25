@@ -8,6 +8,7 @@ pub mod area;
 pub mod bag;
 mod beds;
 mod blasts;
+mod boss;
 pub mod brew;
 mod buckets;
 pub mod build;
@@ -18,6 +19,7 @@ mod chores;
 pub mod converse;
 pub mod course;
 pub mod craft;
+mod dragon;
 pub mod duel;
 mod enchant;
 pub mod entities;
@@ -47,6 +49,7 @@ mod pens;
 pub mod places;
 pub mod planner;
 mod potions;
+mod raid;
 pub mod report;
 mod retreat;
 pub mod returning;
@@ -315,9 +318,12 @@ impl Bot {
 
     pub fn on(self: &Rc<Self>, event: Event) {
         self.track(&event);
+        // Before `feel`, which forgets whoever has died.
+        self.watch_boss(&event);
         self.feel(&event);
         self.watch_line(&event);
         self.watch_rides(&event);
+        self.watch_raid(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
             Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
@@ -577,7 +583,7 @@ impl Bot {
         }
         // Look at what we're dealing with, or the way we're going.
         let ahead = drive.and_then(|d| d.look);
-        self.look.set(ahead.or(step.look).unwrap_or(Look { pitch: 0.0, ..self.look.get() }));
+        self.look.set(self.bashful(ahead.or(step.look).unwrap_or(Look { pitch: 0.0, ..self.look.get() })));
         self.send_input(&step, floating, drive);
     }
 

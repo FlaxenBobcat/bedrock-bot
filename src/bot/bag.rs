@@ -21,7 +21,7 @@ use crate::proto::send::{self, Change, container};
 pub const BAG_SIZE: usize = 36;
 pub(super) const WEAPON_SLOT: usize = 0;
 const FOOD_SLOT: usize = 1;
-const BOW_SLOT: usize = 6;
+pub(super) const BOW_SLOT: usize = 6;
 /// How long to wait for the server's answer, in ticks.
 const PATIENCE: i64 = 60;
 /// And before trying a refused move again.

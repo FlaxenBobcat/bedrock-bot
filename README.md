@@ -109,6 +109,8 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `enchant <item> [with <enchantment>]` | Enchants an item at a table nearby or at home, with the best offer it has the levels for. Say `cheap` for the cheapest instead. |
 | `brew <potion> [long/strong] [splash] [count]` | Brews up to 12 potions at a brewing stand nearby or at home, such as `brew strong healing 3` |
 | `guard [player]` | Protects a player from mobs |
+| `raid` | Fights the raiders of a village nearby until the raid is over. `raid start` drinks an ominous bottle first, to bring one on. |
+| `boss wither`, `boss dragon` | Fights the wither, or goes through an open End portal and fights the ender dragon. `boss wither summon [at x y z]` makes the wither first. |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
 | `say <text>` | Says something in chat |
@@ -198,6 +200,15 @@ Say `Rex, tame a wolf`. The bot looks for one if there's none in sight.
 
 It leaves alone animals that are tame already, have a name, or are on a lead.
 
+### Raids and bosses
+
+Say `Rex, defend the village` when a raid is on, and the bot goes for the raiders until the raid is over. If it carries an ominous bottle, `Rex, start a raid` brings one on in the village it's in.
+
+`Rex, fight the wither` and `Rex, fight the ender dragon` are for bots with good gear. A bot wants a full set of iron armour or better, an iron sword or better, a bow and 64 arrows, and says what it lacks. Add `anyway` to the exact command, as in `boss dragon anyway`, to send it regardless. Golden apples help a lot, and so does a second bot.
+
+- **The wither.** Give the bot 4 soul sand and 3 wither skeleton skulls and say `Rex, summon the wither`. A wither blows up everything around it, so the bot won't make one within 100 blocks of its home or 24 blocks of anything built. It picks up the nether star afterwards.
+- **The ender dragon.** Take the bot to an End portal that's already open. It shoots the crystals off their towers and then fights the dragon. It leaves the two crystals that have a cage around them. It needs building blocks to get over to the island, so give it a stack of cobblestone. It doesn't come home by itself: the way back is the portal in the middle.
+
 ### Building from a plan
 
 Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. A file may be up to 256 MB, and a plan up to 2048 blocks long and wide, 512 high, and 200 million blocks of space in all, counting the empty ones. The bot gets the materials, clears the site and builds it in survival. Below the ground it digs out the rooms and leaves the rock around them, also where a plain block would be hidden behind the walls. The console shows how much of a plan counts as rooms, and you can have everything cleared instead. Give the same order again to repair the building or carry on with it.
@@ -283,7 +294,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Duels with a sword, a mace or crystals | Yes | |
 | Duels with TNT minecarts or ender pearls | Yes | |
 | Fights several players at once | Yes | |
-| Fights raids and bosses | No | |
+| Fights raids and bosses | Yes | |
 | **Helping players** | | |
 | Guards a player from mobs | Yes | |
 | Hands you items | Yes | |

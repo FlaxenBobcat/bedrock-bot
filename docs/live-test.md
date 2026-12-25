@@ -60,6 +60,9 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 - `--chores` sends one bot to a home with a ripe field and a dark garden, and tells it nothing. It has to harvest, put up torches, fetch wood from farther off, drop that for an order, and leave what's built alone. It takes about seven minutes.
 - `--aid` sends in a bot with nothing and one in diamond armour. Alone, the first has to hide behind walls and take them down once it's safe. With the other close by, that one has to come and fight for it. It takes about two minutes.
 - `--warn` sends in four bots, a player they listen to and one they don't, with creepers, husks and lava where the player does and doesn't look. Exactly one bot has to say something, and only when it's needed. It takes about three minutes.
+- `--raid` puts two bots in a small village on flat land. One of them drinks an ominous bottle, and they have to win the raid. It takes about four minutes.
+- `--wither` has one bot make a wither, and two fight it. It takes up to nine minutes.
+- `--dragon` sends two bots through an End portal, to shoot the crystals and kill the dragon. It takes up to twenty minutes.
 - `--restart` only tries the restart of the server, in under a minute.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.

@@ -54,7 +54,7 @@ pub(super) const USE_SLOW: f64 = 0.2;
 
 const BOW_RANGE: f64 = 28.0;
 /// A full draw takes a second. With no clear shot for so long after it, the bow is put away, and left alone for a while.
-const DRAW_TICKS: i64 = 22;
+pub(super) const DRAW_TICKS: i64 = 22;
 const DRAW_LIMIT: i64 = 16;
 const BOW_REST: i64 = 60;
 /// Blocks per tick at full draw.
@@ -99,12 +99,14 @@ pub(super) fn is_hostile(kind: &str) -> bool {
             | "ghast"
             | "elder_guardian"
             | "warden"
+            | "wither"
+            | "ender_dragon"
     )
 }
 
-/// Nothing we carry helps against these: we only get away from them.
+/// We only get away from these. (With a job to fight one of the bosses, `boss` sees to that.)
 pub(super) fn is_too_strong(kind: &str) -> bool {
-    matches!(kind, "warden" | "elder_guardian" | "iron_golem")
+    matches!(kind, "warden" | "elder_guardian" | "iron_golem" | "wither" | "ender_dragon")
 }
 
 /// They leave players alone until one of them does something to them.
@@ -376,7 +378,7 @@ impl Bot {
 
     /// Dangerous, or it has just taken against us.
     fn is_foe(&self, e: &Entity) -> bool {
-        is_hostile(e.kind) || is_neutral(e.kind) && self.is_after_us(e)
+        !self.survival.hunt.is_after(e.kind) && (is_hostile(e.kind) || is_neutral(e.kind) && self.is_after_us(e))
     }
 
     /// Dangerous mobs within a distance, closest first.
@@ -440,8 +442,8 @@ impl Bot {
             let order = match duty.filter(|_| mob.far > REACH) {
                 Some(duty) if duty.mine == Some(id) => 2.9,
                 Some(_) => 3.0 + from_ward.min(mob.far),
-                // Doesn't dither between two of them. A witch does the most harm, also through walls.
-                None => mob.far - if is_same { 1.5 } else { 0.0 } - if e.kind == "witch" { 4.0 } else { 0.0 },
+                // Doesn't dither between two of them. A witch does the most harm, also through walls, and an evoker calls up more of them.
+                None => mob.far - if is_same { 1.5 } else { 0.0 } - if matches!(e.kind, "witch" | "evocation_illager") { 4.0 } else { 0.0 },
             };
             near.push((order, mob));
         }
@@ -537,7 +539,8 @@ impl Bot {
         let (fight, tick) = (&self.survival.fight, self.tick.get());
         let reach = if self.is_skilled.get() { SKILLED_REACH } else { REACH };
         let mut close = self.crowd(reach);
-        if !is_hostile(foe.kind) && foe.far <= reach {
+        // Animals and the boss we're after aren't in the crowd.
+        if foe.far <= reach && !close.iter().any(|m| m.id == foe.id) {
             close.insert(0, foe);
         }
         let is_creeper = foe.kind == "creeper";
@@ -860,7 +863,10 @@ impl Bot {
         let me = self.position.get();
         let (dx, dz) = (at.x - me.x, at.z - me.z);
         let len = dx.hypot(dz).max(1e-9);
-        !self.bystanders().iter().any(|p| {
+        // An arrow in a villager or a golem turns the whole village against us.
+        let is_local = |kind: &str| kind.starts_with("villager") || matches!(kind, "iron_golem" | "wandering_trader");
+        let locals: Vec<Vec3> = self.entities.borrow().values().filter(|e| is_local(e.kind)).map(|e| e.pos).collect();
+        !self.bystanders().iter().chain(&locals).any(|p| {
             let along = ((p.x - me.x) * dx + (p.z - me.z) * dz) / len;
             let beside = ((p.x - me.x) * dz - (p.z - me.z) * dx).abs() / len;
             // They may run into its way while it flies.
