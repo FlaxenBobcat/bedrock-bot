@@ -13,7 +13,7 @@ const attempt = (f, other) => { try { return f() } catch { return other } }
 
 const tallies = new Map()
 const tally = (name) => {
-  if (!tallies.has(name)) tallies.set(name, { broke: {}, placed: {}, killed: {}, used: {}, hurtBy: {}, damage: 0, deaths: [], rode: {}, slept: 0, dimensions: {}, walked: 0, fell: 0, chat: [] })
+  if (!tallies.has(name)) tallies.set(name, { broke: {}, placed: {}, killed: {}, used: {}, hurtBy: {}, damage: 0, deaths: [], rode: {}, slept: 0, dimensions: {}, walked: 0, turned: 0, jerks: 0, mostTurn: 0, fell: 0, chat: [] })
   return tallies.get(name)
 }
 const add = (counts, key, n = 1) => { counts[key] = (counts[key] || 0) + n }
@@ -54,6 +54,22 @@ system.runInterval(() => {
     last.set(p.name, { at, dim })
   }
 }, 5)
+
+// How the head turns, from one tick to the next. Nobody turns by more than 60 degrees in a twentieth of a second.
+const heads = new Map()
+system.runInterval(() => {
+  for (const p of world.getAllPlayers()) {
+    const now = p.getRotation()
+    const old = heads.get(p.name)
+    heads.set(p.name, now)
+    if (!old) continue
+    const by = Math.hypot(((now.y - old.y + 540) % 360) - 180, now.x - old.x)
+    const t = tally(p.name)
+    t.turned += by
+    t.mostTurn = Math.max(t.mostTurn, by)
+    if (by > 60) t.jerks++
+  }
+}, 1)
 
 // ---- What there is ----
 

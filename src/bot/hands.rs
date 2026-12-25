@@ -313,7 +313,7 @@ impl Bot {
             ticks += f64::from(attempt * 4); // the server counts a little differently now and then
             let View { side, at } = self.view(p).unwrap_or(View { side: side_facing(p, me), at: middle(p) });
             let look = self.face(at);
-            let still = Step { dive, sneak: hangs, ..Step::look(look) };
+            let still = Step { dive, sneak: hangs, gently: true, ..Step::look(look) };
             let acts =
                 |all: &[i32]| Step { actions: all.iter().map(|&action| BlockAction { action, at: p, face: side.into() }).collect(), ..still.clone() };
             let act = |action| acts(&[action]);
