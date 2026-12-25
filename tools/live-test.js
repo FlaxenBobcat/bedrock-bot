@@ -31,12 +31,13 @@ const { values: opt } = parseArgs({
     enchant: { type: 'boolean', default: false }, // only an enchanting table
     brew: { type: 'boolean', default: false }, // only a brewing stand
     chores: { type: 'boolean', default: false }, // only what a bot does about home by itself
+    aid: { type: 'boolean', default: false }, // only a bot in diamond that helps one with nothing, and the walls that one puts up
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -1110,6 +1111,69 @@ async function riding (server, bot) {
 }
 
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
+// One bot with nothing, and one in diamond. Alone, the first has to hide behind walls and take them down again. With the
+// other close by, that one has to come and fight for it. (Husks, because zombies burn by day.)
+async function aiding (server, [weak, strong]) {
+  const [x, y, z] = [1000, 150, 1000]
+  const all = `${x - 14} ${y} ${z - 14} ${x + 14} ${y + 4} ${z + 14}`
+  const husks = async () => { const from = server.log.length; server.tell('testfor @e[type=husk]'); await sleep(400); return /Found/.test(server.log.slice(from)) }
+  // How many blocks of dirt are left standing. It clears them away as well.
+  const dirt = async () => Number((await server.ask(`fill ${all} air replace dirt`, /(\d+) blocks filled|0 blocks|No blocks|out of/i, 10))[1] || 0)
+  const alive = (bot, from) => { if (/Died \(/.test(bot.log.slice(from))) throw new Error(`${bot.name} died`) }
+  const husk = (dx) => server.ask(`summon husk ${x + dx} ${y} ${z}`, /Object successfully summoned/i)
+  const hide = async () => {
+    const from = weak.log.length
+    server.tell(`damage ${weak.name} 14`)
+    await husk(7)
+    await until('hiding behind walls', 20, () => { alive(weak, from); return /walling up/.test(weak.log.slice(from)) })
+    await until('the walls', 20, async () => { alive(weak, from); return /safe place/.test((await weak.state()).task) })
+    return from
+  }
+  const cleared = async (from) => {
+    await until('coming out', 90, () => { alive(weak, from); return /Coming out again/.test(weak.log.slice(from)) })
+    await until('the walls gone', 60, () => { alive(weak, from); return /The walls are gone/.test(weak.log.slice(from)) })
+    await sleep(500)
+    const left = await dirt()
+    if (left) throw new Error(`${left} blocks still stand`)
+  }
+  const ready = await check('a floor for the two', async () => {
+    await room(server, weak, [x, y, z])
+    server.tell(`effect ${weak.name} clear`)
+    server.tell(`give ${weak.name} dirt 24`)
+    server.tell(`give ${weak.name} cooked_beef 32`)
+    for (const [slot, piece] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) server.tell(`replaceitem entity ${strong.name} slot.armor.${slot} 0 diamond_${piece}`)
+    server.tell(`give ${strong.name} diamond_sword 1`)
+    await until('its dirt', 10, async () => await weak.has(/^dirt$/) === 24)
+    await until('its sword', 10, () => strong.has(/^diamond_sword$/))
+  })
+  if (!ready) return
+  await check('takes its walls down again when it was alone', async () => {
+    const from = await hide()
+    await sleep(3000)
+    server.tell('kill @e[type=husk]')
+    await cleared(from)
+    return `${await weak.has(/^dirt$/)} of 24 dirt back in its bag`
+  })
+  const come = async (dx) => { server.tell(`tp ${strong.name} ${x + dx} ${y} ${z + 4}`); await sleep(2000) }
+  await check('is helped out of its walls', async () => {
+    const from = await hide()
+    await come(-12)
+    await until('the husk dead', 30, async () => { alive(weak, from); return !await husks() })
+    await cleared(from)
+    if (!strong.log.includes(`Going to help ${weak.name}`)) throw new Error('the other one did not come')
+  })
+  await check('is helped before it needs walls', async () => {
+    await until('being well again', 60, async () => (await weak.state()).health >= 18)
+    await come(-12)
+    const [from, start] = [weak.log.length, strong.log.length]
+    await Promise.all([husk(8), husk(10)])
+    await until('both husks dead', 40, async () => { alive(weak, from); return !await husks() })
+    if (!strong.log.slice(start).includes(`Going to help ${weak.name}`)) throw new Error('the other one did not come')
+    if (/walling up/.test(weak.log.slice(from))) throw new Error('it put up walls all the same')
+    return `health ${(await weak.state()).health}`
+  })
+}
+
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
   carts: { kit: { rail: 32, tnt_minecart: 6, arrow: 64 }, flame: true, used: ['rail', 'tnt_minecart', 'cart shot'] },
@@ -1235,7 +1299,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1258,6 +1322,7 @@ async function main () {
   else if (joined && opt.tame) await taming(server, bots[0])
   else if (joined && opt.brew) await brewing(server, bots[0])
   else if (joined && opt.rides) await riding(server, bots[0])
+  else if (joined && opt.aid) await aiding(server, bots)
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots

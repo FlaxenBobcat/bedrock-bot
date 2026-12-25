@@ -356,7 +356,7 @@ struct Duty {
 impl Bot {
     // ---- What's dangerous ----
 
-    fn mob(&self, id: u64, e: &Entity) -> Foe {
+    pub(super) fn mob(&self, id: u64, e: &Entity) -> Foe {
         Foe {
             id,
             kind: e.kind,

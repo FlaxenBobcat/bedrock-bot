@@ -3,6 +3,7 @@
 //! Everything about one bot happens on one thread. Methods take `&self` and what changes is in cells, so that jobs, which
 //! are scripts that pause halfway, can hold on to the bot. Nothing keeps a cell borrowed across such a pause.
 
+mod aid;
 pub mod area;
 pub mod bag;
 mod beds;
@@ -64,6 +65,7 @@ pub mod trade;
 pub mod travel;
 mod trees;
 pub mod walk;
+mod walls;
 mod watch;
 pub mod work;
 
@@ -401,6 +403,7 @@ impl Bot {
     /// The server is done sending us in.
     pub fn on_spawned(&self) {
         self.is_here.set(true);
+        self.life.walls.reset_clock();
         // Until it hears that our loading screen is gone, the server takes us as still loading: we can't be hit, and mobs
         // ignore us.
         self.send(send::loading_screen(1, None));

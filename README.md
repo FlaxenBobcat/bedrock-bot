@@ -260,6 +260,8 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Guards a base | No | |
 | **Fighting** | | |
 | Fights mobs, and leaves a fight it's losing | Yes | |
+| A bot in good armour protects bots without any | Yes | |
+| Takes down the walls it hid behind once it's safe | Yes | |
 | Duels with a sword, a mace or crystals | Yes | |
 | Duels with TNT minecarts or ender pearls | Yes | |
 | Fights several players at once | Yes | |

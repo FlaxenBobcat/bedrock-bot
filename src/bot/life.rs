@@ -18,6 +18,7 @@ use super::places::Places;
 use super::stores::Stores;
 use super::survey::Scout;
 use super::trade::Traders;
+use super::walls::Walls;
 use super::work::Again;
 use crate::net::identity::Passport;
 use crate::path::router::Own;
@@ -378,6 +379,8 @@ pub struct Life {
     pub listeners: Listeners,
     /// Blocks we've put down ourselves on the way.
     pub own: RefCell<Own>,
+    /// Those of them that we put up around ourselves to hide.
+    pub(super) walls: Walls,
     pub buildings: Register,
     pub stores: Stores,
     pub traders: Traders,
@@ -419,6 +422,7 @@ impl Life {
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
             journal,
             own: RefCell::default(),
+            walls: Walls::default(),
             quiet: Cell::default(),
             stays_put: Cell::default(),
             last_reply: RefCell::default(),
