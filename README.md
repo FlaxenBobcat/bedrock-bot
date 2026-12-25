@@ -149,7 +149,7 @@ The table decides what's on offer. If it doesn't have the enchantment you asked 
 
 ### Repairing gear
 
-Say `Rex, repair your gear`, or name something, as in `repair your diamond pickaxe`. Two worn ones of the same plain item become one, which costs nothing and can be done anywhere. For anything else the bot uses an anvil within 48 blocks, or one near its home chest. There it uses the material the item is made of, such as diamonds for a diamond pickaxe, from its bag or the chests at home, and pays with its own levels. As for any player, an anvil breaks after a while. Things like bows, tridents and fishing rods have no such material, so they need a second worn one.
+Say `Rex, repair your gear`, or name something, as in `repair your diamond pickaxe`. Two worn ones of the same plain item become one, which costs nothing and can be done anywhere. For anything else the bot uses an anvil within 48 blocks, or one near its home chest. There it uses the material the item is made of, such as diamonds for a diamond pickaxe, from its bag or the chests at home, and pays with its own levels. As for any player, an anvil breaks after a while. An enchanted or named tool that's about to break is put away until it's repaired, and the bot makes a plain one to carry on with. Things like bows, tridents and fishing rods have no such material, so they need a second worn one.
 
 Enchantments and names stay on the item. The bot never uses up anything enchanted, named or held for a player to repair something else. `repair` without a name leaves out what's hardly worn, and plain wooden and stone things. To get your own gear repaired, give it to the bot, have it do the repair and ask for it back.
 

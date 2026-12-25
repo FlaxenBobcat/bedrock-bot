@@ -8,7 +8,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
-use super::bag::{food_points, spaced, weapon_score};
+use super::bag::{food_points, is_put_by, spaced, weapon_score};
 use super::entities::{Entity, LONG_AGO};
 use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
@@ -484,6 +484,21 @@ impl Bot {
         have
     }
 
+    /// The same, but for tools that are put by for a repair.
+    fn belongings_in_use(&self) -> Vec<(&'static str, i32)> {
+        let mut have = self.belongings();
+        for item in self.bag.items().iter() {
+            let name = self.bag.name_of(item);
+            if is_put_by(name, item)
+                && let Some(h) = have.iter_mut().find(|h| h.0 == name)
+            {
+                h.1 -= 1;
+            }
+        }
+        have.retain(|h| h.1 > 0);
+        have
+    }
+
     // ---- Getting things ----
 
     pub fn plan_for(&self, targets: &[(Token, i32)], blocked: &Blocked) -> Result<Vec<PlanStep>, String> {
@@ -491,7 +506,7 @@ impl Bot {
         let sight = self.sight();
         let water = sight.blocks.get("water").copied().filter(|&d| d <= 64.0);
         let means = Means {
-            have: self.belongings(),
+            have: self.belongings_in_use(),
             sight,
             water,
             pick: self.pick_level(),

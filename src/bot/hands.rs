@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
-use super::bag::{EFFICIENCY, Slot, enchantment, open_place, spaced, wear};
+use super::bag::{EFFICIENCY, Slot, enchantment, is_put_by, open_place, spaced, wear};
 use super::planner::{Token, fits, is_log, is_planks, tool_level};
 use super::script::{Step, turn, until, wait};
 use super::senses::effect;
@@ -160,19 +160,22 @@ impl Bot {
 
     // ---- Digging ----
 
+    /// The tools and all else in the bag that we may use up: not what's put by for a repair.
+    fn in_use(&self) -> Vec<(&'static str, crate::proto::packets::Item)> {
+        let items = self.bag.items();
+        items.iter().map(|i| (self.bag.name_of(i), i)).filter(|(name, i)| !is_put_by(name, i)).map(|(name, i)| (name, i.clone())).collect()
+    }
+
     /// The level of our best pickaxe. 0: we have none.
     pub fn pick_level(&self) -> u8 {
-        self.bag.slot_names().into_iter().map(|n| tool_level(n, "pickaxe")).max().unwrap_or(0)
+        self.in_use().into_iter().map(|t| tool_level(t.0, "pickaxe")).max().unwrap_or(0)
     }
 
     /// Uses left in our tools of a kind, of at least this level.
     pub fn uses_left(&self, kind: &str, level: u8) -> i32 {
-        let left = |item: &crate::proto::packets::Item| {
-            let name = self.bag.name_of(item);
-            let (uses, damage) = if tool_level(name, kind) >= level.max(1) { wear(name, item) } else { (0, 0) };
-            uses - damage
-        };
-        self.bag.items().iter().map(left).sum()
+        let is_one = |name: &str| tool_level(name, kind) >= level.max(1);
+        let worn = self.in_use().into_iter().filter(|t| is_one(t.0)).map(|(name, item)| wear(name, &item));
+        worn.map(|(uses, damage)| uses - damage).sum()
     }
 
     /// The slot of the quickest tool for a block, and the ticks it takes. No slot: a bare hand is as good.
@@ -205,7 +208,7 @@ impl Bot {
     fn digging_tools(&self) -> Vec<(usize, Tool)> {
         let as_tool = |(slot, item)| {
             let name = self.bag.name_of(item);
-            is_digging_tool(name).then(|| (slot, Tool { name, efficiency: enchantment(item, EFFICIENCY) }))
+            (is_digging_tool(name) && !is_put_by(name, item)).then(|| (slot, Tool { name, efficiency: enchantment(item, EFFICIENCY) }))
         };
         self.bag.items().iter().enumerate().filter_map(as_tool).collect()
     }
