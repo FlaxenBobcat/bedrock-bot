@@ -220,8 +220,9 @@ impl Bot {
         let drive = self.rides.drive.take();
         let (id, vehicle, at, _) = self.mount()?;
         let tick = self.tick.get();
-        // What seats us elsewhere, such as a pig, gives no trouble either.
-        self.position.set(vec3(at.x, at.y + if vehicle == Some(Vehicle::Horse) { ON_HORSE } else { IN_IT }, at.z));
+        // On any other animal, such as a llama, we sit up as on a horse. Any lower and we'd take ourselves for buried.
+        let seat = if matches!(vehicle, Some(Vehicle::Boat | Vehicle::Minecart)) { IN_IT } else { ON_HORSE };
+        self.position.set(vec3(at.x, at.y + seat, at.z));
         *self.body.borrow_mut() = Body::default();
         self.moved.borrow_mut().clear();
         if self.rides.moved.get().is_none_or(|(was, _)| distance(was, at) > 0.5) {

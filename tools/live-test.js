@@ -947,6 +947,9 @@ async function taming (server, bot) {
     await bot.order('tame', kind, String(n))
     const [said] = await until('its report', 200, () => /(I tamed|I had to give up).*/.exec(bot.log.slice(from))).catch(doing)
     if (!said.startsWith(`I tamed ${n === 1 ? 'a' : n} `)) throw new Error(said)
+    // Whoever is seated too low on an animal takes itself for buried, and digs through the floor.
+    await until('standing in the field afterwards', 10, async () => (await bot.state()).position?.y === y).catch(doing)
+    if (/digging myself out/.test(bot.log.slice(from))) throw new Error('it dug itself out of the ground')
     return food ? `${said} ${40 - await bot.has(new RegExp(`^${food}$`))} ${food} used` : said
   }
   // Only its owner can have a pet sit down. A tame one that's up comes along, also over a fence.
