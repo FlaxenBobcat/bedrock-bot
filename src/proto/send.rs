@@ -272,6 +272,10 @@ pub enum Change {
         times: u8,
         squares: Vec<(String, u16)>,
     },
+    /// Says which of the things a recipe makes is taken next, counted from 0. For a cake, 1 is the empty buckets.
+    Result {
+        which: u8,
+    },
     /// Takes an offer of a villager so many times, or what a recipe makes of the things in the crafting squares.
     Trade {
         recipe: u32,
@@ -313,6 +317,9 @@ pub fn item_request(id: i32, changes: &[Change]) -> Writer {
             Change::Consume { count, from } => {
                 w.varint(5).u8(5).u8(*count);
                 place(&mut w, from);
+            }
+            Change::Result { which } => {
+                w.varint(6).u8(6).u8(*which);
             }
             Change::Craft { recipe, times, squares } => {
                 w.varint(11).u8(13).varint(*recipe).u8(*times).varint(squares.len() as u32);
