@@ -35,9 +35,10 @@ module.exports = {
   bow: { about: 'A bow from sticks and string', land: true, kit: { string: 3 }, order: ['get', 'bow'], seconds: 180, check: has('bow') },
   clock: { about: 'A clock with an iron pickaxe and food', land: true, kit: { iron_pickaxe: 2, cooked_beef: 16, coal: 16 }, order: ['get', 'clock'], seconds: 900, check: has('clock') },
   cake: {
-    about: 'A cake from what lies about: a cow to milk, wheat, cane and eggs',
+    about: 'A cake from a cow, wheat, cane and an egg, with the three buckets back in its bag',
     kit: { bucket: 3, egg: 1, wheat: 3, sugar_cane: 2, oak_log: 4 }, order: ['get', 'cake'], seconds: 120,
-    ready: async (c) => { for (let i = 0; i < 3; i++) await c.summon('cow', 6 + i, 0, 3) }, check: has('cake')
+    ready: async (c) => { for (let i = 0; i < 3; i++) await c.summon('cow', 6 + i, 0, 3) },
+    check: async (c) => { const [cakes, buckets] = [await c.count('cake'), await c.count('bucket')]; return { ok: cakes === 1 && buckets === 3, note: `${cakes} cake, ${buckets} of 3 buckets` } }
   },
   iron16: { about: '16 raw iron with stone pickaxes. Three quarters of iron gear is this', land: true, kit: { stone_pickaxe: 3, stone_sword: 1, stone_axe: 1, cooked_beef: 16 }, order: ['mine', 'iron', '16'], seconds: 900, check: has('raw_iron', 16) },
   diamond3: { about: 'Three diamonds with an iron pickaxe', land: true, kit: { iron_pickaxe: 2, iron_sword: 1, cooked_beef: 16, coal: 16 }, order: ['mine', 'diamond', '3'], seconds: 900, check: has('diamond', 3) },

@@ -691,7 +691,9 @@ impl Planner {
                 return;
             }
             self.add(Way { token, smelt: true, recipe: None, needs: vec![(input, 1)], count: 1, size: 0 });
-        } else if r.block == "crafting_table" && r.output.len() == 1 {
+        } else if r.block == "crafting_table"
+            && r.output.iter().skip(1).all(|o| self.names.get(&o.id).is_some_and(|&n| n == "bucket")) // a cake gives the buckets back
+        {
             let size = match r.shape {
                 Some((width, height)) => width.max(height),
                 None if r.input.len() > 4 => 3,
