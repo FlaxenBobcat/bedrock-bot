@@ -127,7 +127,7 @@ enum Put {
 }
 
 /// We may dig our way through the site for as long as this is around.
-struct Way<'a>(&'a RefCell<Option<Opens>>);
+pub(super) struct Way<'a>(&'a RefCell<Option<Opens>>);
 
 impl Drop for Way<'_> {
     fn drop(&mut self) {
@@ -255,6 +255,7 @@ impl Bot {
         let tiles = pieces.iter().map(|p| p.tile + 1).max().unwrap_or(1);
         // Of a wide one, we go straight to the ground that's ours.
         if tiles == 1 {
+            let _way = self.open_up(&plan, origin, 1);
             self.go_to_site(area).await?;
         }
         // Read again: another bot may have begun it while we were on the way.
@@ -1022,7 +1023,7 @@ impl Bot {
 
     /// Until the result is dropped, we may dig our way through the ground a building goes into, for the lowest `below` of
     /// its layers. What's as planned stays, and rather through what's to go than through the rock around it.
-    fn open_up(&self, plan: &Arc<Blueprint>, origin: Pos, below: i32) -> Way<'_> {
+    pub(super) fn open_up(&self, plan: &Arc<Blueprint>, origin: Pos, below: i32) -> Way<'_> {
         if below > 0 {
             let plan = plan.clone();
             let opens = move |p: Pos, found: u16| {
