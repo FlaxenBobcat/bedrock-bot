@@ -219,7 +219,7 @@ const liveMap = (tools) => {
       toast('This browser can’t show the 3D view. It needs WebGL, which may be turned off in its settings.', true)
     }
     isOpening = false
-    if (solid) { mark(false); close() }
+    if (solid) { mark(false); close(); box.focus({ preventScroll: true }) }
     show()
   }
 
@@ -227,6 +227,7 @@ const liveMap = (tools) => {
     box.classList.toggle('deep', !!solid)
     $('in-3d').setAttribute('aria-pressed', !!solid)
     $('see-through').hidden = !solid
+    $('full').hidden = !solid || !document.fullscreenEnabled
     for (const id of ['fit', 'follow', 'mark']) $(id).disabled = !!solid
     if (!solid) return
     const at = ghost && corner()
@@ -235,8 +236,8 @@ const liveMap = (tools) => {
     $('clear-ground').checked = isClear ?? isUnder
     solid.show({
       dimension,
-      focus: { x: Math.floor(view.x), z: Math.floor(view.z) },
-      changed: landOf === dimension ? Math.max(0, ...land.values()) : 0,
+      focus: { x: Math.floor(view.x), z: Math.floor(view.z), y: all.find(d => d.in === dimension)?.at.y },
+      land: landOf === dimension ? land : new Map(),
       isClear: $('clear-ground').checked,
       ghost: ghost && { id: ghost.id, size: ghost.size, at, layer: layer() },
       everyone: all.filter(d => d.in === dimension).map(d => ({ name: d.name, at: d.at, colour: ink(d.round ? 'person' : d.cls.includes('trouble') ? 'bad' : 'accent') }))
@@ -292,7 +293,7 @@ const liveMap = (tools) => {
     const lost = state.people.filter(p => !p.at).map(p => p.name)
     const others = all.filter(d => d.in !== dimension)
     const where = DIMENSIONS.map((name, i) => [name, others.filter(d => d.in === i).map(d => d.name)]).filter(w => w[1].length)
-    const notes = [solid ? `Drag to turn, scroll to zoom, and drag with the right button (or two fingers) to move.${ghost ? ' Click the ground to place the building.' : ' Choose “Build” and a plan to see it here.'} Only the top of the land is known, so trees look like pillars and caves don’t show.` : ghost ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click to place the building.' : dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
+    const notes = [solid ? `Drag to turn, scroll to zoom, and move with W, A, S and D after a click on it, or by dragging with the right button (or two fingers). Full screen, the mouse looks around.${ghost ? ' Click the ground to place the building.' : ' Choose “Build” and a plan to see it here.'} Only the top of the land is known, so trees look like pillars and caves don’t show.` : ghost ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click to place the building.' : dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
     if (where.length) notes.push(`${where.map(([name, who]) => `In ${name}: ${both(who)}`).join('. ')}.`)
     if (lost.length) notes.push(`Position not known: ${both(lost)}.`)
     put($('map-note'), notes.join(' '))
@@ -558,6 +559,7 @@ const liveMap = (tools) => {
     solid = null
     show()
   }
+  $('full').onclick = () => solid?.fly()
   $('clear-ground').onchange = () => { isClear = $('clear-ground').checked; show() }
   $('ghost-find').onclick = find
   $('ghost-clear').onclick = () => { for (const k of ['x', 'y', 'z']) $(k).value = ''; hover = guessed = null; show() }
