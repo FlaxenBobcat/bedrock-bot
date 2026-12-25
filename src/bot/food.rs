@@ -521,7 +521,7 @@ impl Bot {
 
     /// With nothing to do, keeps the larder stocked. Called every tick that there's no job.
     pub fn look_after_needs(self: &Rc<Self>) {
-        if self.turn_in() || self.tend_trees() || self.keep_house() {
+        if self.leave_snow() || self.turn_in() || self.roost() || self.tend_trees() || self.keep_house() {
             return;
         }
         // There are no farms or cows in the Nether, and looking for some there is a good way to die.
@@ -542,7 +542,7 @@ impl Bot {
         let Some(mut trip) = before.with_nothing_to_do(is_free) else { return };
         let can_wait = !before.is_starving() && self.is_night();
         // Animals are hard to find in the dark, and archers aren't.
-        trip.far &= !can_wait;
+        trip.far &= !can_wait && t >= self.work.gather.next.wander.get();
         if can_wait && self.is_poorly_equipped() || !self.is_worth_it(trip) {
             return;
         }
@@ -550,7 +550,13 @@ impl Bot {
         let from = self.feet();
         self.start_job("stocking up on food", true, move |bot| async move {
             let _ = bot.stock_up(trip).await; // (it's in the log)
-            bot.work.gather.next.larder.set(bot.tick.get() + if bot.need().ready > before.ready { 2400 } else { 12000 });
+            // Having found nothing, we don't walk off again soon. But what comes by meanwhile isn't let go.
+            let has_more = bot.need().ready > before.ready;
+            let next = &bot.work.gather.next;
+            next.larder.set(bot.tick.get() + if has_more { 2400 } else { 600 });
+            if !has_more {
+                next.wander.set(bot.tick.get() + 12000);
+            }
             // Back to where we were left.
             if is_free && apart(bot.feet(), from) > 16.0 {
                 bot.travel(Goal::near(from, 4.0, 4), 4).await;

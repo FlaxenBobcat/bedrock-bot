@@ -52,6 +52,8 @@ pub(super) const MOST_TRIES: u32 = 4;
 /// Eats a golden apple with less health than this, and anything with less than that.
 const APPLE_AT: f64 = 12.0;
 const MEAL_AT: f64 = 17.0;
+/// The same against the dragon, whose breath goes through armour.
+const APPLE_IN_END: f64 = 14.0;
 
 /// How the hunt goes.
 #[derive(Default)]
@@ -77,6 +79,11 @@ impl Hunt {
 
     pub(super) fn is_won(&self) -> bool {
         self.slain.get()
+    }
+
+    /// We didn't see it die, but it has.
+    pub(super) fn note_slain(&self) {
+        self.slain.set(true);
     }
 
     /// Health as a part of the most it had. 1: we don't know.
@@ -315,7 +322,8 @@ impl Bot {
     /// A bite if we need one, still moving. None: we don't.
     pub(super) fn snack(&self, push: Option<Push>) -> Option<Step> {
         let left = self.health.get() + self.absorption.get();
-        let wants_apple = left <= APPLE_AT && self.tick.get() >= self.survival.next_rescue.get() && self.bag.healing_food().is_some();
+        let apple_at = if self.survival.hunt.is_after(DRAGON) { APPLE_IN_END } else { APPLE_AT };
+        let wants_apple = left <= apple_at && self.tick.get() >= self.survival.next_rescue.get() && self.bag.healing_food().is_some();
         let wants_meal = self.should_eat() && (self.health.get() <= MEAL_AT || self.hunger.get() <= 14.0);
         if !self.survival.is_eating() && !wants_apple && !wants_meal {
             return None;
@@ -425,6 +433,10 @@ impl Bot {
         turn(Step { using: true, push: push(), slow: USE_SLOW, ..Step::look(look) }).await;
         let mut last = self.tick.get();
         for drawn in 1..DRAW_TICKS + 20 {
+            if self.is_in_breath() {
+                self.hold_weapon();
+                return false;
+            }
             // Something more urgent came in between, and that lets the string down.
             if self.tick.get() - last != i64::from(drawn > 1) || self.bag.held_name() != "bow" {
                 return false;
