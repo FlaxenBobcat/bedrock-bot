@@ -122,6 +122,13 @@ impl Default for Blasts {
     }
 }
 
+impl Blasts {
+    /// They've had a crystal in their hand lately.
+    pub(super) fn are_expected(&self, tick: i64) -> bool {
+        tick - self.armed.get() <= ARMED
+    }
+}
+
 /// Somewhere to put a crystal, or first the obsidian for one.
 #[derive(Clone, Copy, Debug)]
 struct Spot {
@@ -281,13 +288,14 @@ impl Bot {
         Some(self.face(on_top(spot.on)))
     }
 
-    /// Behind a raised shield their crystals do nothing to us. So if they have any, it only comes down for blasts of our own.
+    /// Behind a raised shield their crystals do nothing to us. So if they have any, it only comes down for blasts of our own,
+    /// and for a blow when neither of us gets anywhere.
     pub(super) fn brace(&self, duel: &Duel, foe: &Foe) -> Option<Step> {
         let (tick, me, armed) = (self.tick.get(), self.position.get(), &duel.blasts.armed);
         if matches!(foe.held, "end_crystal" | "obsidian") {
             armed.set(tick);
         }
-        if tick - armed.get() > ARMED || !self.bag.has_shield() {
+        if !duel.blasts.are_expected(tick) || !self.bag.has_shield() || self.is_restless(duel) {
             return None;
         }
         self.survival.fight.lower_bow();
