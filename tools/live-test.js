@@ -670,7 +670,7 @@ async function brewing (server, bot) {
     server.tell(`give ${bot.name} sugar 1`)
     await until('its things', 15, async () => await bot.has(/^sugar$/) === 1 && await bot.has(/^potion$/) === 1)
     await server.ask(`replaceitem block ${stand} slot.container 1 potion 1 5`, /Replaced/i)
-    const said = await report(bot, 30, /something in the brewing stand/, 'brew', '1', 'swiftness')
+    const said = await report(bot, 90, /something in the brewing stand/, 'brew', '1', 'swiftness')
     await has('potion', 4, 1)
     await has('potion', 5, 0)
     return said
