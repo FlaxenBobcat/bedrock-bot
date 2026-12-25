@@ -258,6 +258,22 @@ const SENTENCES: &[(&str, &str)] = &[
     ("are you stuck", "?why"),
     ("you there?", "chat Yes, I'm here."),
     ("smelt some iron", "get iron_ingot 8"),
+    ("cook the beef", "get cooked_beef 8"),
+    ("cook 5 chicken", "get cooked_chicken 5"),
+    ("cook some potatoes", "get baked_potato 8"),
+    ("gt 10 cobble then put it in the chest", "get cobblestone 10; deposit"),
+    ("look after Alex", "guard Alex"),
+    ("get me sum wood", "fetch log 16; give log 16 @me"),
+    ("cna you brign me 16 cobblstone", "fetch cobblestone 16; give cobblestone 16 @me"),
+    ("i need 20 torches quick", "fetch torch 20; give torch 20 @me"),
+    ("what are you doing rn", "?doing"),
+    ("go to x 40 z -20", "goto 40 -20"),
+    ("go to x 40 y 64 z -20", "goto 40 64 -20"),
+    ("chop down 3 trees", "mine wood 15"),
+    ("cut down that tree", "mine wood 16"),
+    ("look after me", "guard @me"),
+    ("make a full set of iron tools", "gear iron"),
+    ("give me half your bread", "unknown I can't work out half of something. Say how many, such as \"give me 10 bread\"."),
     ("hows your health", "?how"),
     ("im being attacked", "guard @me"),
     ("get me 1 stack of wood and give it to Alex", "fetch log 64; give log 64 Alex"),
@@ -459,6 +475,8 @@ fn knows_who_is_spoken_to() {
     reads("come here Bob", "#", Address::Other, "");
     reads("protect Rex", "#", Address::NotAtAll, "protect Rex");
     reads("follow Alex", "#", Address::NotAtAll, "follow Alex");
+    reads("folow Alex", "#", Address::NotAtAll, "folow Alex");
+    reads("look after Alex", "#", Address::NotAtAll, "look after Alex");
     reads("give it to rex", "#", Address::NotAtAll, "give it to rex");
     reads("i need wood", "#", Address::NotAtAll, "i need wood");
     reads("!come", "#", Address::NotAtAll, "!come");

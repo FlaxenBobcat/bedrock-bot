@@ -85,7 +85,7 @@ impl Bot {
         }
     }
 
-    fn find_chest(&self, near: Vec3) -> Option<Pos> {
+    pub(super) fn find_chest(&self, near: Vec3) -> Option<Pos> {
         let found = self.world.borrow().find(|k| is_chest(k.name), near, 1);
         found.first().filter(|f| f.1 <= 10.0).map(|f| f.0)
     }
@@ -207,7 +207,9 @@ impl Bot {
 
     /// Puts everything except our armour and best sword into the chest nearest to a player, or to us.
     pub async fn deposit(self: &Rc<Self>, near: Vec3) -> Outcome {
-        let Some(chest) = self.find_chest(near) else { return GiveUp::because("I can't see a chest near you. Stand by one and ask again") };
+        let Some(chest) = self.find_chest(near).or_else(|| self.chest_meant()) else {
+            return GiveUp::because("I can't see a chest near you. Stand by one and ask again");
+        };
         let kind = self.open_chest(chest).await?;
         let sword = self.best_tool_of("sword");
         let Stored { stacks, left } = self.store(kind, |slot| Some(slot) == sword).await;
