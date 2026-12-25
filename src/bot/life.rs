@@ -17,6 +17,8 @@ use super::course::Plans;
 use super::places::Places;
 use super::stores::Stores;
 use super::survey::Scout;
+use super::trade::Traders;
+use super::walls::Walls;
 use super::work::Again;
 use crate::net::identity::Passport;
 use crate::path::router::Own;
@@ -63,6 +65,10 @@ pub struct Settings {
     pub auto_food: bool,
     /// Whether to keep track of the chests around home and put things away there when there's nothing to do.
     pub auto_store: bool,
+    /// Whether to harvest, light dark spots and restock the chests at home when there's nothing to do.
+    pub auto_chores: bool,
+    /// Whether to plant trees again where we've cut them.
+    pub replant_trees: bool,
     /// Go only for ore that's been in view, as a player would, and dig a branch mine for the rest. Without it the bot
     /// walks straight to whatever ore is in the map it has, hidden or not.
     pub only_ore_in_sight: bool,
@@ -96,6 +102,8 @@ impl Default for Settings {
             keep_away: Vec::new(),
             auto_food: true,
             auto_store: true,
+            auto_chores: true,
+            replant_trees: true,
             only_ore_in_sight: true,
             folder: PathBuf::from("."),
             scout: None,
@@ -164,9 +172,19 @@ impl Settings {
         self.names_file_or_own().with_file_name("places.json")
     }
 
+    /// The portals go with the places.
+    pub fn portals_file(&self) -> PathBuf {
+        self.places_file().with_file_name("portals.json")
+    }
+
     /// And so is what's in the chests.
     pub fn stores_file(&self) -> PathBuf {
         self.names_file_or_own().with_file_name("chests.json")
+    }
+
+    /// And what villagers sell.
+    pub fn traders_file(&self) -> PathBuf {
+        self.names_file_or_own().with_file_name("traders.json")
     }
 }
 
@@ -361,14 +379,19 @@ pub struct Life {
     pub listeners: Listeners,
     /// Blocks we've put down ourselves on the way.
     pub own: RefCell<Own>,
+    /// Those of them that we put up around ourselves to hide.
+    pub(super) walls: Walls,
     pub buildings: Register,
     pub stores: Stores,
+    pub traders: Traders,
     /// Pens whose animals we breed and may eat.
     pub(super) pens: Watched<Places>,
     /// The chest to fill.
     pub home: Cell<Option<Pos>>,
     /// Orders came from the panel: that's where the answers go too, rather than into the game's chat.
     pub quiet: Cell<bool>,
+    /// The last order was to stop, so we do no chores until the next one.
+    pub stays_put: Cell<bool>,
     pub last_reply: RefCell<String>,
     pub unfinished: RefCell<Option<Unfinished>>,
     pub progress: RefCell<Progress>,
@@ -393,12 +416,15 @@ impl Life {
             friends: Friends::new(Some(names_file)),
             buildings: Register::new(settings.buildings_file.clone().unwrap_or_else(|| settings.folder.join("buildings.json"))),
             stores: Stores::new(settings.stores_file()),
+            traders: Traders::new(settings.traders_file()),
             listeners: Listeners::new(settings.listen_file.clone()),
             pens: Watched::new(Some(settings.pens_file())),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
             journal,
             own: RefCell::default(),
+            walls: Walls::default(),
             quiet: Cell::default(),
+            stays_put: Cell::default(),
             last_reply: RefCell::default(),
             unfinished: RefCell::default(),
             progress: RefCell::default(),
@@ -462,6 +488,7 @@ mod tests {
         assert_eq!(s.keep_away[0].r, 50.0);
         assert_eq!(read(r#"{ "panelPort": 8431 }"#).panel_port, Some(8431));
         assert_eq!(read("{}").panel_port, Some(8420));
+        assert!(read("{}").auto_chores && !read(r#"{ "autoChores": false }"#).auto_chores);
         assert!(read("{}").only_ore_in_sight && !read(r#"{ "onlyOreInSight": false }"#).only_ore_in_sight);
     }
 

@@ -12,7 +12,7 @@ use super::blasts::TOTEM;
 use super::duel::Duel;
 use super::entities::{Entity, LONG_AGO};
 use super::script::{Look, Step};
-use super::survive::Errand;
+use super::survive::{Errand, Passage};
 use super::tactics::{Tactics, usual};
 use super::walk::{feet_of, flat, heading};
 use crate::game::physics::EYE;
@@ -356,7 +356,7 @@ struct Duty {
 impl Bot {
     // ---- What's dangerous ----
 
-    fn mob(&self, id: u64, e: &Entity) -> Foe {
+    pub(super) fn mob(&self, id: u64, e: &Entity) -> Foe {
         Foe {
             id,
             kind: e.kind,
@@ -417,6 +417,8 @@ impl Bot {
             // Sees a fight through.
             let is_same = fight.with.get().is_some_and(|w| w.0 == id);
             let range = if is_same { range + 4.0 } else { range };
+            // On the way through a portal, only what's close: going after the others keeps us in the Nether for good.
+            let range = if self.survival.passage.get() == Passage::No { range } else { range.min(CLOSE_RANGE) };
             // Some can't be got at, and walking up and down in front of them takes all night.
             if tick < e.dull && mob.far > REACH + 0.5 && !is_same && ward.is_none() {
                 continue;

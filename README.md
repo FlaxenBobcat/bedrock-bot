@@ -67,6 +67,10 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 |---|---|
 | `come`, `follow [player]`, `stop` | Comes to you, follows someone, or stops |
 | `goto <x> [y] <z>` | Goes to a place |
+| `ride boat [<x> <z>]` | Crosses water in a boat: an empty one nearby, its own, or one it makes. Walks the rest. A place's name or `home` works too |
+| `ride horse [<x> <z>]` | The same on a tame horse nearby. Give it a saddle if the horse has none |
+| `ride minecart [<x> <z>]` | The same in a minecart, as far as the rails go |
+| `ride off` | Gets off |
 | `surface` | Digs up to open sky |
 | `get <item> [count]` | Gets an item by mining, crafting, smelting, hunting or harvesting |
 | `plan <item> [count]` | Says what getting an item would take |
@@ -78,6 +82,8 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `harvest`, `plant <crop> [count]` | Harvests ripe crops and replants them, or plants new ones |
 | `pen` | Marks the fenced pen you're standing in as one to look after. `pen forget` undoes it. |
 | `breed [animal] [pairs]` | Feeds pairs of animals in the pen, so they have young |
+| `tame [animal] [count]` | Tames a wolf, cat, parrot, horse, donkey, mule or llama, or whichever of them is nearest |
+| `pets stay`, `pets follow` | Has the bot's own pets sit down where they are, or come along again |
 | `fish [count]` | Fishes nearby |
 | `sleep` | Sleeps until morning |
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
@@ -85,6 +91,9 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `bring <item> [count] [player]` | Takes something out of the chests at home and hands it over |
 | `store` | Puts away what it doesn't need, in the chests at home |
 | `chests` | Looks in all the chests at home again |
+| `villagers` | Goes round the villagers nearby and remembers what each of them buys and sells |
+| `trades [item]` | Says who sells or buys what. `trades mending` finds an enchanted book. |
+| `buy <item> [count]`, `sell <item> [count]` | Trades with the villager that has the best price. Without a number it buys one lot, or sells all it carries. |
 | `take <item> [count]`, `deposit` | Takes items from the nearest chest, or empties its bag into it |
 | `give <item> [count] [player]` | Hands over items. `give gear` gives spare gear, `give all` nearly everything. |
 | `return [player]` | Hands back what it picked up when you died |
@@ -94,6 +103,10 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `build <shape> <size> [material] [at x y z]` | Builds a `wall`, `floor`, `tower`, `bridge`, `stairs` or `house`, such as `build wall 10 3` |
 | `build base` | Builds a starter house with a bed, a crafting table, furnaces and a home chest |
 | `light [blocks] [home]` | Puts torches wherever mobs could spawn, up to 16 blocks away or as far as you say (48 at most). Add `at x y z` for another place. |
+| `nether`, `overworld` | Goes through a portal to the Nether, or back |
+| `portal [at x y z]` | Builds a Nether portal near you, or near a place, and lights it. `portal go` goes through the nearest one, and `portal list` says which it knows. |
+| `enchant <item> [with <enchantment>]` | Enchants an item at a table nearby or at home, with the best offer it has the levels for. Say `cheap` for the cheapest instead. |
+| `brew <potion> [long/strong] [splash] [count]` | Brews up to 12 potions at a brewing stand nearby or at home, such as `brew strong healing 3` |
 | `guard [player]` | Protects a player from mobs |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
@@ -107,6 +120,42 @@ It keeps its tools, weapons, armour, some food, torches, a stack of building blo
 
 Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
 
+### Trading with villagers
+
+Take a bot to a village and say `Rex, look at the villagers`. It walks up to each one within 48 blocks and remembers what they buy and sell. Your other bots know it too, as long as they run from the same console.
+
+Then say "buy 12 bread", "buy me a mending book" or "sell your wheat". The bot goes to the villager with the best price, and on to the next one if that one runs out. It pays with what it carries, and fetches the rest from the chests at home. It never uses anything enchanted or renamed as payment, or anything it's holding for a player. On its way to a villager's side it doesn't dig or build.
+
+Villagers don't trade while they sleep, and a baby or one without work has nothing to sell.
+
+### Enchanting
+
+Say `Rex, enchant your pickaxe with fortune`, or just `enchant your pickaxe` for the best offer. The bot uses an enchanting table within 48 blocks, or one near its home chest. It takes the item and up to 3 lapis lazuli from its bag or the chests at home, and pays with its own levels. It can enchant tools, weapons, armour and books, also armour it's wearing.
+
+The table decides what's on offer. If it doesn't have the enchantment you asked for, the bot says what it does have. Enchanting something else first, such as a book with `enchant book cheap`, changes the offers.
+
+### Brewing
+
+Say `Rex, brew 3 healing potions`. The bot uses a brewing stand within 48 blocks, or one near its home chest, if there's nothing in it already. It takes the ingredients from its bag or the chests at home, with nether wart and glass bottles or water bottles, fills the bottles at water nearby, and waits at the stand until they're done. Each step takes 20 seconds. If something is missing, it says what before it starts. Tell it to stop and it takes its bottles back out.
+
+It can brew healing, regeneration, strength, swiftness, fire resistance, night vision, water breathing, slow falling, leaping, invisibility, poison, weakness, harming and slowness. Add `long` (redstone) or `strong` (glowstone dust) where the game has such a potion, and `splash` (gunpowder) for ones to throw. The stand burns blaze powder: one is enough for 20 steps.
+
+### Chores around home
+
+After two minutes with nothing to do, a bot within 48 blocks of its home chest looks for something useful to do there. It only does this by day, and only when it's healthy and has room in its bag:
+
+- **Crops:** harvests what's ripe within 32 blocks, plants it again and puts the harvest in the chests.
+- **Dark spots:** puts up to 24 torches at a time where mobs could spawn, up to 16 blocks from the chest. It uses the torches it has or finds in the chests. If you take one away, it won't put another there until the console is restarted.
+- **Running low:** gets more when the chests have fewer than 32 logs, 64 cobblestone or 16 torches. It gets those at least 40 blocks from home, so it leaves no holes in your garden.
+
+Each chore is for one bot at a time, so the others don't all run after it. A bot drops its chore as soon as you give it an order. Tell it to stop, and it does no chores until its next order.
+
+It doesn't break anything it can tell was built, and puts torches only on natural ground and rock. It does harvest your crops, so if you want a field left alone, add it to `keepAway`. To turn chores off, untick **Do chores around home** under **Settings**.
+
+### Trees
+
+A bot plants a tree again wherever it has cut one down. It does this once it has nothing else to do, so getting wood takes no longer, or as part of the job for `area chop` and for a `farm` without a number. If it has no sapling, it picks leaves until one drops. It doesn't plant within three blocks of its own buildings or on land it was told to clear, and it leaves out mangroves.
+
 ### Keeping animals
 
 Stand in a pen that has a fence and a gate all the way round, and say `Rex, this is our pen`. All your bots look after it from then on:
@@ -117,13 +166,31 @@ Stand in a pen that has a fence and a gate all the way round, and say `Rex, this
 
 Animals in any other pen are left alone.
 
+### Going to the Nether
+
+Say `Rex, go to the Nether`, and the bot walks to the nearest portal it knows or can see and goes through. `Rex, go back to the Overworld` brings it home the same way. It remembers where each portal comes out, and bots run from the same console share that.
+
+`Rex, build a portal` makes one near you: 10 obsidian, lit with flint and steel or a fire charge. What it doesn't have it takes from the chests at home or gets itself, and for obsidian that means a diamond pickaxe, so it's a lot quicker if you hand it some.
+
+In the Nether it keeps away from lava and fire where there's room, doesn't jump over lava, and wears a piece of golden armour if it carries one, so piglins leave it alone. It doesn't gather anything there by itself yet.
+
+### Taming animals
+
+Say `Rex, tame a wolf`. The bot looks for one if there's none in sight.
+
+- Wolves take bones, cats take raw cod or salmon, and parrots take seeds. The bot uses what's in its bag or the chests at home, and otherwise goes and gets some.
+- Horses, donkeys, mules and llamas take no food. The bot gets on until they stop throwing it off. After that anyone can ride a horse, donkey or mule with a saddle.
+- A wolf, cat or parrot belongs to the bot that tamed it, and the game has no way to pass it on to you. It follows that bot. Say `Rex, tell your pets to stay` to leave them somewhere.
+
+It leaves alone animals that are tame already, have a name, or are on a lead.
+
 ### Building from a plan
 
 Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. A file may be up to 256 MB, and a plan up to 2048 blocks long and wide, 512 high, and 200 million blocks of space in all, counting the empty ones. The bot gets the materials, clears the site and builds it in survival. Below the ground it digs out the rooms and leaves the rock around them, also where a plain block would be hidden behind the walls. The console shows how much of a plan counts as rooms, and you can have everything cleared instead. Give the same order again to repair the building or carry on with it.
 
 In the console the plan is also drawn on the map, at its real size. Click the map where its middle should go, and X, height and Z are filled in. The slider shows one layer at a time, and “Put this layer at ground level” sets the height by it, for a plan that has a cellar or lies underground.
 
-“3D view” turns the map into the land with the building on it, as a see-through ghost that moves along when you change the numbers. The slider cuts it off at a layer, and “See through the ground” shows what’s below.
+“3D view” turns the map into the land with the building on it, as a see-through ghost that moves along when you change the numbers. The slider cuts it off at a layer, and “See through the ground” shows what’s below. Land is shown up to 32 chunks away, as far as the bots have seen it. W, A, S and D move you about, and “Full screen” lets you fly through it with the mouse to look around.
 
 ## Features
 
@@ -135,7 +202,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Joins, and rejoins after a restart | Yes | |
 | Signs in with a Microsoft account | Yes | |
 | Comes with ten skins, so bots don't look the same | Yes | |
-| Up to 48 bots at once | Yes | |
+| Up to 48 bots at once, or as many as you set | Yes | |
 | Control from the console | Yes | |
 | Draws a map of the land the bots have seen | Yes | |
 | Sends bots to a spot clicked on the map | Yes | |
@@ -159,8 +226,9 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Remembers named places | Yes | |
 | Leads you to a place | Yes | |
 | Tries another way when it's stuck | Yes | |
-| Uses boats, horses or minecarts | No | |
-| Goes to the Nether by itself | No | |
+| Uses boats, horses or minecarts | Yes | |
+| Goes to the Nether and back by itself | Yes | |
+| Builds and lights a Nether portal | Yes | |
 | **Gathering and crafting** | | |
 | Gets and crafts items from nothing | Yes | |
 | Makes a full set of iron gear | Yes | |
@@ -170,7 +238,9 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Lights the tunnels it works in | Yes | |
 | Lights an area so mobs can't spawn | Yes | |
 | Mines only ore it has seen | Yes | |
-| Enchants, repairs gear or brews potions | No | |
+| Enchants gear at an enchanting table | Yes | |
+| Brews potions at a brewing stand | Yes | |
+| Repairs gear | No | |
 | **Farming and storage** | | |
 | Harvests and plants crops | Yes | |
 | Collects an item and stores it in its chest | Yes | |
@@ -179,9 +249,9 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Brings you things from the chests | Yes | |
 | Sorts items into different chests | Yes | |
 | Chops, harvests or clears land marked out on the map | Yes | |
-| Replants trees | No | |
+| Replants trees | Yes | |
 | Breeds the animals in a pen, and only eats what's over two grown ones of each | Yes | |
-| Tames animals | No | |
+| Tames wolves, cats, parrots, horses, donkeys, mules and llamas | Yes | |
 | **Building** | | |
 | Builds from a schematic | Yes | |
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |
@@ -190,6 +260,8 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Guards a base | No | |
 | **Fighting** | | |
 | Fights mobs, and leaves a fight it's losing | Yes | |
+| A bot in good armour protects bots without any | Yes | |
+| Takes down the walls it hid behind once it's safe | Yes | |
 | Duels with a sword, a mace or crystals | Yes | |
 | Duels with TNT minecarts or ender pearls | Yes | |
 | Fights several players at once | Yes | |
@@ -199,11 +271,11 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Hands you items | Yes | |
 | Brings back your things after you die | Yes | |
 | Offers food, a totem or a spare tool | Yes | |
-| Trades with villagers | No | |
+| Buys from villagers and sells to them, at the best price it knows | Yes | |
 | Warns you about danger | No | |
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
-| Finds its own jobs when idle | No, only food, sleep and gear | |
+| Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
 | Runs jobs on a schedule | No | |
 
 ## Run it from the code
@@ -232,8 +304,11 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoRespawn` | `false` to stay dead after dying |
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
+| `autoChores` | `false` to stop it doing chores around home when it has nothing to do. The console has this under **Settings**. |
+| `replantTrees` | `false` to stop it planting trees again where it has cut them |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |
+| `maxBots` | How many bots may run at once, `48` unless you set it and 500 at most. The console has this under **Settings**. If the server gets so busy that bots don't get in, raise `joinSeconds` too. |
 | `keepAway` | Places to leave alone, such as `[{ "x": 0, "z": 0, "r": 50 }]` |
 
 These environment variables move things: `CONSOLE_PORT` (8440), `CONSOLE_CONFIG` (`config.json`), `CONSOLE_DATA` (`bots`) and `CONSOLE_SIGN_IN` (`auth-cache`). `CONSOLE_OUTSIDE=1`, which the Docker image sets, lets other computers on your network open the page.
@@ -255,6 +330,6 @@ Copyright (c) 2026 FlaxenBobcat and jwf-ctrl. Free software under version 3 of t
 
 ## Credits
 
-The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory and for breeding animals come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The 3D view is drawn with [three.js](https://threejs.org), and the idea for it comes from [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) by PrismarineJS. The ten skins were drawn for this project and have the same licence as the code.
+The first bot was built on [bedrock-protocol](https://github.com/PrismarineJS/bedrock-protocol) by PrismarineJS. The game data comes from [minecraft-data](https://github.com/PrismarineJS/minecraft-data). Some of the fighting ideas come from the AI PvP Bot by Ash Blast. The ideas for the chest memory, for breeding animals, for enchanting, for brewing and for trading with villagers come from [BedrockBot](https://github.com/RAZKOM/BedrockBot) by RAZKOM. The 3D view is drawn with [three.js](https://threejs.org), and the idea for it comes from [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) by PrismarineJS. The ten skins were drawn for this project and have the same licence as the code.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.

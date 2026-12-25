@@ -128,10 +128,14 @@ pub struct Work {
     pub(super) cause: RefCell<String>,
     pub gather: super::gather::Memory,
     pub(super) pens: super::pens::Memory,
+    pub(super) trading: super::trade::Memory,
+    pub(super) pets: super::tame::Memory,
     /// What building has taught about which click gives which block.
     pub lessons: RefCell<super::build::aim::Lessons>,
     pub(super) watch: super::watch::Watch,
     pub(super) house: super::housekeeping::House,
+    pub(super) chores: super::chores::Chores,
+    pub(super) stumps: super::trees::Stumps,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,
     /// We're lighting a whole area, by a plan.
@@ -262,13 +266,14 @@ impl Bot {
         self.note_bag();
         let lost = had_things(self.work.carried.get(), self.tick.get()).then_some(place);
         let died = self.tick.get();
+        let dimension = self.world.borrow().dimension;
         let bot = self.clone();
         drop(job.run);
         let run = Script::new(async move {
             until(200, || bot.health.get() > 0.0).await;
             wait(20).await;
             // With "keep inventory" on there's nothing to go back for.
-            if let Some(place) = lost
+            if let Some(place) = lost.filter(|_| bot.world.borrow().dimension == dimension)
                 && bot.bag.items().iter().all(Item::is_empty)
             {
                 bot.go_back_for(place, died).await;
@@ -301,8 +306,11 @@ impl Bot {
 
     /// The job's step for this tick. None: there's no job.
     pub fn work_step(self: &Rc<Self>) -> Option<Step> {
-        if !self.is_working() {
+        if !self.is_working() && !self.is_riding() {
             self.look_after_needs();
+        }
+        if !self.is_working() && !self.is_riding() {
+            self.do_chores();
         }
         if self.is_working()
             && let Some(step) = self.watch_job()

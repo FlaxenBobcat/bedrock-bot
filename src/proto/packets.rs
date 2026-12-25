@@ -121,6 +121,12 @@ pub mod entity_event {
     pub const TOTEM: u8 = 65;
 }
 
+/// What `Event::Link` can be about.
+pub mod link {
+    /// The rider got off, or was thrown.
+    pub const OFF: u8 = 0;
+}
+
 /// What `Event::Animate` shows.
 pub mod animate {
     pub const SWING: u8 = 1;
@@ -140,6 +146,9 @@ pub mod screen {
     pub const CONTAINER: i32 = 0;
     pub const WORKBENCH: i32 = 1;
     pub const FURNACE: i32 = 2;
+    pub const ENCHANTING: i32 = 3;
+    pub const BREWING: i32 = 4;
+    pub const TRADING: i32 = 15;
     pub const BLAST_FURNACE: i32 = 27;
     pub const SMOKER: i32 = 28;
 }
@@ -238,6 +247,17 @@ pub struct ResponseSlot {
     pub stack_id: Option<i32>,
 }
 
+/// What an enchanting table offers for the item on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    /// The level it takes. What it costs is another matter: one level for the first offer, two for the second, three for the third.
+    pub level: i32,
+    /// Ids and levels.
+    pub enchantments: Vec<(u8, u8)>,
+    /// What to call it when choosing it.
+    pub id: u32,
+}
+
 #[derive(Debug)]
 pub enum Event<'a> {
     NetworkSettings,
@@ -267,6 +287,7 @@ pub enum Event<'a> {
     MobEquipment { id: u64, item: Item, slot: u8, window: i32 },
     MobArmour { id: u64, worn: [Item; 4] },
     Animate { id: u64, action: u8 },
+    Link { ridden: i64, rider: i64, kind: u8 },
     Respawn { position: Vec3, state: u8, id: u64 },
     Health(i32),
     DeathInfo { cause: String },
@@ -280,12 +301,17 @@ pub enum Event<'a> {
     Sound { sound: String, position: Vec3, data: i32, kind: String },
     ContainerOpen { window: i32, kind: i32, at: Pos },
     ContainerClose { window: i32 },
+    /// What a villager offers, and the level it has: 0 to 4.
+    Trades { window: i32, level: i32, who: i64, title: String, offers: Tag },
     Hotbar { slot: u32, select: bool },
     InventoryContent { window: i32, items: Vec<Item> },
     InventorySlot { window: i32, slot: u32, item: Item },
     InventoryChanged,
+    /// How far along something in an open screen is: which of its numbers, and what it is now.
+    ContainerData { property: i32, value: i32 },
     ItemRegistry(Vec<(String, i32)>),
     Crafting(Vec<Recipe>),
+    Offers(Vec<Offer>),
     Responses(Vec<Response>),
     PlayerList(Vec<PlayerRecord>),
     PlayerLocation { unique_id: i64, position: Option<Vec3> },
@@ -373,6 +399,8 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         32 => Event::MobArmour { id: r.varint64()?, worn: [Item::read(r)?, Item::read(r)?, Item::read(r)?, Item::read(r)?] },
         39 => Event::SetEntityData { id: r.varint64()?, metadata: metadata(r)? },
         40 => Event::SetEntityMotion { id: r.varint64()?, velocity: r.vec3()? },
+        // Someone got on something, or off it. These are unique ids.
+        41 => Event::Link { ridden: r.zigzag64()?, rider: r.zigzag64()?, kind: r.u8()? },
         42 => Event::Health(r.zigzag32()?),
         44 => {
             let action = r.u8()?;
@@ -393,10 +421,25 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
             r.option(Item::read)?;
             Event::InventorySlot { window, slot, item: Item::read(r)? }
         }
+        51 => {
+            r.i8()?;
+            Event::ContainerData { property: r.zigzag32()?, value: r.zigzag32()? }
+        }
         52 => Event::Crafting(crafting(r)?),
         58 => level_chunk(r)?,
         61 => Event::ChangeDimension { dimension: r.zigzag32()?, position: r.vec3()?, respawn: r.bool()?, loading_screen: r.option(Reader::lu32)? },
         63 => Event::PlayerList(player_list(r)?),
+        80 => {
+            let window = r.i8()?.into();
+            r.i8()?;
+            r.zigzag32()?;
+            let level = r.zigzag32()?;
+            let who = r.zigzag64()?;
+            r.zigzag64()?;
+            let title = r.string()?;
+            r.bytes(2)?;
+            Event::Trades { window, level, who, title, offers: nbt::read(r, Form::Var)? }
+        }
         111 => {
             let id = r.varint64()?;
             let (x, y, z) = (r.option(Reader::lf32)?, r.option(Reader::lf32)?, r.option(Reader::lf32)?);
@@ -408,6 +451,7 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
         115 => Event::Latency { timestamp: r.lu64()?, needs_response: r.bool()? },
         123 => Event::Sound { sound: r.string()?, position: r.vec3()?, data: r.zigzag32()?, kind: r.string()? },
         143 => Event::NetworkSettings,
+        146 => Event::Offers(r.list(offer)?),
         148 => Event::Responses(r.list(response)?),
         161 => {
             let vehicle = r.u8()? != 0;
@@ -635,6 +679,18 @@ fn response(r: &mut Reader) -> Read<Response> {
     Ok(Response { status, request_id, containers: containers.unwrap_or_default() })
 }
 
+fn offer(r: &mut Reader) -> Read<Offer> {
+    let level = r.varint()? as i32;
+    r.li32()?;
+    // Those that work when worn, when held, and by themselves.
+    let mut enchantments = Vec::new();
+    for _ in 0..3 {
+        enchantments.extend(r.list(|r| Ok((r.u8()?, r.u8()?)))?);
+    }
+    r.sized()?;
+    Ok(Offer { level, enchantments, id: r.varint()? })
+}
+
 fn clocks(r: &mut Reader) -> Read<Vec<Clock>> {
     const TIMES: u32 = 0;
     const ALL: u32 = 1;
@@ -807,6 +863,23 @@ mod tests {
             let Ok(Some(Event::UpdateBlock { at, block, layer })) = read(&packet) else { panic!("not a block") };
             assert_eq!((at, block, layer), (pos(1, 64, -2), 300, 0));
         }
+    }
+
+    #[test]
+    fn a_villager_shows_its_offers() {
+        // Window 3, level 1, villager -2, player 1, its title, two switches, and a tree with nothing in it.
+        let packet = [&[80, 3, 15, 0, 2, 3, 2, 23][..], b"entity.villager.librarian"[..23].as_ref(), &[1, 1, 10, 0, 0]].concat();
+        let Ok(Some(Event::Trades { window, level, who, title, offers })) = read(&packet) else { panic!("no offers") };
+        assert_eq!((window, level, who, title.as_str()), (3, 1, -2, "entity.villager.librari"));
+        assert_eq!(offers, Tag::Compound(Vec::new()));
+    }
+
+    #[test]
+    fn an_enchanting_table_says_what_it_offers() {
+        // Level 16 for silk touch and unbreaking 2, which work when held, and efficiency 1, which works by itself.
+        let packet = [&[146, 1, 1, 16, 0, 4, 0, 0, 0, 2, 16, 1, 17, 2, 1, 15, 1, 4][..], b"wet ", &[169, 37]].concat();
+        let Ok(Some(Event::Offers(offers))) = read(&packet) else { panic!("no offers") };
+        assert_eq!(offers, [Offer { level: 16, enchantments: vec![(16, 1), (17, 2), (15, 1)], id: 4777 }]);
     }
 
     #[test]

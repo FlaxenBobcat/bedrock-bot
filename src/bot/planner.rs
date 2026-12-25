@@ -295,7 +295,7 @@ fn real_drops(block: &str) -> Option<&'static [Token]> {
 fn hopeless(token: &str) -> Option<&'static str> {
     static REASONS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         [
-            (r"^(blaze_|nether|quartz|glowstone|magma_cream|ghast_tear|soul_|crimson_|warped_|shroomlight|ancient_debris|wither_|crying_obsidian|polished_blackstone|blackstone|basalt|gilded|respawn_anchor|lodestone|potion|brewing_stand|piglin|weeping|twisting|netherite)", "it only comes from the Nether, and I stay in the Overworld"),
+            (r"^(blaze_|nether|quartz|glowstone|magma_cream|ghast_tear|soul_|crimson_|warped_|shroomlight|ancient_debris|wither_|crying_obsidian|polished_blackstone|blackstone|basalt|gilded|respawn_anchor|lodestone|potion|brewing_stand|piglin|weeping|twisting|netherite)", "it only comes from the Nether, and I can't gather things there yet"),
             (r"^(elytra|shulker|chorus|popped|purpur|end_|dragon)", "it only comes from the End"),
             (r"^(ice|packed_ice|blue_ice|grass_block|mycelium|podzol|\w+_ore|bee_nest|sculk\w*|\w*coral\w*|glass_pane_silk|turtle_egg)$", "it needs a silk touch tool"),
             (r"^(vine|\w+_leaves|seagrass|glow_lichen|hanging_roots|shears_only)$", "it has to be cut with shears, which I do not use"),
@@ -1181,7 +1181,10 @@ impl Planning<'_> {
         let (coal, wood) = (burn(8.0), burn(1.5));
         let spare = self.held("fuel");
         let mut fuel = ("fuel", coal);
-        if spare < coal {
+        // Charcoal is made with wood: burning a piece for every piece we make would go on for ever.
+        if self.draft.steps.iter().any(|s| is_smelt(&s) && is_coal(s.token)) {
+            fuel = ("planks", wood);
+        } else if spare < coal {
             let each = |token| self.cost.get(token).copied().unwrap_or(f64::INFINITY);
             let lacking = wood - self.held("planks");
             let wood_cost = if lacking > 0 { f64::from(lacking) * each("planks") } else { 0.0 };
@@ -1367,5 +1370,14 @@ mod tests {
         let have = vec![("raw_iron", 3), ("raw_iron_block", 1), ("coal", 4), ("furnace", 4)];
         let plan = planner.plan(&[("iron_pickaxe", 1), ("iron_chestplate", 1)], &Means { have, ..Default::default() }).expect("a plan");
         assert_all_before_the_fire(&plan, "raw_iron");
+    }
+
+    #[test]
+    fn charcoal_is_not_made_by_burning_charcoal() {
+        let planner = knows(&[("charcoal", true, &[("log", 1)], 1), ("planks", false, &[("log", 1)], 4)]);
+        let mut means = means(&[("charcoal", 15), ("furnace", 4)], None);
+        means.furnaces = 4;
+        let plan = planner.plan(&[("charcoal", 16)], &means).expect("a plan");
+        assert_eq!(describe(&plan), "gather 2 logs; smelt 1 charcoal; craft 1 planks");
     }
 }

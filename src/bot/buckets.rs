@@ -66,7 +66,7 @@ impl Bot {
     }
 
     /// The nearest source that will do: open to the air, and one we haven't given up on.
-    fn source_of(&self, liquid: Liquid, will_do: impl Fn(Pos) -> bool) -> Option<Pos> {
+    pub(super) fn source_of(&self, liquid: Liquid, will_do: impl Fn(Pos) -> bool) -> Option<Pos> {
         let is_lava = liquid == Liquid::Lava;
         let near = {
             let world = self.world.borrow();
@@ -178,6 +178,9 @@ impl Bot {
 
     /// Makes so many blocks of obsidian and takes them: water over a pool of lava, then the pickaxe.
     pub(super) async fn make_obsidian(self: &Rc<Self>, count: i32) -> Outcome {
+        if self.is_in_nether() {
+            return GiveUp::because("water dries up in the Nether, so I can't make obsidian here");
+        }
         let target = self.count("obsidian") + count;
         let mut made: Vec<Pos> = Vec::new();
         let mut misses = 0;

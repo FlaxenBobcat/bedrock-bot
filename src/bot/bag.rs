@@ -10,11 +10,12 @@ use std::sync::{Arc, LazyLock, Mutex};
 use rustc_hash::FxHashMap;
 
 use super::Bot;
+use super::craft::stack_size;
 use super::food::meal_points;
 use super::script::until;
 use crate::game::data::data;
 use crate::proto::nbt::Tag;
-use crate::proto::packets::{Item, Response, window};
+use crate::proto::packets::{Item, Offer, Response, screen, window};
 use crate::proto::send::{self, Change, container};
 
 pub const BAG_SIZE: usize = 36;
@@ -242,6 +243,14 @@ pub struct Bag {
     pub screen: Cell<Option<Screen>>,
     /// What's in the furnace or chest that's open.
     container: RefCell<Vec<Item>>,
+    /// What the enchanting table that's open offers.
+    offers: RefCell<Vec<Offer>>,
+    /// The numbers of the open screen: for a brewing stand the ticks left, and how many more times its fuel will do.
+    dials: Cell<[i32; 2]>,
+    /// What's in the brewing stand that's open is ours, so it comes back when we're told to stop.
+    pub(super) is_brewing: Cell<bool>,
+    /// Close the screen as soon as the server has answered: something is on its way into it.
+    closing: Cell<bool>,
     /// Sent as soon as the screen is open.
     after_open: RefCell<Option<(i32, Change)>>,
     request: RefCell<Option<Request>>,
@@ -430,7 +439,36 @@ impl Bag {
             .or_else(|| takes_risks(hunger, health).then(|| self.best(risky_food)).flatten())
     }
 
+    pub(super) fn offers(&self) -> Vec<Offer> {
+        self.offers.borrow().clone()
+    }
+
+    pub(super) fn dials(&self) -> [i32; 2] {
+        self.dials.get()
+    }
+
+    fn is_open(&self, kind: i32) -> bool {
+        self.screen.get().is_some_and(|s| s.kind == kind)
+    }
+
+    /// Whether the open screen is one that loses, or leaves behind, what we don't take out again.
+    fn is_table_open(&self) -> bool {
+        self.is_open(screen::ENCHANTING) || self.is_brewing.get() && self.is_open(screen::BREWING)
+    }
+
     // ---- What the server tells us ----
+
+    pub fn on_dial(&self, property: i32, value: i32) {
+        let mut dials = self.dials.get();
+        if let Some(dial) = usize::try_from(property).ok().and_then(|i| dials.get_mut(i)) {
+            *dial = value;
+        }
+        self.dials.set(dials);
+    }
+
+    pub fn on_offers(&self, offers: Vec<Offer>) {
+        *self.offers.borrow_mut() = offers;
+    }
 
     pub fn on_content(&self, window: i32, items: Vec<Item>) {
         if self.screen.get().is_some_and(|s| s.window == window) {
@@ -511,20 +549,34 @@ pub fn wear(name: &str, item: &Item) -> (i32, i32) {
 /// The number the game has for the enchantment.
 pub const EFFICIENCY: i64 = 15;
 
+/// The enchantments on an item, by number, and their levels.
+pub fn enchantments(item: &Item) -> Vec<(i64, i32)> {
+    let details = item.details();
+    let Some(Tag::List(list)) = details.as_ref().and_then(|d| d.get("ench")) else { return Vec::new() };
+    let int = |e: &Tag, name| e.get(name).and_then(Tag::int);
+    list.iter().filter_map(|e| Some((int(e, "id")?, int(e, "lvl")?.clamp(0, 10) as i32))).collect()
+}
+
 /// The level of an enchantment on an item. 0: it hasn't got it.
 pub fn enchantment(item: &Item, id: i64) -> i32 {
-    let details = item.details();
-    let list = match details.as_ref().and_then(|d| d.get("ench")) {
-        Some(Tag::List(list)) => list.as_slice(),
-        _ => &[],
-    };
-    let int = |e: &Tag, name| e.get(name).and_then(Tag::int);
-    list.iter().find(|e| int(e, "id") == Some(id)).and_then(|e| int(e, "lvl")).map_or(0, |l| l.clamp(0, 10) as i32)
+    enchantments(item).into_iter().find(|e| e.0 == id).map_or(0, |e| e.1)
 }
 
 /// The name of a slot in a request while a screen is open, when all of ours have the same.
 pub fn open_place(bag: &Bag, slot: usize) -> send::Place {
     send::Place { kind: container::HOTBAR_AND_INVENTORY, slot: slot as u8, stack_id: bag.items.borrow()[slot].stack_id.unwrap_or(0) }
+}
+
+/// What a request calls a slot of an enchanting table, or of a brewing stand but for its fuel.
+pub(super) fn table_place(kind: i32, slot: usize, stack_id: i32) -> Option<send::Place> {
+    let (kind, slot) = match (kind, slot) {
+        (screen::ENCHANTING, 0) => (container::ENCHANTING_INPUT, 14),
+        (screen::ENCHANTING, 1) => (container::ENCHANTING_LAPIS, 15),
+        (screen::BREWING, 0) => (container::BREWING_INPUT, 0),
+        (screen::BREWING, 1..=3) => (container::BREWING_RESULT, slot as u8),
+        _ => return None,
+    };
+    Some(send::Place { kind, slot, stack_id })
 }
 
 fn place(bag: &Bag, slot: Slot) -> send::Place {
@@ -548,6 +600,9 @@ impl Bot {
     /// Sees to what has waited long enough. Called every tick.
     pub fn mind_bag(&self) {
         let (bag, tick) = (&self.bag, self.tick.get());
+        if bag.closing.get() && !bag.is_waiting() {
+            self.close_screen();
+        }
         if bag.refresh_wanted.get() && tick - bag.refreshed.get() >= 20 {
             bag.refresh_wanted.set(false);
             bag.refreshed.set(tick);
@@ -577,6 +632,18 @@ impl Bot {
         // A refused move is worth trying again once either item has changed.
         let key = (from, to, source.stack_id, there.stack_id);
         let tick = self.tick.get();
+        // Things only move about once nothing is left on a table, as moving ends with closing the screen.
+        // A brewing stand keeps what's in it, and goes on meanwhile.
+        if bag.is_open(screen::BREWING) {
+            if !bag.is_waiting() {
+                self.leave_screen();
+            }
+            return false;
+        }
+        if bag.is_table_open() {
+            self.close_screen();
+            return false;
+        }
         if bag.is_waiting() || source.is_empty() || bag.failed.borrow().get(&key).is_some_and(|&at| tick - at < SULK) {
             return false;
         }
@@ -622,9 +689,54 @@ impl Bot {
         }
     }
 
+    /// Closes whatever screen is open. What's still on an enchanting table then would be lost, so that comes back first, and
+    /// so do our bottles from a brewing stand.
     pub fn close_screen(&self) {
+        let is_table = self.bag.is_table_open();
+        // Something may be on its way there: then it's closed once the server has answered.
+        self.bag.closing.set(is_table && self.bag.is_waiting());
+        if self.bag.closing.get() {
+            return;
+        }
+        if is_table {
+            self.clear_table();
+        }
+        self.bag.is_brewing.set(false);
+        self.leave_screen();
+    }
+
+    /// Closes the screen and leaves everything as it is.
+    pub(super) fn leave_screen(&self) {
+        self.bag.dials.set([0; 2]);
         if let Some(screen) = self.bag.screen.take() {
             self.send(send::close_container(screen.window, screen.kind));
+        }
+    }
+
+    /// Takes back what's on the table that's open.
+    fn clear_table(&self) {
+        let kind = self.bag.screen.get().map_or(screen::ENCHANTING, |s| s.kind);
+        let mut taken = Vec::new();
+        let mut changes = Vec::new();
+        for (slot, item) in self.bag.container().iter().enumerate().filter(|s| !s.1.is_empty()) {
+            let Some(from) = table_place(kind, slot, item.stack_id.unwrap_or(0)) else { continue };
+            let count = item.count as u8;
+            let most = stack_size(self.bag.name_of(item));
+            let fits =
+                |s: usize, i: &Item| !taken.contains(&s) && (i.is_empty() || i.id == item.id && i.meta == item.meta && i.count + item.count <= most);
+            let to = self.bag.items().iter().enumerate().position(|(s, i)| fits(s, i));
+            changes.push(match to {
+                Some(to) => {
+                    taken.push(to);
+                    Change::Put { count, from, to: open_place(&self.bag, to) }
+                }
+                // On the ground it can be picked up again.
+                None => Change::Drop { count, from },
+            });
+        }
+        if !changes.is_empty() {
+            self.send(send::item_request(self.bag.new_id(), &changes));
+            self.refresh_bag();
         }
     }
 
@@ -699,11 +811,17 @@ impl Bot {
 
     /// Puts on anything better than what's worn. Returns whether it has started a move, as do the next few.
     pub fn wear_best(&self) -> bool {
+        // Piglins leave whoever wears gold alone.
+        let is_gold = |name: &str| name.starts_with("golden_");
+        let is_calming = self.is_in_nether() && (0..4).any(|i| is_gold(self.bag.name_in(Slot::Armour(i))));
+        if self.is_in_nether() && !is_calming && self.wear_gold() {
+            return true;
+        }
         (0..4).any(|i| {
             let name = self.bag.name_in(Slot::Armour(i));
             let worn = worth_wearing(name, &self.bag.armour.borrow()[i]).map_or(0.0, |w| w.1);
             // An elytra stays on, but a pumpkin or a head is no use.
-            if name == "elytra" {
+            if name == "elytra" || is_calming && is_gold(name) {
                 return false;
             }
             let better = {
@@ -717,6 +835,21 @@ impl Bot {
                 self.move_item(Slot::Bag(slot), Slot::Armour(i), what)
             })
         })
+    }
+
+    /// Puts on the piece of golden armour that costs us the least protection.
+    fn wear_gold(&self) -> bool {
+        let best = {
+            let (items, armour) = (self.bag.items(), self.bag.armour.borrow());
+            let loss = |(slot, item): (usize, &Item)| {
+                let name = self.bag.name_of(item);
+                let (i, points) = worth_wearing(name, item).filter(|_| name.starts_with("golden_") && !is_spent(name, item) && !self.owed.holds(name))?;
+                let worn = self.bag.name_of(&armour[i]);
+                (worn != "elytra").then(|| (slot, i, worth_wearing(worn, &armour[i]).map_or(0.0, |w| w.1) - points))
+            };
+            items.iter().enumerate().filter_map(loss).min_by(|a, b| a.2.total_cmp(&b.2))
+        };
+        best.is_some_and(|(slot, i, _)| self.move_item(Slot::Bag(slot), Slot::Armour(i), format!("put on {}", self.bag.name_in(Slot::Bag(slot)))))
     }
 
     /// Whether something we wear is about to break.
@@ -771,7 +904,9 @@ impl Bag {
     fn note_changes(&self, r: &Response, made: Option<&Item>) {
         for c in &r.containers {
             for s in &c.slots {
-                let i = usize::from(s.slot);
+                // The slots of an enchanting table go by numbers of their own.
+                let is_table = matches!(c.kind, container::ENCHANTING_INPUT | container::ENCHANTING_LAPIS);
+                let i = usize::from(s.slot).saturating_sub(if is_table { 14 } else { 0 });
                 let mut container = self.container.borrow_mut();
                 let (mut items, mut armour, mut offhand);
                 let place: Option<&mut Item> = match c.kind {
@@ -791,7 +926,12 @@ impl Bag {
                     | container::BARREL
                     | container::FURNACE_FUEL
                     | container::FURNACE_INGREDIENT
-                    | container::FURNACE_OUTPUT => {
+                    | container::FURNACE_OUTPUT
+                    | container::ENCHANTING_INPUT
+                    | container::ENCHANTING_LAPIS
+                    | container::BREWING_INPUT
+                    | container::BREWING_RESULT
+                    | container::BREWING_FUEL => {
                         if i >= container.len() {
                             container.resize(i + 1, Item::default());
                         }

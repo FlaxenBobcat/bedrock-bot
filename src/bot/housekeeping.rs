@@ -184,8 +184,7 @@ impl Bot {
     /// Gets to where the chests at home are.
     pub(super) async fn go_to_chests(self: &Rc<Self>) -> Outcome {
         let Some(home) = self.home() else { return GiveUp::because(NO_HOME) };
-        let dimension = self.world.borrow().dimension;
-        if self.chests_at_home().iter().any(|c| c.covers(home) && c.dimension != dimension) {
+        if self.is_home_elsewhere() {
             return GiveUp::because("home is in another dimension");
         }
         if away(self.feet(), home) > AROUND_HOME && !self.travel(Goal::near(home, 8.0, 4), 12).await {
@@ -314,6 +313,12 @@ impl Bot {
     }
 
     // ---- With nothing to do ----
+
+    /// For how many ticks we've had nothing to do.
+    pub(super) fn idle_ticks(&self) -> i64 {
+        let ((since, last), tick) = (self.work.house.idle.get(), self.tick.get());
+        if tick - last <= 1 { tick - since } else { 0 }
+    }
 
     /// At home with nothing to do: looks in chests we don't know yet, and puts things away. Returns whether it does.
     pub(super) fn keep_house(self: &Rc<Self>) -> bool {

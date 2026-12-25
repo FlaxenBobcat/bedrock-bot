@@ -8,11 +8,12 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
+use super::aid::Aid;
 use super::bag::{Best, Slot, spaced, weapon_score};
 use super::duel::Duel;
 use super::entities::LONG_AGO;
 use super::escape::Escapes;
-use super::fight::Fight;
+use super::fight::{Fight, REACH};
 use super::planner::fits;
 use super::potions::Throw;
 use super::retreat::Retreat;
@@ -72,6 +73,19 @@ pub(super) enum Errand {
     Mob(u64),
     Item(u64),
     Water,
+    /// Where we once stood.
+    Spot(Pos),
+}
+
+/// On the way through a portal: fighting only gets in the way of that.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Passage {
+    #[default]
+    No,
+    /// Walking there: only what comes close is worth a fight.
+    Going,
+    /// Standing in it: it only takes us if we don't step out.
+    Waiting,
 }
 
 struct Trip {
@@ -86,11 +100,14 @@ struct Trip {
 pub struct Survival {
     pub(super) escapes: Escapes,
     pub(super) retreat: Retreat,
+    pub(super) aid: Aid,
     pub(super) fight: Fight,
     pub(super) duel: RefCell<Option<Rc<Duel>>>,
     pub(super) eating: RefCell<Option<Meal>>,
     /// A splash potion about to go.
     pub(super) throwing: Cell<Option<Throw>>,
+    /// Whether we're on our way through a portal.
+    pub(super) passage: Cell<Passage>,
     /// Ticks to wait for before eating again, and before eating again to be healed.
     next_meal: Cell<i64>,
     pub(super) next_rescue: Cell<i64>,
@@ -108,10 +125,12 @@ impl Default for Survival {
         Survival {
             escapes: Escapes::default(),
             retreat: Retreat::default(),
+            aid: Aid::default(),
             fight: Fight::default(),
             duel: RefCell::default(),
             eating: RefCell::default(),
             throwing: Cell::default(),
+            passage: Cell::default(),
             next_meal: Cell::default(),
             next_rescue: Cell::default(),
             resistance_until: Cell::new(LONG_AGO),
@@ -157,6 +176,9 @@ impl Bot {
         if let Some(foe) = self.rival() {
             return Some(self.fight_rival(foe));
         }
+        if survival.passage.get() == Passage::Waiting && self.is_in_portal() {
+            return self.stand_ground(self.needs_rescue());
+        }
         if let Some(step) = self.breathe() {
             return Some(step);
         }
@@ -184,7 +206,7 @@ impl Bot {
         if let Some(step) = self.cure() {
             return Some(step);
         }
-        if let Some(step) = self.seek_rival() {
+        if let Some(step) = self.seek_rival().or_else(|| self.come_to_aid()) {
             return Some(step);
         }
         if survival.fight.is_on() {
@@ -202,6 +224,9 @@ impl Bot {
         {
             return Some(step);
         }
+        if let Some(step) = self.clear_walls() {
+            return Some(step);
+        }
         // Sorts out the gear twice a second. A job looks after its own hands, and so does a trip that may dig: swapping
         // the pickaxe for a sword in the middle of a block would leave the block standing.
         let is_busy = self.is_working() || self.mover.is_going();
@@ -209,6 +234,21 @@ impl Bot {
             self.hold_weapon();
         }
         self.pick_up_step()
+    }
+
+    /// Stays where we are, eats if need be and hits what's in reach.
+    fn stand_ground(self: &Rc<Self>, needs_rescue: bool) -> Option<Step> {
+        if (needs_rescue || self.survival.is_eating() || self.should_eat())
+            && let Some(chew) = self.eat(None, needs_rescue)
+        {
+            return Some(Step { using: chew.using, look: chew.look, ..Step::default() });
+        }
+        let foe = self.crowd(REACH).into_iter().find(|f| self.can_see(f.at))?;
+        self.begin_fight(&foe);
+        self.ready_weapon();
+        self.hold_weapon();
+        self.attack(&foe, None);
+        Some(Step::look(self.face(foe.chest())))
     }
 
     /// What's more urgent than our orders right now, in words.
@@ -222,6 +262,9 @@ impl Bot {
         }
         if let Some(kind) = survival.fight.with() {
             return Some(format!("Fighting a {}", spaced(kind)));
+        }
+        if let Some(name) = self.helped() {
+            return Some(format!("Helping {name}"));
         }
         let trip = survival.trip.borrow();
         trip.as_ref().is_some_and(|t| matches!(t.errand, Errand::Item(_))).then(|| "Picking up an item".into())
@@ -428,7 +471,7 @@ impl Bot {
     /// Walks over to useful things nearby, when there's nothing else to do.
     fn pick_up_step(&self) -> Option<Step> {
         let (survival, tick) = (&self.survival, self.tick.get());
-        let is_busy = self.course.target().is_some() || self.is_working() || self.is_mid_jump();
+        let is_busy = self.course.target().is_some() || self.is_working() || self.is_mid_jump() || self.is_riding();
         let me = self.position.get();
         let feet = vec3(me.x, me.y - EYE, me.z);
         let nearest = || {
@@ -460,11 +503,12 @@ impl Bot {
     pub(super) fn back_away(&self) -> Step {
         const LOOK_AHEAD: i32 = 4;
         let f = self.feet();
-        let (mobs, friends) = (self.crowd(18.0), self.company(5.0));
+        const TO_HELP: f64 = 0.025;
+        let (mobs, friends, help) = (self.crowd(18.0), self.company(5.0), self.help_near());
         let danger = |x: i32, z: i32| {
             let at = vec3(f64::from(x) + 0.5, 0.0, f64::from(z) + 0.5);
             let close: f64 = mobs.iter().map(|m| if m.kind == "creeper" { 3.0 } else { 1.0 } / (flat(m.at, at).powi(2) + 1.0)).sum();
-            close + friends.iter().map(|p| flat(p.pos, at)).fold(16.0, f64::min) * 0.015
+            close + friends.iter().map(|p| flat(p.pos, at)).fold(16.0, f64::min) * 0.015 + help.map_or(0.0, |h| flat(h, at) * TO_HELP)
         };
         let mut best: Option<(Pos, f64)> = None;
         for (dx, dz) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter(|&d| d != (0, 0)) {

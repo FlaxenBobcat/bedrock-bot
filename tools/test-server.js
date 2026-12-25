@@ -154,7 +154,7 @@ async function stopServer (s) {
 function startBot (program, name, folder, port, panelPort, settings) {
   const home = path.join(folder, name)
   fs.mkdirSync(home)
-  const config = { host: '127.0.0.1', port, username: name, offline: true, autoRespawn: true, autoFood: false, commandPrefix: '!', panelPort, signInFolder: path.join(home, 'sign-in'), ...settings }
+  const config = { host: '127.0.0.1', port, username: name, offline: true, autoRespawn: true, autoFood: false, autoChores: false, commandPrefix: '!', panelPort, signInFolder: path.join(home, 'sign-in'), ...settings }
   const configure = (more) => fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...config, ...more }))
   configure()
   const b = start(path.resolve(program), ['bot'], {

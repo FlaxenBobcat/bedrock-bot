@@ -56,5 +56,7 @@ button[aria-pressed=true] { background: var(--accent); border-color: var(--accen
 #map { --sky: light-dark(#c9dcea, #2c3d4d); }
 #map .solid { position: absolute; inset: 0; z-index: 1; display: block; }
 #map.deep { cursor: grab; }
+#map:fullscreen { height: 100%; border-radius: 0; }
+#map .solid-note { position: absolute; z-index: 2; left: 14px; bottom: 12px; white-space: pre-line; pointer-events: none; font-size: 14px; color: #fff; text-shadow: 0 0 3px #000, 0 0 6px #000; }
 #map.deep #land, #map.deep #marks, #map.deep #ghost-picture { visibility: hidden; }
 #see-through { margin-top: 8px; width: fit-content; }

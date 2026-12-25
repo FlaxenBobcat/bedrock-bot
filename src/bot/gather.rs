@@ -118,7 +118,7 @@ impl Memory {
     }
 
     /// Whether a block is on the land we keep to, if any. An errand of our own may lead anywhere.
-    fn is_in_field(&self, p: Pos) -> bool {
+    pub(super) fn is_in_field(&self, p: Pos) -> bool {
         self.is_sparing() || self.field.get().is_none_or(|f| f.contains(pos(p.x, f.min.y, p.z)))
     }
 
@@ -219,7 +219,7 @@ fn looks_man_made(k: &Kind) -> bool {
 }
 
 /// Whether there's something to harvest. Whatever isn't a crop always is.
-fn is_ripe(k: &Kind) -> bool {
+pub(super) fn is_ripe(k: &Kind) -> bool {
     let ripe = match k.name {
         "sweet_berry_bush" => BERRIES,
         name if crop(name).is_some() => RIPE,
@@ -692,7 +692,7 @@ impl Bot {
             if best.as_ref().is_some_and(|b| score >= b.0) {
                 continue;
             }
-            if reach && !is_crop && self.is_built_around(at, 3, -3..=3) {
+            if (reach || self.work.chores.is_careful()) && !is_crop && self.is_built_around(at, 3, -3..=3) {
                 vein.iter().for_each(|f| self.skip(f.at, 12000));
                 continue;
             }
@@ -710,7 +710,7 @@ impl Bot {
         let is_one = |k: &Kind| blocks.contains(&k.name);
         let is_there = |x, y, z| world.kind(x, y, z).is_some_and(is_one);
         let kept = self.kept();
-        let may_take = |p: Pos| self.may_go(p) && self.work.gather.is_in_field(p) && !kept.iter().any(|b| b.contains(p));
+        let may_take = |p: Pos| self.may_go(p) && self.may_gather(p) && !kept.iter().any(|b| b.contains(p));
         let near = world.find_where(|k| is_one(k) && is_ripe(k), may_take, self.position.get(), limit);
         let mut found: Vec<Found> = near.into_iter().map(|(at, away)| Found { at, away }).collect();
         // Those that pass, if there are any.
@@ -812,7 +812,7 @@ impl Bot {
                 let is_fair = self.life.settings.only_ore_in_sight;
                 all.retain(|&(p, k)| {
                     self.may_go(p)
-                        && self.work.gather.is_in_field(p)
+                        && self.may_gather(p)
                         && !self.is_in_building(p)
                         && !(is_dry && is_beside_water(&world, p))
                         && (!is_fair || !is_buried(k.name) || self.is_known(p))
@@ -831,6 +831,7 @@ impl Bot {
                 break; // sort out a new one first
             }
             self.work.watch.aim_at([p]);
+            let foot = self.foot_of_tree(p);
             let is_done = if has_berries(k.name) { self.pick(p).await } else { self.dig(p).await };
             if !is_done {
                 if self.distance_to(p) > REACH + 1.0 {
@@ -838,6 +839,9 @@ impl Bot {
                 }
                 self.skip(p, 1200);
                 continue;
+            }
+            if let Some(sapling) = foot {
+                self.note_stump(p, sapling);
             }
             if mine.contains(&k.name) {
                 broke += 1;

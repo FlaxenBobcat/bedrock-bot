@@ -44,10 +44,19 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 - `--light` sends in one bot, puts it in a dark hall, counts the monsters that come up there, has it light the hall and counts again.
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
 - `--pens` sends in one bot and a pen of cows, and checks that it breeds them, shuts the gate, and leaves two grown ones however hungry it is. It takes about four minutes.
+- `--nether` sends in one bot, which builds a portal, goes to the Nether and back, and walks past lava there. It takes about two minutes.
+- `--tame` sends one bot into a field with wild animals for about two and a half minutes. It has to tame a wolf, a cat, a parrot, two horses, a donkey and a llama, and its pets have to come along or stay as told.
+- `--trees` sends in one bot to cut trees, and checks that it plants them again, but not on land it was told to clear. It takes a few minutes.
 - `--duels crystals,carts,mace,pearls` only fights: pairs of bots to the death, in the styles you name. It passes if the server let them use those things, whoever wins.
   - `--rounds 10 --pairs 6` is ten rounds with six pairs at a time, the styles shared out among the pairs. It counts who won.
   - After each round it says how many of its 20 ticks a second the server managed. Below about 19, use fewer pairs, or lag decides the fights.
+- `--villagers` puts two farmers and four librarians in the air, and has one bot look at what they sell, sell a crop, and buy bread and an enchanted book. The server has to see what it got. It takes about 40 seconds. What a villager offers is up to the game, so now and then nobody sells a book.
+- `--rides` sends one bot across a lake in a boat, over a field on a horse and along a railway in a minecart. It takes about two minutes.
 - `--chests` sends one bot into a storeroom for a minute or two. It has to look in the chests by itself, put its loot away, bring things to a player, and notice a chest that has gone.
+- `--enchant` sends one bot into a room with an enchanting table and bookshelves. It has to take the best and the cheapest offer, enchant what it wears, fetch things from a chest, and lose nothing when it's told to stop halfway.
+- `--brew` sends one bot into a room with a brewing stand and some water. It has to say what's missing, fill bottles, brew potions, have a meal while it waits, take its bottles back when it's told to stop, and leave a stand alone that's in use. It takes about three minutes.
+- `--chores` sends one bot to a home with a ripe field and a dark garden, and tells it nothing. It has to harvest, put up torches, fetch wood from farther off, drop that for an order, and leave what's built alone. It takes about seven minutes.
+- `--aid` sends in a bot with nothing and one in diamond armour. Alone, the first has to hide behind walls and take them down once it's safe. With the other close by, that one has to come and fight for it. It takes about two minutes.
 - `--restart` only tries the restart of the server, in under a minute.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.

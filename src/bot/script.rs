@@ -95,6 +95,12 @@ pub async fn within<T>(ticks: u32, run: impl Future<Output = T>) -> Option<T> {
     .await
 }
 
+/// Runs something until there's a reason to stop. None: there was one, and it has been dropped.
+pub async fn unless<T>(mut is_over: impl FnMut() -> bool, run: impl Future<Output = T>) -> Option<T> {
+    let mut run = pin!(run);
+    poll_fn(|context| if is_over() { Poll::Ready(None) } else { run.as_mut().poll(context).map(Some) }).await
+}
+
 pub struct Script<T>(Pin<Box<dyn Future<Output = T>>>);
 
 pub enum Next<T> {
@@ -144,6 +150,24 @@ mod tests {
         };
         assert_eq!(done, (Some(()), None));
         assert!(ticks <= 7, "{ticks}");
+    }
+
+    #[test]
+    fn a_script_is_dropped_when_there_is_a_reason_to_stop() {
+        let left = Cell::new(3);
+        let is_over = || left.replace(left.get() - 1) == 0;
+        let mut script = Script::new(async {
+            let quick = unless(|| false, wait(2)).await;
+            let slow = unless(|| true, wait(100)).await;
+            (quick, slow)
+        });
+        while let Next::Step(_) = script.step() {}
+        let mut ticks = 0;
+        let mut run = pin!(unless(is_over, wait(100)));
+        while run.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending() {
+            ticks += 1;
+        }
+        assert_eq!(ticks, 3);
     }
 
     #[test]

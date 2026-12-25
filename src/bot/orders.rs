@@ -16,14 +16,14 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 34] = [
+pub const FROM_PANEL: [&str; 46] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
-    "breed", "light",
+    "breed", "light", "ride", "tame", "pets", "enchant", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
-const QUESTIONS: [&str; 7] = ["help", "pos", "map", "status", "say", "plan", "stock"];
+const QUESTIONS: [&str; 8] = ["help", "pos", "map", "status", "say", "plan", "stock", "trades"];
 
 const MOST: i32 = 2304;
 
@@ -79,8 +79,9 @@ pub(super) fn coordinate(text: &str, here: f64) -> Option<f64> {
 }
 
 pub const NOT_HERE: &str = "The bot is not in the game right now.";
+pub const HOME_ELSEWHERE: &str = "Home is on the other side of the portal. Tell me to go through it first.";
 pub const NO_HOME: &str = "I don't know where home is. Stand by your chest and say \"this is home\".";
-const NO_NUMBERS: &str = "Those coordinates aren't numbers. Say something like goto 100 -200.";
+pub(super) const NO_NUMBERS: &str = "Those coordinates aren't numbers. Say something like goto 100 -200.";
 
 impl Bot {
     /// What someone says in chat. "!duel" is for whoever has that prefix; "!Rex duel" or "#Rex duel" is for Rex only.
@@ -169,12 +170,13 @@ impl Bot {
     }
 
     pub(super) fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
-        let is_note = name == "place" && args.first() != Some(&"go") || name == "pen";
+        let is_note = name == "place" && args.first() != Some(&"go") || name == "pen" || name == "portal" && args.first() == Some(&"list");
         if QUESTIONS.contains(&name) || name == "skill" || is_note {
             return self.carry_out(name, args, sender);
         }
         self.life.unfinished.take();
         self.life.begin_order();
+        self.life.stays_put.set(name == "stop");
         self.ordering.set(Some(self.life.order()));
         self.carry_out(name, args, sender);
         self.ordering.set(None);
@@ -222,6 +224,10 @@ impl Bot {
             "stock" => self.order_stock(args),
             "chests" => self.order_chests(),
             "store" => self.order_store(),
+            "trades" => self.order_trades(args),
+            "villagers" => self.order_villagers(),
+            "buy" => self.order_trade(args, false),
+            "sell" => self.order_trade(args, true),
             "bring" => self.order_bring(args, sender),
             "fetch" => self.order_fetch(args),
             "harvest" => {
@@ -231,10 +237,18 @@ impl Bot {
             "plant" => self.order_plant(args),
             "pen" => self.order_pen(args, sender),
             "breed" => self.order_breed(args),
+            "tame" => self.order_tame(args),
+            "pets" => self.order_pets(args),
             "fish" => self.order_fish(args),
             "build" => self.order_build(args, sender),
             "light" => self.order_light(args, sender),
             "area" => self.order_area(args),
+            "nether" => self.order_cross(super::nether::NETHER),
+            "overworld" => self.order_cross(super::nether::OVERWORLD),
+            "portal" => self.order_portal(args, sender),
+            "enchant" => self.order_enchant(args),
+            "brew" => self.order_brew(args),
+            "ride" => self.order_ride(args, sender),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -294,15 +308,28 @@ impl Bot {
             "stock [item]",
             "bring <item> [count] [player]",
             "store",
+            "trades [item]",
+            "villagers",
+            "buy <item> [count]",
+            "sell <item> [count]",
             "chests",
             "harvest",
             "fish [count]",
             "plant <crop>",
             "pen [forget]",
             "breed [animal] [pairs]",
+            "tame [animal] [count]",
+            "pets stay|follow",
             "build [plan] [at x y z]",
             "light [how far] [home]",
+            "nether",
+            "overworld",
+            "portal [at x y z|go|list]",
             "area look|chop|harvest|clear <x> <z> <x> <z>",
+            "enchant <item> [with <enchantment>]",
+            "brew <potion> [long|strong] [splash] [count]",
+            "ride boat|horse|minecart [<x> <z> or a place]",
+            "ride off",
             "sleep",
             "gear iron|diamond",
             "guard [player]",
@@ -367,6 +394,9 @@ impl Bot {
         let Some(chest) = self.home() else {
             return self.refuse(NO_HOME);
         };
+        if self.is_home_elsewhere() {
+            return self.refuse(HOME_ELSEWHERE);
+        }
         self.say("On my way home.");
         self.stand_down("going somewhere else");
         self.go_to(Target::next_to(chest, "home"));

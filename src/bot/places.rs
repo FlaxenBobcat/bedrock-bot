@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::Bot;
 use super::course::Target;
 use super::life::End;
-use super::orders::NO_HOME;
+use super::orders::{HOME_ELSEWHERE, NO_HOME};
 use super::script::Step;
 use super::walk::{feet_of, flat};
 use crate::proto::{Vec3, pos};
@@ -195,7 +195,10 @@ impl Bot {
     }
 
     /// Where to walk for a place, by the name someone gave it.
-    fn destination(&self, said: &str) -> Result<Target, String> {
+    pub(super) fn destination(&self, said: &str) -> Result<Target, String> {
+        if said == "home" && self.is_home_elsewhere() {
+            return Err(HOME_ELSEWHERE.into());
+        }
         if said == "home" {
             return self.home().map(|chest| Target::next_to(chest, "home")).ok_or_else(|| NO_HOME.into());
         }
@@ -203,7 +206,7 @@ impl Bot {
         let unknown = || format!("I don't know a place called {name}. Say \"remember this place as {name}\" when we're there.");
         let spot = *self.places()?.get(&name).ok_or_else(unknown)?;
         if spot.dimension != self.world.borrow().dimension {
-            return Err(format!("{name} is in another dimension. I can't get there from here."));
+            return Err(format!("{name} is in another dimension. Tell me to go through the portal first."));
         }
         Ok(Target::next_to(pos(spot.x, spot.y, spot.z), name))
     }

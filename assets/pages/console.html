@@ -110,6 +110,10 @@
           <label for="radius">Blocks each way</label>
           <input id="radius" type="number" min="1" max="48" value="16">
         </div>
+        <div class="field" data-for="vehicle">
+          <label for="vehicle">Ride</label>
+          <select id="vehicle"><option value="boat">A boat</option><option value="horse">A tame horse</option><option value="minecart">A minecart</option></select>
+        </div>
         <div class="field small" data-for="xyz"><label for="x">X</label><input id="x" inputmode="numeric" autocomplete="off"></div>
         <div class="field small" data-for="xyz"><label for="y">Height (optional)</label><input id="y" inputmode="numeric" autocomplete="off"></div>
         <div class="field small" data-for="xyz"><label for="z">Z</label><input id="z" inputmode="numeric" autocomplete="off"></div>
@@ -117,10 +121,23 @@
           <label for="tier">Made of</label>
           <select id="tier"><option value="iron">Iron</option><option value="diamond">Diamond</option></select>
         </div>
+        <div class="field" data-for="potion">
+          <label for="potion">Potion of</label>
+          <select id="potion"><option>healing</option><option>regeneration</option><option>strength</option><option>swiftness</option><option>fire resistance</option><option>night vision</option><option>water breathing</option><option>slow falling</option><option>leaping</option><option>invisibility</option><option>poison</option><option>weakness</option><option>harming</option><option>slowness</option></select>
+        </div>
+        <div class="field" data-for="form">
+          <label for="form">Kind</label>
+          <select id="form"><option value="">Normal</option><option value="long">Lasts longer</option><option value="strong">Stronger</option></select>
+        </div>
+        <div class="field" data-for="offer">
+          <label for="offer">Which offer</label>
+          <select id="offer"><option value="best">The best it has levels for</option><option value="cheap">The cheapest</option></select>
+        </div>
         <div class="field" data-for="until">
           <label for="until">Fight until</label>
           <select id="until"><option value="friendly">One is down to 7 health</option><option value="death">One of them dies</option></select>
         </div>
+        <label class="tick wide" data-for="splash"><input type="checkbox" id="splash"> Splash potions, for throwing</label>
         <label class="tick wide" data-for="split"><input type="checkbox" id="split"> Share the amount between them</label>
         <label class="tick wide" data-for="endless"><input type="checkbox" id="endless"> Keep going until I stop it, filling the chest nearest the bot</label>
       </div>
@@ -146,6 +163,7 @@
         <button type="button" id="follow" aria-pressed="false">Follow</button>
         <button type="button" id="mark" aria-pressed="false">Mark out land</button>
         <button type="button" id="in-3d" aria-pressed="false">3D view</button>
+        <button type="button" id="full" hidden>Full screen</button>
         <label for="map-dimension" class="hidden">Dimension</label>
         <select id="map-dimension"><option value="0">Overworld</option><option value="1">Nether</option><option value="2">The End</option></select>
       </span>
@@ -266,6 +284,20 @@
     <h3 id="mining-title">Mining</h3>
     <label class="tick"><input type="checkbox" id="ore-in-sight" aria-describedby="ore-note"> Only mine ore the bot has seen</label>
     <p id="ore-note" class="dim">The bots look in caves and dig mines to find ore, as a player has to. Untick this to let them go straight to ore hidden in the rock, which is quicker.</p>
+  </section>
+  <section id="idle" aria-labelledby="idle-title">
+    <h3 id="idle-title">Nothing to do</h3>
+    <label class="tick"><input type="checkbox" id="chores" aria-describedby="chores-note"> Do chores around home</label>
+    <p id="chores-note" class="dim">After two minutes with nothing to do, bots near their home chest harvest and replant ripe crops, put torches in dark spots, and get more wood, cobblestone and torches when the chests run low. An order comes first, and after “stop” they stay put until the next one.</p>
+  </section>
+  <section id="limit" aria-labelledby="limit-title">
+    <h3 id="limit-title">How many bots may run at once</h3>
+    <form id="most">
+      <label for="most-bots" class="hidden">Most bots at once</label>
+      <input id="most-bots" type="number" min="1" step="1" aria-describedby="most-note" required>
+      <button>Save</button>
+    </form>
+    <p id="most-note" class="dim">Every bot needs some memory and processor time, and the Minecraft server needs room for all of them too (<code>max-players</code>). Bots that are already running stay if you lower this.</p>
   </section>
   <form id="setup-form">
     <h3>Which server should the bots join?</h3>

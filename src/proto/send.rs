@@ -202,6 +202,13 @@ pub fn open_inventory(me: u64) -> Writer {
     w
 }
 
+/// Off what we're riding.
+pub fn get_off(vehicle: u64) -> Writer {
+    let mut w = Writer::packet(33);
+    w.u8(3).varint64(vehicle).bool(false);
+    w
+}
+
 pub fn close_container(window: i32, kind: i32) -> Writer {
     let mut w = Writer::packet(47);
     w.u8(window as u8).u8(kind as u8).bool(false);
@@ -212,13 +219,20 @@ pub fn close_container(window: i32, kind: i32) -> Writer {
 pub mod container {
     pub const ARMOUR: u8 = 6;
     pub const CONTAINER: u8 = 7;
+    pub const BREWING_INPUT: u8 = 9;
+    pub const BREWING_RESULT: u8 = 10;
+    pub const BREWING_FUEL: u8 = 11;
     pub const HOTBAR_AND_INVENTORY: u8 = 12;
+    pub const ENCHANTING_INPUT: u8 = 22;
+    pub const ENCHANTING_LAPIS: u8 = 23;
     pub const FURNACE_FUEL: u8 = 24;
     pub const FURNACE_INGREDIENT: u8 = 25;
     pub const FURNACE_OUTPUT: u8 = 26;
     pub const HOTBAR: u8 = 28;
     pub const INVENTORY: u8 = 29;
     pub const OFFHAND: u8 = 34;
+    pub const TRADE_FIRST: u8 = 47;
+    pub const TRADE_SECOND: u8 = 48;
     pub const BARREL: u8 = 58;
     pub const CREATED: u8 = 60;
 }
@@ -255,6 +269,15 @@ pub enum Change {
         times: u8,
         squares: Vec<(String, u16)>,
     },
+    /// Takes an offer of a villager so many times.
+    Trade {
+        recipe: u32,
+        times: u8,
+    },
+    /// Takes one of the offers of an enchanting table.
+    Enchant {
+        offer: u32,
+    },
 }
 
 pub fn item_request(id: i32, changes: &[Change]) -> Writer {
@@ -289,6 +312,12 @@ pub fn item_request(id: i32, changes: &[Change]) -> Writer {
                 for (name, count) in squares {
                     w.varint(1).u8(1).string(name).zigzag32(0).bytes(&count.to_le_bytes());
                 }
+            }
+            Change::Trade { recipe, times } => {
+                w.varint(10).u8(12).varint(*recipe).u8(*times);
+            }
+            Change::Enchant { offer } => {
+                w.varint(10).u8(12).varint(*offer).u8(1);
             }
         }
     }

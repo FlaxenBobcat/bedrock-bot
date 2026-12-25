@@ -10,7 +10,7 @@ use super::fight::{Foe, REACH, SWING_TICKS, is_too_strong, shoots};
 use super::hands::beyond;
 use super::script::{Step, turn};
 use super::senses::effect;
-use super::survive::MEAL_ROOM;
+use super::survive::{MEAL_ROOM, Passage};
 use super::walk::{WALK_SPEED, flat, middle};
 use crate::proto::{Pos, pos, vec3};
 
@@ -23,6 +23,8 @@ const STAND: i64 = 100;
 /// Goes into hiding when it has only just stopped running, still in a bad way.
 const BREATHER: i64 = 40;
 const SPENT: f64 = 9.0;
+/// On the way through a portal, we only stop to recover with less than this.
+const PASSING: f64 = 7.0;
 /// What a witch throws gets us from so far off, and through walls.
 const WITCH_RANGE: f64 = 14.0;
 /// Digs a way out of its walls if that takes no longer than this.
@@ -42,6 +44,8 @@ const QUIET: i64 = 100;
 const PATIENCE: i64 = 3600;
 /// The same with nothing to eat, when waiting does no good.
 const HOPELESS: i64 = 600;
+/// Runs to another bot in good armour for so long before it hides after all.
+const TO_HELP: i64 = 100;
 /// With no more health than this, one more hit of anything may be the end.
 const HARDLY_ANY: f64 = 6.0;
 
@@ -151,6 +155,9 @@ impl Bot {
             is_shooter && f.far > REACH + 0.5 && self.entities.borrow().get(&f.id).is_some_and(|e| tick < e.dull)
         });
         let limit = too_little(&kinds, self.is_unarmed(), self.is_poorly_equipped()).max(if has_run { SPENT } else { 0.0 });
+        // On the way through a portal, the other side is the better shelter while there's some health left.
+        let is_passing = self.survival.passage.get() != Passage::No;
+        let (limit, is_pinned) = if is_passing && limit.is_finite() { (limit.min(PASSING), false) } else { (limit, is_pinned) };
         let is_badly_off = health <= limit;
         if !is_pinned && !is_badly_off {
             return None;
@@ -163,6 +170,9 @@ impl Bot {
         let hide = hide && tick >= retreat.no_hiding.get() && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
         // Fit, there's nothing to wait for in a hole: an archer that's out of reach then only needs getting away from.
         let hide = hide && is_badly_off && health < RECOVERED;
+        // Somebody close by can deal with them, so we make for them instead. Hardly alive, that's too much of a risk.
+        let is_new = tick - retreat.last.get() > STAND;
+        let hide = hide && !(health > HARDLY_ANY && self.help_near().is_some() && (is_new || tick - retreat.ran.get() <= TO_HELP));
         let can_build = hide && walls <= self.wall_count() as usize;
         if can_build || hide && has_time && self.can_dig_in() && self.dig_in_ticks() <= QUICK_DIG {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
@@ -283,6 +293,7 @@ impl Bot {
                 self.click_beside(on, side);
                 self.world.borrow_mut().placed(p, self.tick.get());
                 self.life.own.borrow_mut().insert(p);
+                self.life.walls.add(self.world.borrow().dimension, p, self.bag.held_name(), at);
             } else if let Some(m) = crowd.iter().find(|m| m.far < 3.0 && m.can_be_hurt(self.tick.get()))
                 && self.tick.get() - self.survival.fight.last_attack.get() >= SWING_TICKS
             {

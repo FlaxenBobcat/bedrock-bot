@@ -153,6 +153,8 @@ pub struct Options {
     pub keep: Rc<[Cuboid]>,
     /// What players stand on: digging it away would drop them.
     pub underfoot: FxHashSet<Pos>,
+    /// Among lava and fire: keep a block away from them where there's room, and off edges over them.
+    pub wary: bool,
 }
 
 impl Default for Options {
@@ -171,6 +173,7 @@ impl Default for Options {
             avoid: Vec::new(),
             keep: Rc::default(),
             underfoot: FxHashSet::default(),
+            wary: false,
         }
     }
 }
@@ -239,6 +242,36 @@ impl World {
         }
         (open && self.passable(x, y + 1, z)).then_some(open)
     }
+}
+
+/// Ticks we'd rather walk than go right beside lava or fire, or along an edge that it's under.
+const SCORCHING: f64 = 40.0;
+const OVER_LAVA: f64 = 15.0;
+/// How far down lava under an edge counts.
+const DEEP: i32 = 24;
+
+/// What it's worth to stay out of a feet block, for the lava and fire around it.
+fn heat(w: &World, p: Pos) -> f64 {
+    let is_hot = |x: i32, y: i32, z: i32| w.kind(x, y, z).is_some_and(|k| k.danger);
+    let around = || SIDES.into_iter().chain(CORNERS).map(|(dx, dz)| (p.x + dx, p.z + dz));
+    // Lava that runs or drips comes from above.
+    if around().any(|(x, z)| (-1..=2).any(|y| is_hot(x, p.y + y, z))) || is_hot(p.x, p.y + 2, p.z) {
+        return SCORCHING;
+    }
+    let falls_in = |(x, z): (i32, i32)| {
+        let below = (0..=DEEP).map(|d| p.y - d).find(|&y| !w.passable(x, y, z));
+        below.is_some_and(|y| is_hot(x, y, z))
+    };
+    if around().any(falls_in) { OVER_LAVA } else { 0.0 }
+}
+
+/// Whether there's lava or fire under a jump. Falling short of the other side would be the end.
+fn jumps_over_fire(w: &World, from: Pos, to: Pos) -> bool {
+    let n = (to.x - from.x).abs().max((to.z - from.z).abs());
+    (1..n).any(|i| {
+        let (x, z) = (from.x + (to.x - from.x) * i / n, from.z + (to.z - from.z) * i / n);
+        (0..=DEEP).map(|d| from.y - d).find(|&y| !w.passable(x, y, z)).is_none_or(|y| w.kind(x, y, z).is_none_or(|k| k.danger))
+    })
 }
 
 /// What digging would cost, for one search.
@@ -631,6 +664,8 @@ pub struct Search {
     nodes: Vec<Node>,
     known: FxHashMap<Pos, u32>,
     heap: Heap,
+    /// What we've found of the heat around each place, if we're wary of it.
+    hot: FxHashMap<Pos, f64>,
     /// The most helpful place found so far, as the end of a route that goes part of the way.
     best: Option<Best>,
     best_score: f64,
@@ -665,6 +700,7 @@ impl Search {
             nodes: Vec::new(),
             known: FxHashMap::default(),
             heap: Heap::default(),
+            hot: FxHashMap::default(),
             best: None,
             best_score: distance - 3.0 * STEP,
             seen: 0,
@@ -760,9 +796,16 @@ impl Search {
         let from = From { at: c.at, placed: c.more.place.is_some(), used, through_x };
         let price = self.options.place_penalty + f64::from(used) * 0.3;
         let digging = Digging { world, own, options: &self.options, ticks: &*self.dig_ticks, times: &self.times, slower: Cell::new(1.0) };
-        let (nodes, known, heap, goal) = (&mut self.nodes, &mut self.known, &mut self.heap, &self.goal);
+        let (nodes, known, heap, goal, hot) = (&mut self.nodes, &mut self.known, &mut self.heap, &self.goal, &mut self.hot);
         digging.expand(from, price, |kind, at, cost, need, more| {
             let cost = cost + if digging.options.bad.is_empty() { 0.0 } else { digging.options.bad.get(&at).copied().unwrap_or(0.0) };
+            let mut cost = cost;
+            if digging.options.wary {
+                if kind == Move::Gap && jumps_over_fire(world, from.at, at) {
+                    return;
+                }
+                cost += *hot.entry(at).or_insert_with(|| heat(world, at));
+            }
             let g = g + cost;
             let next = nodes.len() as u32;
             let place = known.entry(at).or_insert(next);
@@ -921,5 +964,22 @@ mod tests {
         let world = rock(&[("water", [5, 50, 5], [15, 60, 15])]);
         let steps = route(&world, pos(5, 60, 5), Options { dive: true, ..Default::default() }, |p| p.y == 50);
         assert_eq!(steps.len(), 10);
+    }
+
+    #[test]
+    fn a_wary_route_goes_round_the_lava() {
+        // Two ways across a pool: one block wide in the middle, and a broad one at the side.
+        let world = rock(&[("lava", [0, 60, 4], [31, 60, 10]), ("stone", [8, 60, 4], [8, 60, 10]), ("stone", [15, 60, 4], [20, 60, 10])]);
+        let route = |wary: bool| {
+            let goal = Goal { reached: crate::path::goal_near(8, Some(61), 14, 0), guess: crate::path::guess_to(8, Some(61), 14) };
+            let mut search = Search::new(pos(8, 61, 0), goal, Options { wary, ..Default::default() }, Rc::new(|_| NEVER));
+            loop {
+                if let Turn::Done(route) = search.run(&world, &Own::default(), Duration::from_secs(1)) {
+                    return route.expect("there's a way").steps;
+                }
+            }
+        };
+        assert!(route(false).iter().all(|s| (s.at.x - 8).abs() <= 1), "straight on");
+        assert!(route(true).iter().any(|s| s.at.x >= 16) && route(true).iter().all(|s| s.kind != Move::Gap));
     }
 }

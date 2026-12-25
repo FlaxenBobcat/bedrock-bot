@@ -18,17 +18,26 @@ const { values: opt } = parseArgs({
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     pens: { type: 'boolean', default: false }, // only look after a pen of animals
+    villagers: { type: 'boolean', default: false }, // only trade with villagers
+    tame: { type: 'boolean', default: false }, // only tame animals
+    trees: { type: 'boolean', default: false }, // only cut trees, and see that they're planted again
+    rides: { type: 'boolean', default: false }, // only ride a boat, a horse and a minecart
     light: { type: 'boolean', default: false }, // only light a dark hall, and see whether monsters stay away
+    nether: { type: 'boolean', default: false }, // only build a portal, go to the Nether and come back
     duels: { type: 'string' }, // only fight, in these styles: crystals,mace,carts,pearls
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
     chests: { type: 'boolean', default: false }, // only what's in the chests at home
+    enchant: { type: 'boolean', default: false }, // only an enchanting table
+    brew: { type: 'boolean', default: false }, // only a brewing stand
+    chores: { type: 'boolean', default: false }, // only what a bot does about home by itself
+    aid: { type: 'boolean', default: false }, // only a bot in diamond that helps one with nothing, and the walls that one puts up
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
 
-const RUN_LIMIT = (opt.light ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens ? 360000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -337,6 +346,296 @@ async function storing (server, bot, folder, port) {
   player.leave()
 }
 
+// A room in the air to work in, with a floor of 29 by 29.
+async function room (server, bot, [x, y, z]) {
+  server.tell(`effect ${bot.name} resistance 1000 255 true`)
+  await until('the floor', 60, async () => {
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+    await sleep(1500)
+    const from = server.log.length
+    server.tell(`fill ${x - 14} ${y - 1} ${z - 14} ${x + 14} ${y - 1} ${z + 14} stone`)
+    await server.ask('time query gametime', /game ?time/i, 30)
+    return /[1-9]\d* blocks filled/.test(server.log.slice(from))
+  })
+  await until('standing on it', 30, async () => {
+    server.tell(`tp ${bot.name} ${x} ${y} ${z}`)
+    await sleep(2000)
+    return (await bot.state()).position?.y === y && seesGround(bot)
+  })
+}
+
+// Gives an order and waits for what the bot says at the end of it.
+async function report (bot, seconds, answer, ...order) {
+  const from = bot.log.length
+  await bot.order(...order)
+  const [said] = await until(`what comes of "${order.join(' ')}"`, seconds, () => /(I enchanted|I brewed|I had to give up|I have no|I'm |Brew |Enchant ).*/.exec(bot.log.slice(from)))
+  if (!answer.test(said)) throw new Error(`it said: ${said}`)
+  return said
+}
+
+// An enchanting table with 15 bookshelves, and a chest with what it takes. The server says what's enchanted.
+async function enchanting (server, bot) {
+  const at = [1000, 150, 1000]
+  const [x, y, z] = at
+  const chest = `${x + 6} ${y} ${z}`
+  const has = (item, n) => until(`${n} ${item} in its bag`, 15, async () => await bot.has(new RegExp(`^${item}$`)) === n)
+  const give = async (item, n) => { server.tell(`give ${bot.name} ${item} ${n}`); await has(item, n) }
+  const ready = await check('a room with an enchanting table', async () => {
+    await room(server, bot, at)
+    for (const y2 of [y, y + 1]) server.tell(`fill ${x - 2} ${y2} ${z - 7} ${x + 2} ${y2} ${z - 7} bookshelf`)
+    server.tell(`fill ${x - 2} ${y} ${z - 6} ${x - 2} ${y} ${z - 4} bookshelf`)
+    server.tell(`fill ${x + 2} ${y} ${z - 6} ${x + 2} ${y} ${z - 4} bookshelf`)
+    await server.ask(`setblock ${x} ${y} ${z - 5} enchanting_table`, /Block placed/i)
+  })
+  if (!ready) return
+  await check('says no without levels', async () => {
+    const said = await bot.order('enchant', 'sword')
+    if (!/no experience levels/.test(said)) throw new Error(`it said: ${said}`)
+  })
+  server.tell(`xp 30L ${bot.name}`)
+  await sleep(1000)
+  await check('says no without the item', () => report(bot, 20, /I have no iron sword/, 'enchant', 'iron', 'sword'))
+  await check('takes the best offer', async () => {
+    await give('diamond_pickaxe', 1)
+    await give('lapis_lazuli', 10)
+    const said = await report(bot, 30, /I enchanted the diamond pickaxe with .*3 levels and 3 lapis lazuli, so I'm at level 27/, 'enchant', 'diamond', 'pickaxe')
+    await has('lapis_lazuli', 7)
+    await has('diamond_pickaxe', 1)
+    return said
+  })
+  await check('leaves alone what is enchanted already', () => report(bot, 20, /enchanted already/, 'enchant', 'diamond_pickaxe'))
+  await check('takes the cheapest offer', async () => {
+    await give('book', 5)
+    const said = await report(bot, 30, /I enchanted the book with .*1 level and 1 lapis lazuli, so I'm at level 26/, 'enchant', 'book', 'cheap')
+    await has('book', 4)
+    await has('enchanted_book', 1)
+    await has('lapis_lazuli', 6)
+    return said
+  })
+  await check('enchants what it wears', async () => {
+    server.tell(`give ${bot.name} iron_chestplate 1`)
+    await sleep(3000)
+    server.tell(`xp 10L ${bot.name}`)
+    await sleep(500)
+    const said = await report(bot, 30, /I enchanted the iron chestplate with/, 'enchant', 'your', 'chestplate')
+    await sleep(2000)
+    const [found] = await server.ask(`testfor @a[name=${bot.name},hasitem={item=iron_chestplate}]`, /Found.*|No targets.*/)
+    if (!/Found/.test(found)) throw new Error('the chestplate is gone')
+    return said
+  })
+  await check('takes the item back if nothing suits it', async () => {
+    await report(bot, 30, /doesn't offer that/, 'enchant', 'book', 'with', 'swift', 'sneak')
+    await has('book', 4)
+    await has('lapis_lazuli', 3)
+  })
+  await check('loses nothing when told to stop', async () => {
+    // At any moment of it: the table keeps nothing. So the count has to add up every time, done or not.
+    const books = async () => await bot.has(/book$/)
+    for (let ms = 50; ms <= 650; ms += 50) {
+      const before = await books()
+      await bot.order('enchant', 'book', 'with', 'swift', 'sneak')
+      await sleep(ms)
+      await bot.order('stop')
+      await sleep(1800)
+      if (await books() !== before) throw new Error(`${before} books before, ${await books()} after stopping at ${ms} ms`)
+    }
+    await has('lapis_lazuli', 3)
+  })
+  await check('can have a meal in the middle of it', async () => {
+    // Its food is far back in the bag, so it has to move it while the table is open. It eats as soon as it's hurt, which
+    // has to be in the half second at the table: so more than one try.
+    for (let n = 1; n <= 5; n++) {
+      server.tell(`effect ${bot.name} instant_health 1 10 true`)
+      await sleep(300)
+      server.tell(`effect ${bot.name} clear`)
+      server.tell(`clear ${bot.name} cooked_beef`)
+      server.tell(`clear ${bot.name} book`)
+      server.tell(`replaceitem entity ${bot.name} slot.inventory 15 cooked_beef 20`)
+      server.tell(`replaceitem entity ${bot.name} slot.inventory 16 book 5`)
+      server.tell(`replaceitem entity ${bot.name} slot.inventory 17 lapis_lazuli 9`)
+      server.tell(`effect ${bot.name} hunger 60 255 true`)
+      await until('getting hungry', 40, async () => (await bot.state()).hunger <= 17)
+      server.tell(`effect ${bot.name} clear`)
+      await sleep(500)
+      const from = bot.log.length
+      await bot.order('enchant', 'book', 'cheap')
+      for (const end = Date.now() + 10000; Date.now() < end && !/book on the table/.test(bot.log.slice(from));) await sleep(5)
+      server.tell(`damage ${bot.name} 4`)
+      await until('a meal and the book enchanted', 20, () => /Ate cooked_beef/.test(bot.log.slice(from)) && /I enchanted the book/.test(bot.log.slice(from)))
+      await sleep(1500)
+      if (await bot.has(/^book$/) !== 4 || await bot.has(/^lapis_lazuli$/) < 8) throw new Error('it lost something')
+      if (/on the table(?:(?!enchanted book)[^])*Eating[^]*on the table[^]*enchanted book/.test(bot.log.slice(from))) return `on try ${n}`
+    }
+    throw new Error('it was never hurt just when it was at the table, so this says nothing')
+  })
+  await check('gets what it needs from a chest', async () => {
+    server.tell(`clear ${bot.name}`)
+    await server.ask(`setblock ${chest} barrel`, /Block placed/i)
+    await server.ask(`replaceitem block ${chest} slot.container 0 iron_sword 1`, /Replaced/i)
+    await server.ask(`replaceitem block ${chest} slot.container 1 lapis_lazuli 5`, /Replaced/i)
+    await until('seeing the barrel', 20, async () => /I'll use/.test(await bot.order('home', ...chest.split(' ')).catch(() => '')))
+    const said = await report(bot, 60, /I enchanted the iron sword with/, 'enchant', 'sword')
+    const [found] = await server.ask(`testfor @a[name=${bot.name},hasitem={item=iron_sword}]`, /Found.*|No targets.*/)
+    if (!/Found/.test(found)) throw new Error('the sword is gone')
+    return said
+  })
+}
+
+// A brewing stand and a pool, and a chest with some of what it takes.
+async function brewing (server, bot) {
+  const at = [1000, 150, 1000]
+  const [x, y, z] = at
+  const [stand, chest] = [`${x} ${y} ${z - 5}`, `${x + 6} ${y} ${z}`]
+  const fill = async (item) => { await server.ask(`replaceitem block ${chest} slot.container ${item}`, /Replaced/i) }
+  // The server's word for how many of a potion it has, by the potion's number.
+  const has = (item, number, n) => until(`${n} of ${item} ${number}`, 10, async () => {
+    const from = server.log.length
+    server.tell(`testfor @a[name=${bot.name},hasitem={item=${item},data=${number},quantity=${n}}]`)
+    await sleep(300)
+    return /Found/.test(server.log.slice(from))
+  })
+  const ready = await check('a room with a brewing stand', async () => {
+    await room(server, bot, at)
+    server.tell(`fill ${x - 7} ${y - 2} ${z - 1} ${x - 5} ${y - 2} ${z + 1} glass`)
+    server.tell(`fill ${x - 6} ${y - 1} ${z} ${x - 6} ${y - 1} ${z} water`)
+    await server.ask(`setblock ${stand} brewing_stand`, /Block placed/i)
+    await server.ask(`setblock ${chest} barrel`, /Block placed/i)
+    await until('seeing the barrel', 20, async () => /I'll use/.test(await bot.order('home', ...chest.split(' ')).catch(() => '')))
+  })
+  if (!ready) return
+  await check('says what is missing', async () => {
+    await fill('0 nether_wart 5')
+    await fill('1 glass_bottle 6')
+    await bot.order('chests')
+    await until('knowing the chest', 20, () => /I know what's in 1 chest/.test(bot.log))
+    return report(bot, 20, /I'm missing 1 sugar\./, 'brew', 'swiftness')
+  })
+  await check('brews three potions, with a meal in between', async () => {
+    await fill('2 sugar 3')
+    await fill('3 blaze_powder 2')
+    await sleep(1500) // it doesn't look again in the same second
+    const start = bot.log.length
+    await bot.order('chests')
+    await until('knowing the chest', 20, () => /I know what's in 1 chest/.test(bot.log.slice(start)))
+    server.tell(`replaceitem entity ${bot.name} slot.inventory 20 cooked_beef 20`)
+    server.tell(`effect ${bot.name} clear`)
+    const from = bot.log.length
+    const done = report(bot, 90, /I brewed 3 potions of swiftness/, 'brew', 'swiftness')
+    await until('the first step', 40, () => /Brewing: nether wart/.test(bot.log.slice(from)))
+    await sleep(4000)
+    server.tell(`effect ${bot.name} hunger 60 255 true`)
+    await Promise.race([done, until('a meal', 60, () => /Ate cooked_beef/.test(bot.log.slice(from)))])
+    server.tell(`effect ${bot.name} clear`)
+    const said = await done
+    if (!/Ate cooked_beef/.test(bot.log.slice(from))) throw new Error('it never ate')
+    await has('potion', 14, 3)
+    return said
+  })
+  await check('takes its bottles back when told to stop', async () => {
+    server.tell(`clear ${bot.name} potion`)
+    const from = bot.log.length
+    await bot.order('brew', 'swiftness')
+    await until('the first step', 40, () => /nether_wart into the brewing stand/.test(bot.log.slice(from)))
+    await sleep(3000)
+    await bot.order('stop')
+    await has('potion', 0, 3)
+    await until('its nether wart', 10, async () => await bot.has(/^nether_wart$/) > 0)
+  })
+  await check('starts from what it carries, for more than one round', async () => {
+    server.tell(`clear ${bot.name}`)
+    await sleep(1000)
+    for (let i = 0; i < 4; i++) server.tell(`give ${bot.name} potion 1 4`)
+    server.tell(`give ${bot.name} sugar 2`)
+    await until('its things', 15, async () => await bot.has(/^sugar$/) === 2 && await bot.has(/^potion$/) === 4)
+    const said = await report(bot, 90, /I brewed 4 potions of swiftness/, 'brew', '4', 'swiftness')
+    await has('potion', 14, 4)
+    return said
+  })
+  await check('leaves a stand alone that is in use', async () => {
+    server.tell(`clear ${bot.name}`)
+    server.tell(`give ${bot.name} potion 1 4`)
+    server.tell(`give ${bot.name} sugar 1`)
+    await until('its things', 15, async () => await bot.has(/^sugar$/) === 1 && await bot.has(/^potion$/) === 1)
+    await server.ask(`replaceitem block ${stand} slot.container 1 potion 1 5`, /Replaced/i)
+    const said = await report(bot, 30, /something in the brewing stand/, 'brew', '1', 'swiftness')
+    await has('potion', 4, 1)
+    await has('potion', 5, 0)
+    return said
+  })
+}
+
+// A home in the air with a field, a dark garden, a hut and a wood farther off. The bot isn't told to do anything.
+async function choring (server, bot) {
+  const [x, y, z] = [1000, 150, 1000]
+  const at = (dx, dz, dy = 0) => `${x + dx} ${y + dy} ${z + dz}`
+  const blocks = async (place, block) => /Successfully/.test((await server.ask(`testforblock ${place} ${block}`, /Successfully found.*|The block at.*|Cannot test.*/))[0])
+  const ripe = Array.from({ length: 24 }, (_, i) => [4 + i % 8, 5 + (i / 8 | 0)])
+  // A hut of planks, cobblestone and logs, and trunks by the house: all of it has to be there afterwards.
+  const built = [...Array.from({ length: 5 }, (_, i) => [[-9 + i, -10, 'oak_planks'], [-9 + i, -6, 'cobblestone'], [-10, -10 + i, 'oak_log']]).flat(), [-3, 9, 'oak_log'], [-4, 9, 'cobblestone']]
+  const intact = async () => { for (const [dx, dz, block] of built) if (!await blocks(at(dx, dz), block)) throw new Error(`the ${block} at ${at(dx, dz)} is gone`) }
+  const doing = async (e) => { const s = await bot.state(); throw new Error(`${e.message} (${s.job}; ${s.task}; ${JSON.stringify(s.position)})`) }
+
+  const ready = await check('a home', async () => {
+    server.tell(`effect ${bot.name} resistance 1000 255 true`)
+    server.tell(`tickingarea add ${at(-24, -24)} ${at(72, 24)} home true`)
+    await until('the ground', 60, async () => {
+      server.tell(`tp ${bot.name} ${at(0, 0, 1)}`)
+      await sleep(1500)
+      server.tell(`fill ${at(-20, -20, -2)} ${at(70, 20, -2)} stone`)
+      server.tell(`fill ${at(-20, -20, -1)} ${at(70, 20, -1)} grass_block`)
+      return await blocks(at(-20, -20, -1), 'grass_block') && blocks(at(70, 20, -1), 'grass_block')
+    })
+    server.tell(`fill ${at(4, 4, -1)} ${at(11, 4, -1)} water`)
+    server.tell(`fill ${at(4, 5, -1)} ${at(11, 7, -1)} farmland`)
+    server.tell(`fill ${at(4, 5)} ${at(11, 7)} wheat ["growth"=7]`)
+    for (const [dx, dz, block] of built) server.tell(`setblock ${at(dx, dz)} ${block}`)
+    for (const dx of [52, 56, 60, 64]) for (const dz of [-6, 0, 6]) server.tell(`fill ${at(dx, dz)} ${at(dx, dz, 4)} oak_log`)
+    await server.ask(`setblock ${at(0, -3)} chest`, /Block placed/i)
+    for (const [slot, item, n] of [[0, 'torch', 64], [1, 'cobblestone', 64], [2, 'oak_log', 10]]) await server.ask(`replaceitem block ${at(0, -3)} slot.container ${slot} ${item} ${n}`, /Replaced/i)
+    server.tell(`give ${bot.name} cooked_beef 20`)
+    server.tell(`tp ${bot.name} ${at(0, 0, 1)}`)
+    await until('standing there', 20, async () => (await bot.state()).position?.y === y && seesGround(bot))
+    if (!await blocks(at(4, 5), 'wheat ["growth"=7]')) throw new Error('the wheat is gone')
+  })
+  if (!ready) return
+  await until('seeing the chest', 20, async () => /I'll use/.test(await bot.order('home', ...at(0, -3).split(' ')).catch(() => '')))
+  await check('harvests the field by itself and plants it again', async () => {
+    const began = Date.now()
+    await until('starting', 200, async () => /harvesting/.test((await bot.state()).job || '')).catch(doing)
+    const waited = (Date.now() - began) / 1000
+    await until('finishing', 120, () => /Harvested \d+ at home/.test(bot.log)).catch(doing)
+    let planted = 0
+    for (const [dx, dz] of ripe) {
+      if (await blocks(at(dx, dz), 'wheat ["growth"=7]')) throw new Error(`the wheat at ${at(dx, dz)} still stands`)
+      if (!await blocks(at(dx, dz), 'air')) planted++
+    }
+    if (planted < ripe.length * 0.8) throw new Error(`only ${planted} of ${ripe.length} planted again`)
+    const stock = await until('the wheat in the chest', 30, async () => { const r = await bot.order('stock', 'wheat'); return /\d+ wheat/.test(r) && r }).catch(doing)
+    return `after ${waited.toFixed(0)} s; ${planted} of ${ripe.length} planted again; ${stock}`
+  })
+  await check('puts torches in the dark garden', async () => {
+    const [said] = await until('the torches', 180, () => /Put \d+ torches in dark spots at home/.exec(bot.log)).catch(doing)
+    return said
+  })
+  await check('drops a chore for an order', async () => {
+    await until('going for wood', 120, async () => /more log/.test((await bot.state()).job || '')).catch(doing)
+    await bot.order('goto', String(x), String(y), String(z + 2))
+    await sleep(500)
+    const { job } = await bot.state()
+    if (job) throw new Error(`still ${job}`)
+    await until('being there', 60, async () => { const { position: p } = await bot.state(); return Math.hypot(p.x - x, p.z - z - 2) < 3 })
+  })
+  await check('fetches wood from farther off for the chest', async () => {
+    const stock = await until('42 logs in the chest', 400, async () => {
+      await sleep(1000)
+      const r = await bot.order('stock', 'oak_log')
+      return Number(/(\d+) oak log/.exec(r)?.[1]) >= 42 && r
+    }).catch(doing)
+    return stock
+  })
+  await check('leaves alone what is built', intact)
+}
+
 // A pen in the air, where there's nothing else to eat: the bot has to breed what's in it, take what's to spare, and leave
 // two grown ones of each kind. The server counts.
 async function keeping (server, bot) {
@@ -445,7 +744,439 @@ async function keeping (server, bot) {
   })
 }
 
+// A market in the air: two farmers, four librarians, and a chest with the emeralds. The bot reads what they sell, buys and sells.
+async function trading (server, bot) {
+  const [x, y, z] = [1000, 150, 1000]
+  const at = (dx, dz, dy = 0) => `${x + dx} ${y + dy} ${z + dz}`
+  // How many of an item the server says the bot has.
+  const holds = async (item, n) => {
+    const from = server.log.length
+    server.tell(`testfor @a[name=${bot.name},hasitem={item=${item},quantity=${n}}]`)
+    await server.ask('time query gametime', /game ?time/i, 10)
+    return /Found/.test(server.log.slice(from))
+  }
+  const ends = (from, seconds = 60) => until('the end of the trade', seconds, () => /\[says\] (?!Buying|Selling).*|\] (I (?:bought|sold) .*|.*(?:short|wouldn't|no villager|villagers with work|I need|couldn't).*)/.exec(bot.log.slice(from)))
+  const trade = async (order, ...args) => {
+    const from = bot.log.length
+    await bot.order(order, ...args)
+    const said = (await ends(from))[0].replace(/^.*?\] /, '')
+    await sleep(1500)
+    return said
+  }
+  const ready = await check('a market', async () => {
+    server.tell('effect @a resistance 1000 255 true')
+    server.tell(`tickingarea add ${at(-16, -16)} ${at(16, 16)} market true`)
+    await until('the floor', 60, async () => {
+      server.tell(`tp ${bot.name} ${at(0, 0, 1)}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${at(-14, -14, -1)} ${at(14, 14, -1)} stone`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return /[1-9]\d* blocks filled/.test(server.log.slice(from))
+    })
+    server.tell(`fill ${at(-14, -14)} ${at(14, 14, 1)} glass outline`)
+    server.tell(`fill ${at(-13, -13)} ${at(13, 13, 1)} air`)
+    await server.ask(`setblock ${at(0, -8)} chest ["minecraft:cardinal_direction"="south"]`, /Block placed/i)
+    await server.ask(`replaceitem block ${at(0, -8)} slot.container 0 emerald 64`, /Replaced/i)
+    await server.ask(`replaceitem block ${at(0, -8)} slot.container 1 book 5`, /Replaced/i)
+    // Each in a pen of its own with its workplace, with a side open to the bot.
+    for (const [dx, block, job] of [[-9, 'composter', 'farmer'], [-3, 'composter', 'farmer'], [3, 'lectern', 'librarian'], [6, 'lectern', 'librarian'], [9, 'lectern', 'librarian'], [12, 'lectern', 'librarian']]) {
+      server.tell(`setblock ${at(dx, 8)} ${block}`)
+      await server.ask(`summon villager ${at(dx, 6)} 0 0 minecraft:become_${job}`, /Object successfully summoned/i)
+      server.tell(`effect @e[type=villager_v2] slowness 1000 255 true`)
+    }
+    server.tell(`tp ${bot.name} ${at(0, 0)}`)
+    await until('standing on the floor', 30, async () => (await bot.state()).position?.y === y && seesGround(bot))
+    await until('knowing its chest', 20, async () => /I'll use/.test(await bot.order('home', String(x), String(y), String(z - 8)).catch(() => '')))
+  })
+  if (!ready) return
+  await check('looks at what the villagers sell', async () => {
+    const from = bot.log.length
+    await bot.order('villagers')
+    const [said] = await until('its report', 60, () => /I know what \d+ villagers?.*|none of the villagers.*|I see no villagers.*/.exec(bot.log.slice(from)))
+    if (!/what 6 villagers/.test(said)) throw new Error(said)
+    return bot.ask('trades', /The (farmer|librarian).*/)
+  })
+  await check('sells', async () => {
+    let n, crop
+    for (const c of ['wheat', 'potato', 'carrot', 'beetroot']) [, n, crop] = /buys (\d+) ([a-z]+) for 1 emerald/.exec(await bot.ask(`trades ${c}`, /The farmer.*|No villager.*/)) || [0, n, crop]
+    if (!n) throw new Error('the farmers buy no crop')
+    await server.ask(`give ${bot.name} ${crop} ${n * 4}`, /Gave|given/i)
+    await until('the crop in its bag', 10, async () => await bot.has(new RegExp(`^${crop}$`)) === n * 4)
+    const said = await trade('sell', crop)
+    if (await bot.has(new RegExp(`^${crop}$`)) || !await holds('emerald', 4) || !await holds(crop, 0)) throw new Error(said)
+    return said
+  })
+  await check('buys, and gets the rest of the emeralds from the chest', async () => {
+    const said = await trade('buy', 'bread', '24')
+    const has = await bot.has(/^bread$/)
+    if (has < 24 || !await holds('bread', has) || !await holds('emerald', await bot.has(/^emerald$/))) throw new Error(`${said} It has ${has}`)
+    return `${said} ${await bot.has(/^emerald$/)} emeralds in its bag`
+  })
+  await check('buys an enchanted book, for emeralds and a book', async () => {
+    const all = await bot.ask('trades enchanted_book', /The librarian.*|No villager.*/)
+    if (/No villager/.test(all)) return 'none of the librarians happens to sell one this time'
+    const said = await trade('buy', 'enchanted_book')
+    if (!/^I bought/.test(said) || !await holds('enchanted_book', 1)) throw new Error(`${said} They sell: ${all}`)
+    return said
+  })
+  await check('says so when nobody sells it', async () => {
+    const said = await trade('buy', 'diamond')
+    if (!/no villager I know sells diamond/i.test(said)) throw new Error(said)
+    return said
+  })
+}
+
+// Builds a portal on a floor in the air, goes through it and comes back, and walks past lava on the other side.
+async function portals (server, bot) {
+  const [x, y, z] = [500, 150, 500]
+  const floor = async (dimension, at, orders) => {
+    let filled = 0
+    await until(`the floor in the ${dimension}`, 60, async () => {
+      server.tell(`execute in ${dimension} run tp ${bot.name} ${at}`)
+      await sleep(1500)
+      const from = server.log.length
+      for (const o of orders) server.tell(`execute as ${bot.name} at @s run ${o}`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      filled = (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length
+      return filled === orders.length
+    })
+    server.tell(`execute in ${dimension} run tp ${bot.name} ${at}`)
+    await until('standing on it', 20, async () => (await bot.state()).position?.y === Number(at.split(' ')[1]) && seesGround(bot))
+  }
+  const said = async (seconds, order, pattern) => {
+    const from = bot.log.length
+    await bot.order(...order)
+    const [text] = await until(`an answer to ${order.join(' ')}`, seconds, () => new RegExp(`(${pattern}|I had to give up).*`).exec(bot.log.slice(from)))
+    if (/give up/.test(text)) throw new Error(text)
+    return text
+  }
+  const ready = await check('a floor to build on', async () => {
+    server.tell(`effect ${bot.name} resistance 60 255 true`)
+    server.tell(`give ${bot.name} cooked_beef 20`)
+    await floor('overworld', `${x} ${y} ${z}`, [`fill ${x - 14} ${y - 2} ${z - 14} ${x + 14} ${y - 1} ${z + 14} stone`])
+    for (const [item, n] of [['obsidian', 10], ['flint_and_steel', 1], ['dirt', 32], ['iron_pickaxe', 1], ['golden_helmet', 1], ['iron_helmet', 1]]) await server.ask(`give ${bot.name} ${item} ${n}`, /Gave|given/i)
+    await until('the things in its bag', 10, async () => await bot.has(/^obsidian$/) === 10)
+  })
+  if (!ready) return
+  const portal = await check('builds a portal and lights it', async () => {
+    const text = await said(120, ['portal'], 'The portal is lit')
+    const at = /at (-?\d+), (-?\d+), (-?\d+)/.exec(text).slice(1).join(' ')
+    await server.ask(`testforblock ${at} portal`, /Successfully found/)
+    return text
+  })
+  if (!portal) return
+  await check('goes through it to the Nether', async () => {
+    const text = await said(90, ['nether'], "I'm in the Nether")
+    if ((await server.where(bot.name)).dimension !== 1) throw new Error('the server has it somewhere else')
+    await agree(server, bot)
+    await until('a golden helmet on its head', 10, async () => { await server.ask(`testfor @a[name=${bot.name},hasitem={item=golden_helmet,location=slot.armor.head}]`, /Found/); return true })
+    return text
+  })
+  await check('comes back the same way', async () => {
+    const text = await said(120, ['overworld'], "I'm in the Overworld")
+    const there = await server.where(bot.name)
+    if (there.dimension !== 0 || apart(there, { x, z }) > 30) throw new Error(`the server has it at ${JSON.stringify(there)}`)
+    await agree(server, bot)
+    return `${text} ${await bot.order('portal', 'list')}`
+  })
+  await check('keeps away from lava in the Nether', async () => {
+    // A hall with a pool of lava from wall to wall, but for a path one block wide in the middle and a broad one at the side.
+    const [a, b, c] = [200, 60, 200]
+    const box = (x0, y0, z0, x1, y1, z1, what) => `fill ${a + x0} ${b + y0} ${c + z0} ${a + x1} ${b + y1} ${c + z1} ${what}`
+    server.tell(`effect ${bot.name} fire_resistance 60 1 true`)
+    await floor('nether', `${a} ${b} ${c}`, [
+      box(-10, -3, -4, 14, 5, 24, 'bedrock'), box(-9, 0, -3, 13, 4, 23, 'air'), box(-9, -1, 5, 13, -1, 15, 'lava'),
+      box(0, -1, 5, 0, -1, 15, 'bedrock'), box(8, -1, 5, 13, -1, 15, 'bedrock')
+    ])
+    server.tell(`effect ${bot.name} clear`)
+    await sleep(1500)
+    const start = bot.log.length
+    await bot.order('goto', String(a), String(b), String(c + 20))
+    let wide = false
+    await until('the other side', 60, async () => {
+      const p = await server.where(bot.name)
+      wide ||= p.x > a + 8 && p.z > c + 5 && p.z < c + 16
+      return p.z > c + 19
+    })
+    const { health } = await bot.state()
+    if (health < 20 || /Died/.test(bot.log.slice(start))) throw new Error(`it got burnt: ${health} health`)
+    if (!wide) throw new Error('it took the narrow path between the lava')
+    return 'by the broad path, unhurt'
+  })
+}
+
+// A fenced field in the air with wild animals in it. What the server lets a pet do shows whose it is.
+async function taming (server, bot) {
+  const [x, y, z, half] = [800, 150, 800, 14]
+  const near = async (kind, r) => {
+    const [text] = await server.ask(`execute as ${bot.name} at @s run testfor @e[type=${kind},r=${r}]`, /Found .*|No targets matched.*/)
+    return text.startsWith('Found') ? text.replace(/^Found /, '').split(',').length : 0
+  }
+  const doing = async (e) => { const s = await bot.state(); throw new Error(`${e.message} (${s.task}; ${JSON.stringify(s.position)}; ${bot.log.slice(-600)})`) }
+  const back = async () => {
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+    await until('the bot in the field', 20, async () => (await bot.state()).position?.y === y)
+  }
+  const ready = await check('fences a field', async () => {
+    server.tell(`effect ${bot.name} resistance 1000 255 true`)
+    server.tell(`tickingarea add ${x - 25} ${y} ${z - 25} ${x + 25} ${y} ${z + 25} field true`)
+    await until('the ground', 60, async () => {
+      const from = server.log.length
+      server.tell(`fill ${x - 25} ${y - 1} ${z - 25} ${x + 25} ${y - 1} ${z + 25} grass_block`)
+      await sleep(1500)
+      return /blocks filled/.test(server.log.slice(from))
+    })
+    server.tell(`fill ${x - half} ${y} ${z - half} ${x + half} ${y} ${z + half} oak_fence`)
+    server.tell(`fill ${x - half + 1} ${y} ${z - half + 1} ${x + half - 1} ${y} ${z + half - 1} air`)
+    await back()
+  })
+  if (!ready) return
+
+  // Tames so many, and says how long it took.
+  const tame = async (kind, n, food) => {
+    await back()
+    server.tell('kill @e[type=!player]')
+    server.tell(`clear ${bot.name}`)
+    if (food) {
+      server.tell(`give ${bot.name} ${food} 40`)
+      await until('its food', 10, () => bot.has(new RegExp(`^${food}$`)))
+    }
+    for (let i = 0; i < n; i++) server.tell(`summon ${kind} ${x + 9} ${y} ${z - 4 + i * 4} 0 0 ${food ? 'minecraft:entity_spawned' : 'minecraft:ageable_grow_up'}`)
+    await until('the animals', 10, async () => await near(kind, 40) === n)
+    const from = bot.log.length
+    await bot.order('tame', kind, String(n))
+    const [said] = await until('its report', 200, () => /(I tamed|I had to give up).*/.exec(bot.log.slice(from))).catch(doing)
+    if (!said.startsWith(`I tamed ${n === 1 ? 'a' : n} `)) throw new Error(said)
+    // Whoever is seated too low on an animal takes itself for buried, and digs through the floor.
+    await until('standing in the field afterwards', 10, async () => (await bot.state()).position?.y === y).catch(doing)
+    if (/digging myself out/.test(bot.log.slice(from))) throw new Error('it dug itself out of the ground')
+    return food ? `${said} ${40 - await bot.has(new RegExp(`^${food}$`))} ${food} used` : said
+  }
+  // Only its owner can have a pet sit down. A tame one that's up comes along, also over a fence.
+  const minds = async (kind) => {
+    server.tell(`tp ${bot.name} ${x + 22} ${y + 1} ${z + 22}`)
+    await until('it coming along', 30, async () => await near(kind, 12) === 1 && (await bot.state()).position?.x > x + 18).catch(doing)
+    const reply = bot.log.length
+    await bot.order('pets', 'stay')
+    await until('sitting down', 40, () => /1 of my pets will stay/.test(bot.log.slice(reply))).catch(doing)
+    await back()
+    await sleep(6000)
+    if (await near(kind, 12)) throw new Error('it came along after it was told to stay')
+  }
+  for (const [kind, food] of [['wolf', 'bone'], ['cat', 'cod'], ['parrot', 'wheat_seeds']]) {
+    if (await check(`tames a ${kind}`, () => tame(kind, 1, food))) await check(`the ${kind} comes along, and stays when told to`, () => minds(kind))
+  }
+  await check('tames two horses', () => tame('horse', 2))
+  await check('is off the horse again, where the server has it', async () => {
+    const from = await server.where(bot.name)
+    await bot.order('goto', String(x), String(z))
+    await until('walking away', 30, async () => apart(await server.where(bot.name), { x: x + 0.5, z: z + 0.5 }) < 2)
+    await agree(server, bot)
+    return `${apart(from, { x, z }).toFixed(0)} blocks`
+  })
+  for (const kind of ['donkey', 'llama']) await check(`tames a ${kind}`, () => tame(kind, 1))
+  await check('leaves a tame one alone', async () => {
+    if (/I'll tame/.test(await bot.order('tame'))) throw new Error('it wants to tame it again')
+  })
+}
+
+// Trees on a lawn in the air. The bot is sent for wood, and has to plant what it cut, and nothing on land it clears.
+async function planting (server, bot) {
+  const [x, y, z] = [700, 150, 700]
+  const isSapling = async (kind, dx, dz) => /Successfully/.test((await server.ask(`testforblock ${x + dx} ${y} ${z + dz} ${kind}_sapling`, /Successfully found.*|The block at.*|.*[Ee]rror.*/))[0])
+  // The crown hangs low enough to reach, with about 140 leaves: the odds are 1 in 1,000 that no sapling is in it.
+  const grow = (kind, dx, dz, thick = 0) => {
+    const [a, b] = [x + dx, z + dz]
+    server.tell(`fill ${a - 3} ${y + 3} ${b - 3} ${a + 3 + thick} ${y + 5} ${b + 3 + thick} ${kind}_leaves ["persistent_bit"=false,"update_bit"=false]`)
+    server.tell(`fill ${a} ${y} ${b} ${a + thick} ${y + 4} ${b + thick} ${kind}_log`)
+  }
+  const doing = async (e) => { const s = await bot.state(); throw new Error(`${e.message} (${s.task}; ${JSON.stringify(s.position)})`) }
+  const ready = await check('trees on a lawn', async () => {
+    server.tell(`give ${bot.name} cooked_beef 20`)
+    server.tell(`give ${bot.name} iron_axe 1`)
+    server.tell(`give ${bot.name} iron_sword 1`)
+    server.tell(`tickingarea add ${x - 30} ${y} ${z - 30} ${x + 30} ${y} ${z + 30} trees true`)
+    await until('the lawn', 60, async () => {
+      const from = server.log.length
+      server.tell(`fill ${x - 30} ${y - 2} ${z - 30} ${x + 30} ${y - 1} ${z + 30} grass_block`)
+      await sleep(1500)
+      return /blocks filled/.test(server.log.slice(from))
+    })
+    grow('oak', 10, 0)
+    grow('birch', 10, 12)
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+    await until('the bot on it', 20, async () => (await bot.state()).position?.y === y)
+  })
+  if (!ready) return
+  await check('plants trees again when it has nothing to do', async () => {
+    await bot.order('mine', 'wood', '10')
+    await until('ten logs', 90, async () => await bot.has(/_log$/) >= 10).catch(doing)
+    await until('an oak and a birch sapling where they stood', 180, async () => await isSapling('oak', 10, 0) && await isSapling('birch', 10, 12)).catch(doing)
+  })
+  await check('plants the four saplings of a dark oak on marked land', async () => {
+    grow('dark_oak', -14, -14, 1)
+    await sleep(1000)
+    const from = bot.log.length
+    await bot.order('area', 'chop', ...[x - 20, z - 20, x - 6, z - 6].map(String))
+    const [said] = await until('its report', 240, () => /I chopped \d+ logs.*|I had to give up.*/.exec(bot.log.slice(from))).catch(doing)
+    for (const [dx, dz] of [[-14, -14], [-13, -14], [-14, -13], [-13, -13]]) if (!await isSapling('dark_oak', dx, dz)) throw new Error(`none at ${dx}, ${dz}; it said: ${said}`)
+    return said
+  })
+  await check('plants nothing on land it cleared', async () => {
+    grow('oak', -14, 14)
+    await sleep(1000)
+    const from = bot.log.length
+    await bot.order('area', 'clear', ...[x - 18, z + 10, x - 10, z + 18, y, y + 5].map(String))
+    const [said] = await until('its report', 240, () => /It's clear.*|I had to give up.*/.exec(bot.log.slice(from))).catch(doing)
+    await sleep(15000)
+    if (await isSapling('oak', -14, 14)) throw new Error('it planted a tree there')
+    return said
+  })
+}
+
+// Three tracks high up in the air: a lake with an island in the middle, a field with a wall, lava and a step up,
+// and a railway with corners. The bot has to get to the other end of each, by riding.
+// The server only builds near a player, so the bot stands in the middle while it does.
+async function riding (server, bot) {
+  const [y, z] = [150, 1000]
+  const track = { boat: 1000, horse: 1100, minecart: 1200 } // the middle of each, which is 40 wide and 80 long
+  const lay = async (x, orders) => {
+    await until('the ground', 60, async () => {
+      server.tell(`tp ${bot.name} ${x} ${y + 1} ${z + 35}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${x - 20} ${y - 2} ${z - 5} ${x + 20} ${y - 1} ${z + 75} stone`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return /[1-9]\d* blocks filled/.test(server.log.slice(from))
+    })
+    for (const o of orders) server.tell(o)
+    await sleep(500)
+    server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+    await until('standing there', 20, async () => (await bot.state()).position?.y === y && seesGround(bot))
+    await sleep(1500) // for the changes to reach its map
+  }
+  // Rides there, and says how far it came that way.
+  const ride = async (kind, x, to, seconds) => {
+    const from = bot.log.length
+    await bot.order('ride', kind, String(to.x), String(to.z))
+    const [said] = await until('its report', seconds, () => /(I'm at .* I came|I had to give up).*/.exec(bot.log.slice(from)))
+    const [, blocks] = /I came (\d+) blocks by/.exec(said) || []
+    if (/give up/.test(said) || blocks < 50) throw new Error(said)
+    if (/Buried/.test(bot.log.slice(from))) throw new Error('it got off into the ground')
+    const at = await server.where(bot.name)
+    if (apart(at, to) > 3) throw new Error(`the server has it at ${at.x}, ${at.y}, ${at.z}`)
+    return said
+  }
+
+  server.tell(`effect ${bot.name} resistance 1000 255 true`)
+  server.tell(`give ${bot.name} cooked_beef 8`)
+  await check('crosses water in a boat of its own, and takes it along', async () => {
+    const x = track.boat
+    await lay(x, [`fill ${x - 19} ${y - 1} ${z + 3} ${x + 19} ${y - 1} ${z + 69} water`, `fill ${x - 8} ${y - 1} ${z + 30} ${x + 8} ${y + 1} ${z + 38} stone`, `give ${bot.name} oak_boat`])
+    const said = await ride('boat', x, { x, z: z + 73 }, 90)
+    await until('the boat in its bag', 10, () => bot.has(/^oak_boat$/))
+    return said
+  })
+  await check('rides a tame horse', async () => {
+    const x = track.horse
+    await lay(x, [`fill ${x - 20} ${y} ${z + 20} ${x + 12} ${y + 1} ${z + 21} stone`, `fill ${x - 20} ${y} ${z + 40} ${x + 20} ${y} ${z + 75} stone`, `fill ${x - 20} ${y - 1} ${z + 30} ${x - 4} ${y - 1} ${z + 32} lava`,
+      `summon horse ${x} ${y} ${z + 3} 0 0 minecraft:ageable_grow_up`])
+    const none = await bot.order('ride', 'horse', String(x), String(z + 70)).then(() => until('its answer', 10, () => /I had to give up on .*tame horse.*/.exec(bot.log)))
+    if (!none) throw new Error('it rode a wild one')
+    server.tell(`event entity @e[type=horse,x=${x},y=${y},z=${z},r=20] minecraft:on_tame`)
+    await server.ask(`give ${bot.name} saddle`, /Gave|given/i)
+    await until('the saddle in its bag', 10, () => bot.has(/^saddle$/))
+    return ride('horse', x, { x, z: z + 70 }, 90)
+  })
+  await check('rides a minecart to where the rails go', async () => {
+    const x = track.minecart
+    await lay(x, [`fill ${x + 2} ${y} ${z} ${x + 2} ${y} ${z + 29} rail ["rail_direction"=0]`, `setblock ${x + 2} ${y} ${z + 30} rail ["rail_direction"=8]`, `fill ${x - 5} ${y} ${z + 30} ${x + 1} ${y} ${z + 30} rail ["rail_direction"=1]`,
+      `setblock ${x - 6} ${y} ${z + 30} rail ["rail_direction"=6]`, `fill ${x - 6} ${y} ${z + 31} ${x - 6} ${y} ${z + 70} rail ["rail_direction"=0]`, `give ${bot.name} minecart`])
+    const said = await ride('minecart', x, { x: x - 4, z: z + 68 }, 120)
+    await until('the minecart in its bag', 10, () => bot.has(/^minecart$/))
+    return said
+  })
+  await check('stays in its seat until it is told to go', async () => {
+    const x = track.minecart
+    const seat = async () => { const [, id] = await server.ask(`testfor @e[type=boat,x=${x},y=${y},z=${z + 75},r=30]`, /(Found|No targets)/); return id === 'Found' }
+    server.tell(`summon boat ${x} ${y} ${z + 72}`)
+    await until('the boat', 10, seat)
+    await bot.order('ride', 'boat').catch(() => {})
+    await until('being in it', 30, () => /I'm in the boat/.test(bot.log))
+    const from = await server.where(bot.name)
+    await sleep(4000)
+    if (apart(await server.where(bot.name), from) > 0.5) throw new Error('it went off')
+    await bot.order('goto', String(x), String(z + 62))
+    await until('walking off', 20, async () => apart(await server.where(bot.name), { x: x + 0.5, z: z + 62.5 }) < 2)
+    await agree(server, bot)
+  })
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
+// One bot with nothing, and one in diamond. Alone, the first has to hide behind walls and take them down again. With the
+// other close by, that one has to come and fight for it. (Husks, because zombies burn by day.)
+async function aiding (server, [weak, strong]) {
+  const [x, y, z] = [1000, 150, 1000]
+  const all = `${x - 14} ${y} ${z - 14} ${x + 14} ${y + 4} ${z + 14}`
+  const husks = async () => { const from = server.log.length; server.tell('testfor @e[type=husk]'); await sleep(400); return /Found/.test(server.log.slice(from)) }
+  // How many blocks of dirt are left standing. It clears them away as well.
+  const dirt = async () => Number((await server.ask(`fill ${all} air replace dirt`, /(\d+) blocks filled|0 blocks|No blocks|out of/i, 10))[1] || 0)
+  const alive = (bot, from) => { if (/Died \(/.test(bot.log.slice(from))) throw new Error(`${bot.name} died`) }
+  const husk = (dx) => server.ask(`summon husk ${x + dx} ${y} ${z}`, /Object successfully summoned/i)
+  const hide = async () => {
+    const from = weak.log.length
+    server.tell(`damage ${weak.name} 14`)
+    await husk(7)
+    await until('hiding behind walls', 20, () => { alive(weak, from); return /walling up/.test(weak.log.slice(from)) })
+    await until('the walls', 20, async () => { alive(weak, from); return /safe place/.test((await weak.state()).task) })
+    return from
+  }
+  const cleared = async (from) => {
+    await until('coming out', 90, () => { alive(weak, from); return /Coming out again/.test(weak.log.slice(from)) })
+    await until('the walls gone', 60, () => { alive(weak, from); return /The walls are gone/.test(weak.log.slice(from)) })
+    await sleep(500)
+    const left = await dirt()
+    if (left) throw new Error(`${left} blocks still stand`)
+  }
+  const ready = await check('a floor for the two', async () => {
+    await room(server, weak, [x, y, z])
+    server.tell(`effect ${weak.name} clear`)
+    server.tell(`give ${weak.name} dirt 24`)
+    server.tell(`give ${weak.name} cooked_beef 32`)
+    for (const [slot, piece] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) server.tell(`replaceitem entity ${strong.name} slot.armor.${slot} 0 diamond_${piece}`)
+    server.tell(`give ${strong.name} diamond_sword 1`)
+    await until('its dirt', 10, async () => await weak.has(/^dirt$/) === 24)
+    await until('its sword', 10, () => strong.has(/^diamond_sword$/))
+  })
+  if (!ready) return
+  await check('takes its walls down again when it was alone', async () => {
+    const from = await hide()
+    await sleep(3000)
+    server.tell('kill @e[type=husk]')
+    await cleared(from)
+    return `${await weak.has(/^dirt$/)} of 24 dirt back in its bag`
+  })
+  const come = async (dx) => { server.tell(`tp ${strong.name} ${x + dx} ${y} ${z + 4}`); await sleep(2000) }
+  await check('is helped out of its walls', async () => {
+    const from = await hide()
+    await come(-12)
+    await until('the husk dead', 30, async () => { alive(weak, from); return !await husks() })
+    await cleared(from)
+    if (!strong.log.includes(`Going to help ${weak.name}`)) throw new Error('the other one did not come')
+  })
+  await check('is helped before it needs walls', async () => {
+    await until('being well again', 60, async () => (await weak.state()).health >= 18)
+    await come(-12)
+    const [from, start] = [weak.log.length, strong.log.length]
+    await Promise.all([husk(8), husk(10)])
+    await until('both husks dead', 40, async () => { alive(weak, from); return !await husks() })
+    if (!strong.log.slice(start).includes(`Going to help ${weak.name}`)) throw new Error('the other one did not come')
+    if (/walling up/.test(weak.log.slice(from))) throw new Error('it put up walls all the same')
+    return `health ${(await weak.state()).health}`
+  })
+}
+
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
   carts: { kit: { rail: 32, tnt_minecart: 6, arrow: 64 }, flame: true, used: ['rail', 'tnt_minecart', 'cart shot'] },
@@ -571,7 +1302,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens ? NAMES.slice(0, 1) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -585,7 +1316,16 @@ async function main () {
   if (joined && opt.food) await stocking(server, bots[0])
   else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
+  else if (joined && opt.nether) await portals(server, bots[0])
+  else if (joined && opt.chores) await choring(server, bots[0])
+  else if (joined && opt.trees) await planting(server, bots[0])
   else if (joined && opt.pens) await keeping(server, bots[0])
+  else if (joined && opt.villagers) await trading(server, bots[0])
+  else if (joined && opt.enchant) await enchanting(server, bots[0])
+  else if (joined && opt.tame) await taming(server, bots[0])
+  else if (joined && opt.brew) await brewing(server, bots[0])
+  else if (joined && opt.rides) await riding(server, bots[0])
+  else if (joined && opt.aid) await aiding(server, bots)
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots

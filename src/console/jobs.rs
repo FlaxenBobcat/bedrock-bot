@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bot::area;
+use crate::bot::brew;
 use crate::bot::build::plans;
 use crate::bot::lighting::MOST_RADIUS;
 use crate::bot::report::{Place, Report, Thing};
@@ -82,6 +83,14 @@ pub struct Wish {
     clear_all: bool,
     then: String,
     tier: String,
+    /// Which offer of the enchanting table to take.
+    offer: String,
+    /// What to brew, "long", "strong" or neither, and whether it's for throwing.
+    potion: String,
+    form: String,
+    splash: bool,
+    /// What to ride.
+    vehicle: String,
     /// How far to light up.
     radius: Value,
     x: Value,
@@ -187,14 +196,22 @@ impl Wish {
             "protect" => endless(format!("Protect {}", self.player()?), Step::order("guard", &[self.player()?])),
             "follow" => endless(format!("Follow {}", self.player()?), Step::order("follow", &[self.player()?])),
             "come" => once(format!("Go to {}", self.player()?), vec![Step::order("come", &[self.player()?])]),
-            "goto" => {
+            "goto" | "ride" => {
                 let mut at = vec![whole(&self.x, "X", -30_000_000, 30_000_000)?];
                 if !self.y.is_null() && self.y != "" {
                     at.push(whole(&self.y, "The height", -64, 320)?);
                 }
                 at.push(whole(&self.z, "Z", -30_000_000, 30_000_000)?);
-                let args: Vec<String> = at.iter().map(i32::to_string).collect();
-                once(format!("Go to {}", args.join(", ")), vec![Step::Order { name: "goto".into(), args }])
+                let mut args: Vec<String> = at.iter().map(i32::to_string).collect();
+                let mut label = format!("Go to {}", args.join(", "));
+                if self.kind == "ride" {
+                    if !matches!(&*self.vehicle, "boat" | "horse" | "minecart") {
+                        return Err("Choose a boat, a horse or a minecart.".into());
+                    }
+                    label += &format!(" by {}", self.vehicle);
+                    args.insert(0, self.vehicle.clone());
+                }
+                once(label, vec![Step::Order { name: self.kind.clone(), args }])
             }
             "build" => {
                 let plan = self.plan.trim();
@@ -258,10 +275,39 @@ impl Wish {
                     }
                 }
             }
+            "nether" => once("Go to the Nether".into(), vec![Step::order("nether", &[])]),
+            "overworld" => once("Go back to the Overworld".into(), vec![Step::order("overworld", &[])]),
+            "portal" => match self.place()? {
+                None => once("Build a portal nearby".into(), vec![Step::order("portal", &[])]),
+                Some([x, y, z]) => {
+                    let args = ["at".into(), x.to_string(), y.to_string(), z.to_string()].to_vec();
+                    once(format!("Build a portal near {x}, {y}, {z}"), vec![Step::Order { name: "portal".into(), args }])
+                }
+            },
             "store" => once("Put things away in the chests at home".into(), vec![Step::order("store", &[])]),
             "bring" => {
                 let (to, (id, label), count) = (self.player()?, self.item(items)?, whole(&self.count, "The amount", 1, 2304)?);
                 once(format!("Bring {to} {count} {label} from the chests"), vec![Step::order("bring", &[id, &count.to_string(), to])])
+            }
+            kind @ ("buy" | "sell") => {
+                let ((id, label), count) = (self.item(items)?, self.total()?);
+                let what = if kind == "buy" { "Buy" } else { "Sell" };
+                once(format!("{what} {count} {label}"), vec![Step::order(kind, &[id, &count.to_string()])])
+            }
+            "villagers" => once("See what the villagers sell".into(), vec![Step::order("villagers", &[])]),
+            "enchant" => {
+                let (id, label) = self.item(items)?;
+                match self.offer.as_str() {
+                    "best" => once(format!("Enchant {label}"), vec![Step::order("enchant", &[id])]),
+                    "cheap" => once(format!("Enchant {label}, as cheaply as it can"), vec![Step::order("enchant", &[id, "cheap"])]),
+                    _ => Err("Choose the best or the cheapest.".into()),
+                }
+            }
+            "brew" => {
+                let count = whole(&self.count, "The amount", 1, brew::MOST)?.to_string();
+                let words = [self.potion.as_str(), &self.form, if self.splash { "splash" } else { "" }, &count];
+                let words: Vec<&str> = words.into_iter().filter(|w| !w.is_empty()).collect();
+                once(format!("Brew {}", brew::read(&words)?), vec![Step::order("brew", &words)])
             }
             "surface" => once("Dig up to the surface".into(), vec![Step::order("surface", &[])]),
             "spar" => {
@@ -417,8 +463,17 @@ mod tests {
         );
         assert_eq!(steps(json!({ "type": "goto", "x": "-12", "y": "", "z": "7" })), [Step::order("goto", &["-12", "7"])]);
         assert_eq!(steps(json!({ "type": "goto", "x": 1, "y": 64, "z": 7 })), [Step::order("goto", &["1", "64", "7"])]);
+        assert_eq!(steps(json!({ "type": "enchant", "item": "dirt", "offer": "cheap" })), [Step::order("enchant", &["dirt", "cheap"])]);
+        let brew = plan(json!({ "type": "brew", "potion": "swiftness", "form": "long", "splash": true, "count": 6 })).unwrap();
+        assert_eq!(
+            (brew.label.as_str(), brew.steps),
+            ("Brew 6 long splash potions of swiftness", vec![Step::order("brew", &["swiftness", "long", "splash", "6"])])
+        );
+        assert!(plan(json!({ "type": "brew", "potion": "night vision", "form": "strong", "count": 3 })).is_err());
+        assert_eq!(steps(json!({ "type": "ride", "vehicle": "boat", "x": "-12", "z": 7 })), [Step::order("ride", &["boat", "-12", "7"])]);
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
+        assert_eq!(steps(json!({ "type": "sell", "item": "wheat", "count": 40 })), [Step::order("sell", &["wheat", "40"])]);
         assert_eq!(steps(json!({ "type": "spar", "player": "Rex", "friendly": true })), [Step::order("duel", &["Rex", "friendly"])]);
         assert_eq!(plan(json!({ "type": "give", "item": "dirt", "count": 3, "player": " Some One " })).unwrap().label, "Give 3 Dirt to Some One");
         assert_eq!(steps(json!({ "type": "build", "plan": "My hut.schem", "x": "", "y": "", "z": "" })), [Step::order("build", &["My hut.schem"])]);
@@ -466,6 +521,7 @@ mod tests {
             json!({ "type": "farm", "item": "dirt", "count": 1.5 }),
             json!({ "type": "follow", "player": " " }),
             json!({ "type": "goto", "x": "a", "z": 1 }),
+            json!({ "type": "ride", "vehicle": "pig", "x": 1, "z": 1 }),
             json!({ "type": "goto", "x": 1, "y": 999, "z": 1 }),
             json!({ "type": "gear", "tier": "gold" }),
             json!({ "type": "spar", "player": "Somebody" }),

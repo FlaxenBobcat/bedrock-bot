@@ -14,7 +14,11 @@ use super::handover::{any_of, kind_of};
 use super::pens::animal_named;
 use super::places::tidy_name;
 use super::planner::Token;
+use super::ride::vehicle_named;
+use super::tame::tameable_named;
+use super::trade::enchantment_named;
 use crate::game::data::data;
+use crate::path::vehicle::Vehicle;
 
 #[cfg(test)]
 mod tests;
@@ -28,8 +32,9 @@ const MOST: i32 = 2304;
 
 const NO_IDEA: &str = "I don't know that one. Say help to hear what I can do.";
 const NO_TELEPORT: &str = "I can't teleport. Say \"come here\" and I'll walk.";
-const NO_TRADING: &str = "I can't trade. Ask me to get things or to hand you mine.";
-const NO_ENCHANTING: &str = "I can't enchant yet. I can make gear, though: say \"gear up\".";
+const NO_TRADING: &str = "Say what to trade: \"buy 6 bread\", or \"sell your wheat\".";
+const BREW_WHAT: &str = "Brew what? Say something like \"brew 3 healing potions\".";
+const ENCHANT_WHAT: &str = "Enchant what? Say something like \"enchant your pickaxe with fortune\".";
 const NO_ATTACKING: &str = "I only fight what comes near. Try \"guard me\".";
 const TOO_MUCH: &str = "That's a lot at once. Give me two or three things.";
 const WHERE_TO: &str = "Where to? Say coordinates, \"here\" or \"home\".";
@@ -88,7 +93,7 @@ pub fn is_question(order: &[String]) -> bool {
 /// about a place.
 pub fn is_passing(order: &[String]) -> bool {
     is_question(order)
-        || order.first().is_some_and(|name| name == "stock")
+        || order.first().is_some_and(|name| name == "stock" || name == "trades")
         || order.first().is_some_and(|name| name == "place") && order.get(1).is_none_or(|what| what != "go")
 }
 
@@ -262,7 +267,12 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
-    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around";
+    show way forget places village chests storage stock loot breed pen pens animals pair pairs rabbit rabbits light area around \
+    sell buy sells buys villager villagers trades \
+    efficiency unbreaking fortune silk touch protection sharpness smite power mending looting knockback thorns \
+    tame pet pets wolf wolves dog dogs cat cats parrot parrots horse horses donkey donkeys mule mules llama llamas \
+    brew potion potions splash strong healing regeneration swiftness strength poison weakness leaping harming invisibility \
+    ride horse minecart";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -274,7 +284,10 @@ const COMMON: &str = "about after again also always am an around as at back bad 
     were will wish won word work works would year yet attacked attacking lost dead dying died hurt soon later being coming stopped \
     stops waiting working worked left lets ready sorry weather rain cold hot fire lava call called name town city castle camp spawn \
     portal tower bridge library barn stable garden forest lake river hill mountain beach island temple outpost school church market \
-    arena harbor port field cave shop";
+    arena harbor port field cave shop \
+    mending silk touch unbreaking fortune sharpness smite protection feather falling thorns respiration depth strider aqua affinity \
+    knockback aspect looting efficiency power punch flame infinity luck lure frost walker impaling riptide loyalty channeling \
+    multishot piercing quick charge soul speed swift sneak burst density breach lunge";
 
 /// The words that the game's names are made of: "sugar cane".
 static IN_ITEM_NAMES: LazyLock<HashSet<&str>> = LazyLock::new(|| data().items.iter().flat_map(|i| i.name.split('_')).collect());
@@ -549,6 +562,29 @@ fn stock_question(words: &[String], ears: &Ears) -> Option<Order> {
     item_of(starts_with_article(thing), ears).filter(|_| is_ours).map(|token| order(&["stock", token]))
 }
 
+/// "what do the villagers sell", "who sells bread": the order for it.
+fn trade_question(words: &[String], ears: &Ears) -> Option<Order> {
+    const ALL: [&str; 9] = [
+        "what do the villagers sell",
+        "what do the villagers buy",
+        "what do the villagers have",
+        "what do the villagers trade",
+        "what can we buy",
+        "what can you buy",
+        "what can i buy",
+        "what are the trades",
+        "trades",
+    ];
+    const ABOUT: [&str; 6] = ["who sells", "who buys", "does anyone sell", "do the villagers sell", "does anyone buy", "trades"];
+    let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
+    if is_any(words, &ALL) {
+        return Some(order(&["trades"]));
+    }
+    let thing = ABOUT.iter().find_map(|p| after(words, p)).map(starts_with_article)?;
+    let thing = after(thing, "any").unwrap_or(thing);
+    enchantment_named(&thing.join(" ")).or_else(|| item_of(thing, ears)).map(|token| order(&["trades", token]))
+}
+
 fn question(words: &[String]) -> Option<Question> {
     use Question::{Bag, Doing, Help, How, Places, Where, Why};
     let words = ASKING.iter().find_map(|p| after(words, p)).unwrap_or(words);
@@ -713,6 +749,9 @@ enum Verb {
     Pen,
     ForgetPen,
     Breed,
+    Tame,
+    PetsStay,
+    PetsFollow,
     Duel,
     Hunt,
     Hungry,
@@ -720,10 +759,17 @@ enum Verb {
     Teleport,
     Build,
     Trade,
+    Buy,
+    Sell,
+    LookAtVillagers,
     Enchant,
+    Brew,
     Attack,
     Shear,
     Light,
+    /// On a boat, a horse or a minecart.
+    Ride,
+    GetOff,
     /// Put away what it doesn't need, in the chests at home.
     Store,
     /// Look in the chests at home again.
@@ -734,7 +780,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 40] = [
+const VERBS: [(Verb, &str); 49] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -795,6 +841,15 @@ const VERBS: [(Verb, &str); 40] = [
         "forget the pen|forget this pen|forget our pen|forget about the pen|leave this pen alone|leave the pen alone|leave these animals alone",
     ),
     (Verb::Breed, "breed|go breed|start breeding|mate"),
+    (Verb::Tame, "tame|tame me|tame us|go tame|find and tame|go and tame"),
+    (
+        Verb::PetsStay,
+        "pets stay|pets sit|tell your pets to stay|tell your pets to sit|make your pets stay|make your pets sit|leave your pets here|keep your pets here",
+    ),
+    (
+        Verb::PetsFollow,
+        "pets follow|pets come|tell your pets to follow|tell your pets to come|make your pets follow|bring your pets|take your pets|take your pets along|bring your pets along",
+    ),
     (Verb::Duel, "fight me|i want to fight|duel|duel me|spar|spar with me|practice fight|1v1|1v1 me|pvp|pvp me|fight"),
     (Verb::Hunt, "kill|hunt|slay"),
     (Verb::Hungry, "feed me|get me something to eat|bring me something to eat|i need something to eat|i am hungry|i am starving|hungry"),
@@ -804,13 +859,28 @@ const VERBS: [(Verb, &str); 40] = [
     ),
     (Verb::Teleport, "teleport|tp"),
     (Verb::Build, "build|build me"),
-    (Verb::Trade, "trade|sell|buy"),
+    (Verb::Trade, "trade"),
+    (Verb::Buy, "buy|go buy|go and buy|buy me|buy us|go buy me"),
+    (Verb::Sell, "sell|go sell|go and sell"),
+    (
+        Verb::LookAtVillagers,
+        "look at the villagers|check the villagers|check the trades|look at the trades|trade with the villagers|trade with villagers|visit the villagers|villagers",
+    ),
     (Verb::Enchant, "enchant"),
+    (Verb::Brew, "brew|brew up|brew me|brew us"),
     (Verb::Attack, "attack"),
     (Verb::Shear, "shear"),
     (
         Verb::Light,
         "light|light up|lighten up|put torches|put up torches|put down torches|put some torches|place torches|place some torches|put torches down",
+    ),
+    (
+        Verb::Ride,
+        "ride|go for a ride|get in the|get into the|get on the|get in a|get on a|get in my|get on my|get in your|get on your|hop in|hop on|jump in|jump on|sit in|sit on|take the boat|take a boat|take your boat|take my boat|take the horse|take a horse|take your horse|take my horse|take the minecart|take a minecart|go by boat|go by horse|go by minecart|sail",
+    ),
+    (
+        Verb::GetOff,
+        "get off|get out|get out of the boat|get out of the minecart|get out of the cart|get off the horse|get off the boat|get down from the horse|hop off|hop out|dismount|leave the boat",
     ),
     (
         Verb::Store,
@@ -1081,6 +1151,26 @@ fn without_article(words: &[String]) -> &[String] {
     &words[words.iter().take_while(|w| small(w)).count()..]
 }
 
+/// "to the nether", "back to the overworld", "through the portal": the order that goes there.
+fn other_side(words: &[String]) -> Option<&'static [&'static str]> {
+    let is_small = |w: &&String| matches!(w.as_str(), "to" | "into" | "in" | "back" | "the" | "a" | "again" | "from" | "please");
+    let left: Vec<&str> = words.iter().filter(|w| !is_small(w)).map(String::as_str).collect();
+    let is_leaving = words.iter().any(|w| w == "from");
+    match left[..] {
+        ["nether"] if is_leaving => Some(&["overworld"]),
+        ["nether"] => Some(&["nether"]),
+        ["overworld"] | ["normal", "world"] if !is_leaving => Some(&["overworld"]),
+        ["through", "portal"] | ["through", "nether", "portal"] => Some(&["portal", "go"]),
+        _ => None,
+    }
+}
+
+/// "me a nether portal here"
+fn is_a_portal(words: &[String]) -> bool {
+    let left: Vec<&String> = without_article(words).iter().filter(|w| !matches!(w.as_str(), "here" | "nether" | "for" | "me" | "us")).collect();
+    left.len() == 1 && left[0] == "portal"
+}
+
 /// "a tower 10 high and 5 wide out of oak": the order for a simple shape. None: there's more to it, or no shape.
 fn shape_in(words: &[String]) -> Option<Order> {
     // What comes after each of the two sizes, and the sizes if nobody says any.
@@ -1252,12 +1342,21 @@ impl Plan {
             Verb::LookInChests => self.push(order(&["chests"])),
             Verb::Sleep => self.push(order(&["sleep"])),
             Verb::Surface => self.push(order(&["surface"])),
-            Verb::Home => self.push(order(&["goto", "@home"])),
+            Verb::Home => match rest {
+                // "go home by horse"
+                [how, vehicle] if matches!(how.as_str(), "by" | "on" | "in") && vehicle_named(vehicle).is_some() => {
+                    self.ride("ride", &[vehicle.clone(), "to".into(), "home".into()], ears)?;
+                }
+                _ => self.push(order(&["goto", "@home"])),
+            },
             Verb::Come | Verb::Goto => self.go(verb, phrase, rest, ears)?,
             Verb::Follow => self.stay_with("follow", "Follow who?", rest, ears)?,
             // "help me fight this creeper": whatever it is, it's us who need the help.
             Verb::Guard if phrase.starts_with("help me") => self.push(order(&["guard", "@me"])),
             Verb::Guard => self.stay_with("guard", "Guard who?", rest, ears)?,
+            Verb::Get { .. } if phrase.starts_with("make") && is_a_portal(rest) => self.push(order(&["portal"])),
+            // "make me a healing potion"
+            Verb::Get { .. } if phrase.starts_with("make") && super::brew::is_potion(rest) => self.push([order(&["brew"]), rest.to_vec()].concat()),
             Verb::Get { hand_over } => match self.get(hand_over, phrase, rest, ears) {
                 // "make me a house"
                 Err(why) if phrase.starts_with("make") => self.push(shape_in(rest).ok_or(why)?),
@@ -1265,6 +1364,8 @@ impl Plan {
             },
             Verb::Build => self.build(rest, ears),
             Verb::Light => self.light(rest, ears)?,
+            Verb::Ride => self.ride(phrase, rest, ears)?,
+            Verb::GetOff => self.push(order(&["ride", "off"])),
             Verb::GiveOwn => self.give_own(rest, "@me", ears)?,
             Verb::Take => self.take(rest, ears)?,
             Verb::Mine => self.mine(rest, ears)?,
@@ -1275,6 +1376,9 @@ impl Plan {
             Verb::Pen => self.push(order(&["pen"])),
             Verb::ForgetPen => self.push(order(&["pen", "forget"])),
             Verb::Breed => self.breed(rest)?,
+            Verb::Tame => self.tame(rest)?,
+            Verb::PetsStay => self.push(order(&["pets", "stay"])),
+            Verb::PetsFollow => self.push(order(&["pets", "follow"])),
             Verb::Duel => self.duel(rest, ears)?,
             Verb::Hunt => self.hunt(rest)?,
             Verb::Hungry => self.hand_over("cooked_meat", 8, "@me"),
@@ -1286,7 +1390,12 @@ impl Plan {
             }
             Verb::Teleport => return cannot(NO_TELEPORT),
             Verb::Trade => return cannot(NO_TRADING),
-            Verb::Enchant => return cannot(NO_ENCHANTING),
+            Verb::Buy | Verb::Sell => self.trade(verb == Verb::Sell, phrase, rest, ears)?,
+            Verb::LookAtVillagers => self.push(order(&["villagers"])),
+            Verb::Brew if without_article(rest).is_empty() => return cannot(BREW_WHAT),
+            Verb::Brew => self.push([order(&["brew"]), rest.to_vec()].concat()),
+            Verb::Enchant if without_article(rest).is_empty() => return cannot(ENCHANT_WHAT),
+            Verb::Enchant => self.push([order(&["enchant"]), rest.to_vec()].concat()),
             Verb::Attack => return cannot(NO_ATTACKING),
             Verb::Shear => {
                 let count = if let Some((Amount::Exactly(n), _)) = amount_at(rest) { n } else { usual("wool") };
@@ -1302,6 +1411,19 @@ impl Plan {
         if let Some(at) = rest.iter().position(|w| w == "with") {
             self.get(true, "bring", &rest[at + 1..], ears)?;
             rest = &rest[..at];
+        }
+        if let Some(through) = other_side(rest) {
+            self.push(order(through));
+            return Ok(());
+        }
+        // "go to the village by boat"
+        if let [to @ .., how, vehicle] = rest
+            && matches!(how.as_str(), "by" | "on" | "in")
+            && let Some(vehicle) = vehicle_named(vehicle)
+        {
+            let there = to.iter().skip_while(|w| *w == "to").cloned();
+            let words: Vec<String> = [vehicle.name().to_owned(), "to".into()].into_iter().chain(there).collect();
+            return self.ride("ride", &words, ears);
         }
         let place = place_of(rest, ears);
         let come = |who: &str| order(&["come", who]);
@@ -1319,6 +1441,34 @@ impl Plan {
             None => return cannot(unknown_place(rest)),
         };
         self.push(order);
+        Ok(())
+    }
+
+    /// "ride the horse to the village", "take the boat to 100 -200", "get in the boat"
+    fn ride(&mut self, phrase: &str, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        const SMALL: [&str; 9] = ["in", "on", "with", "me", "us", "here", "there", "now", "that"];
+        let at = rest.iter().position(|w| w == "to").unwrap_or(rest.len());
+        let (what, place) = rest.split_at(at);
+        let mut words = phrase.split(' ').chain(what.iter().map(String::as_str));
+        let vehicle = words.find_map(vehicle_named).or_else(|| (phrase == "sail").then_some(Vehicle::Boat));
+        let Some(vehicle) = vehicle else {
+            return cannot("I can ride a boat, a horse or a minecart. Say something like \"ride the horse to the village\".");
+        };
+        // "ride the boat 100 -200"
+        let after = what.iter().position(|w| vehicle_named(w).is_some()).map_or(what, |i| &what[i + 1..]);
+        let place = if place.is_empty() { after } else { place };
+        let place: &[String] = if place.iter().all(|w| SMALL.contains(&w.as_str())) { &[] } else { place };
+        let mut ride = order(&["ride", vehicle.name()]);
+        match place_of(place, ears) {
+            Some(Place::Home) => ride.push("@home".into()),
+            Some(Place::Me) => ride.push("@me".into()),
+            Some(Place::Coordinates(at)) => ride.extend(at),
+            Some(Place::Player(name) | Place::Named(name)) => ride.push(name),
+            Some(Place::There) => return ask(WHERE_TO, format!("ride {} to {{}}", vehicle.name()), Slot::Place, None),
+            None if place.is_empty() => {}
+            _ => return cannot(unknown_place(place)),
+        }
+        self.push(ride);
         Ok(())
     }
 
@@ -1605,6 +1755,44 @@ impl Plan {
         Ok(())
     }
 
+    /// "buy me 6 bread", "sell all your wheat to the villagers", "buy a mending book"
+    fn trade(&mut self, is_sale: bool, phrase: &str, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        const WHERE: [&str; 9] = [
+            "from the villagers",
+            "from the villager",
+            "from a villager",
+            "from villagers",
+            "to the villagers",
+            "to the villager",
+            "to a villager",
+            "to villagers",
+            "for emeralds",
+        ];
+        let rest = WHERE.iter().find_map(|w| before(rest, w)).unwrap_or(rest);
+        let for_me = before(rest, "for me").or_else(|| before(rest, "for us"));
+        let to_hand_over = !is_sale && (for_me.is_some() || phrase.ends_with(" me") || phrase.ends_with(" us"));
+        let (amount, rest) = amount_at(for_me.unwrap_or(rest)).unwrap_or((Amount::Usual, for_me.unwrap_or(rest)));
+        let magic = enchantment_named(&starts_with_article(rest).join(" ")).filter(|_| !is_sale);
+        let Some(token) = magic.or_else(|| item_of(rest, ears)) else {
+            let (question, template) = if is_sale { ("Sell what?", "sell {}") } else { ("Buy what?", "buy {}") };
+            return ask(question, template, Slot::Item, None);
+        };
+        let count = match amount {
+            Amount::Exactly(n) => Some(n),
+            _ if to_hand_over && magic.is_none() => Some(usual(token)),
+            _ => None,
+        };
+        let count = count.map(|n| n.to_string());
+        let mut trade = order(&[if is_sale { "sell" } else { "buy" }, token]);
+        trade.extend(count.clone());
+        self.push(trade);
+        if to_hand_over {
+            let what = if magic.is_some() { "enchanted_book" } else { token };
+            self.owed.push(order(&["give", what, count.as_deref().unwrap_or("1"), "@me"]));
+        }
+        Ok(())
+    }
+
     /// "breed two pairs of cows", "breed the animals"
     fn breed(&mut self, rest: &[String]) -> Result<(), Trouble> {
         const SMALL: &str = "a the some our my your more of pair pairs animals animal livestock in pen for food them me us";
@@ -1620,6 +1808,26 @@ impl Plan {
             breed.push(n.clamp(1, 20).to_string());
         }
         self.push(breed);
+        Ok(())
+    }
+
+    /// "tame a wolf", "tame two of those horses for me"
+    fn tame(&mut self, rest: &[String]) -> Result<(), Trouble> {
+        const SMALL: &str = "a an the some that this those these wild stray of for me us here animal animals one pet";
+        let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
+        let left: Vec<&String> = rest.iter().filter(|w| !SMALL.split(' ').any(|s| s == *w)).collect();
+        let mut tame = order(&["tame"]);
+        match left[..] {
+            [] => {}
+            [one] if let Some(kind) = tameable_named(one) => {
+                tame.push(kind.into());
+                if let Amount::Exactly(n) = amount {
+                    tame.push(n.clamp(1, super::tame::MOST as i32).to_string());
+                }
+            }
+            _ => return cannot("I can tame wolves, cats, parrots, horses, donkeys, mules and llamas, one kind at a time."),
+        }
+        self.push(tame);
         Ok(())
     }
 
@@ -1651,6 +1859,9 @@ impl Plan {
     fn build(&mut self, rest: &[String], ears: &Ears) {
         if let Some(shape) = shape_in(rest) {
             return self.push(shape);
+        }
+        if is_a_portal(rest) {
+            return self.push(order(&["portal"]));
         }
         let plan = without_article(rest);
         if plan.is_empty() || is_any(plan, &["something", "anything"]) {
@@ -1758,7 +1969,7 @@ pub fn understand(text: &str, ears: &Ears) -> Heard {
         }
         // "you ok" is a question before it loses the "ok".
         let plain = without_politeness(clause);
-        if let Some(order) = stock_question(clause, ears).or_else(|| stock_question(plain, ears)) {
+        if let Some(order) = [clause, plain].into_iter().find_map(|c| stock_question(c, ears).or_else(|| trade_question(c, ears))) {
             plan.push(order);
             continue;
         }
@@ -1840,8 +2051,9 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         !words.is_empty() && (ears.item)(&words.join("_").to_lowercase()).is_some()
     };
     match name.to_lowercase().as_str() {
-        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" => args.is_empty(),
+        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
         "say" | "move" | "area" => true,
+        "enchant" | "brew" => !args.is_empty(),
         "skill" => matches!(args, [] | ["on" | "off"]),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,
@@ -1856,10 +2068,30 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             [kind, n] => animal_named(kind).is_some() && number(n),
             _ => false,
         },
+        "tame" => match args {
+            [] => true,
+            [kind] => tameable_named(kind).is_some(),
+            [kind, n] => tameable_named(kind).is_some() && number(n),
+            _ => false,
+        },
+        "pets" => matches!(args, ["stay" | "sit" | "follow" | "come"]),
         "build" => {
             !args.iter().any(|a| matches!(*a, "me" | "us" | "a" | "an" | "the" | "some" | "by" | "of" | "long" | "high" | "wide" | "tall" | "deep"))
         }
         "light" => super::lighting::is_order(args),
+        "nether" | "overworld" => args.is_empty(),
+        "portal" => super::nether::is_order(args),
+        "ride" => match args {
+            [vehicle, to @ ..] if vehicle_named(vehicle).is_some() => {
+                let there = to.join(" ");
+                to.is_empty()
+                    || (2..=3).contains(&to.len()) && to.iter().all(coordinate)
+                    || there == "home"
+                    || player(&there)
+                    || tidy_name(&there).is_ok_and(|name| ears.places.contains(&name))
+            }
+            _ => matches!(args, ["off"]),
+        },
         "goto" => args.len() >= 2 && args.iter().all(coordinate),
         "home" => matches!(args, [] | ["new"]) || args.len() == 3 && args.iter().all(coordinate),
         "place" => matches!(args, [] | ["list"] | ["add" | "go" | "forget", _, ..]),
@@ -1868,7 +2100,12 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             words.eq_ignore_ascii_case("home") || tidy_name(&words).is_ok_and(|name| ears.places.contains(&name))
         }),
         "stock" => args.is_empty() || counted(args),
-        "get" | "take" | "plan" | "mine" | "farm" | "plant" => counted(args),
+        "trades" => args.is_empty() || enchantment_named(&args.join(" ")).is_some() || counted(args),
+        "buy" => {
+            let words = args.split_last().filter(|(n, rest)| number(n) && !rest.is_empty()).map_or(args, |a| a.1);
+            enchantment_named(&words.join(" ")).is_some() || counted(args)
+        }
+        "get" | "take" | "sell" | "plan" | "mine" | "farm" | "plant" => counted(args),
         "fish" => match args {
             [] => true,
             [n] => number(n),

@@ -144,7 +144,9 @@ function showBots () {
     $('add').dataset.free = free
     $('add-names').replaceChildren(...state.free.map(n => new Option(n)))
   }
-  $('add-button').disabled = state.bots.filter(b => b.status !== 'off').length >= state.maxBots
+  const isMost = state.bots.filter(b => b.status !== 'off').length >= state.maxBots
+  $('add-button').disabled = isMost
+  $('add-button').title = isMost ? `No more than ${state.maxBots} at once. You can change that in Settings.` : ''
 }
 
 /** How many are playing on the server and how many it takes, as it says itself. */
@@ -175,19 +177,28 @@ const TYPES = [
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
   { id: 'come', name: 'Go to a player', fields: ['player'] },
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
+  { id: 'ride', name: 'Ride somewhere', fields: ['vehicle', 'xyz'], hint: 'Or click a spot on the map. It uses a boat, tame horse or minecart nearby, and can make a boat itself. A minecart only goes where the rails go.' },
   { id: 'build', name: 'Build', fields: ['plan', 'around', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground. X, height and Z are its lowest corner.' },
   { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
+  { id: 'nether', name: 'Go to the Nether', fields: [], hint: 'Walks through the nearest portal it knows or sees.' },
+  { id: 'overworld', name: 'Back to the Overworld', fields: [], hint: 'Walks through the nearest portal in the Nether.' },
+  { id: 'portal', name: 'Build a portal', fields: ['xyz'], hint: 'Builds a Nether portal and lights it. It gets the obsidian itself if it has none, which takes a while. Leave the place empty to build it near the bot.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
   { id: 'bring', name: 'Bring from the chests', fields: ['item', 'count', 'player'], hint: 'Takes it out of the chests at home and hands it over.' },
+  { id: 'buy', name: 'Buy from villagers', fields: ['item', 'count'], hint: 'Goes to the villager that asks the least. It pays with what it carries, and with what’s in the chests at home.' },
+  { id: 'sell', name: 'Sell to villagers', fields: ['item', 'count'], hint: 'Goes to the villager that pays the most.' },
+  { id: 'villagers', name: 'See what villagers sell', fields: [], hint: 'Goes round the villagers nearby and remembers what each of them buys and sells.' },
+  { id: 'enchant', name: 'Enchant', fields: ['item', 'offer'], hint: 'Uses an enchanting table nearby or at home. The item and the lapis lazuli come out of its bag or the chests at home, and the levels are its own.' },
+  { id: 'brew', name: 'Brew potions', fields: ['potion', 'form', 'count', 'splash'], hint: 'Uses a brewing stand nearby or at home. The ingredients, glass bottles and blaze powder come out of its bag or the chests at home, and it fills the bottles at water nearby.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }
 ]
 for (const t of TYPES) {
   const label = el('label', null, 'type'), radio = el('input')
   radio.type = 'radio'; radio.name = 'type'; radio.value = t.id; radio.checked = t.id === 'farm'
-  radio.onchange = () => { showFields(); if (t.id === 'build') showPlans() }
+  radio.onchange = () => { showFields(); if (t.id === 'build') showPlans(); if (t.id === 'brew' && $('count').value > 12) $('count').value = 3 }
   label.append(radio, el('span', t.name))
   $('types').append(label)
 }
@@ -218,7 +229,7 @@ function showFields () {
   if (t.id === 'chest' && $('near').value === 'player') on.add('player')
   if (on.has('player') && $('player').value === '') on.add('other')
   for (const f of document.querySelectorAll('[data-for]')) f.hidden = !on.has(f.dataset.for)
-  $('count').max = t.id === 'give' || t.id === 'bring' ? 2304 : 640
+  $('count').max = t.id === 'brew' ? 12 : t.id === 'give' || t.id === 'bring' ? 2304 : 640
 
   let hint = t.hint || ''
   if (t.id === 'farm') {
@@ -280,6 +291,8 @@ function readJob () {
   }
   if (t.id === 'give' && $('what').value === 'gear') job.item = 'gear'
   if (t.id === 'gear') job.tier = $('tier').value
+  if (t.id === 'enchant') job.offer = $('offer').value
+  if (t.id === 'brew') { job.potion = $('potion').value; job.form = $('form').value; job.splash = $('splash').checked }
   if (t.id === 'light') {
     job.radius = Number($('radius').value)
     if (!Number.isInteger(job.radius) || job.radius < 1 || job.radius > 48) return complain('radius', 'It has to be from 1 to 48 blocks.')
@@ -289,7 +302,7 @@ function readJob () {
     if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
     job.clear_all = $('around').value === 'all'
   }
-  if (t.id === 'build' || t.id === 'light') {
+  if (t.id === 'build' || t.id === 'light' || t.id === 'portal') {
     if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
       for (const k of ['x', 'y', 'z']) {
         job[k] = $(k).value.trim()
@@ -298,7 +311,8 @@ function readJob () {
     }
   }
   if (t.id === 'spar') job.friendly = $('until').value === 'friendly'
-  if (t.id === 'goto') {
+  if (t.id === 'ride') job.vehicle = $('vehicle').value
+  if (t.id === 'goto' || t.id === 'ride') {
     for (const k of ['x', 'y', 'z']) {
       job[k] = $(k).value.trim()
       if (k === 'y' && !job[k]) continue
@@ -600,11 +614,14 @@ function showButtons () {
 async function openSetup () {
   $('setup-form').hidden = state.fixed
   if (state.outside) put($('setup-same'), 'Use the server’s address on your network, not 127.0.0.1, even if it runs on the same machine as the bots.')
-  $('chat').hidden = $('mining').hidden = !state.ready // there's nowhere to keep these yet
+  $('chat').hidden = $('mining').hidden = $('limit').hidden = !state.ready // there's nowhere to keep these yet
   const s = await (await fetch('/api/settings')).json()
   $('setup-host').value = s.host
   $('setup-port').value = s.port
   $('ore-in-sight').checked = s.onlyOreInSight
+  $('chores').checked = s.autoChores
+  $('most-bots').value = s.maxBots
+  $('most-bots').max = s.highestMaxBots
   put($('setup-version'), s.version)
   $('setup-form').elements.signin.value = s.offline ? 'offline' : 'microsoft'
   $('setup-close').hidden = !s.ready
@@ -618,13 +635,21 @@ async function ask (what, body) {
     return await (await fetch(`/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(body) })).json()
   } catch { return { error: 'The console program is not answering. Close this window and start it again.' } }
 }
-$('ore-in-sight').onchange = async () => {
-  const box = $('ore-in-sight'), on = box.checked
-  box.disabled = true
-  const r = await ask('ore', { on })
-  box.disabled = false
-  if (r.error) { box.checked = !on; return toast(r.error, true) }
-  toast(r.restart ? 'Saved. Bots that are already playing change when you start them again.' : 'Saved.')
+for (const [id, what] of [['ore-in-sight', 'ore'], ['chores', 'chores']]) {
+  const box = $(id)
+  box.onchange = async () => {
+    const on = box.checked
+    box.disabled = true
+    const r = await ask(what, { on })
+    box.disabled = false
+    if (r.error) { box.checked = !on; return toast(r.error, true) }
+    toast(r.restart ? 'Saved. Bots that are already playing change when you start them again.' : 'Saved.')
+  }
+}
+$('most').onsubmit = async (e) => {
+  e.preventDefault()
+  const most = Number($('most-bots').value)
+  await order('most', { most }, `Saved. Up to ${most} ${most === 1 ? 'bot' : 'bots'} may run at once.`)
 }
 // "address:port" in one go is fine too.
 $('setup-host').onchange = () => {
