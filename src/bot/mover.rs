@@ -97,6 +97,8 @@ pub struct Mover {
     changes: Cell<u32>,
     nearest: Cell<f64>,
     rest: Cell<u32>,
+    /// We're shut in with water, so on this trip we dig beside it too.
+    flood: Cell<bool>,
     bad: RefCell<FxHashMap<Pos, f64>>,
     avoid: RefCell<Vec<Pos>>,
     /// The door we've opened, and whether it's open now.
@@ -122,6 +124,7 @@ impl Default for Mover {
             changes: Cell::default(),
             nearest: Cell::new(f64::INFINITY),
             rest: Cell::default(),
+            flood: Cell::default(),
             bad: RefCell::default(),
             avoid: RefCell::default(),
             opened: Cell::default(),
@@ -175,6 +178,7 @@ impl Mover {
         self.avoid.borrow_mut().clear();
         self.nearest.set(f64::INFINITY);
         self.rest.set(0);
+        self.flood.set(false);
         self.last_tick.set(tick);
         self.partial.set(false);
         self.plan(bot, moving, false);
@@ -215,6 +219,11 @@ impl Mover {
         self.trip.borrow().clone().expect("there's a trip while we're going")
     }
 
+    /// What may be dug on this trip.
+    fn digging_options(&self) -> Options {
+        Options { flood: self.flood.get(), ..self.trip().options.clone() }
+    }
+
     fn on_the_way(&self) -> bool {
         self.index.get() < self.path.borrow().len()
     }
@@ -239,6 +248,7 @@ impl Mover {
         options.bad.extend(bot.foul_air());
         options.avoid = self.avoid.borrow().clone();
         options.underfoot = bot.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect();
+        options.flood = self.flood.get();
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
         self.planning.replace(Some(Planning { search, joint, start }));
@@ -283,6 +293,11 @@ impl Mover {
             let (f, trip) = (bot.footing(), self.trip());
             if (trip.goal.reached)(f) || (trip.goal.guess)(f) <= trip.near {
                 return self.finish(State::Arrived);
+            }
+            if trip.options.dig && !self.flood.get() && search.is_shut_in() && bot.in_water() {
+                bot.log("Shut in by water: digging beside it");
+                self.flood.set(true);
+                return self.plan(bot, false, false);
             }
             self.miss(if trip.impatient { 5 } else { 1 });
             self.rest.set(10);
@@ -518,7 +533,7 @@ impl Mover {
                     n.need.iter().find(|&p| !world.passable_at(p) && !passes(&world, &n, p))
                 };
                 if let Some(p) = shut {
-                    let options = self.trip().options.clone();
+                    let options = self.digging_options();
                     if bot.kind(p).is_none() || !options.dig || !can_dig(&bot.world.borrow(), &bot.life.own.borrow(), &options, &bot.dig_table(), p) {
                         return self.lost(&bot, Why::WorldChanged);
                     }
@@ -738,7 +753,7 @@ impl Mover {
         let (world, path) = (bot.world.borrow(), self.path.borrow());
         let up = path.iter().skip(self.index.get()).take_while(|s| s.kind == Move::Swim && (s.at.x, s.at.z) == (f.x, f.z));
         let p = up.flat_map(|s| s.need.iter()).find(|&p| !world.passable_at(p))?;
-        let options = self.trip().options.clone();
+        let options = self.digging_options();
         (options.dig && bot.distance_to(p) <= REACH && can_dig(&world, &bot.life.own.borrow(), &options, &bot.dig_table(), p)).then_some(p)
     }
 
