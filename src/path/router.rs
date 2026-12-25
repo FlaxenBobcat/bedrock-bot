@@ -153,7 +153,7 @@ pub struct Options {
     pub keep: Rc<[Cuboid]>,
     /// What players stand on: digging it away would drop them.
     pub underfoot: FxHashSet<Pos>,
-    /// Among lava and fire: keep a block away from them where there's room, and off edges over them.
+    /// Keep a block away from lava, fire and long drops where there's room, and off edges over them.
     pub wary: bool,
 }
 
@@ -263,6 +263,34 @@ fn heat(w: &World, p: Pos) -> f64 {
         below.is_some_and(|y| is_hot(x, y, z))
     };
     if around().any(falls_in) { OVER_LAVA } else { 0.0 }
+}
+
+/// A fall from this high costs half our health, and what we'd rather walk than go along the edge of one.
+const HIGH: i32 = 12;
+const ON_THE_EDGE: f64 = 5.0;
+/// The same for a jump over one. Falling short would be the end.
+const OVER_A_DROP: f64 = 60.0;
+
+/// Whether whoever goes over the edge into this column, from these feet, falls a long way.
+fn is_drop(w: &World, x: i32, y: i32, z: i32) -> bool {
+    let below = (0..=HIGH).map(|d| w.kind(x, y - d, z)).find(|k| k.is_none_or(|k| !k.open || k.low > 0.0));
+    below.is_none()
+}
+
+/// What it's worth to stay away from an edge, for the height of it.
+fn height(w: &World, p: Pos) -> f64 {
+    if SIDES.iter().any(|&(dx, dz)| is_drop(w, p.x + dx, p.y, p.z + dz)) { ON_THE_EDGE } else { 0.0 }
+}
+
+/// Whether a wary route keeps out of a feet block.
+pub fn is_risky(w: &World, p: Pos) -> bool {
+    heat(w, p) + height(w, p) > 0.0
+}
+
+/// Whether a jump goes over a long fall.
+fn jumps_over_drop(w: &World, from: Pos, to: Pos) -> bool {
+    let n = (to.x - from.x).abs().max((to.z - from.z).abs());
+    (1..n).any(|i| is_drop(w, from.x + (to.x - from.x) * i / n, from.y, from.z + (to.z - from.z) * i / n))
 }
 
 /// Whether there's lava or fire under a jump. Falling short of the other side would be the end.
@@ -664,7 +692,7 @@ pub struct Search {
     nodes: Vec<Node>,
     known: FxHashMap<Pos, u32>,
     heap: Heap,
-    /// What we've found of the heat around each place, if we're wary of it.
+    /// What we've found of the heat and the drops around each place, if we're wary of them.
     hot: FxHashMap<Pos, f64>,
     /// The most helpful place found so far, as the end of a route that goes part of the way.
     best: Option<Best>,
@@ -804,7 +832,10 @@ impl Search {
                 if kind == Move::Gap && jumps_over_fire(world, from.at, at) {
                     return;
                 }
-                cost += *hot.entry(at).or_insert_with(|| heat(world, at));
+                if kind == Move::Gap && jumps_over_drop(world, from.at, at) {
+                    cost += OVER_A_DROP;
+                }
+                cost += *hot.entry(at).or_insert_with(|| heat(world, at) + height(world, at));
             }
             let g = g + cost;
             let next = nodes.len() as u32;
@@ -964,6 +995,16 @@ mod tests {
         let world = rock(&[("water", [5, 50, 5], [15, 60, 15])]);
         let steps = route(&world, pos(5, 60, 5), Options { dive: true, ..Default::default() }, |p| p.y == 50);
         assert_eq!(steps.len(), 10);
+    }
+
+    #[test]
+    fn a_wary_route_keeps_off_the_edge_of_a_cliff() {
+        // A pit 40 deep, one block beside the straight way.
+        let world = rock(&[("air", [9, 20, 2], [20, 60, 14])]);
+        let goal = Goal { reached: crate::path::goal_near(8, Some(61), 16, 0), guess: crate::path::guess_to(8, Some(61), 16) };
+        let mut search = Search::new(pos(8, 61, 0), goal, Options { wary: true, ..Default::default() }, Rc::new(|_| NEVER));
+        let Turn::Done(Some(route)) = search.run(&world, &Own::default(), Duration::from_secs(1)) else { panic!("there's a way") };
+        assert!(route.steps.iter().filter(|s| (3..14).contains(&s.at.z)).all(|s| s.at.x < 8));
     }
 
     #[test]

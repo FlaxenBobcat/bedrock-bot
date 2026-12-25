@@ -253,7 +253,7 @@ impl Bot {
     }
 
     /// Blocks on all sides and above. Returns whether that worked.
-    async fn wall_in(&self) -> bool {
+    pub(super) async fn wall_in(&self) -> bool {
         let mut at = self.feet();
         for i in 0..BUILD_TURNS {
             // An arrow may have knocked us off our spot. Then it's here instead.

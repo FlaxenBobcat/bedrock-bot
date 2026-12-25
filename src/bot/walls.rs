@@ -121,7 +121,7 @@ impl Bot {
     }
 
     /// Takes down what we put up around a place. Returns whether all of it is gone.
-    async fn take_down(&self, stood: Pos) -> bool {
+    pub(super) async fn take_down(&self, stood: Pos) -> bool {
         let mut walked = 0;
         loop {
             let left = self.walls_near().filter(|w| w.0 == stood).map(|w| w.1).unwrap_or_default();

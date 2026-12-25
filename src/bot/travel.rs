@@ -267,7 +267,18 @@ impl Bot {
     pub async fn recover(self: &Rc<Self>, p: Pos) {
         self.now(format!("Going back for my things at {}, {}, {}", p.x, p.y, p.z));
         if self.travel(Goal::near(p, 3.0, 4), 3).await {
-            self.collect(&|_| true, 9.0).await;
+            // One round takes a dozen piles, and what flew off or fell further down comes into view on the way.
+            for _ in 0..4 {
+                self.collect(&|_| true, 12.0).await;
+                wait(10).await;
+                let is_left = {
+                    let (entities, me) = (self.entities.borrow(), self.position.get());
+                    entities.values().any(|e| e.item.is_some() && super::walk::distance(e.pos, me) < 12.0)
+                };
+                if !is_left {
+                    break;
+                }
+            }
         }
     }
 
