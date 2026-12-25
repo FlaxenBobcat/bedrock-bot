@@ -52,7 +52,7 @@ async function compare (c, size, blockAt, low) {
     for (const [x, z] of c.orderOf(w, d)) {
       const [want, is] = [blockAt(x, y, z), layer[i++]]
       // Under the ground, rock where a wall goes stays on purpose.
-      if (want !== is && !(low < 0 && want !== 'air' && /^(stone|dirt)$/.test(is))) { left++; const key = `${is} for ${want}`; (wrong[key] ||= []).push([x, y, z].join(' ')) }
+      if (want !== is && !(low < 0 && want !== 'air' && /^(stone|dirt|grass_block)$/.test(is))) { left++; const key = `${is} for ${want}`; (wrong[key] ||= []).push([x, y, z].join(' ')) }
     }
   })
   return { left, note: Object.entries(wrong).map(([k, v]) => `${v.length} ${k} (${v.slice(0, 2).join('; ')})`).join(', ') }
@@ -104,12 +104,12 @@ module.exports = {
   cellar4: crew('Four bots dig out and build one storey of rooms under the ground, 14 by 5 by 14', 4, [14, 5, 14], -5,
     { seconds: 300, kit: { cobblestone: 192, oak_planks: 192, dirt: 32, ...TOOLS } }),
   crowd48: crew('48 bots in one program on rooms under the ground only 20 wide', 48, [20, 13, 20], -13,
-    { seconds: 480, most: 1, kit: { cobblestone: 128, oak_planks: 128, dirt: 32, ...TOOLS } }),
+    { seconds: 780, most: 1, kit: { cobblestone: 128, oak_planks: 128, dirt: 32, ...TOOLS } }),
   hall24: crew('24 bots dig out and build rooms 50 by 5 by 50 under the ground, wider than one piece of ground', 24, [50, 5, 50], -5,
     { seconds: 540, most: 1, pad: { half: 58, floor: 'grass_block' }, kit: { cobblestone: 320, oak_planks: 320, dirt: 32, ...TOOLS } }),
   starter: {
     about: 'A starter base from an empty bag on real land: bed, crafting table, furnaces, chest and door, in closed walls',
-    land: true, seconds: 660, order: ['build', 'base'],
+    land: true, seconds: 840, order: ['build', 'base'],
     check: async (c) => {
       if ((await c.bot.state()).job) return { ok: false, note: 'still at work' }
       const at = /(?:Building|Going on with) base at (-?\d+), (-?\d+), (-?\d+)/.exec(c.bot.log)

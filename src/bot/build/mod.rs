@@ -297,6 +297,8 @@ impl Bot {
         let (mut stalls, mut first, mut fewest) = (0, None, usize::MAX);
         // How much was left while we waited for the others, and for how many rounds that hasn't changed.
         let mut waited = (0, 0);
+        // The rounds in a row that we've stood aside because nothing got better.
+        let mut rests = 0;
         loop {
             // A round that finds nothing to do mustn't go on to the next within the same tick.
             wait(1).await;
@@ -336,13 +338,25 @@ impl Bot {
                 } else if waited.1 <= MOST_WAITS {
                     self.now(format!("Waiting for the others to finish {}", making.name));
                     let _patient = self.work.watch.patiently();
+                    self.clear_off(&todo).await;
                     wait(100).await;
                     continue;
                 }
             }
             let at_first = *first.get_or_insert(wrong);
             stalls = if wrong < fewest { 0 } else { stalls + 1 };
+            if wrong < fewest {
+                rests = 0;
+            }
             fewest = fewest.min(wrong);
+            // With others at work here, one of them may just be in the way.
+            if stalls >= STALLS && strips > 1 && rests < MOST_WAITS {
+                rests += 1;
+                self.tidy(site, plan).await;
+                let _patient = self.work.watch.patiently();
+                wait(100).await;
+                continue;
+            }
             if stalls >= STALLS {
                 self.tidy(site, plan).await;
                 return Ok(Left::Stuck { better: fewest < at_first });
@@ -353,8 +367,15 @@ impl Bot {
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
             // Unless the rest got stuck: then we go for it all, rather than give up with it never tried.
             let animals = if stalls == 0 { self.hunted(&todo.place) } else { Vec::new() };
-            // Neither does it wait for ladders and torches that we'd first have to go and find wood or coal for.
-            let last = if stalls == 0 { [animals.clone(), self.fittings_we_lack(&todo.place)].concat() } else { Vec::new() };
+            // Neither does it wait for ladders and torches that we'd first have to go and find wood or coal for. All of a
+            // base is fetched in one go, as that begins with nothing.
+            let last = if making.name == "base" {
+                animals.clone()
+            } else if stalls == 0 {
+                [animals.clone(), self.fittings_we_lack(&todo.place)].concat()
+            } else {
+                Vec::new()
+            };
             // Asking how to get each thing takes a few milliseconds, so the round goes on in the next tick.
             wait(1).await;
             if todo::put_off(&mut todo.place, &last) && todo.dig.is_empty() {
@@ -385,8 +406,13 @@ impl Bot {
             self.fetch_materials(&todo.place, area, making, site).await;
             self.go_to_site(area).await?;
             let next = self.next_to_place(&todo.place);
+            let began = self.tick.get();
             self.place_cells(&next, &making.without).await;
             self.note_temps(site, plan);
+            // Nothing could be done just now. Trying again at once would come to the same.
+            if self.tick.get() - began < 10 {
+                wait(20).await;
+            }
             // As soon as its chest stands, so that we're at home there even if something else can't be had.
             if making.name == "base" {
                 self.move_in(plan, origin);
@@ -654,6 +680,8 @@ impl Bot {
         let plan = self.plan_for(&[(item, n as i32)], &Blocked::default()).unwrap_or_default();
         plan.into_iter().find_map(|s| match s.act {
             Act::Hunt { mobs } => Some((mobs, s.count)),
+            // Four make wool. Far from sheep the string would have to come from webs in a mine, which can take all night.
+            Act::Gather { .. } if s.token == "string" => Some((vec!["sheep"], (s.count + 3) / 4)),
             _ => None,
         })
     }
@@ -1176,6 +1204,16 @@ impl Bot {
 
     // ---- Getting about, and tidying up ----
 
+    /// Nobody can put a block where we stand. So while others work we go and stand where nothing is left to do.
+    async fn clear_off(self: &Rc<Self>, todo: &todo::Todo) {
+        let busy: FxHashSet<Pos> = todo.dig.iter().copied().chain(todo.place.iter().map(|c| c.0)).collect();
+        let is_clear = move |f: Pos| (-1..=2).all(|up| !busy.contains(&pos(f.x, f.y + up, f.z)));
+        let here = self.feet();
+        if !is_clear(here) {
+            self.stroll(Goal::around(here, is_clear)).await;
+        }
+    }
+
     /// Whether the room we stand in has no way out of the building, not even one too small for us.
     fn is_shut_in(&self, area: Cuboid) -> bool {
         is_enclosed(self.feet(), area, |p| self.is_solid(p))
@@ -1268,10 +1306,9 @@ impl Bot {
             temps.sort_unstable_by_key(|p| (Reverse(p.y), p.x, p.z));
             let also: FxHashSet<Pos> = temps.iter().copied().collect();
             for p in temps {
-                if self.dig_cell(p, &also).await {
-                    self.life.own.borrow_mut().remove(&p);
-                    went = true;
-                }
+                went |= self.dig_cell(p, &also).await;
+                // What we couldn't get at counts as a block in the way from now on, or it would be forgotten in there.
+                self.life.own.borrow_mut().remove(&p);
             }
             self.collect(&|n| is_filler(n), 6.0).await;
         }
