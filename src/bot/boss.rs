@@ -427,7 +427,9 @@ impl Bot {
             last = self.tick.get();
             let next = aim();
             look = next.unwrap_or(look);
-            if drawn >= DRAW_TICKS && next.is_some() && self.is_clear_shot(self.along(look, 20.0)) {
+            // An arrow that goes up steeply is over everyone's head at once.
+            let is_clear = || look.pitch < -25.0 || self.is_clear_shot(self.along(look, 20.0));
+            if drawn >= DRAW_TICKS && next.is_some() && is_clear() {
                 self.senses.tally.borrow_mut().shots += 1;
                 self.send(send::release_item(self.bag.held.get(), &self.bag.held_item(), self.position.get()));
                 turn(Step { push: push(), ..Step::look(look) }).await;

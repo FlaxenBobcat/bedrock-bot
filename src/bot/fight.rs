@@ -539,7 +539,8 @@ impl Bot {
         let (fight, tick) = (&self.survival.fight, self.tick.get());
         let reach = if self.is_skilled.get() { SKILLED_REACH } else { REACH };
         let mut close = self.crowd(reach);
-        if !is_hostile(foe.kind) && foe.far <= reach {
+        // Animals and the boss we're after aren't in the crowd.
+        if foe.far <= reach && !close.iter().any(|m| m.id == foe.id) {
             close.insert(0, foe);
         }
         let is_creeper = foe.kind == "creeper";

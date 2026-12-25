@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 
 use super::Bot;
 use super::boss::{After, DRAGON, MOST_TRIES, Mark};
@@ -35,8 +35,8 @@ const DOWN: f64 = 7.0;
 const HALF: f64 = 6.5;
 /// Shoots at it from no further than this.
 const SHOT: f64 = 60.0;
-/// So many arrows for one crystal, before we leave it.
-const PER_CRYSTAL: u32 = 10;
+/// So many tries at one crystal, before we leave it. An arrow counts as two, and a shot that came to nothing as one.
+const PER_CRYSTAL: u32 = 20;
 /// Its breath stays about as a cloud this wide, and a bit of room.
 const CLOUD: f64 = 5.0;
 /// Ticks without seeing it before it's gone.
@@ -49,8 +49,8 @@ const EYE_CONTACT: f64 = 64.0;
 #[derive(Default)]
 struct Progress {
     tries: Cell<u32>,
-    /// Crystals we can't hit, by unique id.
-    left: RefCell<FxHashSet<i64>>,
+    /// How often we've tried each crystal, by unique id.
+    shots: RefCell<FxHashMap<i64, u32>>,
 }
 
 /// Whether someone looking this way looks at a head so far off, in degrees between the two. The game allows for less the
@@ -225,36 +225,54 @@ impl Bot {
         Step { push: self.circle(foe.at, HALF + 1.2), jump, sprint: far > REACH, ..Step::look(look) }
     }
 
-    /// One arrow at a crystal. False: none is left that we could hit.
+    /// Whether it has iron bars round it.
+    fn is_caged(&self, crystal: Vec3) -> bool {
+        let p = feet_of(crystal);
+        let is_bar = |x: i32, z: i32, up: i32| self.kind(pos(p.x + x, p.y + up, p.z + z)).is_some_and(|k| k.name == "iron_bars");
+        (-1..3).any(|up| is_bar(2, 0, up) || is_bar(-2, 0, up) || is_bar(0, 2, up) || is_bar(0, -2, up))
+    }
+
+    /// Arrows at the nearest crystal. False: none is left that we could hit.
     async fn shoot_a_crystal(self: &Rc<Self>, progress: &Progress) -> bool {
         let me = self.position.get();
         let next = {
-            let (entities, left) = (self.entities.borrow(), progress.left.borrow());
-            let all = entities.iter().filter(|(_, e)| e.kind == "ender_crystal" && !left.contains(&e.unique));
+            let (entities, shots) = (self.entities.borrow(), progress.shots.borrow());
+            let all = entities.iter().filter(|(_, e)| e.kind == "ender_crystal" && !self.is_caged(e.pos) && shots.get(&e.unique).is_none_or(|&n| n < PER_CRYSTAL));
             all.min_by(|a, b| distance(a.1.pos, me).total_cmp(&distance(b.1.pos, me))).map(|(&id, e)| (id, e.unique, e.pos))
         };
         let Some((id, unique, at)) = next else { return false };
+        let count = |by: u32| {
+            let mut shots = progress.shots.borrow_mut();
+            let n = shots.entry(unique).or_default();
+            *n += by;
+            if *n >= PER_CRYSTAL {
+                self.log(format!("I can't hit the crystal at {:.0}, {:.0}, {:.0}, so I'm leaving it", at.x, at.y, at.z));
+            }
+            *n < PER_CRYSTAL
+        };
         let is_there = || self.entities.borrow().contains_key(&id);
         let mark = Mark { at: vec3(at.x, at.y + 1.0, at.z), wide: 1.0, tall: 1.0, drift: Vec3::default() };
         self.now(format!("Shooting the crystal at {:.0}, {:.0}, {:.0}", at.x, at.y, at.z));
-        // From where we stand, or from a spot nearer to it, on the side of the middle.
+        // From where we stand, or from a spot nearer to it, on the side of the middle. Several bots don't take the same one.
         let len = at.x.hypot(at.z).max(1.0);
+        let aside = f64::from((self.me.get() % 5) as u32) * 2.0 - 4.0;
         for back in [None, Some(24.0), Some(16.0), Some(32.0)] {
             if let Some(back) = back {
                 let part = 1.0 - back / len;
-                let spot = feet_of(vec3(at.x * part, self.position.get().y, at.z * part));
+                let spot = feet_of(vec3(at.x * part - at.z / len * aside, self.position.get().y, at.z * part + at.x / len * aside));
                 self.travel(Goal::near(spot, 3.0, 12), 1).await;
             }
             if !is_there() {
                 return true;
             }
             let Some(look) = self.aim_past(mark) else { continue };
-            for _ in 0..PER_CRYSTAL {
+            loop {
                 if self.breath_near().is_some() || self.survival.hunt.is_won() || !self.has_bow() {
                     return true;
                 }
                 if !self.loose(&|| Some(look), &|| None).await {
                     // Pushed off our spot, or something came in between.
+                    count(1);
                     turn(Step::default()).await;
                     return true;
                 }
@@ -263,11 +281,13 @@ impl Bot {
                     self.log("That crystal is gone");
                     return true;
                 }
+                if !count(2) {
+                    return true;
+                }
             }
-            break;
         }
-        self.log(format!("I can't hit the crystal at {:.0}, {:.0}, {:.0}, so I'm leaving it", at.x, at.y, at.z));
-        progress.left.borrow_mut().insert(unique);
+        // There's no way to it, past the bars of a cage for instance.
+        count(PER_CRYSTAL);
         true
     }
 

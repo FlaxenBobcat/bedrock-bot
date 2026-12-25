@@ -277,6 +277,9 @@ impl Wish {
             }
             "nether" => once("Go to the Nether".into(), vec![Step::order("nether", &[])]),
             "overworld" => once("Go back to the Overworld".into(), vec![Step::order("overworld", &[])]),
+            "raid" => once("Fight off a raid".into(), vec![Step::order("raid", &[])]),
+            "wither" => once("Fight the wither".into(), vec![Step::order("boss", &["wither"])]),
+            "dragon" => once("Fight the ender dragon".into(), vec![Step::order("boss", &["dragon"])]),
             "portal" => match self.place()? {
                 None => once("Build a portal nearby".into(), vec![Step::order("portal", &[])]),
                 Some([x, y, z]) => {
