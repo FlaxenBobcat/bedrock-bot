@@ -40,6 +40,8 @@ pub struct Next {
     pub(super) blocks: Cell<i64>,
     pub(super) feed: Cell<i64>,
     pub(super) larder: Cell<i64>,
+    /// The same for a long walk to look for food.
+    pub(super) wander: Cell<i64>,
     pub(super) pens: Cell<i64>,
     pub(super) visit: Cell<i64>,
     shelter: Cell<i64>,
