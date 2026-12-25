@@ -25,6 +25,9 @@ pub mod effect {
     pub const POISON: i32 = 19;
     pub const WITHER: i32 = 20;
     pub const SLOW_FALLING: i32 = 27;
+    pub const BAD_OMEN: i32 = 28;
+    pub const VILLAGE_HERO: i32 = 29;
+    pub const RAID_OMEN: i32 = 36;
 }
 
 /// A mob that dies within this many ticks of our blow counts as ours.
@@ -190,6 +193,13 @@ impl Bot {
                     }
                 }
             }),
+            Event::Attributes { id, attributes } => {
+                if let Some(e) = self.entities.borrow_mut().get_mut(id)
+                    && let Some(health) = attributes.iter().find(|a| a.name == "minecraft:health")
+                {
+                    e.mind.health = Some(health.value.into());
+                }
+            }
             Event::Animate { id, action: animate::SWING } if *id != me => senses.note(*id, |o| o.swung = tick),
             // The server shows sparks over whoever was hit critically.
             Event::Animate { id, action: animate::CRITICAL_HIT } if self.survival.just_hit(*id, tick) => senses.tally.borrow_mut().crits += 1,

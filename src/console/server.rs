@@ -10,6 +10,7 @@ use tokio::net::TcpListener;
 use super::check::check;
 use super::jobs::Wish;
 use super::member::Member;
+use super::schedule::Rules;
 use super::{Console, Refusal, Server, refuse};
 use crate::panel;
 use crate::skin::Skin;
@@ -36,6 +37,8 @@ struct Order {
     anyway: bool,
     text: String,
     most: f64,
+    /// For a schedule: when and how.
+    rules: Option<Rules>,
 }
 
 #[derive(Default, Deserialize)]
@@ -108,7 +111,16 @@ impl Console {
             "listen" => self.set_listener(&order.name, order.on),
             "ore" => self.set_choice("onlyOreInSight", order.on),
             "chores" => self.set_choice("autoChores", order.on),
+            "warn" => self.set_choice("warnPlayers", order.on),
             "most" => self.set_most_bots(order.most),
+            "schedule" => match order.rules {
+                Some(rules) if order.id > 0 => self.set_schedule(order.id, rules),
+                Some(rules) => self.add_schedule(&bots()?, &order.job, rules),
+                None => refuse(400, "Say when."),
+            },
+            "schedule-on" => self.pause_schedule(order.id, order.on),
+            "schedule-now" => self.run_schedule_now(order.id).await,
+            "schedule-remove" => self.remove_schedule(order.id),
             "quit" if self.is_outside => refuse(409, "This program is started and stopped from outside."),
             "quit" => {
                 self.log("Closing.");

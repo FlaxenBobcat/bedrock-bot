@@ -16,10 +16,11 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 46] = [
+pub const FROM_PANEL: [&str; 50] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
-    "breed", "light", "ride", "tame", "pets", "enchant", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
+    "breed", "light", "ride", "tame", "pets", "enchant", "repair", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
+    "food", "raid", "boss",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -210,6 +211,7 @@ impl Bot {
                 }
             },
             "follow" => self.order_follow(args.first().copied().unwrap_or(sender)),
+            "guard" if super::sentry::is_place(args) => self.order_guard_place(args, sender),
             "guard" => self.order_guard(args.first().copied().unwrap_or(sender)),
             "gear" => self.order_gear(args),
             "mine" => self.order_mine(args),
@@ -234,6 +236,7 @@ impl Bot {
                 self.stand_down("starting a job");
                 self.start_job("harvesting", true, |bot| async move { bot.harvest().await });
             }
+            "food" => self.order_food(),
             "plant" => self.order_plant(args),
             "pen" => self.order_pen(args, sender),
             "breed" => self.order_breed(args),
@@ -247,8 +250,11 @@ impl Bot {
             "overworld" => self.order_cross(super::nether::OVERWORLD),
             "portal" => self.order_portal(args, sender),
             "enchant" => self.order_enchant(args),
+            "repair" => self.order_repair(args),
             "brew" => self.order_brew(args),
             "ride" => self.order_ride(args, sender),
+            "raid" => self.order_raid(args, sender),
+            "boss" => self.order_boss(args),
             "sleep" => {
                 self.stand_down("starting a job");
                 self.say("Good night.");
@@ -314,6 +320,7 @@ impl Bot {
             "sell <item> [count]",
             "chests",
             "harvest",
+            "food",
             "fish [count]",
             "plant <crop>",
             "pen [forget]",
@@ -327,12 +334,17 @@ impl Bot {
             "portal [at x y z|go|list]",
             "area look|chop|harvest|clear <x> <z> <x> <z>",
             "enchant <item> [with <enchantment>]",
+            "repair [item|armour|tools]",
             "brew <potion> [long|strong] [splash] [count]",
             "ride boat|horse|minecart [<x> <z> or a place]",
             "ride off",
             "sleep",
             "gear iron|diamond",
             "guard [player]",
+            "guard home|here|at <x> <y> <z>|place <name> [how far]",
+            "raid [start]",
+            "boss wither [summon [at x y z]]",
+            "boss dragon",
             "duel [bot]",
             "surface",
             "give gear|all (or <item> [count])",

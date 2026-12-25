@@ -1,7 +1,7 @@
 // The console's map: the land the bots have seen from above, north up, with everyone on it. Click a spot to send bots there, or
 // mark out some land to give them work on it. While a building plan is chosen, a click says where it goes. `tools` is what it uses of the console's own script.
 const liveMap = (tools) => {
-  const { $, el, put, both, toast, order, ask, openBot } = tools
+  const { $, el, put, both, toast, order, ask, openBot, openTiming } = tools
   const SVG = 'http://www.w3.org/2000/svg'
   const draw = (tag, attrs, text) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e }
   const box = $('map')
@@ -409,7 +409,7 @@ const liveMap = (tools) => {
     const far = away.length ? ` ${both(away)} ${away.length > 1 ? 'are' : 'is'} in another dimension.` : ''
     put($('spot-who'), (bots.length ? `For ${both(bots)}.` : away.length ? '' : 'Tick one or more bots above first.') + far)
     put($('spot-now'), isLand ? 'Start now' : 'Go here')
-    $('spot-now').disabled = $('spot-later').disabled = !isFine
+    $('spot-now').disabled = $('spot-later').disabled = $('spot-times').disabled = !isFine
   }
 
   function submit (when) {
@@ -424,10 +424,13 @@ const liveMap = (tools) => {
         if (!job.land.y.every(Number.isInteger)) return toast('Give both heights as whole numbers.', true)
       }
     }
-    order('job', { bots, job, when }, when === 'now' ? `${both(bots)}: job given.` : `Added to the queue of ${both(bots)}.`).then(ok => { if (ok) { close(); show() } })
+    const done = () => { close(); show() }
+    if (when === 'schedule') return openTiming({ bots, job, done })
+    order('job', { bots, job, when }, when === 'now' ? `${both(bots)}: job given.` : `Added to the queue of ${both(bots)}.`).then(ok => { if (ok) done() })
   }
   $('spot').onsubmit = (e) => { e.preventDefault(); submit('now') }
   $('spot-later').onclick = () => submit('queue')
+  $('spot-times').onclick = () => submit('schedule')
   $('spot-close').onclick = () => { close(); show() }
   $('spot').onchange = showCard
 

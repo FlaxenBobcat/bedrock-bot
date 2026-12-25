@@ -8,6 +8,7 @@ pub mod jobs;
 mod map;
 pub mod member;
 mod preview;
+mod schedule;
 mod server;
 mod solid;
 
@@ -31,10 +32,11 @@ use tokio::task::LocalSet;
 use tokio::time::{interval, sleep, timeout};
 
 use self::check::{Crowd, check, crowd};
-use self::jobs::{Items, Job, Wish};
+use self::jobs::{Items, Job, Plan, Wish};
 use self::map::Atlas;
-use self::member::{Finished, Member, Result as Ending, Running};
+use self::member::{Finished, Member, Result as Ending, Running, State};
 use self::preview::Previews;
+use self::schedule::Schedule;
 use crate::bot::build::plans;
 use crate::bot::life::{Journal, Line, MOST_LISTENED, Settings, change_listened, is_usual_name, listened_to, player_trouble};
 use crate::bot::report::{Place, Thing};
@@ -192,6 +194,7 @@ pub fn run(setup: Setup, begun: impl FnOnce(&Rc<Console>, u16)) -> Result<(), St
         tokio::task::spawn_local(console.clone().keep_map());
         tokio::task::spawn_local(console.clone().keep_count());
         console.bring_back();
+        tokio::task::spawn_local(console.clone().keep_schedules());
         begun(&console, port);
         tokio::select! {
             () = crate::told_to_end() => {
@@ -217,6 +220,7 @@ pub struct Console {
     atlas: Arc<Atlas>,
     previews: Arc<Previews>,
     members: RefCell<BTreeMap<String, Rc<Member>>>,
+    schedules: RefCell<Vec<Schedule>>,
     /// What the server said last about how many are playing.
     counted: RefCell<Option<Counted>>,
     /// Time to ask the server again.
@@ -250,11 +254,12 @@ struct Counted {
 struct Saved {
     next_id: u64,
     bots: Vec<SavedBot>,
+    schedules: Vec<Value>,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { next_id: 1, bots: Vec::new() }
+        Saved { next_id: 1, bots: Vec::new(), schedules: Vec::new() }
     }
 }
 
@@ -270,6 +275,11 @@ struct SavedBot {
     held: bool,
     #[serde(deserialize_with = "if_readable")]
     history: VecDeque<Finished>,
+    #[serde(deserialize_with = "if_readable")]
+    due: VecDeque<Job>,
+    visiting: bool,
+    #[serde(deserialize_with = "if_readable")]
+    runs: BTreeMap<u64, Finished>,
 }
 
 /// Jobs that another version wrote down are left out rather than losing the whole file.
@@ -299,6 +309,7 @@ impl Console {
             fleet: Fleet::default(),
             items: jobs::items(),
             members: RefCell::default(),
+            schedules: RefCell::default(),
             counted: RefCell::default(),
             count_now: Notify::new(),
             watched: Cell::default(),
@@ -338,10 +349,12 @@ impl Console {
             {
                 let mut s = member.state.borrow_mut();
                 (s.wanted, s.current, s.queue, s.is_held, s.history) = (bot.wanted, bot.current, bot.queue, bot.held, bot.history);
+                (s.due, s.is_visiting, s.runs) = (bot.due, bot.visiting, bot.runs);
             }
             self.members.borrow_mut().insert(bot.name, Rc::new(member));
         }
         self.all().iter().for_each(|m| self.dress(&m.name));
+        self.schedules.replace(schedule::still_good(saved.schedules, |name| self.member(name).is_ok()));
     }
 
     fn save(self: &Rc<Self>) {
@@ -366,9 +379,13 @@ impl Console {
                 queue: s.queue.clone(),
                 held: s.is_held,
                 history: s.history.clone(),
+                due: s.due.clone(),
+                visiting: s.is_visiting,
+                runs: s.runs.clone(),
             }
         };
-        let saved = Saved { next_id: self.next_id.get(), bots: self.all().iter().map(note).collect() };
+        let schedules = self.schedules.borrow().iter().map(|s| json!(s)).collect();
+        let saved = Saved { next_id: self.next_id.get(), bots: self.all().iter().map(note).collect(), schedules };
         let text = serde_json::to_string_pretty(&saved).expect("our notes have a JSON form");
         if let Err(e) = fs::create_dir_all(&self.paths.bots).and_then(|()| crate::replace_file(&self.notes(), &text)) {
             self.log(format!("Could not save the queues: {e}"));
@@ -577,7 +594,9 @@ impl Console {
             }
             Err(why) => {
                 self.log(format!("{} did not start: {why}", member.name));
-                member.state.borrow_mut().failed = Some(why);
+                let mut s = member.state.borrow_mut();
+                s.drop_due(&why);
+                s.failed = Some(why);
                 false
             }
         };
@@ -692,13 +711,18 @@ impl Console {
         loop {
             let (order, handle) = {
                 let mut s = member.state.borrow_mut();
-                let before = (s.queue.len(), s.history.front().map(|h| h.at), s.current.as_ref().map(|j| j.step));
+                let sum_up = |s: &State| (s.queue.len(), s.due.len(), s.history.front().map(|h| h.at), s.current.as_ref().map(|j| j.step));
+                let before = sum_up(&s);
                 let order = s.next_order(Instant::now());
-                if order.is_some() || before != (s.queue.len(), s.history.front().map(|h| h.at), s.current.as_ref().map(|j| j.step)) {
+                if order.is_some() || before != sum_up(&s) {
                     self.save();
                 }
                 (order, s.handle())
             };
+            if order.is_none() && member.state.borrow().is_done_visiting() {
+                self.log(format!("{} has done its job and leaves again", member.name));
+                return self.say_goodbye(member).await;
+            }
             let (Some((name, args)), Some(handle)) = (order, handle) else { return };
             let answer = handle.command(name, args).await;
             member.state.borrow_mut().take_answer(answer, Instant::now());
@@ -732,13 +756,13 @@ impl Console {
         Ok(json!({ "done": bots.len() - errors.len(), "error": error }))
     }
 
-    /// Plans the job for all bots before any of them is told.
-    async fn give_jobs(self: &Rc<Self>, bots: Vec<Rc<Member>>, wish: Wish, now: bool) -> Reply {
+    /// What each of the bots has to do for one job.
+    fn plans_for(&self, bots: &[Rc<Member>], wish: &Wish) -> Result<Vec<(String, Plan)>, Refusal> {
         if wish.kind == "spar" && bots.len() != 2 {
             return refuse(400, "Choose exactly two bots for a practice fight.");
         }
         let count = bots.len() as i32;
-        let mut jobs = BTreeMap::new();
+        let mut plans = Vec::new();
         for (i, member) in bots.iter().enumerate() {
             let mut own = wish.clone();
             if wish.kind == "spar" {
@@ -756,11 +780,19 @@ impl Console {
             }
             own.land = wish.land.map(|l| l.strip(i as i32, count));
             let plan = own.plan(&self.items, |n| self.is_bot(n)).or_else(|why| refuse(400, why))?;
-            let id = self.next_id.replace(self.next_id.get() + 1);
-            jobs.insert(member.name.clone(), Job::new(id, plan));
+            plans.push((member.name.clone(), plan));
         }
+        Ok(plans)
+    }
+
+    /// Plans the job for all bots before any of them is told.
+    async fn give_jobs(self: &Rc<Self>, bots: Vec<Rc<Member>>, wish: Wish, now: bool) -> Reply {
+        let number = || self.next_id.replace(self.next_id.get() + 1);
+        let jobs: BTreeMap<String, Job> = self.plans_for(&bots, &wish)?.into_iter().map(|(bot, plan)| (bot, Job::new(number(), plan))).collect();
         self.each(&bots, async |member| {
             let job = jobs[&member.name].clone();
+            // Somebody has more for it to do, so it doesn't leave by itself.
+            member.state.borrow_mut().is_visiting = false;
             if now {
                 self.halt(&member).await;
                 let mut s = member.state.borrow_mut();
@@ -787,6 +819,7 @@ impl Console {
             self.halt(&member).await;
             let mut s = member.state.borrow_mut();
             s.finish(Ending::Stopped, "You stopped it.");
+            s.drop_due("You stopped the bot.");
             s.is_held = !s.queue.is_empty();
             self.save();
             Ok(())
@@ -797,7 +830,7 @@ impl Console {
     /// On to the next job in the queue.
     async fn skip_jobs(self: &Rc<Self>, bots: &[Rc<Member>]) -> Reply {
         self.each(bots, async |member| {
-            if member.state.borrow().queue.is_empty() {
+            if member.state.borrow().queue.is_empty() && member.state.borrow().due.is_empty() {
                 return refuse(400, format!("{} has nothing queued.", member.name));
             }
             self.halt(&member).await;
@@ -817,6 +850,7 @@ impl Console {
         self.each(bots, async |member| {
             let mut s = member.state.borrow_mut();
             s.queue.clear();
+            s.drop_due("You cleared the queue.");
             s.is_held = false;
             self.save();
             Ok(())
@@ -827,9 +861,10 @@ impl Console {
     async fn unqueue(self: &Rc<Self>, bots: &[Rc<Member>], id: u64) -> Reply {
         self.each(bots, async |member| {
             let mut s = member.state.borrow_mut();
-            let before = s.queue.len();
+            let before = s.queue.len() + s.due.len();
             s.queue.retain(|j| j.id != id);
-            if s.queue.len() == before {
+            s.due.retain(|j| j.id != id);
+            if s.queue.len() + s.due.len() == before {
                 return refuse(409, "That job has already started or gone.");
             }
             s.is_held &= !s.queue.is_empty();
@@ -880,24 +915,29 @@ impl Console {
             if !member.is_up() {
                 return refuse(409, format!("{} isn't running.", member.name));
             }
-            let handle = {
-                let mut s = member.state.borrow_mut();
-                s.wanted = false;
-                s.is_starting = false;
-                s.finish(Ending::Stopped, "The bot left the server.");
-                s.is_held = !s.queue.is_empty();
-                if let Some(running) = &mut s.running {
-                    running.is_leaving = true;
-                }
-                s.handle()
-            };
-            if let Some(handle) = handle {
-                let _ = handle.orders.send(Order::Leave).await;
-            }
-            self.save();
+            self.say_goodbye(&member).await;
             Ok(())
         })
         .await
+    }
+
+    async fn say_goodbye(self: &Rc<Self>, member: &Member) {
+        let handle = {
+            let mut s = member.state.borrow_mut();
+            s.wanted = false;
+            s.is_starting = false;
+            s.finish(Ending::Stopped, "The bot left the server.");
+            s.drop_due("The bot left the server.");
+            s.is_held = !s.queue.is_empty();
+            if let Some(running) = &mut s.running {
+                running.is_leaving = true;
+            }
+            s.handle()
+        };
+        if let Some(handle) = handle {
+            let _ = handle.orders.send(Order::Leave).await;
+        }
+        self.save();
     }
 
     /// Off the list. Its folder stays.
@@ -908,6 +948,7 @@ impl Console {
                     return refuse(409, format!("{} is still running.", member.name));
                 }
                 self.members.borrow_mut().remove(&member.name);
+                self.unschedule(&member.name);
                 Ok(())
             })
             .await;
@@ -1140,6 +1181,8 @@ impl Console {
             "people": people,
             "listeners": settings.as_ref().map(listened_to).unwrap_or_default(),
             "server": self.server_now(online.map(|o| o.len())),
+            "schedules": self.shown_schedules(),
+            "clock": chrono::Local::now().format("%H:%M").to_string(),
             "free": free,
             "maxBots": most,
             "ready": settings.is_ok(),
@@ -1192,6 +1235,7 @@ impl Console {
             "ready": is_ready, "version": GAME_VERSION,
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
             "autoChores": or("autoChores", Settings::default().auto_chores.into()),
+            "warnPlayers": or("warnPlayers", Settings::default().warn_players.into()),
             "maxBots": most, "highestMaxBots": HIGHEST_MOST_BOTS,
         })
     }
@@ -1384,6 +1428,8 @@ mod tests {
         assert_eq!(is_on(), (true, true));
         assert!(console.shown_settings()["autoChores"] == true && console.set_choice("autoChores", false).is_ok());
         assert!(!console.settings_for("Rex").unwrap().auto_chores);
+        assert!(console.shown_settings()["warnPlayers"] == true && console.set_choice("warnPlayers", false).is_ok());
+        assert!(!console.settings_for("Rex").unwrap().warn_players);
         assert_eq!(console.settings().ok().unwrap()["autoFood"], false, "the rest stays");
         let _ = fs::remove_dir_all(folder);
     }

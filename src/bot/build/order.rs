@@ -214,7 +214,7 @@ impl Bot {
 
     /// The eyes of whoever asked and the way they look, or else our own.
     fn asker(&self, sender: &str) -> (Vec3, Option<f64>) {
-        self.find_player(sender).map_or((self.position.get(), Some(self.look.get().yaw)), |p| (p.pos, p.yaw))
+        self.find_player(sender).map_or((self.position.get(), Some(self.facing())), |p| (p.pos, p.yaw))
     }
 
     /// The wood of the nearest log, for shapes that are made of what grows here.
@@ -244,7 +244,7 @@ impl Bot {
         let known = self.known_building(|name| name.split('|').next() == Some(key.as_str()), at);
         let (walls, floors) = self.materials(shape, material, known.as_ref())?;
         let asker = self.find_player(sender);
-        let yaw = asker.as_ref().and_then(|p| p.yaw).unwrap_or(self.look.get().yaw);
+        let yaw = asker.as_ref().and_then(|p| p.yaw).unwrap_or(self.facing());
         let turn = known.as_ref().map_or_else(|| heading_of(yaw), |b| b.turn);
         // Without sand close by there's no glass, and the windows stay open.
         let sand = self.world.borrow().find(|k| k.name == "sand", self.position.get(), 1);

@@ -79,6 +79,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour |
 | `area look <x> <z> <x> <z>` | Goes round the land between two corners until it has seen all of it. `area chop` chops the trees there and `area harvest` harvests the crops. |
 | `area clear <x> <z> <x> <z> <y> <y>` | Digs out the land between two corners and two heights |
+| `food` | Gathers whatever food is quickest to get, and cooks it: about 20 steaks' worth. **Gather food** in the console does the same |
 | `harvest`, `plant <crop> [count]` | Harvests ripe crops and replants them, or plants new ones |
 | `pen` | Marks the fenced pen you're standing in as one to look after. `pen forget` undoes it. |
 | `breed [animal] [pairs]` | Feeds pairs of animals in the pen, so they have young |
@@ -106,8 +107,12 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `nether`, `overworld` | Goes through a portal to the Nether, or back |
 | `portal [at x y z]` | Builds a Nether portal near you, or near a place, and lights it. `portal go` goes through the nearest one, and `portal list` says which it knows. |
 | `enchant <item> [with <enchantment>]` | Enchants an item at a table nearby or at home, with the best offer it has the levels for. Say `cheap` for the cheapest instead. |
+| `repair [item]` | Repairs worn gear: all of it, one item, or your choice of `armour`, `tools` or `weapons` |
 | `brew <potion> [long/strong] [splash] [count]` | Brews up to 12 potions at a brewing stand nearby or at home, such as `brew strong healing 3` |
 | `guard [player]` | Protects a player from mobs |
+| `guard home [blocks]` | Guards the home chest and 24 blocks around it, or as far as you say (4 to 48). `guard here`, `guard at <x> <y> <z>` and `guard place <name>` do the same for another spot |
+| `raid` | Fights the raiders of a village nearby until the raid is over. `raid start` drinks an ominous bottle first, to bring one on. |
+| `boss wither`, `boss dragon` | Fights the wither, or goes through an open End portal and fights the ender dragon. `boss wither summon [at x y z]` makes the wither first. |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
 | `say <text>` | Says something in chat |
@@ -119,6 +124,14 @@ Once a bot has a home chest, it keeps track of every chest and barrel within 16 
 It keeps its tools, weapons, armour, some food, torches, a stack of building blocks and anything it's holding for a player. It leaves trapped chests alone, puts nothing in a chest that touches a hopper, and never digs or builds to reach a chest. Your home chest is the exception: it uses that one whatever kind it is.
 
 Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
+
+### Guarding a base
+
+Say `Rex, guard the house`, or choose **Guard a place** in the console. The bot walks around the place day and night and goes after any mob that comes near, until you tell it to stop. It wears iron armour or better for this. It takes that from the chests at home if there is any, and otherwise makes it first, which takes a while. Several bots guarding the same place spread out around it.
+
+Players who come by are left alone. If one hits a bot or someone on your list of players to listen to, the bot tells them to stop. If they do it again within half a minute, it fights them until they die or leave. It never fights your own bots or anyone on that list, and it doesn't use crystals or TNT near your base.
+
+It only goes after mobs it can see or that stand under open sky, so it won't dig for the ones in caves below.
 
 ### Trading with villagers
 
@@ -134,6 +147,14 @@ Say `Rex, enchant your pickaxe with fortune`, or just `enchant your pickaxe` for
 
 The table decides what's on offer. If it doesn't have the enchantment you asked for, the bot says what it does have. Enchanting something else first, such as a book with `enchant book cheap`, changes the offers.
 
+### Repairing gear
+
+Say `Rex, repair your gear`, or name something, as in `repair your diamond pickaxe`. Two worn ones of the same plain item become one, which costs nothing and can be done anywhere. For anything else the bot uses an anvil within 48 blocks, or one near its home chest. There it uses the material the item is made of, such as diamonds for a diamond pickaxe, from its bag or the chests at home, and pays with its own levels. As for any player, an anvil breaks after a while. Things like bows, tridents and fishing rods have no such material, so they need a second worn one.
+
+Enchantments and names stay on the item. The bot never uses up anything enchanted, named or held for a player to repair something else. `repair` without a name leaves out what's hardly worn, and plain wooden and stone things. To get your own gear repaired, give it to the bot, have it do the repair and ask for it back.
+
+A bot near its home chest also repairs its gear by itself when it has nothing to do, once something is half worn. It leaves out what's cheaper to make again, things with Mending, and anything that takes netherite.
+
 ### Brewing
 
 Say `Rex, brew 3 healing potions`. The bot uses a brewing stand within 48 blocks, or one near its home chest, if there's nothing in it already. It takes the ingredients from its bag or the chests at home, with nether wart and glass bottles or water bottles, fills the bottles at water nearby, and waits at the stand until they're done. Each step takes 20 seconds. If something is missing, it says what before it starts. Tell it to stop and it takes its bottles back out.
@@ -144,6 +165,7 @@ It can brew healing, regeneration, strength, swiftness, fire resistance, night v
 
 After two minutes with nothing to do, a bot within 48 blocks of its home chest looks for something useful to do there. It only does this by day, and only when it's healthy and has room in its bag:
 
+- **Worn gear:** repairs its own, as described above.
 - **Crops:** harvests what's ripe within 32 blocks, plants it again and puts the harvest in the chests.
 - **Dark spots:** puts up to 24 torches at a time where mobs could spawn, up to 16 blocks from the chest. It uses the torches it has or finds in the chests. If you take one away, it won't put another there until the console is restarted.
 - **Running low:** gets more when the chests have fewer than 32 logs, 64 cobblestone or 16 torches. It gets those at least 40 blocks from home, so it leaves no holes in your garden.
@@ -151,6 +173,19 @@ After two minutes with nothing to do, a bot within 48 blocks of its home chest l
 Each chore is for one bot at a time, so the others don't all run after it. A bot drops its chore as soon as you give it an order. Tell it to stop, and it does no chores until its next order.
 
 It doesn't break anything it can tell was built, and puts torches only on natural ground and rock. It does harvest your crops, so if you want a field left alone, add it to `keepAway`. To turn chores off, untick **Do chores around home** under **Settings**.
+
+### Jobs on a schedule
+
+Choose a job in the console as usual, but press **Schedule** instead of **Start now**. That works for land marked out on the map too, so a bot can harvest your field every morning. Then say when: at set times on the days you choose, or every so often, from 5 minutes to 7 days.
+
+- A bot that's busy finishes its job first, and then does the planned one before the rest of its queue. A job that never ends, such as following you, isn't finished by itself. Tick **Interrupt a job it's busy with** to have the bot break off and carry on afterwards. It won't break off a trade or a delivery halfway.
+- A bot that isn't in the game skips that time. Tick **Join the server for it** and it joins, does the job and leaves again.
+- The console has to be running. If it was closed at a set time, the bot does the job up to 15 minutes late, and after that skips it.
+- “Stop job” also drops planned jobs that were waiting for that bot. They come round again at their next time.
+
+Under **Schedule** at the bottom of the page you can see what's planned, when it's next and how it went the last time. You can also start a job early, change its times, pause it or remove it.
+
+Times are by the clock of the computer the console runs on. In Docker, set `TZ` to your time zone.
 
 ### Trees
 
@@ -180,13 +215,24 @@ Say `Rex, tame a wolf`. The bot looks for one if there's none in sight.
 
 - Wolves take bones, cats take raw cod or salmon, and parrots take seeds. The bot uses what's in its bag or the chests at home, and otherwise goes and gets some.
 - Horses, donkeys, mules and llamas take no food. The bot gets on until they stop throwing it off. After that anyone can ride a horse, donkey or mule with a saddle.
-- A wolf, cat or parrot belongs to the bot that tamed it, and the game has no way to pass it on to you. It follows that bot. Say `Rex, tell your pets to stay` to leave them somewhere.
+- A wolf, cat or parrot belongs to the bot that tamed it, and the game has no way to pass it on to you. It follows that bot. Say `Rex, tell your pets to stay` to leave them somewhere. A parrot likes to sit on the bot's shoulder, and the bot steps down from two blocks of dirt or the like to get it off.
 
 It leaves alone animals that are tame already, have a name, or are on a lead.
+
+### Raids and bosses
+
+Say `Rex, defend the village` when a raid is on, and the bot goes for the raiders until the raid is over. If it carries an ominous bottle, `Rex, start a raid` brings one on in the village it's in.
+
+`Rex, fight the wither` and `Rex, fight the ender dragon` are for bots with good gear. A bot wants a full set of iron armour or better, an iron sword or better, a bow and 64 arrows, and says what it lacks. Add `anyway` to the exact command, as in `boss dragon anyway`, to send it regardless. Golden apples help a lot, and so does a second bot.
+
+- **The wither.** Give the bot 4 soul sand and 3 wither skeleton skulls and say `Rex, summon the wither`. A wither blows up everything around it, so the bot won't make one within 100 blocks of its home or 24 blocks of anything built. It picks up the nether star afterwards.
+- **The ender dragon.** Take the bot to an End portal that's already open. It shoots the crystals off their towers and then fights the dragon. It leaves the two crystals that have a cage around them. It needs building blocks to get over to the island, so give it a stack of cobblestone. It doesn't come home by itself: the way back is the portal in the middle.
 
 ### Building from a plan
 
 Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. A file may be up to 256 MB, and a plan up to 2048 blocks long and wide, 512 high, and 200 million blocks of space in all, counting the empty ones. The bot gets the materials, clears the site and builds it in survival. Below the ground it digs out the rooms and leaves the rock around them, also where a plain block would be hidden behind the walls. The console shows how much of a plan counts as rooms, and you can have everything cleared instead. Give the same order again to repair the building or carry on with it.
+
+When a bot's bag is filling up, it puts chests beside the building and takes there what it doesn't need, with a row for each kind of thing: stone, earth, ores, wood and so on. Bots run from the same console share them. It says where they are. There's room for 77 chests; after that, or if it can't make one, it throws rock and earth away. With `autoStore` set to `false` it makes no chests.
 
 In the console the plan is also drawn on the map, at its real size. Click the map where its middle should go, and X, height and Z are filled in. The slider shows one layer at a time, and “Put this layer at ground level” sets the height by it, for a plan that has a cellar or lies underground.
 
@@ -207,6 +253,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Draws a map of the land the bots have seen | Yes | |
 | Sends bots to a spot clicked on the map | Yes | |
 | Shows a building plan on the map before it's built | Yes | |
+| Sorts what it digs up for a build into chests beside it | Yes | |
 | Shows a building plan in 3D on the land | Yes | |
 | Only takes chat orders from players you choose | Yes | |
 | Understands ordinary sentences | Yes | |
@@ -214,6 +261,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Staying alive** | | |
 | Eats, and swaps worn armour | Yes | |
 | Keeps a supply of food | Yes | |
+| Gathers any food it can find when told to | Yes | |
 | Gets out of lava, fire, water and sand | Yes | |
 | Breaks a long fall with water | Yes | |
 | Survives the night without armour | Yes | |
@@ -222,6 +270,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Getting around** | | |
 | Walks, digs, bridges and climbs | Yes | |
 | Follows a player | Yes | |
+| Turns its head smoothly, and looks around when idle | Yes | |
 | Looks for a player it has lost sight of | Yes | |
 | Remembers named places | Yes | |
 | Leads you to a place | Yes | |
@@ -240,7 +289,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Mines only ore it has seen | Yes | |
 | Enchants gear at an enchanting table | Yes | |
 | Brews potions at a brewing stand | Yes | |
-| Repairs gear | No | |
+| Repairs worn gear | Yes | |
 | **Farming and storage** | | |
 | Harvests and plants crops | Yes | |
 | Collects an item and stores it in its chest | Yes | |
@@ -257,7 +306,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |
 | Builds a starter base | Yes | |
 | Several bots build together | Yes | |
-| Guards a base | No | |
+| Guards a base | Yes | |
 | **Fighting** | | |
 | Fights mobs, and leaves a fight it's losing | Yes | |
 | A bot in good armour protects bots without any | Yes | |
@@ -265,18 +314,18 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Duels with a sword, a mace or crystals | Yes | |
 | Duels with TNT minecarts or ender pearls | Yes | |
 | Fights several players at once | Yes | |
-| Fights raids and bosses | No | |
+| Fights raids and bosses | Yes | |
 | **Helping players** | | |
 | Guards a player from mobs | Yes | |
 | Hands you items | Yes | |
 | Brings back your things after you die | Yes | |
 | Offers food, a totem or a spare tool | Yes | |
 | Buys from villagers and sells to them, at the best price it knows | Yes | |
-| Warns you about danger | No | |
+| Warns you about danger you haven't seen, such as a creeper behind you | Yes | |
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
 | Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
-| Runs jobs on a schedule | No | |
+| Runs jobs on a schedule | Yes | |
 
 ## Run it from the code
 
@@ -305,6 +354,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `autoChores` | `false` to stop it doing chores around home when it has nothing to do. The console has this under **Settings**. |
+| `warnPlayers` | `false` to stop it warning the players it listens to or follows about danger they don't see. The console has this under **Settings**. |
 | `replantTrees` | `false` to stop it planting trees again where it has cut them |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |

@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::aid::Aid;
+use super::boss::Hunt;
 use super::bag::{Best, Slot, spaced, weapon_score};
 use super::duel::Duel;
 use super::entities::LONG_AGO;
@@ -102,6 +103,7 @@ pub struct Survival {
     pub(super) retreat: Retreat,
     pub(super) aid: Aid,
     pub(super) fight: Fight,
+    pub(super) hunt: Hunt,
     pub(super) duel: RefCell<Option<Rc<Duel>>>,
     pub(super) eating: RefCell<Option<Meal>>,
     /// A splash potion about to go.
@@ -127,6 +129,7 @@ impl Default for Survival {
             retreat: Retreat::default(),
             aid: Aid::default(),
             fight: Fight::default(),
+            hunt: Hunt::default(),
             duel: RefCell::default(),
             eating: RefCell::default(),
             throwing: Cell::default(),
@@ -173,6 +176,7 @@ impl Bot {
         if let Some(step) = self.escape() {
             return Some(step);
         }
+        self.mind_raiders();
         if let Some(foe) = self.rival() {
             return Some(self.fight_rival(foe));
         }
@@ -206,7 +210,7 @@ impl Bot {
         if let Some(step) = self.cure() {
             return Some(step);
         }
-        if let Some(step) = self.seek_rival().or_else(|| self.come_to_aid()) {
+        if let Some(step) = self.seek_rival().or_else(|| self.come_to_aid()).or_else(|| self.defend()) {
             return Some(step);
         }
         if survival.fight.is_on() {
@@ -215,6 +219,10 @@ impl Bot {
             survival.drop_errand();
             // We may have moved, so the old route won't do.
             self.set_out();
+        }
+        // After a boss, the job itself sees to when there's time to eat.
+        if survival.hunt.is_on() {
+            return None;
         }
         let duel = survival.duel();
         let is_waiting = duel.as_ref().is_some_and(|d| d.is_counting_down(self.tick.get()));

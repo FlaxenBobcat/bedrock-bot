@@ -108,7 +108,7 @@ impl Bot {
             trip.options.place_penalty = 20.0;
             choose(&mut trip);
             trip.options.careful |= self.work.chores.is_careful();
-            if self.work.pens.is_gentle() {
+            if self.work.pens.is_gentle() || self.work.sentry.is_gentle() {
                 (trip.options.dig, trip.build) = (false, false);
             }
             let is_gentle = !trip.build;
@@ -240,6 +240,7 @@ impl Bot {
                 // Up on the leaves, as logs often are: take those away and it falls.
                 let under = pos(p.x, p.y - 1, p.z);
                 if self.kind(under).is_some_and(|k| k.leaves)
+                    && !self.work.sentry.is_gentle()
                     && !self.is_in_building(under)
                     && self.distance_to(under) <= REACH
                     && self.dig(under).await
@@ -265,9 +266,31 @@ impl Bot {
     /// Fetches what we dropped when we died. It vanishes after five minutes.
     pub async fn recover(self: &Rc<Self>, p: Pos) {
         self.now(format!("Going back for my things at {}, {}, {}", p.x, p.y, p.z));
-        if self.travel(Goal::near(p, 3.0, 4), 3).await {
-            self.collect(&|_| true, 9.0).await;
+        // About as high as where we fell, too: from the roof of a cave there's no way to what lies in it.
+        if !self.travel(Goal::near(p, 3.0, 1), 3).await && !self.travel(Goal::near(p, 4.0, 4), 2).await {
+            return;
         }
+        // What we had may be more than one round of picking up can take, and may have drifted off or rolled down a slope.
+        const SCATTERED: f64 = 18.0;
+        const ROUNDS: usize = 10;
+        for _ in 0..ROUNDS {
+            self.collect(&|_| true, SCATTERED).await;
+            let Some((id, at)) = self.dropped_near(p, SCATTERED) else { return };
+            // There's something left that we couldn't stroll to, so we dig or climb our way there.
+            self.work.lost.borrow_mut().remove(&id);
+            if !self.travel(Goal::near(feet_of(vec3(at.x, at.y + EYE + 0.1, at.z)), 1.5, 1), 2).await {
+                self.work.lost.borrow_mut().insert(id, self.tick.get() + 6000);
+            }
+        }
+    }
+
+    /// The nearest thing lying about within so many blocks of a place, unless we've given up on it for good.
+    fn dropped_near(&self, p: Pos, range: f64) -> Option<(u64, Vec3)> {
+        const GIVEN_UP: i64 = 1000;
+        let (entities, lost, me) = (self.entities.borrow(), self.work.lost.borrow(), self.position.get());
+        let is_open = |id: &u64| lost.get(id).is_none_or(|&until| until < self.tick.get() + GIVEN_UP);
+        let around = entities.iter().filter(|(id, e)| e.item.is_some() && is_open(id) && distance(e.pos, middle(p)) <= range);
+        around.min_by(|a, b| distance(a.1.pos, me).total_cmp(&distance(b.1.pos, me))).map(|(&id, e)| (id, e.pos))
     }
 
     /// Digs a staircase up to open sky, one that a player can walk up behind us.
@@ -307,7 +330,7 @@ impl Bot {
     }
 }
 
-fn ground_at(world: &World, x: i32, z: i32) -> Option<i32> {
+pub(super) fn ground_at(world: &World, x: i32, z: i32) -> Option<i32> {
     for y in (MIN_Y + 4..=200).rev() {
         let Some(k) = world.kind(x, y, z) else { continue };
         if k.water || k.lava {

@@ -67,6 +67,8 @@ pub struct Settings {
     pub auto_store: bool,
     /// Whether to harvest, light dark spots and restock the chests at home when there's nothing to do.
     pub auto_chores: bool,
+    /// Whether to tell players in the game's chat about danger they don't see.
+    pub warn_players: bool,
     /// Whether to plant trees again where we've cut them.
     pub replant_trees: bool,
     /// Go only for ore that's been in view, as a player would, and dig a branch mine for the rest. Without it the bot
@@ -103,6 +105,7 @@ impl Default for Settings {
             auto_food: true,
             auto_store: true,
             auto_chores: true,
+            warn_players: true,
             replant_trees: true,
             only_ore_in_sight: true,
             folder: PathBuf::from("."),
@@ -488,6 +491,7 @@ mod tests {
         assert_eq!(s.keep_away[0].r, 50.0);
         assert_eq!(read(r#"{ "panelPort": 8431 }"#).panel_port, Some(8431));
         assert_eq!(read("{}").panel_port, Some(8420));
+        assert!(read("{}").warn_players && !read(r#"{ "warnPlayers": false }"#).warn_players);
         assert!(read("{}").auto_chores && !read(r#"{ "autoChores": false }"#).auto_chores);
         assert!(read("{}").only_ore_in_sight && !read(r#"{ "onlyOreInSight": false }"#).only_ore_in_sight);
     }

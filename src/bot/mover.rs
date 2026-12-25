@@ -15,7 +15,7 @@ use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
 use crate::game::kind::{Kind, boxes_at};
 use crate::game::physics::EYE;
 use crate::game::world::World;
-use crate::path::router::{Goal, Move, Options, Place, Route, RouteStep, STEP, Search, Turn, can_dig};
+use crate::path::router::{Goal, Move, Options, Place, Route, RouteStep, STEP, Search, Turn, can_dig, is_risky};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// How near a route point's centre counts as there.
@@ -160,7 +160,7 @@ impl Mover {
     /// Heads for the goal of a trip. While already under way it keeps walking until the new route is ready.
     pub fn go(&self, bot: &Bot, mut trip: Trip) {
         trip.options.keep = bot.kept();
-        trip.options.wary = bot.is_in_nether();
+        trip.options.wary = true;
         let tick = bot.tick.get();
         let moving = self.is_going() && tick - self.last_tick.get() < 5;
         if !moving {
@@ -201,6 +201,11 @@ impl Mover {
         self.is_going() && self.leaping.get() && tick - self.last_tick.get() < 5
     }
 
+    /// On a jump over a gap or the run-up to one.
+    pub fn is_leaping(&self) -> bool {
+        self.is_going() && self.current().is_some_and(|s| s.kind == Move::Gap)
+    }
+
     /// The step we're on, for whoever is curious.
     pub fn current(&self) -> Option<RouteStep> {
         self.path.borrow().get(self.index.get()).cloned()
@@ -231,6 +236,7 @@ impl Mover {
         };
         let mut options = trip.options.clone();
         options.bad = self.bad.borrow().clone();
+        options.bad.extend(bot.foul_air());
         options.avoid = self.avoid.borrow().clone();
         options.underfoot = bot.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect();
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
@@ -802,11 +808,25 @@ impl Mover {
             if (n.kind != Move::Walk && j > index) || n.at.y != f.y || n.need.iter().any(|p| !bot.world.borrow().passable_at(p)) {
                 break;
             }
-            if is_visible(bot, me, n.at, f.y) {
+            // A way round something isn't to be cut short past the edge of it.
+            if is_visible(bot, me, n.at, f.y) && (j == index || !self.cuts_past_danger(bot, me, index, j)) {
                 best = j;
             }
         }
         best
+    }
+
+    /// Whether going straight to step `j` leads closer to lava, fire or a long drop than the steps themselves do.
+    fn cuts_past_danger(&self, bot: &Bot, me: Vec3, index: usize, j: usize) -> bool {
+        let (path, world) = (self.path.borrow(), bot.world.borrow());
+        let (to, y) = (middle(path[j].at), path[j].at.y);
+        let far = flat(me, to).ceil().max(1.0);
+        let along = (1..far as i32).map(|i| {
+            let t = f64::from(i) / far;
+            pos((me.x + (to.x - me.x) * t).floor() as i32, y, (me.z + (to.z - me.z) * t).floor() as i32)
+        });
+        let steps = &path[index..=j];
+        along.filter(|p| steps.iter().all(|s| s.at != *p)).any(|p| is_risky(&world, p))
     }
 
     /// Pushes one way. Looks where it's going unless told otherwise.

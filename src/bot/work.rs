@@ -130,11 +130,18 @@ pub struct Work {
     pub(super) pens: super::pens::Memory,
     pub(super) trading: super::trade::Memory,
     pub(super) pets: super::tame::Memory,
+    pub(super) horn: super::raid::Horn,
     /// What building has taught about which click gives which block.
     pub lessons: RefCell<super::build::aim::Lessons>,
     pub(super) watch: super::watch::Watch,
     pub(super) house: super::housekeeping::House,
+    /// What we're building with next, and how many of it: not to be thrown away or put in a chest.
+    pub(super) needed: RefCell<Vec<(Token, i32)>>,
+    /// Where the chests by the building site are.
+    pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,
+    pub(super) sentry: super::sentry::Memory,
+    pub(super) repairs: super::repair::Memory,
     pub(super) stumps: super::trees::Stumps,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,
@@ -230,6 +237,8 @@ impl Bot {
         self.work.gather.farming.set(false);
         self.work.gather.dressing.set(false);
         self.work.gather.pick.set(0);
+        self.work.needed.take();
+        self.work.yard.set(None);
     }
 
     pub fn stop_job(&self) {
@@ -261,15 +270,11 @@ impl Bot {
         self.work.table.set(None);
         let place = feet_of(died_at);
         self.work.deaths.borrow_mut().push((place, self.tick.get()));
-        let Some(job) = self.work.job.take() else { return };
-        let make = job.again.make.clone();
         self.note_bag();
         let lost = had_things(self.work.carried.get(), self.tick.get()).then_some(place);
         let died = self.tick.get();
         let dimension = self.world.borrow().dimension;
-        let bot = self.clone();
-        drop(job.run);
-        let run = Script::new(async move {
+        let fetch = move |bot: Rc<Bot>| async move {
             until(200, || bot.health.get() > 0.0).await;
             wait(20).await;
             // With "keep inventory" on there's nothing to go back for.
@@ -278,6 +283,22 @@ impl Bot {
             {
                 bot.go_back_for(place, died).await;
             }
+        };
+        let Some(job) = self.work.job.take() else {
+            // Whoever dies while following someone or doing nothing wants its things back as well.
+            if lost.is_some() && self.life.settings.auto_respawn {
+                self.start_job("fetching my things", true, move |bot| async move {
+                    fetch(bot).await;
+                    Ok(())
+                });
+            }
+            return;
+        };
+        let make = job.again.make.clone();
+        let bot = self.clone();
+        drop(job.run);
+        let run = Script::new(async move {
+            fetch(bot.clone()).await;
             make(bot).await
         });
         *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });

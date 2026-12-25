@@ -21,6 +21,8 @@ pub struct Look {
 pub struct Step {
     pub push: Option<Push>,
     pub look: Option<Look>,
+    /// The head may take a few ticks to get there: nothing depends on it.
+    pub gently: bool,
     pub jump: bool,
     pub sprint: bool,
     /// Sneaking raises the shield.
@@ -36,7 +38,18 @@ pub struct Step {
 
 impl Default for Step {
     fn default() -> Self {
-        Step { push: None, look: None, jump: false, sprint: false, sneak: false, using: false, dive: false, slow: 1.0, actions: Vec::new() }
+        Step {
+            push: None,
+            look: None,
+            gently: false,
+            jump: false,
+            sprint: false,
+            sneak: false,
+            using: false,
+            dive: false,
+            slow: 1.0,
+            actions: Vec::new(),
+        }
     }
 }
 

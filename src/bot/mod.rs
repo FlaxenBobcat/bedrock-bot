@@ -8,6 +8,7 @@ pub mod area;
 pub mod bag;
 mod beds;
 mod blasts;
+mod boss;
 pub mod brew;
 mod buckets;
 pub mod build;
@@ -18,6 +19,7 @@ mod chores;
 pub mod converse;
 pub mod course;
 pub mod craft;
+mod dragon;
 pub mod duel;
 mod enchant;
 pub mod entities;
@@ -26,8 +28,10 @@ mod fight;
 pub mod fish;
 mod food;
 pub mod gather;
+mod gaze;
 pub mod handover;
 pub mod hands;
+mod harvest;
 pub mod helping;
 mod housekeeping;
 pub mod life;
@@ -47,6 +51,8 @@ mod pens;
 pub mod places;
 pub mod planner;
 mod potions;
+mod raid;
+mod repair;
 pub mod report;
 mod retreat;
 pub mod returning;
@@ -55,6 +61,7 @@ pub mod run;
 pub mod script;
 mod seek;
 pub mod senses;
+pub mod sentry;
 pub mod stores;
 pub mod survey;
 pub mod survive;
@@ -66,6 +73,7 @@ pub mod travel;
 mod trees;
 pub mod walk;
 mod walls;
+mod warn;
 mod watch;
 pub mod work;
 
@@ -136,6 +144,7 @@ pub struct Bot {
     pub position: Cell<Vec3>,
     pub body: RefCell<Body>,
     pub look: Cell<Look>,
+    gaze: gaze::Gaze,
     pub world: RefCell<World>,
     pub bag: Bag,
     planner: RefCell<Option<Arc<Planner>>>,
@@ -167,6 +176,7 @@ pub struct Bot {
     pickups: Pickups,
     pub owed: Owed,
     offers: Offers,
+    warnings: warn::Warnings,
     moved: RefCell<VecDeque<Moved>>,
     corrections: Cell<u32>,
     /// Where the server last put us, when, and how often in a row that was the same place.
@@ -190,6 +200,7 @@ impl Bot {
             position: Cell::default(),
             body: RefCell::default(),
             look: Cell::default(),
+            gaze: gaze::Gaze::default(),
             world: RefCell::default(),
             bag: Bag::new(),
             planner: RefCell::default(),
@@ -217,6 +228,7 @@ impl Bot {
             pickups: Pickups::default(),
             owed: Owed::default(),
             offers: Offers::default(),
+            warnings: warn::Warnings::default(),
             moved: RefCell::default(),
             corrections: Cell::default(),
             held_up: Cell::default(),
@@ -312,15 +324,20 @@ impl Bot {
 
     pub fn on(self: &Rc<Self>, event: Event) {
         self.track(&event);
+        // Before `feel`, which forgets whoever has died.
+        self.watch_boss(&event);
         self.feel(&event);
         self.watch_line(&event);
         self.watch_rides(&event);
+        self.watch_raid(&event);
+        self.watch_players(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
             Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
             Event::EntityEvent { id, event: entity_event::RESPAWN, .. } => self.owed.came_back(id, self.tick.get()),
             Event::ItemRegistry(items) => self.bag.learn_names(&items),
-            Event::Crafting(recipes) => {
+            Event::Crafting { recipes, repair } => {
+                self.work.repairs.recipe.set(repair);
                 self.planner.replace(Some(Planner::shared(&recipes, self.bag.names())));
             }
             Event::Time(time) => self.work.time.set(Some((time, self.tick.get()))),
@@ -460,6 +477,8 @@ impl Bot {
             self.make_way();
         }
         self.hear_rival(sender, message);
+        self.hear_warning(sender, message);
+        self.hear_of_duel(sender, message);
         self.hear(sender, message, false);
     }
 
@@ -557,8 +576,15 @@ impl Bot {
         self.mind_agenda();
         self.survey_land();
         self.offer_help();
-        let step = self.choose_step().unwrap_or_default();
+        self.warn_players();
+        let (step, urgent) = self.choose_step();
+        let mut step = step.unwrap_or_default();
         let drive = self.ride_along(&step);
+        // Look at what we're dealing with, or the way we're going.
+        match drive.and_then(|d| d.look) {
+            Some(ahead) => self.look.set(self.bashful(ahead)),
+            None => self.turn_head(&mut step, urgent),
+        }
         let floating = !self.is_dead.get() && !step.dive && self.in_water();
         let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, holding: step.sneak, slow: step.slow * self.pace() };
         if !self.is_dead.get() && drive.is_none() {
@@ -570,24 +596,25 @@ impl Bot {
             }
             moved.push_back(Moved { tick: self.tick.get(), push: step.push, how });
         }
-        // Look at what we're dealing with, or the way we're going.
-        let ahead = drive.and_then(|d| d.look);
-        self.look.set(ahead.or(step.look).unwrap_or(Look { pitch: 0.0, ..self.look.get() }));
         self.send_input(&step, floating, drive);
     }
 
     /// Staying alive comes first, then whatever we were told to do. But nothing interrupts a jump over a gap, or a move
-    /// that was ordered.
-    fn choose_step(self: &Rc<Self>) -> Option<Step> {
+    /// that was ordered. Also returns whether it's about staying alive.
+    fn choose_step(self: &Rc<Self>) -> (Option<Step>, bool) {
         if !self.is_mid_jump() && !self.moves.is_ordered() && !self.is_carried() {
             let step = self.survive_step();
             if step.is_some() {
-                return step;
+                return (step, true);
             }
         }
         if self.is_dead.get() {
-            return None;
+            return (None, false);
         }
+        (self.routine_step(), false)
+    }
+
+    fn routine_step(self: &Rc<Self>) -> Option<Step> {
         if let Some(step) = self.detour_step() {
             return Some(step);
         }

@@ -145,6 +145,7 @@
       <div class="buttons">
         <button class="main" id="now">Start now</button>
         <button type="button" id="later">Add to queue</button>
+        <button type="button" id="plan-times">Schedule</button>
         <span class="gap"></span>
         <button type="button" id="stop">Stop job</button>
         <button type="button" id="wake">Start bots</button>
@@ -204,6 +205,7 @@
         <div class="buttons">
           <button class="main" id="spot-now">Go here</button>
           <button type="button" id="spot-later">Add to queue</button>
+          <button type="button" id="spot-times">Schedule</button>
         </div>
       </form>
     </div>
@@ -212,6 +214,12 @@
       <p class="dim" id="map-note"></p>
       <button type="button" id="map-wipe">Wipe map</button>
     </div>
+  </section>
+
+  <section id="schedules" aria-labelledby="schedules-title">
+    <h2 id="schedules-title">Schedule</h2>
+    <p id="schedules-none" class="dim">Nothing planned. To have a job done at set times, choose it under “Give a job” or on the map, and press “Schedule”.</p>
+    <ul id="schedule-list"></ul>
   </section>
 </main>
 
@@ -264,6 +272,42 @@
   </div>
 </dialog>
 
+<dialog id="timing" aria-labelledby="timing-title">
+  <div class="bar">
+    <h2 id="timing-title">Schedule</h2>
+    <button type="button" id="timing-close">Close</button>
+  </div>
+  <form id="timing-form">
+    <p id="timing-job"></p>
+    <fieldset>
+      <legend class="hidden">When</legend>
+      <label class="type"><input type="radio" name="how" value="at" checked><span>At set times</span></label>
+      <label class="type"><input type="radio" name="how" value="every"><span>Every so often</span></label>
+    </fieldset>
+    <div id="timing-at">
+      <div id="timing-times" role="group" aria-label="Times"></div>
+      <button type="button" id="timing-more">Add a time</button>
+      <fieldset id="timing-days"><legend>On these days</legend></fieldset>
+      <p id="timing-clock" class="dim"></p>
+    </div>
+    <div id="timing-every" hidden>
+      <label for="timing-count">Every</label>
+      <input id="timing-count" type="number" min="1" step="1" value="2">
+      <label for="timing-unit" class="hidden">Minutes, hours or days</label>
+      <select id="timing-unit"><option value="1">minutes</option><option value="60" selected>hours</option><option value="1440">days</option></select>
+    </div>
+    <div>
+      <label class="tick"><input type="checkbox" id="timing-first" aria-describedby="timing-first-note"> Interrupt a job it’s busy with</label>
+      <p id="timing-first-note" class="dim">It carries on with that afterwards. Otherwise it finishes that first, so tick this for a bot that farms, follows or protects until you stop it.</p>
+    </div>
+    <div>
+      <label class="tick"><input type="checkbox" id="timing-join" aria-describedby="timing-join-note"> Join the server for it</label>
+      <p id="timing-join-note" class="dim">If the bot isn’t in the game, it joins, does the job and leaves again. Otherwise it skips that time.</p>
+    </div>
+    <div class="buttons"><button class="main" id="timing-save">Save</button></div>
+  </form>
+</dialog>
+
 <dialog id="setup" aria-labelledby="setup-title">
   <div class="bar">
     <h2 id="setup-title">Settings</h2>
@@ -279,6 +323,8 @@
       <datalist id="listen-names"></datalist>
       <button>Add player</button>
     </form>
+    <label class="tick"><input type="checkbox" id="warn" aria-describedby="warn-note"> Warn these players about danger</label>
+    <p id="warn-note" class="dim">A bot nearby says so in game chat when it sees something they don’t, such as a creeper coming up behind them. However many bots there are, only one speaks up, and at most once a minute unless it’s urgent.</p>
   </section>
   <section id="mining" aria-labelledby="mining-title">
     <h3 id="mining-title">Mining</h3>
@@ -288,7 +334,7 @@
   <section id="idle" aria-labelledby="idle-title">
     <h3 id="idle-title">Nothing to do</h3>
     <label class="tick"><input type="checkbox" id="chores" aria-describedby="chores-note"> Do chores around home</label>
-    <p id="chores-note" class="dim">After two minutes with nothing to do, bots near their home chest harvest and replant ripe crops, put torches in dark spots, and get more wood, cobblestone and torches when the chests run low. An order comes first, and after “stop” they stay put until the next one.</p>
+    <p id="chores-note" class="dim">After two minutes with nothing to do, bots near their home chest repair their worn gear, harvest and replant ripe crops, put torches in dark spots, and get more wood, cobblestone and torches when the chests run low. An order comes first, and after “stop” they stay put until the next one.</p>
   </section>
   <section id="limit" aria-labelledby="limit-title">
     <h3 id="limit-title">How many bots may run at once</h3>

@@ -313,7 +313,7 @@ impl Bot {
             ticks += f64::from(attempt * 4); // the server counts a little differently now and then
             let View { side, at } = self.view(p).unwrap_or(View { side: side_facing(p, me), at: middle(p) });
             let look = self.face(at);
-            let still = Step { dive, sneak: hangs, ..Step::look(look) };
+            let still = Step { dive, sneak: hangs, gently: true, ..Step::look(look) };
             let acts =
                 |all: &[i32]| Step { actions: all.iter().map(|&action| BlockAction { action, at: p, face: side.into() }).collect(), ..still.clone() };
             let act = |action| acts(&[action]);
@@ -594,13 +594,18 @@ impl Bot {
     /// Makes room by throwing away the biggest pile of something common. Never what we're after, nor anything that took
     /// work to get.
     pub async fn drop_junk(&self, wanted: &[Token]) -> Outcome {
-        let is_wanted = |n: &str| wanted.iter().any(|w| fits(w, n));
         let names = self.bag.slot_names();
+        let is_wanted = |n: &str| wanted.iter().any(|w| fits(w, n));
+        // What we build with stays, but not more of it than that takes.
+        let is_needed = |slot: usize| {
+            let left = self.count(names[slot]) - i32::from(self.bag.items()[slot].count);
+            self.work.needed.borrow().iter().any(|&(item, n)| item == names[slot] && left < n)
+        };
         let biggest = |is_junk: fn(&str) -> bool| {
             let mut counts: FxHashMap<usize, u16> = FxHashMap::default();
             let items = self.bag.items();
             for (slot, name) in names.iter().enumerate() {
-                if !name.is_empty() && is_junk(name) && !is_wanted(name) {
+                if !name.is_empty() && is_junk(name) && !is_wanted(name) && !is_needed(slot) {
                     counts.insert(slot, items[slot].count);
                 }
             }
@@ -615,7 +620,7 @@ impl Bot {
         let lesser = |n: &str| name_is!(n, r"^(sand|red_sand|cobbled_deepslate|wheat_seeds|beetroot_seeds|spider_eye|dandelion|poppy)$");
         // Stone is useful, but one stack is plenty.
         let second_stone = || {
-            if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).nth(1) }
+            if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).skip(1).find(|&i| !is_needed(i)) }
         };
         let Some(slot) = biggest(junk).or_else(|| biggest(lesser)).or_else(second_stone) else {
             return if self.bag.free_slots() > 0 { Ok(()) } else { Err(GiveUp::Full) };
@@ -627,7 +632,7 @@ impl Bot {
 
     /// Throws something out of the bag where there's the most room, and leaves it lying: with a full bag we'd otherwise
     /// pick it straight up again.
-    async fn throw_away(&self, slot: usize, count: u16, name: &str) {
+    pub(super) async fn throw_away(&self, slot: usize, count: u16, name: &str) {
         let f = self.feet();
         let ways = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
         let (dx, dz) = {

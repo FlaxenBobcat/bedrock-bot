@@ -256,7 +256,7 @@ const SPELLED_OUT: [(&str, &str); 36] = [
 const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here home house me my the some and then of for from chest \
     mine dig chop cut tree trees farm keep getting mining chopping digging fish fishing catch sleep bed gear armor deposit empty bag \
     inventory take put store harvest crops plant sow surface fight duel spar guard protect defend help watch back safe kill hunt \
-    teleport build trade enchant attack please thanks thank what where why how are you doing need want have can could would make craft \
+    teleport build trade enchant repair attack please thanks thank what where why how are you doing need want have can could would make craft \
     wall floor tower bridge stairs house base long wide high tall deep \
     find with along over meet walk head travel run return remember this set drop throw toss hand pass collect gather stack stacks \
     dozen few couple bunch lots loads half all every another more enough yes something anything there going your everything stuff \
@@ -272,7 +272,8 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     efficiency unbreaking fortune silk touch protection sharpness smite power mending looting knockback thorns \
     tame pet pets wolf wolves dog dogs cat cats parrot parrots horse horses donkey donkeys mule mules llama llamas \
     brew potion potions splash strong healing regeneration swiftness strength poison weakness leaping harming invisibility \
-    ride horse minecart";
+    ride horse minecart \
+    raid raids raiders wither dragon ender boss summon fight off attack kill";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -755,6 +756,8 @@ enum Verb {
     Duel,
     Hunt,
     Hungry,
+    /// Food of any kind, for the bot to keep.
+    Food,
     Plan,
     Teleport,
     Build,
@@ -763,6 +766,7 @@ enum Verb {
     Sell,
     LookAtVillagers,
     Enchant,
+    Repair,
     Brew,
     Attack,
     Shear,
@@ -774,13 +778,17 @@ enum Verb {
     Store,
     /// Look in the chests at home again.
     LookInChests,
+    /// Against the raiders of a village.
+    Raid,
+    StartRaid,
+    SummonWither,
 }
 
 const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 49] = [
+const VERBS: [(Verb, &str); 54] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -806,7 +814,7 @@ const VERBS: [(Verb, &str); 49] = [
         "this is home|set home|set this as home|set this chest as home|this chest is home|remember this chest|home is here|this is the house|this is our house|this is my house|this is your home|remember this place|use this chest",
     ),
     (Verb::Follow, "follow|come with me|walk with me|stick with me|come along|tag along|stay with me|come with|walk with|stick with|stay with"),
-    (Verb::Guard, "guard|protect|defend|watch my back|keep me safe|cover me|help me|come help me|i am being attacked|i am under attack"),
+    (Verb::Guard, "guard|protect|defend|watch my back|keep me safe|cover me|help me|help us|come help me|i am being attacked|i am under attack"),
     (GET, "pick up|get|grab|fetch|collect|gather|find|make|craft|getting|smelt|cook"),
     (
         BRING,
@@ -854,6 +862,10 @@ const VERBS: [(Verb, &str); 49] = [
     (Verb::Hunt, "kill|hunt|slay"),
     (Verb::Hungry, "feed me|get me something to eat|bring me something to eat|i need something to eat|i am hungry|i am starving|hungry"),
     (
+        Verb::Food,
+        "stock up on food|look for food|look for some food|find and gather food|gather up food|find something to eat|get something to eat|look for something to eat",
+    ),
+    (
         Verb::Plan,
         "how do i get|how do you get|how do you make|how do i make|how would you get|how to get|how to make|what do you need for|what would it take to get|plan",
     ),
@@ -867,6 +879,7 @@ const VERBS: [(Verb, &str); 49] = [
         "look at the villagers|check the villagers|check the trades|look at the trades|trade with the villagers|trade with villagers|visit the villagers|villagers",
     ),
     (Verb::Enchant, "enchant"),
+    (Verb::Repair, "repair|go repair|go and repair|fix|fix up|patch up|mend"),
     (Verb::Brew, "brew|brew up|brew me|brew us"),
     (Verb::Attack, "attack"),
     (Verb::Shear, "shear"),
@@ -890,6 +903,12 @@ const VERBS: [(Verb, &str); 49] = [
         Verb::LookInChests,
         "check the chests|check the chest|check our chests|check my chests|check your chests|check all the chests|look in the chests|look in the chest|look in all the chests|look through the chests|chests|count the chests|check the storage",
     ),
+    (
+        Verb::Raid,
+        "raid|fight the raid|fight off the raid|fight the raiders|fight off the raiders|kill the raiders|stop the raid|stop the raiders|beat the raid|defend the village|protect the village|save the village|help the village|defend the villagers|protect the villagers|save the villagers|defend against the raid",
+    ),
+    (Verb::StartRaid, "start a raid|start the raid|start raid|raid start|begin a raid|begin the raid|bring on a raid|set off a raid"),
+    (Verb::SummonWither, "summon the wither|summon a wither|summon wither|spawn the wither|spawn a wither|make a wither|make the wither|build a wither|build the wither"),
 ];
 
 fn verb_of(words: &[String]) -> Option<(Verb, &str, &[String])> {
@@ -1165,6 +1184,17 @@ fn other_side(words: &[String]) -> Option<&'static [&'static str]> {
     }
 }
 
+/// "the ender dragon with me"
+fn boss_in(words: &[String]) -> Option<&'static str> {
+    let is_small = |w: &str| matches!(w, "the" | "a" | "that" | "this" | "ender" | "boss" | "with" | "for" | "me" | "us" | "now");
+    let left: Vec<&str> = words.iter().map(String::as_str).filter(|w| !is_small(w)).collect();
+    match left[..] {
+        ["wither"] => Some("wither"),
+        ["dragon" | "enderdragon"] => Some("dragon"),
+        _ => None,
+    }
+}
+
 /// "me a nether portal here"
 fn is_a_portal(words: &[String]) -> bool {
     let left: Vec<&String> = without_article(words).iter().filter(|w| !matches!(w.as_str(), "here" | "nether" | "for" | "me" | "us")).collect();
@@ -1309,6 +1339,14 @@ impl Plan {
         {
             found = Some(next);
         }
+        // "help me kill the wither"
+        if let Some((Verb::Guard, phrase, rest)) = found
+            && phrase.starts_with("help ")
+            && let Some(next) = verb_of(rest)
+            && (next.0 == Verb::Raid || matches!(next.0, Verb::Duel | Verb::Hunt) && boss_in(next.2).is_some())
+        {
+            found = Some(next);
+        }
         // "light blue wool please"
         if found.is_some_and(|f| f.0 == Verb::Light) && clause.len() > 1 && item_of(clause, ears).is_some() {
             found = None;
@@ -1336,6 +1374,7 @@ impl Plan {
             Verb::Forget if is_any(rest, &["it", "that", "about it"]) => self.push(order(&["stop"])),
             Verb::Forget => self.note("forget", rest, "Forget what? Say \"forget the village\".")?,
             Verb::Lead => self.lead(phrase, rest, ears)?,
+            Verb::Food => self.push(order(&["food"])),
             Verb::Harvest => self.push(order(&["harvest"])),
             Verb::Deposit => self.push(order(&["deposit"])),
             Verb::Store => self.push(order(&["store"])),
@@ -1352,8 +1391,8 @@ impl Plan {
             Verb::Come | Verb::Goto => self.go(verb, phrase, rest, ears)?,
             Verb::Follow => self.stay_with("follow", "Follow who?", rest, ears)?,
             // "help me fight this creeper": whatever it is, it's us who need the help.
-            Verb::Guard if phrase.starts_with("help me") => self.push(order(&["guard", "@me"])),
-            Verb::Guard => self.stay_with("guard", "Guard who?", rest, ears)?,
+            Verb::Guard if phrase.starts_with("help ") => self.push(order(&["guard", "@me"])),
+            Verb::Guard => self.guard(rest, ears)?,
             Verb::Get { .. } if phrase.starts_with("make") && is_a_portal(rest) => self.push(order(&["portal"])),
             // "make me a healing potion"
             Verb::Get { .. } if phrase.starts_with("make") && super::brew::is_potion(rest) => self.push([order(&["brew"]), rest.to_vec()].concat()),
@@ -1379,8 +1418,12 @@ impl Plan {
             Verb::Tame => self.tame(rest)?,
             Verb::PetsStay => self.push(order(&["pets", "stay"])),
             Verb::PetsFollow => self.push(order(&["pets", "follow"])),
+            Verb::Duel | Verb::Hunt | Verb::Attack if let Some(boss) = boss_in(rest) => self.push(order(&["boss", boss])),
             Verb::Duel => self.duel(rest, ears)?,
             Verb::Hunt => self.hunt(rest)?,
+            Verb::Raid => self.push(order(&["raid"])),
+            Verb::StartRaid => self.push(order(&["raid", "start"])),
+            Verb::SummonWither => self.push(order(&["boss", "wither", "summon"])),
             Verb::Hungry => self.hand_over("cooked_meat", 8, "@me"),
             Verb::Plan => {
                 let (amount, rest) = amount_at(rest).unwrap_or((Amount::Usual, rest));
@@ -1396,6 +1439,7 @@ impl Plan {
             Verb::Brew => self.push([order(&["brew"]), rest.to_vec()].concat()),
             Verb::Enchant if without_article(rest).is_empty() => return cannot(ENCHANT_WHAT),
             Verb::Enchant => self.push([order(&["enchant"]), rest.to_vec()].concat()),
+            Verb::Repair => self.push([order(&["repair"]), rest.to_vec()].concat()),
             Verb::Attack => return cannot(NO_ATTACKING),
             Verb::Shear => {
                 let count = if let Some((Amount::Exactly(n), _)) = amount_at(rest) { n } else { usual("wool") };
@@ -1510,9 +1554,32 @@ impl Plan {
         Ok(())
     }
 
+    /// "guard me", "guard the house", "protect our base"
+    fn guard(&mut self, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        const HERE: [&str; 9] =
+            ["here", "this place", "this area", "this spot", "this base", "this house", "this", "the place", "the area"];
+        if is_any(rest, &HERE) {
+            self.push(order(&["guard", "here"]));
+            return Ok(());
+        }
+        match place_of(rest, ears) {
+            Some(Place::Home) => self.push(order(&["guard", "@home"])),
+            Some(Place::Named(name)) => {
+                self.push([order(&["guard", "place"]), name.split(' ').map(str::to_owned).collect()].concat());
+            }
+            Some(Place::Coordinates(at)) if at.len() == 3 => self.push([order(&["guard", "at"]), at].concat()),
+            Some(Place::Coordinates(_)) => return cannot("Give me the height as well, such as \"guard 100 64 -200\"."),
+            _ if matches!(rest.first().map(String::as_str), Some("the" | "a" | "our" | "my" | "this")) => {
+                return cannot(unknown_place(without_article(rest)));
+            }
+            _ => self.stay_with("guard", "Guard who?", rest, ears)?,
+        }
+        Ok(())
+    }
+
     fn stay_with(&mut self, what: &'static str, question: &'static str, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
         let who = match rest.first().map(String::as_str) {
-            Some("the" | "a" | "our" | "my" | "this") => return cannot("I look after people, not places or things. Say \"guard me\"."),
+            Some("the" | "a" | "our" | "my" | "this") => return cannot("I follow people, not places or things. Say \"follow me\"."),
             None | Some("me" | "us" | "here") => "@me".into(),
             Some("him" | "her" | "them" | "it") => return ask(question, format!("{what} {{}}"), Slot::Player, None),
             Some(word) => player_named(rest, ears).unwrap_or_else(|| word.into()),
@@ -1618,6 +1685,12 @@ impl Plan {
                 Some(name) => self.push(order(&["bring", token, &count.unwrap_or_else(|| usual(token)).to_string(), &name])),
                 None => self.push(order(&["take", token, &count.unwrap_or(64).to_string()])),
             }
+            return Ok(());
+        }
+        // "gather some food" is any kind, and as much as is worth a trip. For somebody else it's a meal.
+        if rest.join(" ") == "food" && count.is_none() && to.is_none() {
+            self.push(order(&["food"]));
+            self.got.push((self.orders.len() - 1, token, usual(token)));
             return Ok(());
         }
         // "a steak" is one, "steak" is a meal or a few.
@@ -2051,10 +2124,12 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         !words.is_empty() && (ears.item)(&words.join("_").to_lowercase()).is_some()
     };
     match name.to_lowercase().as_str() {
-        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
+        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "food" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
         "say" | "move" | "area" => true,
         "enchant" | "brew" => !args.is_empty(),
+        "repair" => true,
         "skill" => matches!(args, [] | ["on" | "off"]),
+        "guard" if super::sentry::is_place(args) => super::sentry::is_order(args),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,
             [who] => player(who),
@@ -2081,6 +2156,8 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         "light" => super::lighting::is_order(args),
         "nether" | "overworld" => args.is_empty(),
         "portal" => super::nether::is_order(args),
+        "raid" => matches!(args, [] | ["start"]),
+        "boss" => super::boss::is_order(args),
         "ride" => match args {
             [vehicle, to @ ..] if vehicle_named(vehicle).is_some() => {
                 let there = to.join(" ");

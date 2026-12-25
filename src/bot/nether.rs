@@ -42,6 +42,9 @@ const PATIENCE: u32 = 400;
 /// How often we step in again when nothing happens, and how often we set out again after dying on the way.
 const ENTRIES: u32 = 3;
 const MOST_TRIES: u32 = 3;
+/// Ticks to stay out of a portal before stepping in again. The server lags behind us right after a trip, and one that
+/// hasn't seen us out of it for a moment doesn't take us again, however long we stand there.
+const AWAY: u32 = 60;
 /// Ticks for the map of the other side to come in.
 const LOADING: u32 = 400;
 
@@ -250,7 +253,7 @@ impl Bot {
                 };
                 (vec3(x, y + EYE, z), None)
             }
-            None => asker.map_or((me, Some(self.look.get().yaw)), |p| (p.pos, p.yaw)),
+            None => asker.map_or((me, Some(self.facing())), |p| (p.pos, p.yaw)),
         };
         if self.world.borrow().dimension > NETHER {
             return self.refuse("A portal doesn't work in the End.");
@@ -365,8 +368,8 @@ impl Bot {
         for at in self.portals_here() {
             self.now(format!("Going to the portal at {}, {}, {}", at.x, at.y, at.z));
             let Some(at) = self.walk_to_portal(at).await else { continue };
-            for _ in 0..ENTRIES {
-                if !self.enter(at).await {
+            for entry in 0..ENTRIES {
+                if !self.enter(at, entry > 0).await {
                     break;
                 }
                 self.now("Waiting in the portal");
@@ -405,9 +408,14 @@ impl Bot {
     }
 
     /// Steps into a portal. One that we've just come out of only takes us again once we've left it.
-    async fn enter(self: &Rc<Self>, at: Pos) -> bool {
-        if self.is_in_portal() && !self.leave_portal().await {
+    async fn enter(self: &Rc<Self>, at: Pos, again: bool) -> bool {
+        let is_in_it = self.is_in_portal();
+        if is_in_it && !self.leave_portal().await {
             return false;
+        }
+        if is_in_it || again {
+            self.log("Staying out of the portal for a moment, so that it takes me again");
+            wait(AWAY).await;
         }
         let bot = self.clone();
         let is_in = move |f: Pos| {
@@ -449,6 +457,7 @@ impl Bot {
         let end = self.spot(out);
         self.change_portals(|all| note_trip(all, from, end));
         let is_out = !self.is_in_portal() || self.leave_portal().await;
+        wait(AWAY).await;
         let more = if is_out { "" } else { " There's nowhere safe to step out, so I'm staying in it." };
         self.say(format!("I'm in {}. The portal here is at {}, {}, {}.{more}", name_of(to), out.x, out.y, out.z));
         Ok(())

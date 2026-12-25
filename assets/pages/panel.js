@@ -98,6 +98,7 @@ $('tell').onsubmit = (e) => {
   e.target.reset()
 }
 for (const b of document.querySelectorAll('[data-gear]')) b.onclick = () => command('gear', b.dataset.gear)
+$('food').onclick = () => command('food')
 $('surface').onclick = () => command('surface')
 
 // ---- Building plans ----

@@ -75,7 +75,7 @@ function nextText (b) {
   const q = b.queue
   const waiting = q.length ? `Next: ${q[0].label}${q.length > 1 ? `, and ${q.length - 1} more` : ''}` : ''
   if (!waiting) return ''
-  if (b.held) return `Queue on hold. ${waiting}`
+  if (b.held && !q[0].scheduled) return `Queue on hold. ${waiting}`
   if (b.current?.endless) return `${waiting}. Starts when you press “Next job”.`
   if (b.otherwise) return `Waiting, as it's ${b.otherwise}. ${waiting}`
   return waiting
@@ -172,7 +172,9 @@ $('all').onchange = () => { picked = new Set($('all').checked ? state.bots.map(b
 // fields: what to ask.
 const TYPES = [
   { id: 'farm', name: 'Farm', fields: ['item', 'count', 'then', 'split', 'endless'] },
+  { id: 'food', name: 'Gather food', fields: [], hint: 'Gets whatever food is quickest to reach, such as animals and ripe crops, and cooks it. It stops with about 20 steaks’ worth more than it had, or when it can’t find any more.' },
   { id: 'protect', name: 'Protect', fields: ['player'], hint: 'Stays with them and fights off mobs until you stop it. Makes iron gear first if it has none.' },
+  { id: 'guard', name: 'Guard a place', fields: ['radius', 'xyz'], hint: 'Walks around it and fights off mobs, and players who attack first, until you stop it. Leave the place empty to guard its home chest, or click a spot on the map. Makes iron gear first if it has none.' },
   { id: 'follow', name: 'Follow', fields: ['player'], hint: 'Keeps following until you stop it.' },
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
   { id: 'come', name: 'Go to a player', fields: ['player'] },
@@ -183,6 +185,9 @@ const TYPES = [
   { id: 'nether', name: 'Go to the Nether', fields: [], hint: 'Walks through the nearest portal it knows or sees.' },
   { id: 'overworld', name: 'Back to the Overworld', fields: [], hint: 'Walks through the nearest portal in the Nether.' },
   { id: 'portal', name: 'Build a portal', fields: ['xyz'], hint: 'Builds a Nether portal and lights it. It gets the obsidian itself if it has none, which takes a while. Leave the place empty to build it near the bot.' },
+  { id: 'raid', name: 'Fight off a raid', fields: [], hint: 'Fights the raiders of a village nearby until the raid is over. Several bots do better than one.' },
+  { id: 'wither', name: 'Fight the wither', fields: [], hint: 'For a wither that’s already there. It needs good armour, a sword, a bow and 64 arrows.' },
+  { id: 'dragon', name: 'Fight the ender dragon', fields: [], hint: 'Goes through an open End portal nearby. It needs good armour, a sword, a bow and 64 arrows, and a stack of cobblestone helps to get across.' },
   { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
@@ -191,6 +196,7 @@ const TYPES = [
   { id: 'sell', name: 'Sell to villagers', fields: ['item', 'count'], hint: 'Goes to the villager that pays the most.' },
   { id: 'villagers', name: 'See what villagers sell', fields: [], hint: 'Goes round the villagers nearby and remembers what each of them buys and sells.' },
   { id: 'enchant', name: 'Enchant', fields: ['item', 'offer'], hint: 'Uses an enchanting table nearby or at home. The item and the lapis lazuli come out of its bag or the chests at home, and the levels are its own.' },
+  { id: 'repair', name: 'Repair gear', fields: [], hint: 'Makes one out of two worn ones, or uses an anvil nearby or at home. The material comes out of its bag or the chests at home, and the anvil costs it levels.' },
   { id: 'brew', name: 'Brew potions', fields: ['potion', 'form', 'count', 'splash'], hint: 'Uses a brewing stand nearby or at home. The ingredients, glass bottles and blaze powder come out of its bag or the chests at home, and it fills the bottles at water nearby.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }
@@ -242,7 +248,7 @@ function showFields () {
   put($('hint'), hint.trim())
 
   const ready = who.length > 0 && !(t.id === 'spar' && who.length !== 2)
-  $('now').disabled = $('later').disabled = !ready
+  $('now').disabled = $('later').disabled = $('plan-times').disabled = !ready
   $('stop').disabled = !busy.length
   $('leave').disabled = !who.some(b => b.status !== 'off')
   $('wake').hidden = !who.some(b => b.status === 'off')
@@ -293,16 +299,17 @@ function readJob () {
   if (t.id === 'gear') job.tier = $('tier').value
   if (t.id === 'enchant') job.offer = $('offer').value
   if (t.id === 'brew') { job.potion = $('potion').value; job.form = $('form').value; job.splash = $('splash').checked }
-  if (t.id === 'light') {
+  if (t.id === 'light' || t.id === 'guard') {
+    const least = t.id === 'guard' ? 4 : 1
     job.radius = Number($('radius').value)
-    if (!Number.isInteger(job.radius) || job.radius < 1 || job.radius > 48) return complain('radius', 'It has to be from 1 to 48 blocks.')
+    if (!Number.isInteger(job.radius) || job.radius < least || job.radius > 48) return complain('radius', `It has to be from ${least} to 48 blocks.`)
   }
   if (t.id === 'build') {
     job.plan = $('plan').value
     if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
     job.clear_all = $('around').value === 'all'
   }
-  if (t.id === 'build' || t.id === 'light' || t.id === 'portal') {
+  if (t.id === 'build' || t.id === 'light' || t.id === 'guard' || t.id === 'portal') {
     if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
       for (const k of ['x', 'y', 'z']) {
         job[k] = $(k).value.trim()
@@ -384,6 +391,7 @@ $('tell').onsubmit = async (e) => {
 }
 $('job').onsubmit = (e) => { e.preventDefault(); if (!$('now').disabled) submit('now') }
 $('later').onclick = () => submit('queue')
+$('plan-times').onclick = () => { const job = readJob(); if (job) openTiming({ bots: chosen().map(b => b.name), job }) }
 $('stop').onclick = () => { const bots = chosen().filter(b => b.current || b.otherwise).map(b => b.name); order('stop', { bots }, `Stopped ${both(bots)}.`) }
 $('leave').onclick = () => { const bots = chosen().filter(b => b.status !== 'off').map(b => b.name); order('leave', { bots }, `${both(bots)} ${bots.length > 1 ? 'are' : 'is'} leaving.`) }
 
@@ -440,7 +448,127 @@ $('item').onkeydown = (e) => {
 }
 
 // ---- Map ----
-const showMap = liveMap({ $, el, put, both, toast, order, ask, openBot: (name) => openBot(name), get plan () { return type().id === 'build' ? planShown : null }, get state () { return state }, get picked () { return picked } })
+const showMap = liveMap({ $, el, put, both, toast, order, ask, openTiming: (what) => openTiming(what), openBot: (name) => openBot(name), get plan () { return type().id === 'build' ? planShown : null }, get state () { return state }, get picked () { return picked } })
+
+// ---- Jobs on a schedule ----
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+let timed = null // what the dialog is about: { bots, job } for a new schedule, { id } for one there is
+
+DAYS.forEach((day, n) => {
+  const label = el('label', null, 'type'), tick = el('input')
+  tick.type = 'checkbox'; tick.value = n; tick.setAttribute('aria-label', day)
+  label.append(tick, el('span', day.slice(0, 3)))
+  $('timing-days').append(label)
+})
+const dayTicks = () => [...$('timing-days').querySelectorAll('input')]
+
+function addTime (minutes) {
+  const row = el('span', null, 'time'), time = el('input'), remove = el('button', 'Remove')
+  time.type = 'time'; time.required = true; time.setAttribute('aria-label', 'Time')
+  time.value = [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':')
+  remove.type = 'button'; remove.setAttribute('aria-label', 'Remove this time')
+  remove.onclick = () => { row.remove(); showTiming() }
+  row.append(time, remove)
+  $('timing-times').append(row)
+  showTiming()
+  return time
+}
+
+function showTiming () {
+  const isEvery = $('timing-form').elements.how.value === 'every'
+  $('timing-at').hidden = isEvery
+  $('timing-every').hidden = !isEvery
+  $('timing-count').disabled = !isEvery // or the hidden ones would keep the form from being sent
+  const rows = [...$('timing-times').children]
+  for (const row of rows) { row.querySelector('input').disabled = isEvery; row.querySelector('button').hidden = rows.length < 2 }
+  $('timing-more').hidden = rows.length >= 24
+}
+$('timing-form').onchange = showTiming
+$('timing-more').onclick = () => {
+  const last = $('timing-times').lastElementChild?.querySelector('input').value.split(':').map(Number)
+  addTime(last?.length === 2 ? (last[0] * 60 + last[1] + 60) % 1440 : 480).focus()
+}
+
+/** Asks when. `what` is { bots, job, done } for a new schedule, or one there is. */
+function openTiming (what) {
+  timed = what
+  const { at, every } = what.timing || { at: { times: [480], days: [0, 1, 2, 3, 4, 5, 6] } }
+  $('timing-form').elements.how.value = every ? 'every' : 'at'
+  $('timing-times').replaceChildren()
+  for (const t of at?.times || [480]) addTime(t)
+  for (const d of dayTicks()) d.checked = !at || at.days.includes(Number(d.value))
+  const unit = every ? [1440, 60, 1].find(u => every % u === 0) : 60
+  $('timing-unit').value = unit
+  $('timing-count').value = every ? every / unit : 2
+  $('timing-first').checked = !!what.first
+  $('timing-join').checked = !!what.join
+  put($('timing-title'), what.id ? 'Change the schedule' : 'Do this job on a schedule')
+  const names = both(what.id ? what.bots.map(b => b.name) : what.bots)
+  put($('timing-job'), what.id ? `${what.label}, by ${names}` : `For ${names}.`)
+  // The console may run on another computer, with another time zone.
+  const here = new Date(), [h, m] = state.clock.split(':').map(Number)
+  const apart = Math.abs(h * 60 + m - here.getHours() * 60 - here.getMinutes())
+  const isOff = Math.min(apart, 1440 - apart) > 2
+  put($('timing-clock'), isOff ? `The console’s clock says ${state.clock}, which isn’t the time here. These times are by the console’s clock.` : `The console’s clock says ${state.clock}.`)
+  $('timing-clock').className = isOff ? 'warn' : 'dim'
+  showTiming()
+  $('timing').showModal()
+}
+$('timing-close').onclick = () => $('timing').close()
+$('timing-form').onsubmit = async (e) => {
+  e.preventDefault()
+  let timing
+  if ($('timing-form').elements.how.value === 'every') timing = { every: Number($('timing-count').value) * Number($('timing-unit').value) }
+  else {
+    const days = dayTicks().filter(d => d.checked).map(d => Number(d.value))
+    if (!days.length) return toast('Choose a day.', true)
+    timing = { at: { times: [...$('timing-times').querySelectorAll('input')].map(i => { const [h, m] = i.value.split(':').map(Number); return h * 60 + m }), days } }
+  }
+  const { id, bots, job, done } = timed
+  const r = await ask('schedule', { ...(id ? { id } : { bots, job }), rules: { timing, first: $('timing-first').checked, join: $('timing-join').checked } })
+  if (r.error) return toast(r.error, true)
+  $('timing').close()
+  toast(`Saved. The next time is ${r.next}.`)
+  done?.()
+  refresh()
+}
+
+const RAN = { done: 'done', failed: 'failed', stopped: 'stopped', skipped: 'skipped' }
+/** How each bot is getting on with it. With many bots, only how many. */
+function runLines (s) {
+  const endless = (name) => state.bots.find(b => b.name === name)?.current?.endless
+  const doing = (b) => b.doing === 'running' ? 'busy with it now' : b.doing === 'waiting' ? `will do it ${endless(b.name) ? 'once you stop its current job, which has no end' : 'as soon as it can'}` : ''
+  const last = (b) => b.last ? `${RAN[b.last.result]} ${b.last.at}${b.last.message && b.last.result !== 'done' ? `. ${b.last.message}` : ''}` : ''
+  if (s.bots.length <= 4) return s.bots.map(b => [doing(b), last(b)].filter(Boolean).join('. Last time: ')).map((t, i) => t && `${s.bots[i].name}: ${t}`).filter(Boolean)
+  const count = (text, n) => n && `${n} ${text}`
+  const ran = Object.keys(RAN).map(k => count(RAN[k], s.bots.filter(b => b.last?.result === k).length)).filter(Boolean)
+  const now = [count('busy with it now', s.bots.filter(b => b.doing === 'running').length), count('still to do it', s.bots.filter(b => b.doing === 'waiting').length)].filter(Boolean)
+  return [now.join(', '), ran.length && `Last time: ${ran.join(', ')}`].filter(Boolean)
+}
+
+let shownSchedules = ''
+function showSchedules () {
+  const all = state.schedules.map(s => ({ s, lines: runLines(s) }))
+  const key = JSON.stringify(all)
+  if (shownSchedules === key) return
+  shownSchedules = key
+  // Whoever is on a button with the keyboard stays there.
+  const at = document.activeElement?.dataset?.schedule
+  $('schedules-none').hidden = all.length > 0
+  $('schedule-list').replaceChildren(...all.map(({ s, lines }) => {
+    const li = el('li'), text = el('div'), row = el('div', null, 'row')
+    const button = (name, run) => { const b = el('button', name); b.type = 'button'; b.dataset.schedule = `${s.id} ${row.children.length}`; b.setAttribute('aria-label', `${name}: ${s.label}`); b.onclick = run; row.append(b) }
+    const names = s.bots.length > 4 ? `${s.bots.length} bots` : both(s.bots.map(b => b.name))
+    text.append(el('strong', s.label), el('div', `${s.when}, by ${names}. ${s.on ? `Next: ${s.next}.` : 'Paused.'}`, s.on ? '' : 'warn'), ...lines.map(l => el('div', l, 'dim')))
+    button('Do it now', () => order('schedule-now', { id: s.id }, 'Job given.'))
+    button('Change', () => openTiming(s))
+    button(s.on ? 'Pause' : 'Go on', () => order('schedule-on', { id: s.id, on: !s.on }))
+    button('Remove', () => order('schedule-remove', { id: s.id }, `No longer planned: ${s.label}.`))
+    li.append(text, row)
+    return li
+  }))
+  if (at) document.querySelector(`[data-schedule="${at}"]`)?.focus()
+}
 
 // ---- One bot, opened ----
 let opened = null
@@ -492,7 +620,7 @@ async function showOpened () {
       x.type = 'button'
       x.setAttribute('aria-label', `Remove: ${j.label}`)
       x.onclick = () => order('unqueue', { bots: [name], id: j.id })
-      li.append(el('span', j.label), x)
+      li.append(el('span', j.scheduled ? `${j.label} (on a schedule)` : j.label), x)
       return li
     }))
   }
@@ -620,6 +748,7 @@ async function openSetup () {
   $('setup-port').value = s.port
   $('ore-in-sight').checked = s.onlyOreInSight
   $('chores').checked = s.autoChores
+  $('warn').checked = s.warnPlayers
   $('most-bots').value = s.maxBots
   $('most-bots').max = s.highestMaxBots
   put($('setup-version'), s.version)
@@ -635,7 +764,7 @@ async function ask (what, body) {
     return await (await fetch(`/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(body) })).json()
   } catch { return { error: 'The console program is not answering. Close this window and start it again.' } }
 }
-for (const [id, what] of [['ore-in-sight', 'ore'], ['chores', 'chores']]) {
+for (const [id, what] of [['ore-in-sight', 'ore'], ['chores', 'chores'], ['warn', 'warn']]) {
   const box = $(id)
   box.onchange = async () => {
     const on = box.checked
@@ -708,6 +837,7 @@ async function refresh () {
   showBots()
   showPeople()
   showListeners()
+  showSchedules()
   choose()
   showMap()
   showOpened()

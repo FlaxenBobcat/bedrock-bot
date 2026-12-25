@@ -11,6 +11,7 @@ use crate::bot::brew;
 use crate::bot::build::plans;
 use crate::bot::lighting::MOST_RADIUS;
 use crate::bot::report::{Place, Report, Thing};
+use crate::bot::sentry;
 use crate::game::data::data;
 
 /// The items that people can choose from: what the game shows, by id.
@@ -51,12 +52,20 @@ pub enum Step {
 }
 
 impl Step {
+    /// Whether it can be broken off and given again later without doing any of it twice.
+    fn can_wait(&self) -> bool {
+        match self {
+            Step::Order { name, .. } => ["farm", "guard", "follow", "goto", "ride", "build", "area", "light", "gear", "store"].contains(&&**name),
+            Step::Collect { .. } | Step::Return => true,
+        }
+    }
+
     fn order(name: &str, args: &[&str]) -> Step {
         Step::Order { name: name.into(), args: args.iter().map(|a| a.to_string()).collect() }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub label: String,
     /// It goes on until told otherwise.
@@ -193,7 +202,18 @@ impl Wish {
                     _ => once(format!("Farm {count} {label}"), vec![collect]),
                 }
             }
+            "food" => once("Gather food".into(), vec![Step::order("food", &[])]),
             "protect" => endless(format!("Protect {}", self.player()?), Step::order("guard", &[self.player()?])),
+            "guard" => {
+                let radius = whole(&self.radius, "How far", sentry::LEAST_RADIUS, sentry::MOST_RADIUS)?.to_string();
+                match self.place()? {
+                    None => endless(format!("Guard home and {radius} blocks around it"), Step::order("guard", &["home", &radius])),
+                    Some(at) => {
+                        let [x, y, z] = at.map(|n| n.to_string());
+                        endless(format!("Guard {radius} blocks around {x}, {y}, {z}"), Step::order("guard", &["at", &x, &y, &z, &radius]))
+                    }
+                }
+            }
             "follow" => endless(format!("Follow {}", self.player()?), Step::order("follow", &[self.player()?])),
             "come" => once(format!("Go to {}", self.player()?), vec![Step::order("come", &[self.player()?])]),
             "goto" | "ride" => {
@@ -277,6 +297,9 @@ impl Wish {
             }
             "nether" => once("Go to the Nether".into(), vec![Step::order("nether", &[])]),
             "overworld" => once("Go back to the Overworld".into(), vec![Step::order("overworld", &[])]),
+            "raid" => once("Fight off a raid".into(), vec![Step::order("raid", &[])]),
+            "wither" => once("Fight the wither".into(), vec![Step::order("boss", &["wither"])]),
+            "dragon" => once("Fight the ender dragon".into(), vec![Step::order("boss", &["dragon"])]),
             "portal" => match self.place()? {
                 None => once("Build a portal nearby".into(), vec![Step::order("portal", &[])]),
                 Some([x, y, z]) => {
@@ -303,6 +326,7 @@ impl Wish {
                     _ => Err("Choose the best or the cheapest.".into()),
                 }
             }
+            "repair" => once("Repair its gear".into(), vec![Step::order("repair", &[])]),
             "brew" => {
                 let count = whole(&self.count, "The amount", 1, brew::MOST)?.to_string();
                 let words = [self.potion.as_str(), &self.form, if self.splash { "splash" } else { "" }, &count];
@@ -423,6 +447,9 @@ pub struct Job {
     /// How many of the item to collect it had when it began.
     #[serde(default)]
     pub had: Option<i32>,
+    /// The schedule it's from.
+    #[serde(default)]
+    pub schedule: Option<u64>,
     /// What it's waiting for.
     #[serde(default)]
     pub note: String,
@@ -439,7 +466,24 @@ pub struct Job {
 impl Job {
     pub fn new(id: u64, plan: Plan) -> Job {
         let Plan { label, endless, steps } = plan;
-        Job { id, label, endless, steps, step: 0, from: None, had: None, note: String::new(), last: String::new(), order: None, retry_at: None }
+        Job {
+            id,
+            label,
+            endless,
+            steps,
+            step: 0,
+            from: None,
+            had: None,
+            schedule: None,
+            note: String::new(),
+            last: String::new(),
+            order: None,
+            retry_at: None,
+        }
+    }
+
+    pub fn can_wait(&self) -> bool {
+        self.steps.get(self.step).is_none_or(Step::can_wait)
     }
 }
 
@@ -471,6 +515,7 @@ mod tests {
         );
         assert!(plan(json!({ "type": "brew", "potion": "night vision", "form": "strong", "count": 3 })).is_err());
         assert_eq!(steps(json!({ "type": "ride", "vehicle": "boat", "x": "-12", "z": 7 })), [Step::order("ride", &["boat", "-12", "7"])]);
+        assert_eq!(steps(json!({ "type": "food" })), [Step::order("food", &[])]);
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
         assert_eq!(steps(json!({ "type": "sell", "item": "wheat", "count": 40 })), [Step::order("sell", &["wheat", "40"])]);
@@ -489,6 +534,12 @@ mod tests {
         assert_eq!(
             steps(json!({ "type": "light", "radius": "12", "x": 1, "y": 64, "z": -3 })),
             [Step::order("light", &["12", "at", "1", "64", "-3"])]
+        );
+        let guard = plan(json!({ "type": "guard", "radius": 20, "x": "", "y": "", "z": "" })).unwrap();
+        assert!(guard.endless && guard.steps == [Step::order("guard", &["home", "20"])]);
+        assert_eq!(
+            steps(json!({ "type": "guard", "radius": 20, "x": 1, "y": 64, "z": -3 })),
+            [Step::order("guard", &["at", "1", "64", "-3", "20"])]
         );
     }
 
@@ -528,6 +579,7 @@ mod tests {
             json!({ "type": "dance" }),
             json!({ "type": "light", "radius": 99 }),
             json!({ "type": "light", "radius": 9, "x": 1 }),
+            json!({ "type": "guard", "radius": 2 }),
             json!({ "type": "bring", "item": "torch", "count": 5 }),
             json!({ "type": "area", "work": "chop" }),
             json!({ "type": "area", "work": "chop", "land": { "x": [0, 500], "z": [0, 5] } }),
