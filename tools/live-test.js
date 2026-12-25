@@ -409,10 +409,11 @@ async function cellar (server, bot, folder) {
   const ready = await check('a hill to dig in', async () => {
     server.tell(`effect ${bot.name} resistance 1000 255 true`)
     server.tell(`tickingarea add ${x - far} ${y} ${z - far} ${x + far} ${y} ${z + far} hill true`)
+    // The land comes into reach bit by bit, so the layers may not all be filled the first time. Each counts only once.
+    const from = server.log.length
     await until('the hill', 60, async () => {
       server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
       await sleep(1500)
-      const from = server.log.length
       server.tell(`fill ${x - far} ${low - 2} ${z - far} ${x + far} ${y - 4} ${z + far} stone`)
       server.tell(`fill ${x - far} ${y - 3} ${z - far} ${x + far} ${y - 2} ${z + far} dirt`)
       server.tell(`fill ${x - far} ${y - 1} ${z - far} ${x + far} ${y - 1} ${z + far} grass_block`)
