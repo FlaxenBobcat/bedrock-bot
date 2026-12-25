@@ -6,7 +6,7 @@ const { parseArgs } = require('node:util')
 const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
-const { EXE, PROGRAM, HOME, sleep, say, until, freePorts, copyServer, startServer, stopServer, startBot } = require('./test-server')
+const { EXE, PROGRAM, HOME, sleep, say, until, freePorts, copyServer, startServer, stopServer, startBot, startCrowd } = require('./test-server')
 
 const { values: opt, positionals } = parseArgs({
   allowPositionals: true,
@@ -188,6 +188,7 @@ function lane (world, trial, number, bots, spot) {
   c.order = (...words) => { c.working = true; return bot.order(...words.map(String)) } // its job, whose end counts as its word that it's done
   c.say = (sentence, who = bot) => who.order('tell', sentence)
   c.ask = (order, answer = /Command from console: .*/, who = bot) => who.ask(order, answer) // orders a page doesn't take, as if typed in the console
+  c.orderOf = function* (wide, deep) { for (let x = 0; x < wide; x++) for (let z = 0; z < deep; z++) yield [x, z] } // within a layer, as `see blocks` gives them
   c.far = async (dx, dz, who = bot) => { const p = await c.player(who); const [x, , z] = c.at(dx, 0, dz); return p ? Math.hypot(p.at.x - x - 0.5, p.at.z - z - 0.5) : Infinity }
   return c
 }
@@ -291,6 +292,17 @@ async function runWorld (build, extra, trials, round, logs, keep) {
   const joined = []
   for (const l of lanes) {
     l.bots = []
+    if (l.trial.together) {
+      const names = Array.from({ length: l.team }, () => `TestBot${++made}`)
+      l.bots = await startCrowd(build.program, names, home, world.port, ports[made - 1], { autoFood: false, autoChores: false, listenTo: ['TestPlayer'], ...l.trial.settings }, l.trial.plans)
+      for (const b of l.bots) {
+        bots.push(b)
+        await b.join()
+        joined.push(until(`${b.name} joining`, 150, () => b.spawns() > 0))
+        joined.at(-1).catch(() => {})
+      }
+      continue
+    }
     for (let i = 0; i < l.team; i++) {
       const name = `TestBot${++made}`
       const b = startBot(build.program, name, home, world.port, ports[made - 1], { autoFood: false, autoChores: false, reconnectSeconds: 0, joinSeconds: 120, listenTo: ['TestPlayer'], ...l.trial.settings })
