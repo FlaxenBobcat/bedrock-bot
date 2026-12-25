@@ -30,6 +30,7 @@ mod food;
 pub mod gather;
 pub mod handover;
 pub mod hands;
+mod harvest;
 pub mod helping;
 mod housekeeping;
 pub mod life;

@@ -9,11 +9,12 @@ use rustc_hash::FxHashMap;
 
 use super::Bot;
 use super::entities::LONG_AGO;
+use super::hands::{PLACE_SLOT, beyond};
 use super::script::{Look, Next, Script, Step, turn, until, wait};
 use super::senses::effect;
 use super::survive::Errand;
 use super::walk::{WALK_SPEED, middle};
-use crate::game::kind::Kind;
+use crate::game::kind::{Kind, is_filler};
 use crate::game::physics::{EYE, HALF_WIDTH};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
@@ -47,6 +48,12 @@ const FREE_FALL: f64 = 3.0;
 /// a tick, so we never go past this without a tick to pour in.
 const POUR: f64 = 4.2;
 
+/// A block on the wall is put there for falls that cost this much. It has to be so many ticks of falling below us for the
+/// server to have it there in time, and no farther than this.
+const LEDGE_WORTH: f64 = 6.0;
+const LEDGE_LEAD: f64 = 3.0;
+const LEDGE_REACH: f64 = 4.2;
+
 /// A lid is worth digging through if it's no thicker than this.
 const LID: i32 = 8;
 
@@ -67,6 +74,8 @@ pub(super) struct Escapes {
     /// When we last poured water beneath us, and where it went.
     poured: Cell<i64>,
     poured_at: Cell<Pos>,
+    /// When we last put down a block to save ourselves.
+    laid: Cell<i64>,
 }
 
 impl Default for Escapes {
@@ -82,6 +91,7 @@ impl Default for Escapes {
             flat: Cell::default(),
             poured: Cell::new(LONG_AGO),
             poured_at: Cell::default(),
+            laid: Cell::new(LONG_AGO),
         }
     }
 }
@@ -277,6 +287,9 @@ impl Bot {
         if !is_harm(feet) && !is_harm(self.cell(1.2)) && !is_hot_floor {
             return None;
         }
+        if [0.1, 0.5].iter().any(|&up| self.kind(self.cell(up)).is_some_and(|k| k.lava)) {
+            self.lay_footing();
+        }
         let me = self.position.get();
         let next = self.way_from_harm(feet)?;
         let (dx, dz) = (f64::from(next.x) + 0.5 - me.x, f64::from(next.z) + 0.5 - me.z);
@@ -286,6 +299,54 @@ impl Bot {
         self.survival.eating.take();
         let far = dx.hypot(dz).max(1e-6);
         Some(Step { push: Some((dx / far, dz / far)), jump, sprint: !is_sunk, ..Step::look(self.face(middle(next))) })
+    }
+
+    /// Wading out of lava takes a second for every two blocks, and it kills in two. So we put a block beside us to climb
+    /// out on, unless there's something to stand on right here already.
+    fn lay_footing(&self) {
+        let (escapes, tick) = (&self.survival.escapes, self.tick.get());
+        if tick - escapes.laid.get() < 5 {
+            return;
+        }
+        let Some(slot) = self.bag.find(is_filler) else { return };
+        // It takes a moment to get it from the bag, so that starts at once.
+        if !self.bring_to_hand(slot, PLACE_SLOT, || "a block to climb out on".into()) {
+            return;
+        }
+        let Some((p, side)) = self.way_up(self.cell(0.1)) else { return };
+        escapes.laid.set(tick);
+        self.log("Putting down a block to climb out of the lava");
+        self.click_beside(beyond(p, side ^ 1), side);
+        self.world.borrow_mut().placed(p, tick);
+        self.life.own.borrow_mut().insert(p);
+    }
+
+    /// The next cell to fill for something to stand on beside us, and the side of its neighbour to put it on.
+    fn way_up(&self, feet: Pos) -> Option<(Pos, u8)> {
+        let me = self.position.get();
+        let world = self.world.borrow();
+        let is_lava = |p: Pos| world.at(p).is_some_and(|k| k.lava);
+        let is_free = |p: Pos| world.at(p).is_some_and(|k| k.open && !is_harmful(k));
+        // The top of the lava, with room for us over it.
+        let top = (feet.y..feet.y + 4).find(|&y| !is_lava(pos(feet.x, y, feet.z)))? - 1;
+        let columns = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| pos(feet.x + x, top, feet.z + z));
+        if columns.iter().any(|&c| world.at(c).is_some_and(|k| k.bulk) && is_free(pos(c.x, top + 1, c.z)) && is_free(pos(c.x, top + 2, c.z))) {
+            return None;
+        }
+        let cell_to_fill = |c: Pos| {
+            let (dx, dz) = ((f64::from(c.x) + 0.5 - me.x).abs(), (f64::from(c.z) + 0.5 - me.z).abs());
+            // The server takes no block where a body is.
+            let is_clear = dx.max(dz) >= 0.5 + HALF_WIDTH && is_free(pos(c.x, top + 1, c.z)) && is_free(pos(c.x, top + 2, c.z));
+            if !is_clear {
+                return None;
+            }
+            // From the top down to the first one that has something to hold on to.
+            (0..4).map(|d| pos(c.x, top - d, c.z)).take_while(|&p| is_lava(p)).find_map(|p| {
+                let side = [1, 4, 5, 2, 3].into_iter().find(|&side| world.at(beyond(p, side ^ 1)).is_some_and(|k| k.bulk && k.full))?;
+                Some((p, side))
+            })
+        };
+        columns.into_iter().filter_map(cell_to_fill).min_by_key(|c| top - c.0.y)
     }
 
     /// The first cell on the shortest way to where nothing hurts. Water is best, since it puts out fire too.
@@ -377,6 +438,9 @@ impl Bot {
             return way.map(|_| steer);
         }
         let Some(slot) = self.bag.has("water_bucket").filter(|_| !self.is_in_nether()) else {
+            if let Some(look) = self.make_ledge(height, harm) {
+                return Some(Step::look(look));
+            }
             return way.map(|_| steer);
         };
         // We may come to rest on the edge of a block, with nothing under our middle.
@@ -395,6 +459,37 @@ impl Bot {
             if way.is_some() { Look { yaw: ahead.yaw, ..there } } else { there }
         });
         Some(Step { look: Some(aim), ..steer })
+    }
+
+    /// No water, and a fall that costs a lot. Beside a wall we put a block on it below us, and come to rest on that after a
+    /// few blocks instead of at the bottom. Returns where to look for that.
+    fn make_ledge(&self, height: f64, harm: f64) -> Option<Look> {
+        let (escapes, tick) = (&self.survival.escapes, self.tick.get());
+        let ahead = -self.velocity().y;
+        let so_far = escapes.top.get() - height;
+        if harm < LEDGE_WORTH.min(self.health.get()) || tick - escapes.laid.get() < 8 || so_far + LEDGE_REACH - FREE_FALL + 2.0 >= harm {
+            return None;
+        }
+        let slot = self.bag.find(is_filler)?;
+        // Which wall: any that goes on down beside us.
+        let below = |down: f64| self.cell(-down);
+        let first = (ahead * LEDGE_LEAD).max(1.1);
+        let cells = [first, first + 1.0, first + 2.0].into_iter().filter(|d| *d <= LEDGE_REACH).map(below);
+        let place = |p: Pos| {
+            let side = [4, 5, 2, 3].into_iter().find(|&side| self.is_solid(beyond(p, side ^ 1)) && !self.opens_at(beyond(p, side ^ 1)))?;
+            self.kind(p).is_some_and(|k| k.open && !k.water).then_some((p, side))
+        };
+        let (p, side) = cells.filter_map(place).next()?;
+        let look = self.face(middle(p));
+        if !self.bring_to_hand(slot, PLACE_SLOT, || "a block to land on".into()) {
+            return Some(look);
+        }
+        escapes.laid.set(tick);
+        self.log("Putting a block on the wall to land on");
+        self.click_beside(beyond(p, side ^ 1), side);
+        self.world.borrow_mut().placed(p, tick);
+        self.life.own.borrow_mut().insert(p);
+        Some(look)
     }
 
     /// The softest place we can still get to. No push if that makes no difference.

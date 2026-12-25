@@ -235,6 +235,7 @@ impl Mover {
         options.avoid = self.avoid.borrow().clone();
         options.underfoot = bot.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect();
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
+        options.finished = bot.finished_parts();
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
         self.planning.replace(Some(Planning { search, joint, start }));
     }
@@ -1040,6 +1041,7 @@ impl Bot {
         self.work.watch.changed(place.at, self.block_name(place.at), self.tick.get());
         self.click_beside(place.on, place.side);
         self.life.own.borrow_mut().insert(place.at);
+        self.note_scaffold(place.at);
     }
 }
 

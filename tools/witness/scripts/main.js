@@ -149,7 +149,7 @@ const answers = {
     const spots = []
     for (const at of cells(a, b)) {
       const block = attempt(() => d.getBlock(at))
-      if (!block?.isAir || !attempt(() => block.above()?.isAir) || attempt(() => block.below()?.isAir || block.below()?.isLiquid, true)) continue
+      if (!block?.isAir || !attempt(() => block.above()?.isAir) || attempt(() => block.below()?.isAir || block.below()?.isLiquid || /leaves|glass/.test(block.below().typeId), true)) continue
       if (d.getLightLevel ? attempt(() => d.getLightLevel(at), 15) === 0 : false) spots.push([at.x, at.y, at.z])
     }
     return { canTell: !!d.getLightLevel, spots: spots.length, some: spots.slice(0, 10) }

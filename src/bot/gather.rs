@@ -1192,12 +1192,6 @@ impl Bot {
         Ok(())
     }
 
-    /// Harvests until there's nothing ripe in view, and adds up how much it gave.
-    pub(super) async fn harvest_all(self: &Rc<Self>, total: &Cell<i32>) -> Outcome {
-        let job = |c: &planner::Crop| PlanStep { token: c.yields, count: 40, act: Act::Gather { pick: 0, blocks: vec![c.block] } };
-        self.gather_all(&CROPS.iter().map(job).collect::<Vec<_>>(), total).await
-    }
-
     /// Chops every tree in view that nobody built with, and adds up the logs.
     pub(super) async fn chop_trees(self: &Rc<Self>, total: &Cell<i32>) -> Outcome {
         let blocks = data().blocks.iter().map(|b| b.name.as_str()).filter(|n| n.ends_with("_log") && planner::is_log(n)).collect();

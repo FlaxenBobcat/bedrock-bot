@@ -46,6 +46,9 @@ pub enum Move {
     Pillar,
 }
 
+/// What it costs, in ticks, to put a block into a part of a building that's finished.
+const IN_FINISHED: f64 = 200.0;
+
 /// A block to put down: against the `side` of block `on`, so that it's at `at`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
@@ -151,6 +154,8 @@ pub struct Options {
     pub avoid: Vec<Pos>,
     /// Buildings: nothing in them is ever dug.
     pub keep: Rc<[Cuboid]>,
+    /// Finished parts of what's being built: blocks are only put down there if there's no other way at all.
+    pub finished: Rc<[Cuboid]>,
     /// What players stand on: digging it away would drop them.
     pub underfoot: FxHashSet<Pos>,
     /// Keep a block away from lava, fire and long drops where there's room, and off edges over them.
@@ -172,6 +177,7 @@ impl Default for Options {
             bad: FxHashMap::default(),
             avoid: Vec::new(),
             keep: Rc::default(),
+            finished: Rc::default(),
             underfoot: FxHashSet::default(),
             wary: false,
         }
@@ -828,6 +834,9 @@ impl Search {
         digging.expand(from, price, |kind, at, cost, need, more| {
             let cost = cost + if digging.options.bad.is_empty() { 0.0 } else { digging.options.bad.get(&at).copied().unwrap_or(0.0) };
             let mut cost = cost;
+            if more.place.is_some_and(|p| digging.options.finished.iter().any(|f| f.contains(p.at))) {
+                cost += IN_FINISHED;
+            }
             if digging.options.wary {
                 if kind == Move::Gap && jumps_over_fire(world, from.at, at) {
                     return;

@@ -185,8 +185,45 @@ function startBot (program, name, folder, port, panelPort, settings) {
   return b
 }
 
+// Several bots in one program, as the console runs them: they share the list of buildings and the work on one.
+async function startCrowd (program, names, folder, port, panelPort, settings, plans = {}) {
+  const home = path.join(folder, `crowd-${names[0]}`)
+  fs.mkdirSync(path.join(home, 'plans'), { recursive: true })
+  for (const [name, bytes] of Object.entries(plans)) fs.writeFileSync(path.join(home, 'plans', name), bytes)
+  const config = { host: '127.0.0.1', port, offline: true, autoRespawn: true, ...settings }
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config))
+  const p = start(path.resolve(program), [], { cwd: home, env: { ...process.env, CONSOLE_PORT: String(panelPort), BOTCONSOLE_NO_WINDOW: '1' } }, path.join(home, 'console.log'))
+  const base = `http://127.0.0.1:${panelPort}`
+  const post = async (where, body) => (await fetch(base + where, { method: 'POST', headers: { 'x-panel': '1', 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) })).json()
+  await until('the console', 20, async () => (await fetch(`${base}/api/state`).catch(() => null))?.ok)
+  const bots = names.map(name => {
+    const file = path.join(home, 'bots', name, 'bot.log')
+    const b = { name, home, console: p }
+    Object.defineProperty(b, 'log', { get: () => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } } })
+    Object.defineProperty(b, 'exit', { get: () => p.exit })
+    b.state = async () => (await fetch(`${base}/bot/${name}/state`, { signal: AbortSignal.timeout(10000) })).json()
+    b.order = async (order, ...args) => {
+      const { reply, error } = await post(`/bot/${name}/command`, { name: order, args })
+      if (error) throw new Error(`${order}: ${error}`)
+      return reply
+    }
+    b.ask = async (order, answer) => {
+      const from = b.log.length
+      const cmd = path.join(home, 'bots', name, 'CMD')
+      fs.writeFileSync(cmd + '.new', order)
+      fs.renameSync(cmd + '.new', cmd)
+      return (await until(`answer to "${order}"`, 10, () => answer.exec(b.log.slice(from))))[0]
+    }
+    b.spawns = () => b.log.split('Spawned. ').length - 1
+    b.leave = () => p.child.kill()
+    b.join = async () => { const r = await post('/api/start', { name, anyway: true }); if (r.error) throw new Error(r.error) }
+    return b
+  })
+  return bots
+}
+
 // Whatever happens, nothing we started stays behind.
 process.on('exit', () => { for (const c of children) c.kill() })
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(130))
 
-module.exports = { EXE, PROGRAM, HOME, sleep, say, until, claimPorts, freePorts, copyServer, startServer, stopServer, startBot }
+module.exports = { EXE, PROGRAM, HOME, sleep, say, until, claimPorts, freePorts, copyServer, startServer, stopServer, startBot, startCrowd }
