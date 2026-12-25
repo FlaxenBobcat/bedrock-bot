@@ -13,6 +13,8 @@ use crate::proto::{Vec3, pos, vec3};
 pub const EYE: f64 = 1.62;
 pub const HALF_WIDTH: f64 = 0.3;
 const HEIGHT: f64 = 1.8;
+/// Lying flat in the water.
+const FLAT_HEIGHT: f64 = 0.6;
 const GRAVITY: f64 = 0.08;
 /// The pull downwards in water, measured on a real server.
 const SINKING: f64 = 0.005;
@@ -57,13 +59,15 @@ pub struct Effort {
     pub diving: bool,
     /// Sneaking on a ladder or a vine.
     pub holding: bool,
+    /// The server has us lying flat in the water, as there's no room to stand.
+    pub flat: bool,
     /// Below 1 while sneaking or using something.
     pub slow: f64,
 }
 
 impl Default for Effort {
     fn default() -> Self {
-        Effort { jump: false, sprint: false, floating: false, diving: false, holding: false, slow: 1.0 }
+        Effort { jump: false, sprint: false, floating: false, diving: false, holding: false, flat: false, slow: 1.0 }
     }
 }
 
@@ -73,8 +77,8 @@ struct Area {
     to: [f64; 3],
 }
 
-fn area(p: [f64; 3]) -> Area {
-    Area { from: [p[0] - HALF_WIDTH, p[1], p[2] - HALF_WIDTH], to: [p[0] + HALF_WIDTH, p[1] + HEIGHT, p[2] + HALF_WIDTH] }
+fn area(p: [f64; 3], height: f64) -> Area {
+    Area { from: [p[0] - HALF_WIDTH, p[1], p[2] - HALF_WIDTH], to: [p[0] + HALF_WIDTH, p[1] + height, p[2] + HALF_WIDTH] }
 }
 
 fn floor(v: f64) -> i32 {
@@ -120,8 +124,8 @@ impl Body {
     }
 
     /// Moves the feet by `d`, stopping at blocks. Returns where they end up.
-    fn slide(ground: &impl Ground, p: [f64; 3], d: [f64; 3], boxes: &mut Vec<Area>) -> [f64; 3] {
-        let mut a = area(p);
+    fn slide(ground: &impl Ground, p: [f64; 3], height: f64, d: [f64; 3], boxes: &mut Vec<Area>) -> [f64; 3] {
+        let mut a = area(p, height);
         for i in 0..3 {
             a.from[i] += d[i].min(0.0);
             a.to[i] += d[i].max(0.0);
@@ -130,7 +134,7 @@ impl Body {
         let mut at = p;
         for axis in [1, 0, 2] {
             let mut by = d[axis];
-            let me = area(at);
+            let me = area(at, height);
             for b in &*boxes {
                 if (0..3).any(|o| o != axis && (me.to[o] <= b.from[o] + EPS || me.from[o] >= b.to[o] - EPS)) {
                     continue;
@@ -228,14 +232,15 @@ impl Body {
             v[2] = v[2].clamp(-0.15, 0.15);
             v[1] = v[1].max(if how.holding { 0.0 } else { -0.15 });
         }
+        let height = if how.flat { FLAT_HEIGHT } else { HEIGHT };
         let mut boxes = Vec::new();
-        let mut at = Body::slide(ground, p, v, &mut boxes);
+        let mut at = Body::slide(ground, p, height, v, &mut boxes);
         // Walk up slabs and stairs without jumping.
         let short = |at: [f64; 3], v: [f64; 3], i: usize| (at[i] - p[i] - v[i]).abs() > EPS;
         if (short(at, v, 0) || short(at, v, 2)) && grounded && v[1] <= 0.0 {
-            let up = Body::slide(ground, p, [0.0, STEP_HEIGHT, 0.0], &mut boxes);
-            let over = Body::slide(ground, up, [v[0], 0.0, v[2]], &mut boxes);
-            let down = Body::slide(ground, over, [0.0, p[1] - over[1], 0.0], &mut boxes);
+            let up = Body::slide(ground, p, height, [0.0, STEP_HEIGHT, 0.0], &mut boxes);
+            let over = Body::slide(ground, up, height, [v[0], 0.0, v[2]], &mut boxes);
+            let down = Body::slide(ground, over, height, [0.0, p[1] - over[1], 0.0], &mut boxes);
             let far = |q: [f64; 3]| (q[0] - p[0]).hypot(q[2] - p[2]);
             if far(down) > far(at) + EPS {
                 at = down;
@@ -244,7 +249,7 @@ impl Body {
         let (bumped_x, bumped_z, stopped) = (short(at, v, 0), short(at, v, 2), short(at, v, 1));
         // Pushing against the bank lifts a swimmer out of the water.
         let hop = (bumped_x || bumped_z) && wet && {
-            let lifted = area([p[0] + v[0], at[1] + 0.6, p[2] + v[2]]);
+            let lifted = area([p[0] + v[0], at[1] + 0.6, p[2] + v[2]], height);
             Body::boxes(ground, &lifted, &mut boxes);
             !boxes.iter().any(|b| (0..3).all(|i| b.from[i] < lifted.to[i] && b.to[i] > lifted.from[i]))
         };

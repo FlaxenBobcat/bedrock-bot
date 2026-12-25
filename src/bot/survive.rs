@@ -172,6 +172,7 @@ impl Bot {
             }
             self.get_up();
         }
+        self.count_breath();
         let survival = &self.survival;
         if let Some(step) = self.escape() {
             return Some(step);
@@ -295,18 +296,21 @@ impl Bot {
 
     // ---- Breathing ----
 
+    /// Keeps count of our breath, whatever else we're doing.
+    fn count_breath(&self) {
+        let breath = &self.survival.breath;
+        breath.set(if self.is_water(self.head()) { breath.get() - 1 } else { (breath.get() + 4).min(BREATH) });
+    }
+
     /// Up for air, in time to get there. None: there's no need, or no way.
     fn breathe(self: &Rc<Self>) -> Option<Step> {
         let survival = &self.survival;
-        let me = self.position.get();
-        let head = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
+        let (me, head) = (self.position.get(), self.head());
         if !self.is_water(head) {
-            survival.breath.set((survival.breath.get() + 4).min(BREATH));
             survival.is_gasping.set(survival.is_gasping.get() && survival.breath.get() < BREATH && self.in_water());
             return survival.is_gasping.get().then(Step::default);
         }
-        let left = survival.breath.get() - 1;
-        survival.breath.set(left);
+        let left = survival.breath.get();
         if !survival.is_gasping.get() && left != FIRST_LOOK && (left > BREATH / 2 || left % 10 != 0) {
             return None;
         }
