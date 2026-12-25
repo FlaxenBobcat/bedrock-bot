@@ -10,6 +10,7 @@ use crate::bot::bag::Slot;
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::chests::is_chest;
 use crate::bot::hands::opens;
+use crate::bot::planner::{is_log, is_planks};
 use crate::bot::script::wait;
 use crate::bot::stores::{Chest, Family, away, family_of};
 use crate::bot::travel::{apart, ground_at};
@@ -49,6 +50,9 @@ enum Spot {
     Free(Pos),
     Chest(Pos),
 }
+
+/// Things laid down for a while: from where, and which they are.
+type Aside = Vec<(Pos, Vec<u64>)>;
 
 /// The rows, from the middle outwards.
 fn rows() -> impl Iterator<Item = i32> {
@@ -124,6 +128,17 @@ fn next_spot(yard: &Yard, chests: &[Chest], family: Family, look: impl Fn(i32, i
 /// Rock and earth, which there's always more of.
 fn is_common(name: &str) -> bool {
     is_filler(name) || family_of(name) == Family::Earth
+}
+
+/// What to lay down first when there's no room: rock and earth, and what a chest is made of last.
+fn worth_keeping(name: &str) -> u8 {
+    if is_log(name) || is_planks(name) || matches!(name, "stick" | "crafting_table") {
+        3
+    } else if matches!(family_of(name), Family::Ore | Family::Gear) {
+        2
+    } else {
+        u8::from(!is_common(name))
+    }
 }
 
 fn apart_from(yard: &Yard, p: Pos) -> i32 {
@@ -220,14 +235,14 @@ impl Bot {
         self.work.yard.set(Some(yard.pos()));
         // Chests that nothing went into, for whatever reason.
         let mut useless: Vec<Pos> = Vec::new();
-        let mut aside: Vec<u64> = Vec::new();
+        let mut aside: Aside = Vec::new();
         for _ in 0..ROUND {
             let (loot, names, here) = (self.surplus(), self.bag.slot_names(), self.feet());
             if loot.is_empty() && aside.is_empty() {
                 return true;
             }
             if loot.is_empty() {
-                self.pick_up_again(yard, &mut aside).await;
+                self.pick_up_again(&mut aside).await;
                 continue;
             }
             let mut chests = self.chests_around(yard.pos());
@@ -242,7 +257,7 @@ impl Bot {
                     let family = family_of(names[loot[0]]);
                     let another = self.another_chest(yard, &chests, family, families.len(), &useless, &mut aside).await;
                     let Some(p) = another else {
-                        self.pick_up_again(yard, &mut aside).await;
+                        self.pick_up_again(&mut aside).await;
                         return false;
                     };
                     (p, Some(family))
@@ -262,8 +277,8 @@ impl Bot {
                 went_in = self.store(kind, |slot| !loot.contains(&slot) || Some(family_of(names[slot])) != family).await.stacks;
             }
             self.leave_chest(p);
-            if self.bag.free_slots() >= TO_CRAFT.min(aside.len()) {
-                self.pick_up_again(yard, &mut aside).await;
+            if self.bag.free_slots() >= TO_CRAFT.min(aside.iter().map(|a| a.1.len()).sum()) {
+                self.pick_up_again(&mut aside).await;
             }
             if went_in == 0 && now == family {
                 useless.push(p);
@@ -272,28 +287,29 @@ impl Bot {
         self.surplus().is_empty()
     }
 
-    /// With a full bag we can't even make a chest. So we lay a few things down by the yard first. Returns which.
-    async fn lay_aside(self: &Rc<Self>, yard: &Yard) -> Vec<u64> {
-        self.go_to_yard(yard).await;
+    /// With a full bag we can't even make a chest. So we lay a few things down where we are first. What a chest is made of
+    /// goes last.
+    async fn lay_aside(self: &Rc<Self>, aside: &mut Aside) {
         let before: Vec<u64> = self.work.lost.borrow().keys().copied().collect();
         let mut loot = self.surplus();
         let names = self.bag.slot_names();
-        loot.sort_by_key(|&s| (!is_common(names[s]), matches!(family_of(names[s]), Family::Ore | Family::Gear)));
+        loot.sort_by_key(|&s| worth_keeping(names[s]));
         for slot in loot.into_iter().take(TO_CRAFT.saturating_sub(self.bag.free_slots())) {
             self.throw_away(slot, self.bag.item(Slot::Bag(slot)).count, names[slot]).await;
         }
-        self.work.lost.borrow().keys().copied().filter(|id| !before.contains(id)).collect()
+        let ids = self.work.lost.borrow().keys().copied().filter(|id| !before.contains(id)).collect();
+        aside.push((self.feet(), ids));
     }
 
     /// Fetches what we laid aside.
-    async fn pick_up_again(self: &Rc<Self>, yard: &Yard, aside: &mut Vec<u64>) {
-        if aside.is_empty() {
-            return;
+    async fn pick_up_again(self: &Rc<Self>, aside: &mut Aside) {
+        for (at, ids) in std::mem::take(aside) {
+            self.work.lost.borrow_mut().retain(|id, _| !ids.contains(id));
+            if !ids.is_empty() {
+                self.travel(Goal::near(at, 6.0, 4), 4).await;
+                self.collect_where(&|id, _| ids.contains(&id), 16.0).await;
+            }
         }
-        let ids = std::mem::take(aside);
-        self.work.lost.borrow_mut().retain(|id, _| !ids.contains(id));
-        self.go_to_yard(yard).await;
-        self.collect_where(&|id, _| ids.contains(&id), 16.0).await;
     }
 
     /// Puts down one more chest, or finds one that's there and that we haven't looked into. `most`: how many we may want.
@@ -305,7 +321,7 @@ impl Bot {
         family: Family,
         most: usize,
         useless: &[Pos],
-        aside: &mut Vec<u64>,
+        aside: &mut Aside,
     ) -> Option<Pos> {
         for _ in 0..3 {
             if apart(self.feet(), yard.pos()) > 32.0 {
@@ -317,10 +333,19 @@ impl Bot {
                 Spot::Free(p) => p,
             };
             if self.count("chest") == 0 {
-                if self.bag.free_slots() < TO_CRAFT {
-                    aside.extend(self.lay_aside(yard).await);
+                if self.bag.free_slots() < TO_CRAFT && aside.is_empty() {
+                    self.go_to_yard(yard).await;
                 }
-                self.try_for("chest", most.clamp(1, MADE_AT_ONCE) as i32).await;
+                // On the way to the trees we may walk over what we laid down, and what falls out of them takes room too.
+                for _ in 0..3 {
+                    if self.bag.free_slots() < TO_CRAFT {
+                        self.lay_aside(aside).await;
+                    }
+                    self.try_for("chest", most.clamp(1, MADE_AT_ONCE) as i32).await;
+                    if self.count("chest") > 0 || self.bag.free_slots() >= TO_CRAFT {
+                        break;
+                    }
+                }
                 self.pack_up().await;
                 if self.count("chest") == 0 {
                     return None;
@@ -424,6 +449,13 @@ mod tests {
         };
         assert_eq!(next_spot(&YARD, &chests, Family::Stone, look), at(0, 1), "on in its own row");
         assert_eq!(next_spot(&YARD, &chests, Family::Ore, look), at(-1, 0), "a row nobody uses");
+    }
+
+    #[test]
+    fn the_wood_for_a_chest_is_laid_down_last() {
+        let mut bag = ["oak_log", "diamond", "bone", "stick", "cobblestone"];
+        bag.sort_by_key(|n| worth_keeping(n));
+        assert_eq!(bag, ["cobblestone", "bone", "diamond", "oak_log", "stick"]);
     }
 
     #[test]

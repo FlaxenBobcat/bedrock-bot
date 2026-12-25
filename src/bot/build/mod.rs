@@ -69,6 +69,8 @@ const SPOTS_PER_TICK: usize = 200;
 /// Blocks in a row that we can't get at before we look at the whole site again, and the ticks we leave those alone.
 const MOST_MISSED: u32 = 8;
 const NOT_AGAIN: i64 = 2400;
+/// Times we set out for the site before we take it that there's no way to it.
+const AT_SITE_TRIES: u32 = 6;
 /// Ticks we'd rather walk than dig through a block that isn't in the way of the building.
 const AROUND_ROOMS: f64 = 20.0;
 /// Pieces of a plan looked through in a tick, to count what's to do in them.
@@ -662,8 +664,14 @@ impl Bot {
         let range = f64::from(wide) / 2.0 + 12.0;
         if apart(self.feet(), centre) > range || !self.is_mapped(area) {
             self.now(format!("Going to the building site at {}, {}, {}", centre.x, area.min.y, centre.z));
-            self.travel(Goal::near(centre, range - 4.0, high + 16), 8).await;
-            until(100, || self.is_mapped(area)).await;
+            // Among a crowd, or on a server that's falling behind, there may be no way out for a moment.
+            for _ in 0..AT_SITE_TRIES {
+                self.travel(Goal::near(centre, range - 4.0, high + 16), 8).await;
+                if until(100, || self.is_mapped(area)).await {
+                    break;
+                }
+                self.step_aside().await;
+            }
         }
         if self.is_mapped(area) { Ok(()) } else { GiveUp::because("I can't get to the building site") }
     }
