@@ -188,7 +188,11 @@ impl Bot {
         if let Some(ground) = written(self) {
             return Ok(ground);
         }
-        self.go_to_site(column(origin, plan.size, parts::split(plan.size)[0])).await?;
+        let area = self.building_at(plan, name, origin, 0).0.area();
+        // A wide site shows enough of itself from anywhere near it.
+        if !site::shows_ground(&self.world.borrow(), area) {
+            self.go_to_site(column(origin, plan.size, parts::split(plan.size)[0])).await?;
+        }
         // Another bot may have been there before us.
         if let Some(ground) = written(self) {
             return Ok(ground);

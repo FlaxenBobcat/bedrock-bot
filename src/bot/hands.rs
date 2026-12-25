@@ -220,7 +220,7 @@ impl Bot {
 
     /// Whether we'd dig here on a job.
     pub fn may_dig(&self, p: Pos) -> bool {
-        let options = Options { keep: self.kept(), ..Default::default() };
+        let options = Options { keep: self.kept(), opens: self.work.opens.borrow().clone(), ..Default::default() };
         can_dig(&self.world.borrow(), &self.life.own.borrow(), &options, &self.dig_table(), p)
     }
 

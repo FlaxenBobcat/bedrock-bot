@@ -67,16 +67,26 @@ fn ground(world: &World, x: i32, z: i32, near: i32) -> Option<(i32, bool)> {
 const AROUND: i32 = 8;
 const COLUMNS: usize = 600;
 
-/// The first height above the ground just around a building, as far as it's in view. Not under it: that changes as it's
-/// built. None: nothing of it is in view.
-pub fn ground_around(world: &World, area: Cuboid) -> Option<i32> {
+/// The columns just around a building that are in view.
+fn columns_around(world: &World, area: Cuboid) -> Vec<(i32, i32)> {
     let ring = area.grown(AROUND);
-    let columns: Vec<(i32, i32)> = (ring.min.x..=ring.max.x)
+    (ring.min.x..=ring.max.x)
         .step_by(2)
         .flat_map(|x| (ring.min.z..=ring.max.z).step_by(2).map(move |z| (x, z)))
         .filter(|&(x, z)| !(area.min.x..=area.max.x).contains(&x) || !(area.min.z..=area.max.z).contains(&z))
         .filter(|&(x, z)| world.kind(x, 64, z).is_some())
-        .collect();
+        .collect()
+}
+
+/// Whether enough of the ground around a building is in view to tell its height.
+pub fn shows_ground(world: &World, area: Cuboid) -> bool {
+    columns_around(world, area).len() >= COLUMNS
+}
+
+/// The first height above the ground just around a building, as far as it's in view. Not under it: that changes as it's
+/// built. None: nothing of it is in view.
+pub fn ground_around(world: &World, area: Cuboid) -> Option<i32> {
+    let columns = columns_around(world, area);
     let every = columns.len().div_ceil(COLUMNS).max(1);
     let top = |(x, z): (i32, i32)| (-64..320).rev().find(|&y| world.kind(x, y, z).is_some_and(|k| k.bulk && !k.leaves && !k.name.ends_with("_log")));
     let mut tops: Vec<i32> = columns.into_iter().step_by(every).filter_map(top).collect();
