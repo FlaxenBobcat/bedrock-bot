@@ -43,6 +43,19 @@ impl Drop for Share {
     }
 }
 
+/// Whether a piece of ground is ours, as one of so many builders on so many pieces. With more builders than pieces, some
+/// share one.
+pub fn is_ours(tile: usize, tiles: usize, (me, all): (i32, i32)) -> bool {
+    let (me, all) = (me as usize, all as usize);
+    if all <= tiles { tile % all == me } else { me % tiles == tile }
+}
+
+/// Which strip of a piece of ground of ours is for us, and into how many it's cut.
+pub fn team(tile: usize, tiles: usize, (me, all): (i32, i32)) -> (i32, i32) {
+    let tiles = tiles as i32;
+    if all <= tiles { (0, 1) } else { (me / tiles, all / tiles + i32::from((tile as i32) < all % tiles)) }
+}
+
 /// Which of so many strips across the longer side a cell is in.
 pub fn strip(p: Pos, area: Cuboid, parts: i32) -> i32 {
     let (x, z) = (area.max.x - area.min.x + 1, area.max.z - area.min.z + 1);
@@ -63,6 +76,22 @@ mod tests {
         assert_eq!((one.part(), two.part(), elsewhere.part()), ((0, 2), (1, 2), (0, 1)));
         drop(one);
         assert_eq!(two.part(), (0, 1));
+    }
+
+    #[test]
+    fn nobody_is_left_without_ground() {
+        for (tiles, all) in [(1, 1), (1, 5), (36, 48), (36, 7), (4, 4), (3, 8)] {
+            let mut strips = vec![Vec::new(); tiles];
+            for me in 0..all {
+                let mine: Vec<usize> = (0..tiles).filter(|&t| is_ours(t, tiles, (me, all))).collect();
+                assert!(!mine.is_empty(), "{me} of {all} on {tiles}");
+                mine.into_iter().for_each(|t| strips[t].push(team(t, tiles, (me, all))));
+            }
+            for shares in strips {
+                let whole: Vec<(i32, i32)> = (0..shares.len() as i32).map(|i| (i, shares.len() as i32)).collect();
+                assert_eq!(shares, whole, "{all} on {tiles}");
+            }
+        }
     }
 
     #[test]

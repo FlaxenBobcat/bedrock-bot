@@ -39,6 +39,24 @@ pub struct Building {
     /// The pieces of ground of a wide building that have been looked over for what somebody built.
     #[serde(default)]
     pub checked: Vec<usize>,
+    /// Where the chests with what's been dug out are, once there are any.
+    #[serde(default)]
+    pub yard: Option<Yard>,
+}
+
+/// The chests beside a site: rows of them that go out from the building.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Yard {
+    /// Where the row in the middle begins, by the building.
+    pub at: [i32; 3],
+    /// Which way is away from the building, along x and z.
+    pub out: [i32; 2],
+}
+
+impl Yard {
+    pub fn pos(&self) -> Pos {
+        pos(self.at[0], self.at[1], self.at[2])
+    }
 }
 
 impl Building {
@@ -55,8 +73,14 @@ impl Building {
     }
 }
 
-/// Puts a building on the list, in place of what was known of it.
-fn put(list: &mut Vec<Building>, new: Building) {
+/// Puts a building on the list, in place of what was known of it. What other bots have found out meanwhile stays.
+fn put(list: &mut Vec<Building>, mut new: Building) {
+    if let Some(old) = list.iter().find(|b| b.is_the_same(&new)) {
+        new.yard = old.yard.or(new.yard);
+        new.checked.extend(old.checked.iter().copied());
+        new.checked.sort_unstable();
+        new.checked.dedup();
+    }
     list.retain(|b| !b.is_the_same(&new));
     list.push(new);
 }
@@ -116,6 +140,22 @@ impl Register {
         Ok(settled)
     }
 
+    /// The same for where its chests go.
+    pub fn settle_yard(&self, building: &Building, yard: Yard) -> std::io::Result<Yard> {
+        let mut settled = yard;
+        self.change(|list| {
+            if let Some(known) = list.iter_mut().find(|b| b.is_the_same(building)) {
+                settled = *known.yard.get_or_insert(yard);
+            }
+        })?;
+        Ok(settled)
+    }
+
+    /// What's written down of a building now, by us or by another bot.
+    pub fn latest(&self, building: &Building) -> Option<Building> {
+        self.all().iter().find(|b| b.is_the_same(building)).cloned()
+    }
+
     /// Takes a building off the list again, such as one that turned out to be on somebody's land before any of it stood.
     pub fn forget(&self, building: &Building) -> std::io::Result<()> {
         self.change(|list| list.retain(|b| !b.is_the_same(building)))
@@ -142,7 +182,7 @@ mod tests {
 
     fn hut(at: [i32; 3], done: bool) -> Building {
         let (plan, server) = ("hut.schem".into(), "127.0.0.1:19132".into());
-        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new() }
+        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None }
     }
 
     #[test]
@@ -173,6 +213,13 @@ mod tests {
         assert_eq!(all.len(), 2);
         let first = hut([0, 64, 0], true);
         assert_eq!((one.settle_ground(&first, 70).unwrap(), other.settle_ground(&first, 65).unwrap()), (70, 70), "the first one counts");
+        // What one bot finds out isn't lost when another writes down what it knows.
+        let (here, there) = (Yard { at: [5, 64, 0], out: [1, 0] }, Yard { at: [0, 64, 9], out: [0, 1] });
+        assert_eq!((one.settle_yard(&first, here).unwrap(), other.settle_yard(&first, there).unwrap()), (here, here));
+        one.save(Building { checked: vec![2], ..first.clone() }).unwrap();
+        other.save(Building { checked: vec![1], ..first.clone() }).unwrap();
+        let latest = one.latest(&first).unwrap();
+        assert_eq!((latest.checked, latest.yard), (vec![1, 2], Some(here)));
         other.forget(&hut([20, 64, 0], false)).unwrap();
         assert_eq!(other.all().len(), 1);
         assert!(all.iter().any(|b| b.at[0] == 0 && b.done) && all[0].area().contains(pos(20, 66, 4)));

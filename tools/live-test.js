@@ -8,6 +8,7 @@ const fs = require('node:fs')
 const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
+const zlib = require('node:zlib')
 const { EXE, PROGRAM, HOME, sleep, say, until, claimPorts, copyServer, startServer, stopServer, startBot } = require('./test-server')
 
 const { values: opt } = parseArgs({
@@ -28,6 +29,7 @@ const { values: opt } = parseArgs({
     rounds: { type: 'string', default: '1' }, // how often every pair fights
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
     chests: { type: 'boolean', default: false }, // only what's in the chests at home
+    build: { type: 'boolean', default: false }, // only dig out and build a cellar with a full bag
     enchant: { type: 'boolean', default: false }, // only an enchanting table
     brew: { type: 'boolean', default: false }, // only a brewing stand
     chores: { type: 'boolean', default: false }, // only what a bot does about home by itself
@@ -37,7 +39,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -344,6 +346,78 @@ async function storing (server, bot, folder, port) {
     return reply
   })
   player.leave()
+}
+
+// A plan in the format of WorldEdit: one closed room of cobblestone.
+function cellarPlan (wide, high) {
+  const word = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b }
+  const int = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b }
+  const tag = (type, name, ...rest) => Buffer.concat([Buffer.from([type]), word(name.length), Buffer.from(name), ...rest])
+  const number = (name, n) => tag(3, name, int(n))
+  const isEdge = (n, long) => n === 0 || n === long - 1
+  const isWall = (i) => isEdge(i % wide, wide) || isEdge(Math.floor(i / wide) % wide, wide) || isEdge(Math.floor(i / wide / wide), high)
+  const cells = Buffer.from(Array.from({ length: wide * wide * high }, (_, i) => isWall(i) ? 1 : 0))
+  return zlib.gzipSync(Buffer.concat([
+    tag(10, 'Schematic'), number('Version', 2), number('DataVersion', 3465),
+    ...['Width', 'Length'].map(n => tag(2, n, word(wide))), tag(2, 'Height', word(high)),
+    tag(10, 'Palette'), number('minecraft:air', 0), number('minecraft:cobblestone', 1), Buffer.from([0]),
+    tag(7, 'BlockData', int(cells.length), cells), Buffer.from([0])
+  ]))
+}
+
+// A hill in the air, in which the bot digs out a cellar with no room in its bag. It has to finish, and what it
+// digs has to end up in chests outside, one kind of thing in each.
+async function cellar (server, bot, folder) {
+  const [x, y, z, wide, high] = [1000, 150, 1000, 9, 6]
+  const [low, far] = [y - high, 24]
+  fs.mkdirSync(path.join(folder, bot.name, 'plans'), { recursive: true })
+  fs.writeFileSync(path.join(folder, bot.name, 'plans', 'cellar.schem'), cellarPlan(wide, high))
+  const ready = await check('a hill to dig in', async () => {
+    server.tell(`effect ${bot.name} resistance 1000 255 true`)
+    server.tell(`tickingarea add ${x - far} ${y} ${z - far} ${x + far} ${y} ${z + far} hill true`)
+    await until('the hill', 60, async () => {
+      server.tell(`tp ${bot.name} ${x} ${y + 1} ${z}`)
+      await sleep(1500)
+      const from = server.log.length
+      server.tell(`fill ${x - far} ${low - 2} ${z - far} ${x + far} ${y - 4} ${z + far} stone`)
+      server.tell(`fill ${x - far} ${y - 3} ${z - far} ${x + far} ${y - 2} ${z + far} dirt`)
+      server.tell(`fill ${x - far} ${y - 1} ${z - far} ${x + far} ${y - 1} ${z + far} grass_block`)
+      await server.ask('time query gametime', /game ?time/i, 30)
+      return (server.log.slice(from).match(/[1-9]\d* blocks filled/g) || []).length === 3
+    })
+    server.tell(`fill ${x - 4} ${low + 1} ${z - 4} ${x + 3} ${low + 1} ${z - 1} iron_ore`)
+    for (let i = 0; i < 12; i++) server.tell(`fill ${x - 22 + i * 4} ${y} ${z - 21} ${x - 22 + i * 4} ${y + 3} ${z - 21} oak_log`)
+    server.tell(`give ${bot.name} diamond_pickaxe 1`)
+    server.tell(`give ${bot.name} diamond_shovel 1`)
+    server.tell(`give ${bot.name} cooked_beef 64`)
+    // Nothing that a bot throws away.
+    const odd = ['bone', 'string', 'gunpowder', 'leather', 'feather', 'redstone', 'lapis_lazuli', 'gold_ingot', 'emerald', 'quartz', 'ink_sac', 'slime_ball', 'blaze_rod', 'paper', 'book', 'sugar', 'brick', 'glass', 'white_wool', 'red_wool', 'blue_wool', 'glowstone', 'sea_lantern', 'prismarine_shard', 'honeycomb', 'amethyst_shard', 'copper_ingot', 'nautilus_shell', 'magma_cream', 'clock', 'compass', 'name_tag', 'saddle']
+    for (const item of odd) server.tell(`give ${bot.name} ${item} 64`)
+    await until('its bag', 20, async () => (await bot.state()).items.filter(Boolean).length === 36)
+    server.tell(`tp ${bot.name} ${x} ${y} ${z - 12}`)
+  })
+  if (!ready) return
+  let said
+  await check('digs out and builds a cellar with a full bag', async () => {
+    const from = bot.log.length
+    await bot.ask(`build cellar at ${x - wide / 2} ${low} ${z - wide / 2}`, /Reading the plan.*/)
+    ;[said] = await until('its report', 540, () => /(Done: \d+ of|I had to give up|I can't).*/.exec(bot.log.slice(from)))
+    if (!/Done: (\d{2,}) of \1 blocks/.test(said)) throw new Error(said)
+    return said
+  })
+  await check('puts what it dug into chests, sorted', async () => {
+    const file = path.join(folder, bot.name, 'bots', 'chests.json')
+    const chests = fs.existsSync(file) ? Object.values(JSON.parse(fs.readFileSync(file, 'utf8'))).flat() : []
+    const all = chests.map(c => `${c.at.join(' ')}: ${Object.entries(c.items).map(([n, p]) => `${p.count} ${n}`).join(', ')}`)
+    const total = (name) => chests.reduce((n, c) => n + (c.items[name]?.count || 0), 0)
+    if (total('dirt') < 64 || total('bone') < 64 || total('raw_iron') < 24) throw new Error(`too little: ${all.join('; ')}`)
+    const mixed = chests.filter(c => ['dirt', 'glass', 'raw_iron', 'bone'].filter(n => c.items[n]).length > 1)
+    if (mixed.length) throw new Error(`mixed up: ${all.join('; ')}`)
+    // What's written down has to be what the server has.
+    const c = chests.find(c => c.items.raw_iron)
+    await server.ask(`testforblock ${c.at.join(' ')} chest`, /Successfully found|found the block/i)
+    return all.join('; ')
+  })
 }
 
 // A room in the air to work in, with a floor of 29 by 29.
@@ -1302,7 +1376,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.build || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1316,6 +1390,7 @@ async function main () {
   if (joined && opt.food) await stocking(server, bots[0])
   else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
+  else if (joined && opt.build) await cellar(server, bots[0], logs)
   else if (joined && opt.nether) await portals(server, bots[0])
   else if (joined && opt.chores) await choring(server, bots[0])
   else if (joined && opt.trees) await planting(server, bots[0])

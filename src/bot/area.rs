@@ -253,7 +253,7 @@ impl Bot {
                 layer(a).cmp(&layer(b)).then(distance(me, middle(*a)).total_cmp(&distance(me, middle(*b))))
             });
             cells.truncate(BATCH);
-            self.clear_site(&cells, &mut no_tool, picks_up).await;
+            self.clear_site(&cells, &mut no_tool, picks_up, &|| false).await;
             self.go_to_land(land, 40.0).await;
         }
     }
