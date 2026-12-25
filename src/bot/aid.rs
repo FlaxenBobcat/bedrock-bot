@@ -9,9 +9,10 @@ use std::rc::Rc;
 use super::Bot;
 use super::entities::{Entity, LONG_AGO, Player};
 use super::fight::{Foe, REACH, is_hostile, is_too_strong};
+use super::needs::is_walled;
 use super::script::Step;
 use super::survive::{Errand, Passage};
-use super::walk::distance;
+use super::walk::{distance, feet_of};
 use crate::game::physics::EYE;
 use crate::proto::{Vec3, vec3};
 
@@ -119,8 +120,11 @@ impl Bot {
     fn threatens(&self, e: &Entity, mate: &Player) -> bool {
         let far = distance(vec3(e.pos.x, e.pos.y + EYE, e.pos.z), mate.pos);
         let is_after = e.mind.after.is_some_and(|a| a.0 == mate.unique);
-        // (Whoever has walled itself in isn't in sight of them, but we may be.)
-        let is_on = || is_hostile(e.kind) && far <= ON_THEM && (self.can_see_from(mate.pos, e.pos) || self.can_see(e.pos));
+        // Whoever has walled itself in isn't in sight of them, and those walls may be in our way as well. It won't
+        // come out while anything is this close, so all of that counts, unless it's in a cave below.
+        let feet = feet_of(mate.pos);
+        let is_at_walls = || (e.pos.y - f64::from(feet.y)).abs() <= 2.0 && is_walled(feet, |p| self.is_solid(p));
+        let is_on = || is_hostile(e.kind) && far <= ON_THEM && (self.can_see_from(mate.pos, e.pos) || self.can_see(e.pos) || is_at_walls());
         !is_too_strong(e.kind) && (is_after && far <= AFTER_THEM || is_on())
     }
 

@@ -22,6 +22,8 @@ const changedOutside = (c, before, after, inside = () => true) => {
   const changes = []
   before.forEach((was, i) => {
     if (was === after[i]) return
+    if (was === 'dirt' && after[i] === 'grass_block') return // grass spreads
+    if (was === 'grass_block' && after[i] === 'dirt' && !/^(air|short_grass|\w*_sapling|.*leaves)$/.test(before[i + wide * long] || 'air')) return // as grass does under a tree or a rock
     const [y, x, z] = [Math.floor(i / (wide * long)) - 3, Math.floor(i % (wide * long) / long) + MARKED[0][0] - BORDER, i % long + MARKED[0][1] - BORDER]
     const marked = x >= MARKED[0][0] && x <= MARKED[1][0] && z >= MARKED[0][1] && z <= MARKED[1][1]
     if (!marked || !inside(x, y, z)) changes.push(`${was} is ${after[i]} at ${x} ${y} ${z}`)
@@ -134,6 +136,24 @@ module.exports = {
     ready: async (c) => { await c.run(`tp ${c.bot.name} ${c.at(-2, 0, 0).join(' ')}`); await sleep(IDLE); c.before = await around(c) },
     order: (c) => c.order('area', 'clear', ...marks(c, 0, 2)),
     check: async (c) => { const f = await c.blocks([3, 0, -2], [11, 2, 5]); const n = sum(f, /./) ; return { ok: n === 0, note: `${n} of 216 left` } },
+    after: (c) => untouched(c, (x, y) => y >= 0 && y <= 2)
+  },
+  hillclear: {
+    about: 'A hill with steps up to it, a part of it marked out: that part is air, and outside of it nothing has changed',
+    pad: { half: 20, floor: 'grass_block' }, kit: { iron_pickaxe: 1, iron_shovel: 1 }, seconds: 240,
+    prepare: async (c) => { for (const [x, y] of [[0, 0], [1, 1], [2, 2]]) await c.fill([x, y, -4], [13, y, 7], y < 2 ? 'stone' : 'dirt') },
+    ready: async (c) => { await c.run(`tp ${c.bot.name} ${c.at(-3, 0, 0).join(' ')}`); await sleep(IDLE); c.before = await around(c) },
+    order: (c) => c.order('area', 'clear', ...marks(c, 0, 2)),
+    check: async (c) => { const f = await c.blocks([3, 0, -2], [11, 2, 5]); const n = sum(f, /./); return { ok: n === 0, note: `${n} of 216 left` } },
+    after: (c) => untouched(c, (x, y) => y >= 0 && y <= 2)
+  },
+  hillround: {
+    about: 'A hill with steps up to it only on its far side, a part of it marked out: that part is air, and outside of it nothing has changed',
+    pad: { half: 20, floor: 'grass_block' }, kit: { iron_pickaxe: 1, iron_shovel: 1 }, seconds: 240,
+    prepare: async (c) => { await c.fill([2, 0, -4], [13, 1, 7], 'stone'); await c.fill([2, 2, -4], [13, 2, 7], 'dirt'); await c.fill([4, 0, -5], [8, 1, -5], 'stone'); await c.fill([4, 0, -6], [8, 0, -6], 'stone') },
+    ready: async (c) => { await c.run(`tp ${c.bot.name} ${c.at(-3, 0, 0).join(' ')}`); await sleep(IDLE); c.before = await around(c) },
+    order: (c) => c.order('area', 'clear', ...marks(c, 0, 2)),
+    check: async (c) => { const f = await c.blocks([3, 0, -2], [11, 2, 5]); const n = sum(f, /./); return { ok: n === 0, note: `${n} of 216 left` } },
     after: (c) => untouched(c, (x, y) => y >= 0 && y <= 2)
   },
   mule: {

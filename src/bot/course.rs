@@ -19,6 +19,8 @@ use crate::proto::{Pos, Vec3, pos};
 const ARRIVED: f64 = 0.6;
 /// How close to stay to someone.
 const FOLLOW_DISTANCE: f64 = 2.0;
+/// This near the end of the way to whoever we follow, we look twice as often where they are by now.
+const NEAR_END: f64 = 6.0;
 /// Bots with the same person stand in a ring this wide around them.
 const RING: f64 = 2.8;
 /// Gives up on getting somewhere after dying on the way more often than this.
@@ -406,11 +408,17 @@ impl Bot {
             return if place.is_some() { None } else { self.make_room_for(&p) };
         }
         course.settled.set(false);
-        // A new route if we have none, or every second if they've moved. Never in mid-jump: from over the gap it would
-        // steer us into it.
+        // A new route if we have none. If they've moved, every second, twice as often near the end of it, and at once
+        // at its end, so that we don't stand there until the second is over. Never in mid-jump: from over the gap it
+        // would steer us into it.
         let old = course.target();
+        let wait = match &old {
+            Some(t) if self.is_at(t) => 2,
+            Some(t) if (t.x - me.x).hypot(t.z - me.z) < NEAR_END => 10,
+            _ => 20,
+        };
         let has_moved = old.as_ref().is_none_or(|t| (want.x - t.x).abs() > 1.0 || (want.z - t.z).abs() > 1.0 || want.y != t.y);
-        if old.is_none() || has_moved && self.tick.get() - course.planned.get() >= 20 && !self.is_mid_jump() {
+        if old.is_none() || has_moved && self.tick.get() - course.planned.get() >= wait && !self.is_mid_jump() {
             course.plans.borrow_mut().target = Some(want);
             course.planned.set(self.tick.get());
             self.set_out();

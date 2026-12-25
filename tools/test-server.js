@@ -157,10 +157,18 @@ function startBot (program, name, folder, port, panelPort, settings) {
   const config = { host: '127.0.0.1', port, username: name, offline: true, autoRespawn: true, autoFood: false, autoChores: false, commandPrefix: '!', panelPort, signInFolder: path.join(home, 'sign-in'), ...settings }
   const configure = (more) => fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...config, ...more }))
   configure()
-  const b = start(path.resolve(program), ['bot'], {
+  const run = () => start(path.resolve(program), ['bot'], {
     cwd: home,
     env: { ...process.env, BOT_CONFIG: path.join(home, 'config.json'), BOT_COMMANDS: home }
   }, path.join(home, 'bot.log'))
+  const b = run()
+  // The program again after it has ended, with the same settings and files.
+  b.again = () => {
+    const [p, before] = [run(), b.log]
+    Object.defineProperty(b, 'log', { get: () => before + p.log })
+    Object.defineProperty(b, 'exit', { get: () => p.exit })
+    b.child = p.child
+  }
   const url = `http://127.0.0.1:${panelPort}`
   b.name = name
   b.configure = configure

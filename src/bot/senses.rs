@@ -5,12 +5,12 @@ use std::cell::{Cell, Ref, RefCell};
 use rustc_hash::FxHashMap;
 
 use super::Bot;
-use super::bag::is_spent;
+use super::bag::{is_spent, wear};
 use super::blasts::Armour;
 use super::entities::{LONG_AGO, detail};
 use super::handover::kind_of;
 use super::walk::flat;
-use crate::proto::packets::{Attribute, Event, Metadata, animate, entity_event, meta, window};
+use crate::proto::packets::{Attribute, Event, Item, Metadata, animate, entity_event, meta, window};
 
 /// Numbers the game has for effects.
 pub mod effect {
@@ -141,6 +141,13 @@ impl Senses {
     }
 }
 
+/// Whether another player's tool will break before long. The server tells us its wear only when they take it in their hand,
+/// not while they work with it, so it's sooner than for our own.
+fn is_wearing_out(name: &str, item: &Item) -> bool {
+    let (uses, damage) = wear(name, item);
+    is_spent(name, item) || uses > 0 && (uses - damage) * 10 <= uses
+}
+
 impl Bot {
     /// Takes in what has to do with fighting.
     pub fn feel(&self, event: &Event) {
@@ -165,7 +172,7 @@ impl Bot {
                 let kind = name.rsplit_once('_').and_then(|(_, last)| kind_of(last));
                 senses.note(*id, |o| {
                     o.held = name;
-                    o.worn_out = kind.filter(|_| is_spent(name, item));
+                    o.worn_out = kind.filter(|_| is_wearing_out(name, item));
                 })
             }
             Event::MobEquipment { id, item, window: window::OFFHAND, .. } if *id != me => senses.note(*id, |o| o.offhand = self.bag.name_of(item)),

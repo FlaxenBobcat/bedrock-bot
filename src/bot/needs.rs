@@ -20,7 +20,7 @@ use crate::proto::packets::Clock;
 use crate::proto::{Pos, pos};
 
 /// Whether something solid is on all four sides of a player at `at`, legs and head.
-fn is_walled(at: Pos, is_solid: impl Fn(Pos) -> bool) -> bool {
+pub(super) fn is_walled(at: Pos, is_solid: impl Fn(Pos) -> bool) -> bool {
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(x, z)| (0..2).all(|up| is_solid(pos(at.x + x, at.y + up, at.z + z))))
 }
 

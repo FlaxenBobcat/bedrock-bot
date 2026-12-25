@@ -150,7 +150,15 @@ pub enum Address {
 const GREETINGS: [&str; 6] = ["hey", "hi", "hello", "yo", "ok", "okay"];
 const EVERYONE: [&str; 4] = ["everyone", "everybody", "bots", "guys"];
 /// After these a name at the end is what's talked about, not who's spoken to.
-const TAKES_A_NAME: [&str; 12] = ["follow", "protect", "guard", "defend", "to", "for", "give", "bring", "fight", "duel", "with", "at"];
+const TAKES_A_NAME: [&str; 18] = [
+    "follow", "protect", "guard", "defend", "to", "for", "give", "bring", "fight", "duel", "with", "at", "after", "find", "meet", "kill", "attack", "beat",
+];
+
+/// Also with a typing mistake in it: "folow Alex". Short words are too much alike to guess at.
+fn takes_a_name(word: &str) -> bool {
+    let word = bare(word);
+    TAKES_A_NAME.iter().any(|w| *w == word || w.len() > 5 && word.starts_with(&w[..1]) && distance(w, &word) == 1)
+}
 
 fn bare(word: &str) -> String {
     word.trim_start_matches('@').trim_end_matches([',', ':', '!', '?', '.']).to_lowercase()
@@ -191,7 +199,7 @@ pub fn address(message: &str, prefix: &str, me: &[String], others: &[String], by
     // At the end. Bots close their answers with a name, as in "Coming, Rex!", which asks nothing of anyone.
     if let [ahead @ .., before, last] = words.as_slice()
         && !by_bot
-        && (before.ends_with(',') || !TAKES_A_NAME.contains(&bare(before).as_str()))
+        && (before.ends_with(',') || !takes_a_name(before))
     {
         let left = || rest(&[ahead, &[*before]].concat());
         if is_among(last, me) {
@@ -213,7 +221,7 @@ pub fn address(message: &str, prefix: &str, me: &[String], others: &[String], by
 // ---- Words ----
 
 /// Short forms, and slips too short to guess at.
-const SPELLED_OUT: [(&str, &str); 36] = [
+const SPELLED_OUT: [(&str, &str); 41] = [
     ("hows", "how is"),
     ("r", "are"),
     ("u", "you"),
@@ -238,6 +246,7 @@ const SPELLED_OUT: [(&str, &str); 36] = [
     ("id", "i would"),
     ("im", "i am"),
     ("gte", "get"),
+    ("gt", "get"),
     ("cme", "come"),
     ("wod", "wood"),
     ("teh", "the"),
@@ -250,6 +259,10 @@ const SPELLED_OUT: [(&str, &str); 36] = [
     ("bday", "birthday"),
     ("abit", "a bit"),
     ("alot", "a lot"),
+    ("sum", "some"),
+    ("rn", "right now"),
+    ("cna", "can"),
+    ("brign", "bring"),
 ];
 
 /// Words we know, to tell a typing mistake from. The more usual come first.
@@ -438,8 +451,8 @@ const POLITE_FIRST: [&str; 32] = [
     "someone",
     "somebody",
 ];
-const POLITE_LAST: [&str; 13] =
-    ["please", "thanks", "thank you", "now", "ok", "okay", "mate", "dude", "bro", "quickly", "asap", "real quick", "right now"];
+const POLITE_LAST: [&str; 14] =
+    ["please", "thanks", "thank you", "now", "ok", "okay", "mate", "dude", "bro", "quickly", "asap", "real quick", "right now", "quick"];
 
 fn without_politeness(mut words: &[String]) -> &[String] {
     loop {
@@ -814,7 +827,7 @@ const VERBS: [(Verb, &str); 54] = [
         "this is home|set home|set this as home|set this chest as home|this chest is home|remember this chest|home is here|this is the house|this is our house|this is my house|this is your home|remember this place|use this chest",
     ),
     (Verb::Follow, "follow|come with me|walk with me|stick with me|come along|tag along|stay with me|come with|walk with|stick with|stay with"),
-    (Verb::Guard, "guard|protect|defend|watch my back|keep me safe|cover me|help me|help us|come help me|i am being attacked|i am under attack"),
+    (Verb::Guard, "guard|protect|defend|look after me|look after us|look after|watch my back|keep me safe|cover me|help me|help us|come help me|i am being attacked|i am under attack"),
     (GET, "pick up|get|grab|fetch|collect|gather|find|make|craft|getting|smelt|cook"),
     (
         BRING,
@@ -833,7 +846,7 @@ const VERBS: [(Verb, &str); 54] = [
     (Verb::Farm, "farm|keep getting|keep collecting|keep mining|keep gathering|keep farming|keep chopping"),
     (Verb::Fish, "fish|go fishing|do some fishing|go fish|fishing|catch|start fishing"),
     (Verb::Sleep, "sleep|go to sleep|go to bed|bedtime|bed time|take a nap|get some rest|get some sleep|nap|get in bed"),
-    (Verb::Gear, "gear|gear up|suit up|armor up|get geared|get geared up|make gear|make armor|get armor|make yourself|make a set of"),
+    (Verb::Gear, "gear|gear up|suit up|armor up|get geared|get geared up|make gear|make armor|get armor|make yourself|make a set of|make a full set of|get a full set of"),
     (
         Verb::Deposit,
         "deposit|empty your bag|empty your inventory|store your stuff|store your things|store your items|put your stuff in|put your things in|put everything in|put it all in|put it all away|put them in|put it in|put it away|put your stuff away|dump your stuff|unload|store it",
@@ -1093,6 +1106,21 @@ fn item_of(words: &[String], ears: &Ears) -> Option<Token> {
     (!text.is_empty()).then(|| (ears.item)(&text)).flatten()
 }
 
+/// What comes out of the furnace.
+fn cooked(raw: Token) -> Token {
+    match raw {
+        "beef" => "cooked_beef",
+        "porkchop" => "cooked_porkchop",
+        "chicken" => "cooked_chicken",
+        "mutton" => "cooked_mutton",
+        "rabbit" => "cooked_rabbit",
+        "cod" => "cooked_cod",
+        "salmon" => "cooked_salmon",
+        "potato" => "baked_potato",
+        other => other,
+    }
+}
+
 fn crop_of(words: &[String]) -> Option<&'static str> {
     Some(match starts_with_article(words).join(" ").as_str() {
         "wheat" | "seeds" | "wheat seeds" => "wheat",
@@ -1137,6 +1165,8 @@ fn place_of(mut words: &[String], ears: &Ears) -> Option<Place> {
     if words.is_empty() {
         return None;
     }
+    // "x 40 z -20"
+    let numbers: Vec<String> = words.iter().filter(|w| !matches!(w.as_str(), "x" | "y" | "z")).cloned().collect();
     if is_any(words, &HOMES) {
         Some(Place::Home)
     } else if is_any(words, &["here", "me", "over here", "where i am", "my place"]) {
@@ -1147,8 +1177,8 @@ fn place_of(mut words: &[String], ears: &Ears) -> Option<Place> {
         Some(Place::Surface)
     } else if is_any(words, &["bed", "sleep", "your bed"]) {
         Some(Place::Bed)
-    } else if (2..=3).contains(&words.len()) && words.iter().all(|w| is_number(w)) {
-        Some(Place::Coordinates(words.to_vec()))
+    } else if (2..=3).contains(&numbers.len()) && numbers.iter().all(|w| is_number(w)) {
+        Some(Place::Coordinates(numbers))
     } else {
         // A player by their whole name, then a place, then the start of a player's name.
         let text = words.join(" ");
@@ -1679,6 +1709,7 @@ impl Plan {
         let Some(token) = item_of(rest, ears) else {
             return cannot(format!("I don't know what \"{}\" is. Use its name in the game.", rest.join(" ")));
         };
+        let token = if phrase == "cook" { cooked(token) } else { token };
         if in_chest.is_some() {
             match to {
                 // "bring me iron from the chests"
@@ -1739,6 +1770,9 @@ impl Plan {
     /// "give me your wood", "drop your stuff": what it has, no more.
     fn give_own(&mut self, rest: &[String], to: &str, ears: &Ears) -> Result<(), Trouble> {
         // "some of your bread", "all of your iron", "your spare sword"
+        if rest.first().is_some_and(|w| w == "half") {
+            return cannot("I can't work out half of something. Say how many, such as \"give me 10 bread\".");
+        }
         let (amount, rest) = match rest.iter().position(|w| w == "your") {
             Some(at) => (amount_at(&rest[..at]).map(|a| a.0), &rest[at + 1..]),
             None => amount_at(rest).map_or((None, rest), |a| (Some(a.0), a.1)),
@@ -1796,7 +1830,16 @@ impl Plan {
         {
             (count, rest) = (n, more);
         }
-        let what = starts_with_article(rest).join(" ");
+        let what = match rest {
+            [first, more @ ..] if matches!(first.as_str(), "that" | "this" | "those" | "these") => more.join(" "),
+            _ => starts_with_article(rest).join(" "),
+        };
+        // A tree is about five logs.
+        if let Amount::Exactly(trees) = amount
+            && matches!(what.as_str(), "tree" | "trees")
+        {
+            count = trees.saturating_mul(5);
+        }
         let word = match what.as_str() {
             "" | "something" => return ask("Mine what?", "mine {}", Slot::Item, None),
             "wood" | "log" | "logs" | "tree" | "trees" => "wood",

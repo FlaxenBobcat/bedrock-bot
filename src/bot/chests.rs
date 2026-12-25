@@ -14,12 +14,20 @@ use super::craft::stack_size;
 use super::food::{self, meal_points};
 use super::planner::{Token, first_source, fits, is_coal, is_log, is_planks, tool_level};
 use super::script::{until, wait};
+use super::stores::away;
 use super::work::{GiveUp, Outcome};
 use crate::game::data::data;
 use crate::path::router::{Goal, STEP};
 use crate::proto::packets::{Item, screen};
 use crate::proto::send::{Change, Place, container};
 use crate::proto::{Pos, Vec3, pos};
+
+/// How long we wait, in ticks, after the server refused to put something in a chest.
+const AFTER_REFUSAL: u32 = 8;
+
+/// A farm goes to the chest with so many stacks of what it's for, if the chest is no farther than this.
+const LOAD: i32 = 2;
+const SHORT_TRIP: f64 = 48.0;
 
 /// How far a farm has got. It's kept when dying starts the job again.
 #[derive(Default)]
@@ -77,7 +85,7 @@ impl Bot {
         }
     }
 
-    fn find_chest(&self, near: Vec3) -> Option<Pos> {
+    pub(super) fn find_chest(&self, near: Vec3) -> Option<Pos> {
         let found = self.world.borrow().find(|k| is_chest(k.name), near, 1);
         found.first().filter(|f| f.1 <= 10.0).map(|f| f.0)
     }
@@ -105,7 +113,8 @@ impl Bot {
     pub(super) async fn store(&self, kind: u8, keep: impl Fn(usize) -> bool) -> Stored {
         let mut result = Stored { stacks: 0, left: 0 };
         for slot in (0..super::bag::BAG_SIZE).filter(|&s| !keep(s)) {
-            for _ in 0..4 {
+            let mut is_refused = false;
+            for _ in 0..8 {
                 let item = self.bag.item(Slot::Bag(slot));
                 if item.is_empty() {
                     break;
@@ -121,16 +130,21 @@ impl Bot {
                 };
                 let Some((to, count, stack_id)) = place else {
                     result.left += 1;
+                    is_refused = false;
                     break;
                 };
                 let n = item.count.min(most - count);
                 let change = Change::Put { count: n as u8, from: open_place(&self.bag, slot), to: Place { kind, slot: to as u8, stack_id } };
                 if !self.ask(vec![change], format!("stored {n} {name}"), Some(item)).await {
-                    result.left += 1;
-                    break;
+                    // Someone else at the same chest was quicker. We see what they did in a moment, and try again.
+                    is_refused = true;
+                    wait(AFTER_REFUSAL).await;
+                    continue;
                 }
+                is_refused = false;
                 result.stacks += 1;
             }
+            result.left += i32::from(is_refused);
         }
         result
     }
@@ -193,7 +207,9 @@ impl Bot {
 
     /// Puts everything except our armour and best sword into the chest nearest to a player, or to us.
     pub async fn deposit(self: &Rc<Self>, near: Vec3) -> Outcome {
-        let Some(chest) = self.find_chest(near) else { return GiveUp::because("I can't see a chest near you. Stand by one and ask again") };
+        let Some(chest) = self.find_chest(near).or_else(|| self.chest_meant()) else {
+            return GiveUp::because("I can't see a chest near you. Stand by one and ask again");
+        };
         let kind = self.open_chest(chest).await?;
         let sword = self.best_tool_of("sword");
         let Stored { stacks, left } = self.store(kind, |slot| Some(slot) == sword).await;
@@ -247,7 +263,9 @@ impl Bot {
                 break;
             }
         }
-        if self.bag.free_slots() <= 2 {
+        // With the chest close by a trip costs little, and what's in it is safe if we die.
+        let is_load = |c: Pos| self.count(token) >= LOAD * i32::from(stack_size(token)) && away(self.feet(), c) <= SHORT_TRIP;
+        if self.bag.free_slots() <= 2 || chest.is_some_and(is_load) {
             let Some(chest) = chest else {
                 self.say(format!("My bag is full: I have {} {}. Choose a chest with \"home\" and I can carry on.", self.count(token), spaced(token)));
                 return Ok(false);
