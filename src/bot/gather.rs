@@ -48,6 +48,8 @@ pub struct Memory {
     census: RefCell<Option<Census>>,
     /// Where animals were, for when we want some, in squares of 32 blocks.
     herds: RefCell<FxHashMap<Herd, (Pos, i64)>>,
+    /// Where the herd is that we're hunting for food.
+    pub(super) herd: Cell<Option<Vec3>>,
     /// Where we've been looking, in the same squares, and when.
     looked: RefCell<FxHashMap<(i32, i32), i64>>,
     heading: Cell<Option<f64>>,
@@ -411,8 +413,10 @@ impl Bot {
     pub(super) fn is_built_around(&self, c: Pos, r: i32, heights: RangeInclusive<i32>) -> bool {
         let ours = [self.work.table.get(), self.home()];
         let houses = self.houses();
+        // A furnace we've put down to cook the first of a herd doesn't make the rest of it somebody's.
+        let own = self.life.own.borrow();
         let world = self.world.borrow();
-        let is_ours = |p: Pos| ours.contains(&Some(p)) || houses.iter().any(|h| h.contains(p));
+        let is_ours = |p: Pos| ours.contains(&Some(p)) || own.contains(&p) || houses.iter().any(|h| h.contains(p));
         // A torch in a mine or cave is how one is lit, by us or anybody: only one under the open sky marks a home.
         let is_mine_light = |p: Pos| world.at(p).is_some_and(|k| k.name == "torch") && is_underground(p, |p| world.at(p));
         let is_built = |p: Pos| world.at(p).is_some_and(looks_man_made) && !is_ours(p) && !is_mine_light(p);
@@ -1015,7 +1019,7 @@ impl Bot {
 
     // ---- Hunting ----
 
-    async fn hunt(self: &Rc<Self>, token: Token, quarry: Quarry) -> Outcome {
+    pub(super) async fn hunt(self: &Rc<Self>, token: Token, quarry: Quarry) -> Outcome {
         let id = quarry.id;
         // One bot at a time takes from a pen, or two of them would each take the last one to spare.
         let turn_there = if quarry.penned { self.take_turn_with(id) } else { None };

@@ -6,11 +6,15 @@ use std::rc::Rc;
 use super::Bot;
 use super::bag::{spaced, weapon_score};
 use super::gather::is_on_sea_bed;
+use super::hands::REACH;
 use super::planner::{Act, Blocked, PlanStep, Token, is_log, is_planks, level_of};
-use super::script::{until, wait};
+use super::script::{Look, Step, turn, until, wait};
+use super::walk::{WALK_SPEED, flat, middle};
 use super::work::Outcome;
 use crate::game::data::data;
 use crate::game::kind::is_filler;
+use crate::game::physics::EYE;
+use crate::path::router::{Goal, Place};
 use crate::proto::packets::Clock;
 use crate::proto::{Pos, pos};
 
@@ -38,6 +42,26 @@ pub struct Next {
     pub(super) pens: Cell<i64>,
     pub(super) visit: Cell<i64>,
     shelter: Cell<i64>,
+    roost: Cell<i64>,
+    /// Whether we're to stay up on our tower.
+    is_up: Cell<bool>,
+}
+
+/// The time of day at which a bot without armour gets off the ground, and when it comes down: the undead burn by then.
+const UP_HIGH: std::ops::Range<i64> = 12300..23700;
+/// How high its tower gets, and how high it has to be to be of any use.
+const TOWER: i32 = 8;
+const LOW_TOWER: i32 = 4;
+/// Blocks for the walls on top: two on each side with one below to hold them up, a lid, and what holds that up.
+const WALLS: i32 = 14;
+
+/// We're to stay up there for as long as this is around.
+struct Watch(Rc<Bot>);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.work.gather.next.is_up.set(false);
+    }
 }
 
 impl Bot {
@@ -273,6 +297,168 @@ impl Bot {
             wait(40).await;
         }
         Ok(true)
+    }
+
+    /// With nothing to do, no bed and no armour: spends the night up on a tower, behind walls that keep out arrows and
+    /// spiders. Returns whether it has set out for that.
+    pub(super) fn roost(self: &Rc<Self>) -> bool {
+        let next = &self.work.gather.next.roost;
+        let is_time = self.world.borrow().dimension == 0 && UP_HIGH.contains(&self.day_time()) && self.tick.get() >= next.get();
+        if !is_time || !self.life.settings.survival || !self.is_free() || self.life.stays_put.get() || !self.is_poorly_equipped() {
+            return false;
+        }
+        next.set(self.tick.get() + 200);
+        if self.in_water() || self.is_in_building(self.feet()) || self.is_built_around(self.feet(), 6, -3..=4) {
+            return false;
+        }
+        next.set(self.tick.get() + 1200);
+        self.start_job("spending the night up high", true, move |bot| async move {
+            bot.spend_night_up_high().await;
+            Ok(())
+        });
+        true
+    }
+
+    async fn spend_night_up_high(self: &Rc<Self>) {
+        let short = TOWER + WALLS - self.wall_count() as i32;
+        if short > 0 {
+            self.try_for("dirt", self.count("dirt") + short).await;
+        }
+        let height = (self.wall_count() as i32 - WALLS).min(TOWER);
+        let _patient = self.work.watch.patiently();
+        if height < LOW_TOWER || !self.go_where_sky_is_clear().await {
+            // Second best: a hole.
+            if self.is_dug_in() || self.can_dig_in() && self.dig_in().await {
+                while UP_HIGH.contains(&self.day_time()) && self.is_dug_in() {
+                    wait(20).await;
+                }
+            }
+            return;
+        }
+        let foot = self.feet();
+        self.log(format!("No armour and no bed: spending the night {height} blocks up"));
+        self.work.gather.next.is_up.set(true);
+        let _watch = Watch(self.clone());
+        let bot = self.clone();
+        // Before everything else, or we'd jump down to fight whatever comes to look.
+        self.begin_escape(async move { bot.climb_and_wait(foot, height).await });
+        wait(2).await;
+        if UP_HIGH.contains(&self.day_time()) {
+            return; // it didn't work, or we were shot down
+        }
+        self.take_down_tower(foot).await;
+    }
+
+    /// Nothing above us as far up as the tower goes, or a place close by where that's so.
+    async fn go_where_sky_is_clear(self: &Rc<Self>) -> bool {
+        let f = self.feet();
+        let spot = {
+            let world = self.world.borrow();
+            let is_clear = |p: Pos| {
+                world.stand(p.x, p.y, p.z) && self.is_solid(pos(p.x, p.y - 1, p.z)) && (0..TOWER + 4).all(|up| world.passable(p.x, p.y + up, p.z))
+            };
+            let near =
+                (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))).flat_map(|(x, z)| (-2..=3).map(move |y| pos(f.x + x, f.y + y, f.z + z)));
+            near.filter(|&p| is_clear(p)).min_by_key(|p| (p.x - f.x).abs() + (p.z - f.z).abs() + 2 * (p.y - f.y).abs())
+        };
+        let Some(spot) = spot else { return false };
+        spot == f && self.on_ground() || self.travel(Goal::near(spot, 0.5, 0), 0).await
+    }
+
+    /// Up, walls around us, and there we stay. Returns whether that worked.
+    async fn climb_and_wait(self: Rc<Self>, foot: Pos, height: i32) -> bool {
+        let next = &self.work.gather.next;
+        for up in 0..height {
+            if !next.is_up.get() || !self.rise(pos(foot.x, foot.y + up, foot.z)).await {
+                self.log("I can't get up there");
+                return false;
+            }
+        }
+        let top = pos(foot.x, foot.y + height, foot.z);
+        if !self.wall_in().await {
+            self.log("The walls up here have a gap");
+        }
+        while next.is_up.get() && UP_HIGH.contains(&self.day_time()) {
+            if self.feet().y < top.y - 1 {
+                self.log("Fell off my tower");
+                return false;
+            }
+            let (health, hunger) = (self.health.get(), self.hunger.get());
+            let is_meal =
+                self.survival.is_eating() || self.should_eat() || health < 20.0 && hunger < 18.0 && self.may_eat() && self.bag.any_food().is_some();
+            let mut step = if is_meal { self.eat(None, false) } else { None }.unwrap_or_default();
+            if !self.survival.is_eating() {
+                if let Some(m) = self.crowd(REACH).into_iter().find(|m| m.can_be_hurt(self.tick.get()) && self.can_see(m.at)) {
+                    step.look = Some(self.face(m.chest()));
+                    self.attack(&m, None);
+                } else if self.tick.get() % 100 == 0 && !self.is_dug_in() && self.wall_count() > 0 {
+                    self.wall_in().await;
+                }
+            }
+            turn(step).await;
+        }
+        true
+    }
+
+    /// One block higher: jumps, and puts a block where our feet were.
+    async fn rise(&self, at: Pos) -> bool {
+        const DOWN: Look = Look { yaw: 0.0, pitch: 89.0 };
+        let c = middle(at);
+        for _ in 0..3 {
+            if !self.hold_wall().await {
+                return false;
+            }
+            let steady = |is_up: bool| {
+                let (me, v) = (self.position.get(), self.velocity());
+                let (dx, dz) = (c.x - me.x - v.x, c.z - me.z - v.z);
+                let far = dx.hypot(dz);
+                let push = (far > 0.05).then(|| (dx / far * WALK_SPEED.min(far), dz / far * WALK_SPEED.min(far)));
+                Step { push, jump: is_up, ..Step::look(DOWN) }
+            };
+            for _ in 0..25 {
+                if flat(self.position.get(), c) < 0.2 && self.on_ground() {
+                    break;
+                }
+                turn(steady(false)).await;
+            }
+            turn(steady(true)).await;
+            let mut put = false;
+            for _ in 0..14 {
+                if !put && self.position.get().y - EYE >= f64::from(at.y) + 1.0 - 0.01 {
+                    self.put_down(Place { on: pos(at.x, at.y - 1, at.z), at, side: 1 });
+                    // Stand on it at once. The server corrects us if it isn't there.
+                    self.world.borrow_mut().placed(at, self.tick.get());
+                    put = true;
+                }
+                turn(steady(false)).await;
+                if put && self.on_ground() {
+                    break;
+                }
+            }
+            if self.feet().y > at.y {
+                return true;
+            }
+            if self.feet().y < at.y {
+                return false;
+            }
+            wait(4).await;
+        }
+        false
+    }
+
+    /// Takes our tower down from the top, with us on it.
+    async fn take_down_tower(self: &Rc<Self>, foot: Pos) {
+        self.log("It's light: coming down");
+        self.take_down(self.feet()).await;
+        while self.feet().y > foot.y {
+            let below = pos(foot.x, self.feet().y - 1, foot.z);
+            if !self.life.own.borrow().contains(&below) || !self.dig_one(below).await {
+                break;
+            }
+            self.life.own.borrow_mut().remove(&below);
+            until(20, || self.feet().y <= below.y && self.on_ground()).await;
+        }
+        self.collect(&|n| n == "dirt", 5.0).await;
     }
 
     /// Solid ground under us, nothing that we mustn't dig, and ground all around where we'd end up: on a slope the hole

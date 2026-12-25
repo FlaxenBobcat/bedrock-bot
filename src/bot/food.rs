@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use super::Bot;
-use super::bag::{food_points, is_raw};
+use super::bag::{food_points, is_raw, spaced};
 use super::fish::Tally;
 use super::gather::{Choice, Quarry};
 use super::planner::{Act, PlanStep, Token, fits};
@@ -16,7 +16,7 @@ use super::travel::apart;
 use super::walk::{flat, middle};
 use super::work::{GiveUp, Outcome};
 use crate::path::router::Goal;
-use crate::proto::Pos;
+use crate::proto::{Pos, Vec3};
 
 /// With less than this we top up during a job, and that's how far.
 const LOW: f64 = 24.0;
@@ -90,6 +90,17 @@ const PLANTS: [(&str, Token, f64); 6] = [
     ("melon_block", "melon_slice", 10.0),
 ];
 
+/// Animals this close together are one herd, and one we're busy with may run this far while we are.
+const HERD: f64 = 12.0;
+const SCATTERED: f64 = 20.0;
+/// This much raw meat is enough to carry, also with more of the herd left.
+const LOAD: i32 = 32;
+/// Raw food worth cooking before we go looking for more.
+const WORTH_COOKING: i32 = 4;
+/// Ticks to walk a block on the way to an animal, and what a rabbit costs on top, as it outruns us.
+const WALK: f64 = 10.0;
+const RABBIT: f64 = 400.0;
+
 /// Ticks to catch an animal, to harvest a plant, and to cook a piece of meat with several furnaces going.
 const CATCH_TICKS: f64 = 100.0;
 const HARVEST_TICKS: f64 = 15.0;
@@ -150,6 +161,41 @@ impl Need {
     }
 }
 
+/// The next thing to go for.
+enum Fare {
+    /// One of a herd.
+    Animal(Quarry),
+    Plant(PlanStep),
+}
+
+fn points_in(kind: &str) -> f64 {
+    GAME.iter().find(|g| g.0 == kind).map_or(0.0, |g| g.1)
+}
+
+/// Which animal to go for, and the ticks that each point of the herd it's in costs. We stay with the herd around `ours`
+/// for as long as there's any of it left. After that it's the one that gives the most for the time it takes, and in it the
+/// animal nearest to us.
+fn choose_from_herds(animals: &[Quarry], ours: Option<Vec3>, points: f64) -> Option<(&Quarry, f64)> {
+    let around = |at: Vec3, far: f64| {
+        let herd = animals.iter().filter(move |q| flat(q.pos, at) <= far);
+        let way = |q: &Quarry| q.away * WALK + if q.kind == "rabbit" { RABBIT } else { 0.0 };
+        let first = herd.clone().min_by(|a, b| way(a).total_cmp(&way(b)))?;
+        let (mut food, mut ticks) = (0.0, way(first));
+        for each in herd.map(|q| points_in(q.kind)) {
+            if food >= points {
+                break;
+            }
+            food += each;
+            ticks += CATCH_TICKS + COOK_TICKS * each / STEAK;
+        }
+        (food > 0.0).then(|| (first, ticks / food.min(points)))
+    };
+    if let Some(found) = ours.and_then(|at| around(at, SCATTERED)) {
+        return Some(found);
+    }
+    animals.iter().filter_map(|q| around(q.pos, HERD)).min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 /// Leaves out the last pair of each kind of animal, the ones farthest away. They're in order of distance.
 pub(super) fn spare_pairs(list: &mut Vec<Quarry>) {
     let counts = |q: &Quarry| !q.shear && is_game(q.kind);
@@ -177,6 +223,7 @@ impl Drop for Shopping<'_> {
     fn drop(&mut self) {
         let memory = &self.bot.work.gather;
         memory.shopping.set(None);
+        memory.herd.set(None);
         memory.trouble.replace(std::mem::take(&mut self.trouble));
     }
 }
@@ -230,33 +277,73 @@ impl Bot {
         PlanStep { token: "raw_meat", count: (points / 7.0).ceil() as i32, act: Act::Hunt { mobs } }
     }
 
-    /// Every way to get food, as jobs to choose from.
-    fn ways_to_food(&self, points: f64) -> Vec<(PlanStep, f64)> {
+    /// Every plant to get food from, as jobs to choose from.
+    fn plants(&self, points: f64) -> Vec<(PlanStep, f64)> {
         let plant = |&(block, token, each): &(&'static str, Token, f64)| {
             (PlanStep { token, count: (points / each).ceil() as i32, act: Act::Gather { pick: 0, blocks: vec![block] } }, each)
         };
-        let animals = GAME.iter().map(|&(mob, each)| (Self::hunt_for(vec![mob], points), each));
-        let ways = animals.chain(PLANTS.iter().map(plant));
+        let ways = PLANTS.iter().map(plant);
         ways.filter(|(job, _)| !self.is_ordered(job.token) && !self.work.gather.has_failed(job.token)).collect()
     }
 
+    /// The animals we may take that are no farther than this, our own ones too.
+    fn game(&self, range: f64) -> Vec<Quarry> {
+        if self.is_ordered("raw_meat") || self.work.gather.has_failed("raw_meat") {
+            return Vec::new();
+        }
+        let kinds = GAME.map(|g| g.0);
+        let mut animals = self.prey(Some(&kinds), false);
+        animals.extend(self.livestock(&kinds));
+        animals.retain(|q| q.away <= range);
+        animals
+    }
+
+    /// Whether there's more to take of the herd we're busy with.
+    fn is_herd_left(&self) -> bool {
+        self.work.gather.herd.get().is_some_and(|at| self.game(NEARBY).iter().any(|q| flat(q.pos, at) <= SCATTERED))
+    }
+
     /// What gets us the most to eat for the time it takes, of what's no farther than this.
-    fn next_food(&self, points: f64, range: f64) -> Option<PlanStep> {
+    fn next_food(&self, points: f64, range: f64) -> Option<Fare> {
+        let animals = self.game(range);
+        let ours = self.work.gather.herd.get();
+        let herd = choose_from_herds(&animals, ours, points);
+        if let Some((q, _)) = herd
+            && ours.is_some_and(|at| flat(q.pos, at) <= SCATTERED)
+        {
+            return Some(Fare::Animal(q.clone()));
+        }
         let worth = |(job, each): (PlanStep, f64)| {
             let (way, choice) = self.choose_for(&job)?;
-            let (away, n, ticks) = match &choice {
-                Choice::Hunt(_, q) => {
-                    let Act::Hunt { mobs } = &job.act else { return None };
-                    let animals = if q.penned { self.livestock(mobs) } else { self.prey(Some(mobs), false) };
-                    let herd = animals.iter().filter(|o| flat(o.pos, q.pos) < 12.0).count();
-                    (q.away, herd, CATCH_TICKS + COOK_TICKS * each / 8.0)
-                }
-                Choice::Dig { vein, need, .. } => (vein[0].away, vein.len().min(*need), HARVEST_TICKS),
-            };
-            let n = (n as f64).min((points / each).ceil());
-            (away <= range).then(|| (job, (way + ticks * n) / (n * each).min(points)))
+            let Choice::Dig { vein, need, .. } = &choice else { return None };
+            let n = (vein.len().min(*need) as f64).min((points / each).ceil());
+            (vein[0].away <= range).then(|| (job, (way + HARVEST_TICKS * n) / (n * each).min(points)))
         };
-        self.ways_to_food(points).into_iter().filter_map(worth).min_by(|a, b| a.1.total_cmp(&b.1)).map(|w| w.0)
+        let plant = self.plants(points).into_iter().filter_map(worth).min_by(|a, b| a.1.total_cmp(&b.1));
+        match (herd, plant) {
+            (Some((_, cost)), Some((job, less))) if less < cost => Some(Fare::Plant(job)),
+            (Some((q, _)), _) => Some(Fare::Animal(q.clone())),
+            (None, plant) => plant.map(|p| Fare::Plant(p.0)),
+        }
+    }
+
+    /// Goes for one of these.
+    async fn go_for(self: &Rc<Self>, food: Fare) -> Outcome {
+        let quarry = match food {
+            Fare::Plant(job) => {
+                self.work.gather.herd.set(None);
+                return self.fetch(vec![job]).await;
+            }
+            Fare::Animal(quarry) => quarry,
+        };
+        let herd = &self.work.gather.herd;
+        if herd.get().is_none_or(|at| flat(at, quarry.pos) > SCATTERED) {
+            let n = self.game(f64::INFINITY).iter().filter(|q| flat(q.pos, quarry.pos) <= HERD).count();
+            self.log(format!("Going for a herd of {n}, {:.0} blocks away", quarry.away));
+        }
+        herd.set(Some(quarry.pos));
+        self.now(format!("Hunting a {}", spaced(quarry.kind)));
+        self.hunt("raw_meat", quarry).await
     }
 
     /// Whether a trip would lead anywhere.
@@ -371,6 +458,8 @@ impl Bot {
             let to_cook: i32 = self.dishes().map(|d| d.1).sum();
             // A few pieces will do when there's nothing at all.
             let is_batch = to_cook >= if ready == 0.0 && self.hunger.get() <= SET_OUT { 3 } else { BATCH };
+            // A herd is easier to clear in one go than to find again after cooking.
+            let is_batch = is_batch && (ready == 0.0 && self.hunger.get() <= SET_OUT || to_cook >= LOAD || !self.is_herd_left());
             if short > 0.0 && !(trip.cook && is_batch) {
                 if let Some(chest) = self.chest_with_food().filter(|_| trip.cook && !has_looked) {
                     has_looked = true;
@@ -380,7 +469,7 @@ impl Bot {
                     continue;
                 }
                 let result = match self.next_food(short, range) {
-                    Some(job) => self.fetch(vec![job]).await,
+                    Some(food) => self.go_for(food).await,
                     // Our own animals before a walk into the wild.
                     None if trip.cook && to_cook == 0 && self.pen_to_visit().is_some() => {
                         self.visit_pen().await;
@@ -392,9 +481,9 @@ impl Bot {
                         self.fish_for_food(trip.points, if trip.asked { self.tick.get() } else { began }).await
                     }
                     // (On an order what's raw waits for a full load, or every chicken on the way would get a furnace of its own.)
-                    None if trip.far && searched.is_ok() && (trip.asked || to_cook == 0 && ready < LOW) => {
+                    None if trip.far && searched.is_ok() && (trip.asked && to_cook < WORTH_COOKING || to_cook == 0 && ready < LOW) => {
                         let mut jobs = vec![Self::hunt_for(GAME.map(|g| g.0).to_vec(), short)];
-                        jobs.extend(self.ways_to_food(short).into_iter().map(|w| w.0).filter(|j| matches!(j.act, Act::Gather { .. })));
+                        jobs.extend(self.plants(short).into_iter().map(|w| w.0));
                         range = f64::INFINITY;
                         let result = self.search(&jobs).await;
                         if trip.asked && result.is_err() {
@@ -432,7 +521,7 @@ impl Bot {
 
     /// With nothing to do, keeps the larder stocked. Called every tick that there's no job.
     pub fn look_after_needs(self: &Rc<Self>) {
-        if self.turn_in() || self.tend_trees() || self.keep_house() {
+        if self.turn_in() || self.roost() || self.tend_trees() || self.keep_house() {
             return;
         }
         // There are no farms or cows in the Nether, and looking for some there is a good way to die.
@@ -518,6 +607,18 @@ mod tests {
     fn meat_that_was_ordered_is_not_counted_twice() {
         assert!(is_among(&["cooked_meat"], "cooked_meat") && is_among(&["cooked_meat"], "cooked_beef"));
         assert!(!is_among(&["cooked_meat"], "baked_potato") && !is_among(&[], "cooked_meat"));
+    }
+
+    #[test]
+    fn a_herd_is_cleared_before_going_to_the_next() {
+        let cow = |id, x: f64, away| Quarry { id, kind: "cow", pos: vec3(x, 0.0, 0.0), shear: false, away, penned: false };
+        let animals = [cow(1, -8.0, 8.0), cow(2, 20.0, 20.0), cow(3, 22.0, 22.0), cow(4, 24.0, 24.0), cow(5, 26.0, 26.0)];
+        let choose = |ours, points| choose_from_herds(&animals, ours, points).map(|c| c.0.id);
+        assert_eq!(choose(None, 160.0), Some(2), "four together are worth the walk");
+        assert_eq!(choose(None, 8.0), Some(1), "one is enough");
+        assert_eq!(choose(Some(vec3(30.0, 0.0, 0.0)), 8.0), Some(2), "stays with the one it's busy with");
+        assert_eq!(choose(Some(vec3(90.0, 0.0, 0.0)), 160.0), Some(2), "nothing left there");
+        assert_eq!(choose_from_herds(&[], None, 160.0).map(|c| c.0.id), None);
     }
 
     #[test]
