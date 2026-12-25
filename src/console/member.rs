@@ -1,7 +1,7 @@
 //! A bot as the console knows it, and how its queue moves along.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -34,6 +34,8 @@ pub enum Result {
     Done,
     Failed,
     Stopped,
+    /// It was planned, but never began.
+    Skipped,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,6 +72,12 @@ pub struct State {
 
     pub current: Option<Job>,
     pub queue: VecDeque<Job>,
+    /// Jobs from schedules whose time has come. They go before the queue, also when that's on hold.
+    pub due: VecDeque<Job>,
+    /// It only joined for a job on a schedule, and leaves after it.
+    pub is_visiting: bool,
+    /// How each schedule's job went the last time.
+    pub runs: BTreeMap<u64, Finished>,
     /// The queue waits for a go-ahead.
     pub is_held: bool,
     pub history: VecDeque<Finished>,
@@ -84,11 +92,11 @@ pub struct Member {
     pub state: RefCell<State>,
 }
 
-fn finish(current: &mut Option<Job>, history: &mut VecDeque<Finished>, result: Result, message: impl Into<String>) {
-    let Some(job) = current.take() else { return };
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
-    history.push_front(Finished { label: job.label, result, message: message.into(), at });
-    history.truncate(HISTORY);
+impl Finished {
+    fn now(label: &str, result: Result, message: impl Into<String>) -> Finished {
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+        Finished { label: label.into(), result, message: message.into(), at }
+    }
 }
 
 impl State {
@@ -122,6 +130,9 @@ impl State {
         if let Some(job) = &mut self.current {
             job.order = None;
         }
+        if !comes_back {
+            self.drop_due("The bot left the server.");
+        }
         if !was_leaving && !comes_back {
             let lines = self.journal.as_ref().map(|j| j.recent()).unwrap_or_default();
             let why = lines.iter().rev().find(|l| l.text.starts_with("Disconnected: "));
@@ -132,29 +143,72 @@ impl State {
     }
 
     pub fn finish(&mut self, result: Result, message: impl Into<String>) {
-        finish(&mut self.current, &mut self.history, result, message);
+        let Some(job) = self.current.take() else { return };
+        let finished = Finished::now(&job.label, result, message);
+        if let Some(id) = job.schedule {
+            self.runs.insert(id, finished.clone());
+        }
+        self.history.push_front(finished);
+        self.history.truncate(HISTORY);
+    }
+
+    // ---- Jobs from schedules ----
+
+    /// Whether it's doing that schedule's job, or still has to.
+    pub fn is_on_schedule(&self, id: u64) -> bool {
+        self.current.iter().chain(&self.due).chain(&self.queue).any(|j| j.schedule == Some(id))
+    }
+
+    /// A schedule's job that never began.
+    pub fn skipped(&mut self, schedule: u64, label: &str, why: &str) {
+        self.runs.insert(schedule, Finished::now(label, Result::Skipped, why));
+    }
+
+    /// Those that wait for the bot aren't done this time.
+    pub fn drop_due(&mut self, why: &str) {
+        self.is_visiting = false;
+        for job in std::mem::take(&mut self.due) {
+            if let Some(id) = job.schedule {
+                self.skipped(id, &job.label, why);
+            }
+        }
+    }
+
+    /// Lays the current job aside, to go on with after what's due.
+    pub fn put_off(&mut self) {
+        let Some(mut job) = self.current.take() else { return };
+        (job.order, job.retry_at) = (None, None);
+        job.note.clear();
+        if job.schedule.is_some() { self.due.push_front(job) } else { self.queue.push_front(job) }
+    }
+
+    /// It came for a job on a schedule, and that's done.
+    pub fn is_done_visiting(&self) -> bool {
+        let is_free = self.report.as_ref().is_some_and(|r| r.online && busy_with(r).is_none());
+        self.is_visiting && is_free && self.current.is_none() && self.due.is_empty() && (self.is_held || self.queue.is_empty())
     }
 
     /// Looks how the current job is doing and moves on: to its next step, or to the next job. Returns the order to give.
     pub fn next_order(&mut self, now: Instant) -> Option<(String, Vec<String>)> {
-        let State { running, report, current, queue, is_held, history, .. } = self;
-        let report = report.as_ref().filter(|r| r.online)?;
-        if now - running.as_ref()?.joined?.0 < SETTLE_IN {
+        let report = self.report.clone().filter(|r| r.online)?;
+        if now - self.running.as_ref()?.joined?.0 < SETTLE_IN {
             return None;
         }
         loop {
-            let Some(job) = current else {
-                if *is_held || busy_with(report).is_some() {
+            let Some(job) = &mut self.current else {
+                if busy_with(&report).is_some() {
                     return None;
                 }
-                *current = Some(queue.pop_front()?);
+                let next = self.due.pop_front().or_else(|| if self.is_held { None } else { self.queue.pop_front() });
+                self.current = Some(next?);
                 continue;
             };
             if let Some(order) = job.order {
                 if report.progress.order > order {
                     // Somebody took over: don't spring the next job on them.
-                    *is_held = !queue.is_empty();
-                    finish(current, history, Result::Stopped, OVERRULED);
+                    self.is_held = !self.queue.is_empty();
+                    self.finish(Result::Stopped, OVERRULED);
+                    self.drop_due(OVERRULED);
                     return None;
                 }
                 match report.progress.end.clone()? {
@@ -164,7 +218,7 @@ impl State {
                         job.step += 1;
                     }
                     End::Failed(why) => {
-                        finish(current, history, Result::Failed, why);
+                        self.finish(Result::Failed, why);
                         continue;
                     }
                     End::NotYet(why) => {
@@ -177,7 +231,7 @@ impl State {
             }
             let Some(step) = job.steps.get(job.step) else {
                 let last = std::mem::take(&mut job.last);
-                finish(current, history, Result::Done, last);
+                self.finish(Result::Done, last);
                 continue;
             };
             if job.retry_at.is_some_and(|at| at > now) {
@@ -188,7 +242,7 @@ impl State {
                 Step::Order { name, args } => (name.clone(), args.clone()),
                 Step::Return => ("goto".into(), [from.x, from.y, from.z].iter().map(i32::to_string).collect()),
                 Step::Collect { item, count } => {
-                    let have = carrying(report, item);
+                    let have = carrying(&report, item);
                     let missing = count - (have - *job.had.get_or_insert(have)).max(0);
                     if missing <= 0 {
                         job.step += 1;
@@ -224,6 +278,8 @@ pub struct JobBrief {
     id: u64,
     label: String,
     endless: bool,
+    /// From a schedule.
+    scheduled: bool,
     step: usize,
     steps: usize,
     note: String,
@@ -280,6 +336,7 @@ impl Member {
             id: j.id,
             label: j.label.clone(),
             endless: j.endless,
+            scheduled: j.schedule.is_some(),
             step: j.step,
             steps: j.steps.len(),
             note: if here.is_some() { j.note.clone() } else { "Waiting for the bot to get into the game.".into() },
@@ -297,7 +354,7 @@ impl Member {
             skilled: here.map(|r| r.skilled),
             warnings: here.map(|r| warnings(r, r.stuck || stands_still)).unwrap_or_default(),
             current: s.current.as_ref().map(job),
-            queue: s.queue.iter().map(job).collect(),
+            queue: s.due.iter().chain(&s.queue).map(job).collect(),
             held: s.is_held,
             otherwise: s.otherwise(),
             history: s.history.iter().cloned().collect(),
@@ -428,5 +485,68 @@ mod tests {
         ends(&mut s, End::Failed("I could not find a safe way up from here".into()));
         assert_eq!(s.next_order(now), None);
         assert_eq!(s.history[0].result, Result::Failed);
+    }
+
+    fn scheduled(id: u64, schedule: u64, value: serde_json::Value) -> Job {
+        Job { schedule: Some(schedule), ..job(id, value) }
+    }
+
+    #[test]
+    fn a_scheduled_job_goes_before_the_queue_even_on_hold() {
+        let (mut s, now) = bot();
+        s.queue.push_back(job(1, json!({ "type": "follow", "player": "Someone" })));
+        s.due.push_back(scheduled(2, 9, json!({ "type": "surface" })));
+        s.is_held = true;
+        assert_eq!(text(s.next_order(now)), "surface");
+        s.take_answer(taken(1), now);
+        ends(&mut s, End::Done("Up.".into()));
+        assert_eq!(s.next_order(now), None);
+        assert_eq!((s.runs[&9].result, s.queue.len(), s.is_on_schedule(9)), (Result::Done, 1, false));
+    }
+
+    #[test]
+    fn a_job_that_was_put_off_goes_on_afterwards() {
+        let (mut s, now) = bot();
+        s.queue.push_back(job(1, json!({ "type": "farm", "item": "dirt", "count": 5 })));
+        assert_eq!(text(s.next_order(now)), "get dirt 5");
+        s.take_answer(taken(1), now);
+        assert!(s.current.as_ref().unwrap().can_wait());
+        assert!(!job(5, json!({ "type": "buy", "item": "bread", "count": 5 })).can_wait(), "it would buy them twice");
+        s.report.as_mut().unwrap().items[0] = dirt(2);
+        s.put_off();
+        s.due.push_back(scheduled(2, 9, json!({ "type": "surface" })));
+        assert_eq!(text(s.next_order(now)), "surface");
+        s.take_answer(taken(3), now);
+        ends(&mut s, End::Failed("No way up.".into()));
+        assert_eq!(text(s.next_order(now)), "get dirt 3");
+        assert_eq!(s.runs[&9].result, Result::Failed);
+    }
+
+    #[test]
+    fn someone_elses_order_also_drops_what_was_due() {
+        let (mut s, now) = bot();
+        s.is_visiting = true;
+        s.due.push_back(scheduled(1, 8, json!({ "type": "surface" })));
+        s.due.push_back(scheduled(2, 9, json!({ "type": "store" })));
+        s.next_order(now);
+        s.take_answer(taken(1), now);
+        s.report.as_mut().unwrap().progress = Progress { order: 2, end: None };
+        assert_eq!(s.next_order(now), None);
+        assert_eq!((s.runs[&8].result, s.runs[&9].result, s.due.len()), (Result::Stopped, Result::Skipped, 0));
+        assert!(!s.is_done_visiting(), "whoever gave that order still wants it here");
+    }
+
+    #[test]
+    fn a_visitor_is_done_once_its_job_is() {
+        let (mut s, now) = bot();
+        s.is_visiting = true;
+        s.due.push_back(scheduled(1, 8, json!({ "type": "surface" })));
+        assert!(!s.is_done_visiting());
+        s.next_order(now);
+        s.take_answer(taken(1), now);
+        assert!(!s.is_done_visiting());
+        ends(&mut s, End::Done("Up.".into()));
+        assert_eq!(s.next_order(now), None);
+        assert!(s.is_done_visiting());
     }
 }

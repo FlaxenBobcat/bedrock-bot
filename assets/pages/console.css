@@ -106,7 +106,7 @@ fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap
 dialog { width: min(1080px, calc(100vw - 24px)); max-height: calc(100vh - 24px); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 16px 16px; }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog > .bar { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 12px 0; border-bottom: 1px solid var(--line); }
-#close, #setup-close { margin-left: auto; }
+#close, #setup-close, #timing-close { margin-left: auto; }
 #open-body { display: grid; gap: 0 24px; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .full { grid-column: 1 / -1; }
 #open-task { font-size: 19px; font-weight: 600; }
@@ -140,6 +140,24 @@ a { color: var(--accent); }
   #players, #add { margin-left: 0; }
   .buttons .gap { flex-basis: 100%; }
 }
+
+/* Jobs on a schedule */
+#schedules { grid-column: 1 / -1; }
+#schedules-none { margin-top: 8px; }
+#schedule-list { list-style: none; margin: 4px 0 0; padding: 0; }
+#schedule-list li { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+#schedule-list li:first-child { border-top: 0; }
+#schedule-list li > div:first-child { flex: 1 1 340px; min-width: 0; overflow-wrap: anywhere; }
+#schedule-list .row { margin: 0; padding: 0; }
+#timing { width: min(560px, calc(100vw - 24px)); }
+#timing-form { margin-top: 14px; display: grid; gap: 14px; }
+#timing-form .dim:not(#timing-clock) { margin: 4px 0 0 26px; }
+#timing-at { display: grid; gap: 12px; justify-items: start; }
+#timing-times { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.time { display: flex; gap: 6px; }
+#timing-days legend { padding: 0; margin-bottom: 6px; }
+#timing-every { display: flex; gap: 8px; align-items: center; }
+#timing-count { width: 90px; }
 
 /* The portable program's settings */
 #setup { width: min(560px, calc(100vw - 24px)); }

@@ -153,6 +153,19 @@ Each chore is for one bot at a time, so the others don't all run after it. A bot
 
 It doesn't break anything it can tell was built, and puts torches only on natural ground and rock. It does harvest your crops, so if you want a field left alone, add it to `keepAway`. To turn chores off, untick **Do chores around home** under **Settings**.
 
+### Jobs on a schedule
+
+Choose a job in the console as usual, but press **Schedule** instead of **Start now**. That works for land marked out on the map too, so a bot can harvest your field every morning. Then say when: at set times on the days you choose, or every so often, from 5 minutes to 7 days.
+
+- A bot that's busy finishes its job first, and then does the planned one before the rest of its queue. A job that never ends, such as following you, isn't finished by itself. Tick **Interrupt a job it's busy with** to have the bot break off and carry on afterwards. It won't break off a trade or a delivery halfway.
+- A bot that isn't in the game skips that time. Tick **Join the server for it** and it joins, does the job and leaves again.
+- The console has to be running. If it was closed at a set time, the bot does the job up to 15 minutes late, and after that skips it.
+- “Stop job” also drops planned jobs that were waiting for that bot. They come round again at their next time.
+
+Under **Schedule** at the bottom of the page you can see what's planned, when it's next and how it went the last time. You can also start a job early, change its times, pause it or remove it.
+
+Times are by the clock of the computer the console runs on. In Docker, set `TZ` to your time zone.
+
 ### Trees
 
 A bot plants a tree again wherever it has cut one down. It does this once it has nothing else to do, so getting wood takes no longer, or as part of the job for `area chop` and for a `farm` without a number. If it has no sapling, it picks leaves until one drops. It doesn't plant within three blocks of its own buildings or on land it was told to clear, and it leaves out mangroves.
@@ -281,7 +294,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
 | Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
-| Runs jobs on a schedule | No | |
+| Runs jobs on a schedule | Yes | |
 
 ## Run it from the code
 
