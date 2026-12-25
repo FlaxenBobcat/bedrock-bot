@@ -166,7 +166,8 @@ a { color: var(--accent); }
 #setup section:has(+ form[hidden]) { border-bottom: 0; padding-bottom: 4px; }
 #chat-note { margin-top: 4px; }
 #mining .tick, #idle .tick { margin-top: 8px; }
-#ore-note, #chores-note { margin: 4px 0 0 26px; }
+#chat .tick { margin-top: 12px; }
+#ore-note, #chores-note, #warn-note { margin: 4px 0 0 26px; }
 #most-note { margin-top: 6px; }
 #listen, #most { margin-top: 10px; display: flex; gap: 8px; }
 #most input { width: 110px; }

@@ -1235,6 +1235,7 @@ impl Console {
             "ready": is_ready, "version": GAME_VERSION,
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
             "autoChores": or("autoChores", Settings::default().auto_chores.into()),
+            "warnPlayers": or("warnPlayers", Settings::default().warn_players.into()),
             "maxBots": most, "highestMaxBots": HIGHEST_MOST_BOTS,
         })
     }
@@ -1427,6 +1428,8 @@ mod tests {
         assert_eq!(is_on(), (true, true));
         assert!(console.shown_settings()["autoChores"] == true && console.set_choice("autoChores", false).is_ok());
         assert!(!console.settings_for("Rex").unwrap().auto_chores);
+        assert!(console.shown_settings()["warnPlayers"] == true && console.set_choice("warnPlayers", false).is_ok());
+        assert!(!console.settings_for("Rex").unwrap().warn_players);
         assert_eq!(console.settings().ok().unwrap()["autoFood"], false, "the rest stays");
         let _ = fs::remove_dir_all(folder);
     }

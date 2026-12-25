@@ -108,7 +108,7 @@ pub(super) fn is_too_strong(kind: &str) -> bool {
 }
 
 /// They leave players alone until one of them does something to them.
-fn is_neutral(kind: &str) -> bool {
+pub(super) fn is_neutral(kind: &str) -> bool {
     matches!(
         kind,
         "enderman"

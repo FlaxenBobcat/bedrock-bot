@@ -35,12 +35,13 @@ const { values: opt } = parseArgs({
     brew: { type: 'boolean', default: false }, // only a brewing stand
     chores: { type: 'boolean', default: false }, // only what a bot does about home by itself
     aid: { type: 'boolean', default: false }, // only a bot in diamond that helps one with nothing, and the walls that one puts up
+    warn: { type: 'boolean', default: false }, // only whether one of the bots warns a player about what's behind them
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees ? 600000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.warn ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -1232,6 +1233,87 @@ async function riding (server, bot) {
   })
 }
 
+// A player who looks south all the time, and four bots in front of them. What comes from the north is behind the player.
+async function warning (server, bots, folder, port) {
+  const [x, y, z] = [1000, 150, 1000]
+  const [player, stranger] = await Promise.all(['TestPlayer', 'TestStranger'].map(n => joinPlayer(n, folder, port)))
+  const first = bots[0]
+  // Every warning, whichever bot gave it, from what the first one says and hears.
+  const said = (from) => [...first.log.slice(from).matchAll(/(?:\[says\]|<\w+>) (Watch out, .*)/g)].map(m => m[1])
+  const quiet = (from) => { if (said(from).length) throw new Error(`they said: ${said(from).join(' | ')}`) }
+  const summon = (kind, dx, dz) => server.ask(`summon ${kind} ${x + dx} ${y} ${z + dz}`, /Object successfully summoned/i)
+  const clear = async () => { for (const kind of ['creeper', 'husk']) server.tell(`kill @e[type=${kind}]`); await sleep(1500) }
+  const place = async (who, dx = 0, dz = 0) => { server.tell(`tp ${who} ${x + dx} ${y} ${z + dz} 0 0`); await sleep(100) }
+  const one = async (from, pattern) => {
+    await until('a warning', 12, () => said(from).length)
+    await sleep(2500)
+    const all = said(from)
+    if (all.length !== 1 || !pattern.test(all[0])) throw new Error(`they said: ${all.join(' | ')}`)
+    return all[0]
+  }
+  const ready = await check('a floor for all of them', async () => {
+    server.tell('gamerule mobgriefing false')
+    await room(server, first, [x, y, z])
+    server.tell('effect @a resistance 1000 255 true')
+    for (const [i, b] of bots.entries()) await place(b.name, i * 3 - 4, 11)
+    await place(player.name)
+    await place(stranger.name, 13, 13)
+    await sleep(3000)
+  })
+  if (!ready) return
+  await check('says nothing about what the player can see', async () => {
+    const from = first.log.length
+    await summon('creeper', 0, 7)
+    await sleep(6000)
+    await clear()
+    quiet(from)
+  })
+  await check('warns about a creeper behind the player, once', async () => {
+    const from = first.log.length
+    await place(player.name)
+    await summon('creeper', 0, -8)
+    const text = await one(from, /^Watch out, TestPlayer: (a creeper behind you|the creeper behind you is about to blow up)!$/)
+    await clear()
+    return text
+  })
+  await check('warns a player who backs into lava', async () => {
+    const pool = `${x - 2} ${y - 1} ${z - 9} ${x + 2} ${y - 1} ${z - 6}`
+    await sleep(9000)
+    await place(player.name)
+    server.tell(`fill ${pool} lava`)
+    await sleep(2000)
+    const from = first.log.length
+    for (let dz = 0; dz > -4.5; dz -= 0.4) await place(player.name, 0, dz)
+    const text = await one(from, /^Watch out, TestPlayer: lava behind you!$/)
+    server.tell(`fill ${pool} stone`)
+    return text
+  })
+  await check('leaves alone who is not on the list of players', async () => {
+    const from = first.log.length
+    await place(player.name, 13, 13)
+    await place(stranger.name)
+    await sleep(1000)
+    await summon('creeper', 0, -8)
+    await sleep(6000)
+    await clear()
+    quiet(from)
+    await place(stranger.name, 13, 13)
+  })
+  await check('warns about husks behind the player, and not again for every new one', async () => {
+    // Any warning at all puts off one about the usual mobs for a minute.
+    await sleep(45000)
+    await place(player.name)
+    const from = first.log.length
+    await Promise.all([summon('husk', -1, -8), summon('husk', 1, -8)])
+    const text = await one(from, /^Watch out, TestPlayer: (a husk|2 mobs) behind you!$/)
+    for (let i = 0; i < 4; i++) { await place(player.name); await summon('husk', i - 2, -8); await sleep(4000) }
+    await clear()
+    if (said(from).length !== 1) throw new Error(`they said: ${said(from).join(' | ')}`)
+    return text
+  })
+  for (const p of [player, stranger]) p.leave()
+}
+
 // What the special ways of fighting need, and what has to have happened for one to count as used ("used" in the RESULT line).
 // One bot with nothing, and one in diamond. Alone, the first has to hide behind walls and take them down again. With the
 // other close by, that one has to come and fight for it. (Husks, because zombies burn by day.)
@@ -1447,6 +1529,7 @@ async function main () {
   else if (joined && opt.brew) await brewing(server, bots[0])
   else if (joined && opt.rides) await riding(server, bots[0])
   else if (joined && opt.aid) await aiding(server, bots)
+  else if (joined && opt.warn) await warning(server, bots, logs, base)
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots

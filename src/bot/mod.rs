@@ -66,6 +66,7 @@ pub mod travel;
 mod trees;
 pub mod walk;
 mod walls;
+mod warn;
 mod watch;
 pub mod work;
 
@@ -167,6 +168,7 @@ pub struct Bot {
     pickups: Pickups,
     pub owed: Owed,
     offers: Offers,
+    warnings: warn::Warnings,
     moved: RefCell<VecDeque<Moved>>,
     corrections: Cell<u32>,
     /// Where the server last put us, when, and how often in a row that was the same place.
@@ -217,6 +219,7 @@ impl Bot {
             pickups: Pickups::default(),
             owed: Owed::default(),
             offers: Offers::default(),
+            warnings: warn::Warnings::default(),
             moved: RefCell::default(),
             corrections: Cell::default(),
             held_up: Cell::default(),
@@ -460,6 +463,7 @@ impl Bot {
             self.make_way();
         }
         self.hear_rival(sender, message);
+        self.hear_warning(sender, message);
         self.hear(sender, message, false);
     }
 
@@ -557,6 +561,7 @@ impl Bot {
         self.mind_agenda();
         self.survey_land();
         self.offer_help();
+        self.warn_players();
         let step = self.choose_step().unwrap_or_default();
         let drive = self.ride_along(&step);
         let floating = !self.is_dead.get() && !step.dive && self.in_water();

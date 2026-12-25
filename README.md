@@ -290,7 +290,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Brings back your things after you die | Yes | |
 | Offers food, a totem or a spare tool | Yes | |
 | Buys from villagers and sells to them, at the best price it knows | Yes | |
-| Warns you about danger | No | |
+| Warns you about danger you haven't seen, such as a creeper behind you | Yes | |
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
 | Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
@@ -323,6 +323,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `autoChores` | `false` to stop it doing chores around home when it has nothing to do. The console has this under **Settings**. |
+| `warnPlayers` | `false` to stop it warning the players it listens to or follows about danger they don't see. The console has this under **Settings**. |
 | `replantTrees` | `false` to stop it planting trees again where it has cut them |
 | `plansFolder` | Where the building plans are |
 | `onlyOreInSight` | `false` to go straight to ore hidden in the rock, which is quicker. Otherwise it only mines ore it has seen, as a player has to. The console has this under **Settings**. |

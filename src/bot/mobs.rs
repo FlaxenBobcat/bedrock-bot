@@ -71,6 +71,11 @@ impl Mind {
         }
     }
 
+    /// A creeper whose fuse burns.
+    pub(super) fn is_lit(&self) -> bool {
+        self.blast.is_some()
+    }
+
     /// When its next shot goes off, or the first and the last of several. All of this was measured on a real server.
     fn next_shots(&self, kind: &str) -> Option<(i64, i64)> {
         const PACE: i64 = 61;

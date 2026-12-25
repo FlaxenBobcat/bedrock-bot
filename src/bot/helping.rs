@@ -131,7 +131,7 @@ impl Bot {
     }
 
     /// Whether a player is one we look after: one we're with, or listen to, and not another bot.
-    fn is_with(&self, name: &str) -> bool {
+    pub(super) fn is_with(&self, name: &str) -> bool {
         let is_beside = self.course.following().as_deref() == Some(name) || self.course.ward().as_deref() == Some(name);
         is_beside || self.life.listeners.include(name) && !self.life.friends.include(name)
     }
