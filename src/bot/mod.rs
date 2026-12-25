@@ -28,6 +28,7 @@ mod fight;
 pub mod fish;
 mod food;
 pub mod gather;
+mod gaze;
 pub mod handover;
 pub mod hands;
 mod harvest;
@@ -143,6 +144,7 @@ pub struct Bot {
     pub position: Cell<Vec3>,
     pub body: RefCell<Body>,
     pub look: Cell<Look>,
+    gaze: gaze::Gaze,
     pub world: RefCell<World>,
     pub bag: Bag,
     planner: RefCell<Option<Arc<Planner>>>,
@@ -198,6 +200,7 @@ impl Bot {
             position: Cell::default(),
             body: RefCell::default(),
             look: Cell::default(),
+            gaze: gaze::Gaze::default(),
             world: RefCell::default(),
             bag: Bag::new(),
             planner: RefCell::default(),
@@ -574,8 +577,14 @@ impl Bot {
         self.survey_land();
         self.offer_help();
         self.warn_players();
-        let step = self.choose_step().unwrap_or_default();
+        let (step, urgent) = self.choose_step();
+        let mut step = step.unwrap_or_default();
         let drive = self.ride_along(&step);
+        // Look at what we're dealing with, or the way we're going.
+        match drive.and_then(|d| d.look) {
+            Some(ahead) => self.look.set(self.bashful(ahead)),
+            None => self.turn_head(&mut step, urgent),
+        }
         let floating = !self.is_dead.get() && !step.dive && self.in_water();
         let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, holding: step.sneak, slow: step.slow * self.pace() };
         if !self.is_dead.get() && drive.is_none() {
@@ -587,24 +596,25 @@ impl Bot {
             }
             moved.push_back(Moved { tick: self.tick.get(), push: step.push, how });
         }
-        // Look at what we're dealing with, or the way we're going.
-        let ahead = drive.and_then(|d| d.look);
-        self.look.set(self.bashful(ahead.or(step.look).unwrap_or(Look { pitch: 0.0, ..self.look.get() })));
         self.send_input(&step, floating, drive);
     }
 
     /// Staying alive comes first, then whatever we were told to do. But nothing interrupts a jump over a gap, or a move
-    /// that was ordered.
-    fn choose_step(self: &Rc<Self>) -> Option<Step> {
+    /// that was ordered. Also returns whether it's about staying alive.
+    fn choose_step(self: &Rc<Self>) -> (Option<Step>, bool) {
         if !self.is_mid_jump() && !self.moves.is_ordered() && !self.is_carried() {
             let step = self.survive_step();
             if step.is_some() {
-                return step;
+                return (step, true);
             }
         }
         if self.is_dead.get() {
-            return None;
+            return (None, false);
         }
+        (self.routine_step(), false)
+    }
+
+    fn routine_step(self: &Rc<Self>) -> Option<Step> {
         if let Some(step) = self.detour_step() {
             return Some(step);
         }

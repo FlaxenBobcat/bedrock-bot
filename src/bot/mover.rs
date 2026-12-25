@@ -201,6 +201,11 @@ impl Mover {
         self.is_going() && self.leaping.get() && tick - self.last_tick.get() < 5
     }
 
+    /// On a jump over a gap or the run-up to one.
+    pub fn is_leaping(&self) -> bool {
+        self.is_going() && self.current().is_some_and(|s| s.kind == Move::Gap)
+    }
+
     /// The step we're on, for whoever is curious.
     pub fn current(&self) -> Option<RouteStep> {
         self.path.borrow().get(self.index.get()).cloned()

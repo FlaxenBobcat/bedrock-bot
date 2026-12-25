@@ -53,6 +53,11 @@ impl Moves {
         self.is_going() && self.mover.is_jumping(tick)
     }
 
+    /// On a jump over a gap or the run-up to one.
+    pub fn is_leaping(&self) -> bool {
+        self.mover.is_leaping()
+    }
+
     pub fn stop(&self) {
         self.mover.stop();
         self.going.take();

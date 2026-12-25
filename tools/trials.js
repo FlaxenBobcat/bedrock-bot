@@ -9,6 +9,7 @@ const NIGHT = { time: 'midnight', rules: { domobspawning: true } }
 
 const sum = (counts, test) => Object.entries(counts || {}).reduce((n, [k, v]) => test.test(k) ? n + v : n, 0)
 const has = (item, n = 1) => async (c) => { const got = await c.count(item); return { ok: got >= n, note: `${got} of ${n}` } }
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 const no = (what) => { throw new Error(what) }
 const alive = async (c) => { const t = await c.tally(); if (t.deaths?.length) no(`it died: ${t.deaths[0].by || t.deaths[0].cause}`) }
 const field = async (c) => { // 80 ripe wheat round a block of water
@@ -105,6 +106,22 @@ module.exports = {
     about: 'Goes 100 blocks over real land and stands there, as the server sees it',
     land: true, seconds: 180, kit: { dirt: 32 }, order: async (c) => c.order('goto', c.at(100)[0], c.at(0, 0, 20)[2]),
     check: async (c) => { const d = await c.far(100, 20); return { ok: d < 2, note: `${d.toFixed(0)} blocks to go` } }, after: alive
+  },
+  turns: {
+    about: 'Walks to and fro and digs dirt: its head never turns more than 60 degrees in a tick. The score is how often it did',
+    pad: { half: 20 }, kit: { stone_shovel: 1 }, seconds: 60, higher: false,
+    order: async (c) => {
+      await c.see('forget', c.bot.name)
+      for (const [x, z] of [[9, 0], [-9, 3], [-9, -8], [8, 8]]) { await c.order('goto', ...c.at(x, 0, z)); for (let i = 0; i < 30 && await c.far(x, z) > 2; i++) await sleep(500) }
+      await c.order('mine', 'dirt', '8')
+    },
+    check: async (c) => { const t = await c.tally(); return { ok: await c.count('dirt') >= 8, score: t.jerks, note: `most in a tick ${t.mostTurn.toFixed(0)}, ${t.jerks} jerks` } }
+  },
+  idle: {
+    about: 'Left alone for 20 seconds it looks around, and stays where it is. The score is the degrees it turned its head',
+    seconds: 40, higher: true, long: true, order: async (c) => { await c.see('forget', c.bot.name); c.from = Date.now() },
+    check: async (c) => { const t = await c.tally(); return { ok: Date.now() - c.from > 20000 && t.turned > 60, score: Math.round(t.turned), note: `turned ${t.turned.toFixed(0)}, walked ${t.walked.toFixed(1)}` } },
+    after: async (c) => { if ((await c.tally()).walked > 1) no('it walked off') }
   },
   gap: {
     about: 'Crosses a gap of 8 with blocks in its bag, and never falls',

@@ -250,7 +250,7 @@ impl Bot {
                 };
                 (vec3(x, y + EYE, z), None)
             }
-            None => asker.map_or((me, Some(self.look.get().yaw)), |p| (p.pos, p.yaw)),
+            None => asker.map_or((me, Some(self.facing())), |p| (p.pos, p.yaw)),
         };
         if self.world.borrow().dimension > NETHER {
             return self.refuse("A portal doesn't work in the End.");

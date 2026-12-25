@@ -270,6 +270,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Getting around** | | |
 | Walks, digs, bridges and climbs | Yes | |
 | Follows a player | Yes | |
+| Turns its head smoothly, and looks around when idle | Yes | |
 | Looks for a player it has lost sight of | Yes | |
 | Remembers named places | Yes | |
 | Leads you to a place | Yes | |
