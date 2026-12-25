@@ -755,6 +755,8 @@ enum Verb {
     Duel,
     Hunt,
     Hungry,
+    /// Food of any kind, for the bot to keep.
+    Food,
     Plan,
     Teleport,
     Build,
@@ -780,7 +782,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 49] = [
+const VERBS: [(Verb, &str); 50] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -853,6 +855,10 @@ const VERBS: [(Verb, &str); 49] = [
     (Verb::Duel, "fight me|i want to fight|duel|duel me|spar|spar with me|practice fight|1v1|1v1 me|pvp|pvp me|fight"),
     (Verb::Hunt, "kill|hunt|slay"),
     (Verb::Hungry, "feed me|get me something to eat|bring me something to eat|i need something to eat|i am hungry|i am starving|hungry"),
+    (
+        Verb::Food,
+        "stock up on food|look for food|look for some food|find and gather food|gather up food|find something to eat|get something to eat|look for something to eat",
+    ),
     (
         Verb::Plan,
         "how do i get|how do you get|how do you make|how do i make|how would you get|how to get|how to make|what do you need for|what would it take to get|plan",
@@ -1336,6 +1342,7 @@ impl Plan {
             Verb::Forget if is_any(rest, &["it", "that", "about it"]) => self.push(order(&["stop"])),
             Verb::Forget => self.note("forget", rest, "Forget what? Say \"forget the village\".")?,
             Verb::Lead => self.lead(phrase, rest, ears)?,
+            Verb::Food => self.push(order(&["food"])),
             Verb::Harvest => self.push(order(&["harvest"])),
             Verb::Deposit => self.push(order(&["deposit"])),
             Verb::Store => self.push(order(&["store"])),
@@ -1618,6 +1625,12 @@ impl Plan {
                 Some(name) => self.push(order(&["bring", token, &count.unwrap_or_else(|| usual(token)).to_string(), &name])),
                 None => self.push(order(&["take", token, &count.unwrap_or(64).to_string()])),
             }
+            return Ok(());
+        }
+        // "gather some food" is any kind, and as much as is worth a trip. For somebody else it's a meal.
+        if rest.join(" ") == "food" && count.is_none() && to.is_none() {
+            self.push(order(&["food"]));
+            self.got.push((self.orders.len() - 1, token, usual(token)));
             return Ok(());
         }
         // "a steak" is one, "steak" is a meal or a few.
@@ -2051,7 +2064,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         !words.is_empty() && (ears.item)(&words.join("_").to_lowercase()).is_some()
     };
     match name.to_lowercase().as_str() {
-        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
+        "help" | "pos" | "map" | "status" | "surface" | "harvest" | "food" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
         "say" | "move" | "area" => true,
         "enchant" | "brew" => !args.is_empty(),
         "skill" => matches!(args, [] | ["on" | "off"]),
