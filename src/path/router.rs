@@ -140,6 +140,8 @@ pub struct Options {
     pub dive: bool,
     /// Touch nothing near a building.
     pub careful: bool,
+    /// Dig beside water too, for whoever is shut in with it.
+    pub flood: bool,
     pub dig_penalty: f64,
     /// How many blocks we can put down.
     pub blocks: u16,
@@ -168,6 +170,7 @@ impl Default for Options {
             dig: false,
             dive: false,
             careful: false,
+            flood: false,
             dig_penalty: 2.0,
             blocks: 0,
             place_penalty: 8.0,
@@ -342,7 +345,7 @@ impl Digging<'_> {
         for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
             match w.kind(x + dx, y + dy, z + dz) {
                 // A torch on its own is how a mine is lit, not a building.
-                Some(n) if !(dy >= 0 && n.water || n.lava || o.careful && n.built && n.name != "torch") => {}
+                Some(n) if !(dy >= 0 && n.water && !o.flood || n.lava || o.careful && n.built && n.name != "torch") => {}
                 _ => return NEVER,
             }
         }
@@ -891,6 +894,11 @@ impl Search {
         Route { steps, partial: false, left: 0.0 }
     }
 
+    /// It looked at so few places that we must be shut in.
+    pub fn is_shut_in(&self) -> bool {
+        self.total < 60
+    }
+
     pub fn stats(&self) -> String {
         format!("{} looked at, {} ms", self.total, self.spent.as_millis())
     }
@@ -986,6 +994,21 @@ mod tests {
         let steps = route(&world, pos(10, 47, 10), options, |p| p.y == 61);
         assert!(steps.iter().all(|s| s.dig == 0));
         assert!(steps.iter().any(|s| s.at == pos(8, 45, 10)));
+    }
+
+    #[test]
+    fn digs_beside_water_only_when_told_to() {
+        // Shut in with our feet in the water, and all rock about us touches it. The lake is on the other side.
+        let world = rock(&[("water", [10, 45, 10], [11, 45, 10]), ("air", [10, 46, 10], [10, 46, 10]), ("water", [11, 46, 10], [11, 47, 10]), ("water", [12, 47, 10], [12, 60, 10])]);
+        let search = |flood| {
+            let goal = Goal { reached: Rc::new(|p: Pos| p.y == 61), guess: Rc::new(|_| 0.0) };
+            let options = Options { dig: true, flood, ..Default::default() };
+            let mut search = Search::new(pos(10, 45, 10), goal, options, Rc::new(|_| 12.0));
+            let Turn::Done(route) = search.run(&world, &Own::default(), Duration::from_secs(60)) else { panic!("still looking") };
+            (route.is_some_and(|r| !r.partial), search.is_shut_in())
+        };
+        assert_eq!(search(false), (false, true));
+        assert!(search(true).0);
     }
 
     #[test]
