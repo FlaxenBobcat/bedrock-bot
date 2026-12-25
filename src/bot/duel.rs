@@ -1,6 +1,7 @@
 //! Duels: with whom, until when, and how to fight one opponent. Against several, see `outnumbered`.
 
 use std::cell::{Cell, RefCell};
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -44,6 +45,14 @@ const BROKEN_TICKS: i64 = 90;
 /// A swing lowers a shield for so many ticks. An answer to one of theirs comes within so many.
 const SHIELD_DOWN: i64 = 6;
 const ANSWER: i64 = 4;
+/// Two who both wait behind their shields never get anywhere. After so many ticks without harm to either, at least and at
+/// most, one of us strikes anyway. Drawn anew each time, or both would do it at once. Once a duel has gone on for so long,
+/// there's hardly any waiting left.
+const LULL: RangeInclusive<i64> = 10..=35;
+const SHORT_LULL: RangeInclusive<i64> = 0..=10;
+const DRAGS_ON: i64 = 1200;
+/// With crystals about, whoever strikes first mostly loses, so they get much longer to do it.
+const CRYSTAL_LULL: RangeInclusive<i64> = 100..=300;
 /// How long it takes someone to eat something.
 const MEAL: i64 = 32;
 /// Someone near us with their shield down is about to swing. How long we wait for that.
@@ -57,6 +66,14 @@ struct Bait {
     id: u64,
     till: i64,
     seen: i64,
+}
+
+/// Nobody has been hurt for a while: what they have left, when we were last hurt, and until when that's all right.
+#[derive(Clone, Copy, Default)]
+struct Lull {
+    left: f64,
+    hurt: i64,
+    till: i64,
 }
 
 /// Running after someone who keeps their distance or shoots.
@@ -110,6 +127,7 @@ pub struct Duel {
     lured: Cell<Option<i64>>,
     /// When we last hit their raised shield, or they had it down.
     tapped: Cell<Option<i64>>,
+    lull: Cell<Lull>,
     /// Ticks they've been hiding behind theirs.
     hiding: Cell<i64>,
     baited: Cell<Option<Bait>>,
@@ -154,6 +172,7 @@ impl Duel {
             countered: Cell::new(LONG_AGO),
             lured: Cell::default(),
             tapped: Cell::default(),
+            lull: Cell::default(),
             hiding: Cell::default(),
             baited: Cell::default(),
             archer: Cell::default(),
@@ -471,6 +490,7 @@ impl Bot {
         let Some(duel) = self.survival.duel() else { return Step::default() };
         self.read_manner(&duel);
         self.begin_fight(&foe);
+        self.mind_lull(&duel, &foe);
         if duel.to_death {
             self.ready_off_hand(&duel);
             // The totems at hand are used up: more from the bag.
@@ -484,7 +504,7 @@ impl Bot {
         let glimpse = if is_down { self.mind_crystals(&duel.blasts, &foe).or_else(|| self.place_cart(&duel.carts, &foe)) } else { None };
         let own = self.pearl_back(&duel.pearls).or_else(|| if is_free { self.special_way(&duel, &foe) } else { None });
         let step = own.unwrap_or_else(|| self.duel_step(&duel, foe));
-        let stays_low = duel.is_all_out() && foe.far < 4.5 && self.bag.has("end_crystal").is_some();
+        let stays_low = duel.is_all_out() && !self.is_restless(&duel) && foe.far < 4.5 && self.bag.has("end_crystal").is_some();
         glance(self.spanned(&duel, step), glimpse, stays_low)
     }
 
@@ -560,6 +580,30 @@ impl Bot {
     }
 
     // ---- Shields ----
+
+    /// Until when to wait for them this time.
+    fn next_lull(&self, duel: &Duel) -> i64 {
+        let tick = self.tick.get();
+        let has_crystals = self.bag.has("end_crystal").is_some() || duel.blasts.are_expected(tick);
+        tick + rand::random_range(match tick - duel.starts > DRAGS_ON {
+            _ if has_crystals => CRYSTAL_LULL,
+            true => SHORT_LULL,
+            false => LULL,
+        })
+    }
+
+    /// Notices when one of us has been hurt: then there's no need to force anything for a while.
+    fn mind_lull(&self, duel: &Duel, foe: &Foe) {
+        let (hurt, lull) = (self.senses.hurt.get(), duel.lull.get());
+        let is_over = lull.till == 0 || foe.left < lull.left || hurt != lull.hurt;
+        let till = if is_over { self.next_lull(duel) } else { lull.till };
+        duel.lull.set(Lull { left: foe.left, hurt, till });
+    }
+
+    /// It's a standoff, and up to us to end it.
+    pub(super) fn is_restless(&self, duel: &Duel) -> bool {
+        duel.is_all_out() && duel.post.is_none() && self.tick.get() > duel.lull.get().till
+    }
 
     /// The slot of an axe to break a shield with, if theirs is up and we haven't just broken it.
     pub(super) fn axe_for(&self, duel: &Duel, foe: &Foe) -> Option<usize> {
@@ -643,6 +687,20 @@ impl Bot {
             duel.waiting.set(Some(tick));
             self.attack(foe, Some(duel));
             return Some(self.draw_back(foe, look));
+        }
+        if self.is_restless(duel) {
+            // Our swing opens our own shield too, so away again at once.
+            if is_in_reach && !self.is_climbing(&s) {
+                duel.lull.set(Lull { till: self.next_lull(duel), ..duel.lull.get() });
+                self.attack(foe, Some(duel));
+                return Some(self.draw_back(foe, look));
+            }
+            // Obsidian may be in the way: over it, or round it.
+            if (foe.far > SKILLED_REACH || !self.can_see(foe.at))
+                && let Some(way) = self.charge(foe.at, look, true)
+            {
+                return Some(Step { jump: way.jump, ..behind_shield(look, way.push) });
+            }
         }
         let waiting = duel.waiting.get().filter(|_| tick - duel.countered.get() <= 20).unwrap_or(tick);
         duel.waiting.set(Some(waiting));
