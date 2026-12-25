@@ -326,6 +326,7 @@ impl Wish {
                     _ => Err("Choose the best or the cheapest.".into()),
                 }
             }
+            "repair" => once("Repair its gear".into(), vec![Step::order("repair", &[])]),
             "brew" => {
                 let count = whole(&self.count, "The amount", 1, brew::MOST)?.to_string();
                 let words = [self.potion.as_str(), &self.form, if self.splash { "splash" } else { "" }, &count];

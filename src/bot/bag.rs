@@ -777,6 +777,10 @@ impl Bot {
             Then::Told { made, answer } => {
                 if ok {
                     bag.note_changes(r, made.as_ref());
+                    // How worn it is now, for one, only the server knows.
+                    if made.is_some_and(|m| m.extra != Item::default().extra) {
+                        self.refresh_bag();
+                    }
                     self.log(format!("Inventory: {what}"));
                 } else {
                     self.log(format!("Inventory: the server refused: {what} ({})", r.status));

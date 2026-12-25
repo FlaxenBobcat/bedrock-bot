@@ -148,6 +148,7 @@ pub mod screen {
     pub const FURNACE: i32 = 2;
     pub const ENCHANTING: i32 = 3;
     pub const BREWING: i32 = 4;
+    pub const ANVIL: i32 = 5;
     pub const TRADING: i32 = 15;
     pub const BLAST_FURNACE: i32 = 27;
     pub const SMOKER: i32 = 28;
@@ -310,7 +311,8 @@ pub enum Event<'a> {
     /// How far along something in an open screen is: which of its numbers, and what it is now.
     ContainerData { property: i32, value: i32 },
     ItemRegistry(Vec<(String, i32)>),
-    Crafting(Vec<Recipe>),
+    /// `repair`: the number of the recipe that makes one worn item out of two.
+    Crafting { recipes: Vec<Recipe>, repair: Option<u32> },
     Offers(Vec<Offer>),
     Responses(Vec<Response>),
     PlayerList(Vec<PlayerRecord>),
@@ -425,7 +427,10 @@ pub fn read<'a>(packet: &'a [u8]) -> Read<Option<Event<'a>>> {
             r.i8()?;
             Event::ContainerData { property: r.zigzag32()?, value: r.zigzag32()? }
         }
-        52 => Event::Crafting(crafting(r)?),
+        52 => {
+            let recipes = crafting(r)?;
+            Event::Crafting { recipes, repair: repair_recipe(r).unwrap_or(None) }
+        }
         58 => level_chunk(r)?,
         61 => Event::ChangeDimension { dimension: r.zigzag32()?, position: r.vec3()?, respawn: r.bool()?, loading_screen: r.option(Reader::lu32)? },
         63 => Event::PlayerList(player_list(r)?),
@@ -788,6 +793,13 @@ fn crafting(r: &mut Reader) -> Read<Vec<Recipe>> {
     Ok(recipes)
 }
 
+/// Finds the recipe for repairing among the ones that go by a fixed number of 16 bytes. They come after those above.
+fn repair_recipe(r: &mut Reader) -> Read<Option<u32>> {
+    const REPAIR: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+    let all = r.list(|r| Ok((r.bytes(16)? == REPAIR, r.varint()?)))?;
+    Ok(all.into_iter().find(|a| a.0).map(|a| a.1))
+}
+
 fn player_list(r: &mut Reader) -> Read<Vec<PlayerRecord>> {
     let mut records = Vec::new();
     for _ in 0..r.varint()? {
@@ -872,6 +884,13 @@ mod tests {
         let Ok(Some(Event::Trades { window, level, who, title, offers })) = read(&packet) else { panic!("no offers") };
         assert_eq!((window, level, who, title.as_str()), (3, 1, -2, "entity.villager.librari"));
         assert_eq!(offers, Tag::Compound(Vec::new()));
+    }
+
+    #[test]
+    fn finds_the_recipe_for_repairing() {
+        let list = [&[2][..], &[7; 16], &[5], &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], &[0xb6, 0x16]].concat();
+        assert_eq!(repair_recipe(&mut Reader::new(&list)).ok(), Some(Some(2870)));
+        assert_eq!(repair_recipe(&mut Reader::new(&[0])).ok(), Some(None));
     }
 
     #[test]

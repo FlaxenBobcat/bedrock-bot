@@ -50,6 +50,7 @@ pub mod places;
 pub mod planner;
 mod potions;
 mod raid;
+mod repair;
 pub mod report;
 mod retreat;
 pub mod returning;
@@ -331,7 +332,8 @@ impl Bot {
             Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
             Event::EntityEvent { id, event: entity_event::RESPAWN, .. } => self.owed.came_back(id, self.tick.get()),
             Event::ItemRegistry(items) => self.bag.learn_names(&items),
-            Event::Crafting(recipes) => {
+            Event::Crafting { recipes, repair } => {
+                self.work.repairs.recipe.set(repair);
                 self.planner.replace(Some(Planner::shared(&recipes, self.bag.names())));
             }
             Event::Time(time) => self.work.time.set(Some((time, self.tick.get()))),

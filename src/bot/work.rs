@@ -141,6 +141,7 @@ pub struct Work {
     pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,
     pub(super) sentry: super::sentry::Memory,
+    pub(super) repairs: super::repair::Memory,
     pub(super) stumps: super::trees::Stumps,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,

@@ -196,6 +196,7 @@ const TYPES = [
   { id: 'sell', name: 'Sell to villagers', fields: ['item', 'count'], hint: 'Goes to the villager that pays the most.' },
   { id: 'villagers', name: 'See what villagers sell', fields: [], hint: 'Goes round the villagers nearby and remembers what each of them buys and sells.' },
   { id: 'enchant', name: 'Enchant', fields: ['item', 'offer'], hint: 'Uses an enchanting table nearby or at home. The item and the lapis lazuli come out of its bag or the chests at home, and the levels are its own.' },
+  { id: 'repair', name: 'Repair gear', fields: [], hint: 'Makes one out of two worn ones, or uses an anvil nearby or at home. The material comes out of its bag or the chests at home, and the anvil costs it levels.' },
   { id: 'brew', name: 'Brew potions', fields: ['potion', 'form', 'count', 'splash'], hint: 'Uses a brewing stand nearby or at home. The ingredients, glass bottles and blaze powder come out of its bag or the chests at home, and it fills the bottles at water nearby.' },
   { id: 'surface', name: 'Dig to the surface', fields: [] },
   { id: 'spar', name: 'Practice fight', fields: ['until'], hint: 'The two bots fight each other.' }

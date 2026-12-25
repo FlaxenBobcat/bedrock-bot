@@ -107,6 +107,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `nether`, `overworld` | Goes through a portal to the Nether, or back |
 | `portal [at x y z]` | Builds a Nether portal near you, or near a place, and lights it. `portal go` goes through the nearest one, and `portal list` says which it knows. |
 | `enchant <item> [with <enchantment>]` | Enchants an item at a table nearby or at home, with the best offer it has the levels for. Say `cheap` for the cheapest instead. |
+| `repair [item]` | Repairs worn gear: all of it, one item, or your choice of `armour`, `tools` or `weapons` |
 | `brew <potion> [long/strong] [splash] [count]` | Brews up to 12 potions at a brewing stand nearby or at home, such as `brew strong healing 3` |
 | `guard [player]` | Protects a player from mobs |
 | `guard home [blocks]` | Guards the home chest and 24 blocks around it, or as far as you say (4 to 48). `guard here`, `guard at <x> <y> <z>` and `guard place <name>` do the same for another spot |
@@ -146,6 +147,14 @@ Say `Rex, enchant your pickaxe with fortune`, or just `enchant your pickaxe` for
 
 The table decides what's on offer. If it doesn't have the enchantment you asked for, the bot says what it does have. Enchanting something else first, such as a book with `enchant book cheap`, changes the offers.
 
+### Repairing gear
+
+Say `Rex, repair your gear`, or name something, as in `repair your diamond pickaxe`. Two worn ones of the same plain item become one, which costs nothing and can be done anywhere. For anything else the bot uses an anvil within 48 blocks, or one near its home chest. There it uses the material the item is made of, such as diamonds for a diamond pickaxe, from its bag or the chests at home, and pays with its own levels. As for any player, an anvil breaks after a while. Things like bows, tridents and fishing rods have no such material, so they need a second worn one.
+
+Enchantments and names stay on the item. The bot never uses up anything enchanted, named or held for a player to repair something else. `repair` without a name leaves out what's hardly worn, and plain wooden and stone things. To get your own gear repaired, give it to the bot, have it do the repair and ask for it back.
+
+A bot near its home chest also repairs its gear by itself when it has nothing to do, once something is half worn. It leaves out what's cheaper to make again, things with Mending, and anything that takes netherite.
+
 ### Brewing
 
 Say `Rex, brew 3 healing potions`. The bot uses a brewing stand within 48 blocks, or one near its home chest, if there's nothing in it already. It takes the ingredients from its bag or the chests at home, with nether wart and glass bottles or water bottles, fills the bottles at water nearby, and waits at the stand until they're done. Each step takes 20 seconds. If something is missing, it says what before it starts. Tell it to stop and it takes its bottles back out.
@@ -156,6 +165,7 @@ It can brew healing, regeneration, strength, swiftness, fire resistance, night v
 
 After two minutes with nothing to do, a bot within 48 blocks of its home chest looks for something useful to do there. It only does this by day, and only when it's healthy and has room in its bag:
 
+- **Worn gear:** repairs its own, as described above.
 - **Crops:** harvests what's ripe within 32 blocks, plants it again and puts the harvest in the chests.
 - **Dark spots:** puts up to 24 torches at a time where mobs could spawn, up to 16 blocks from the chest. It uses the torches it has or finds in the chests. If you take one away, it won't put another there until the console is restarted.
 - **Running low:** gets more when the chests have fewer than 32 logs, 64 cobblestone or 16 torches. It gets those at least 40 blocks from home, so it leaves no holes in your garden.
@@ -278,7 +288,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Mines only ore it has seen | Yes | |
 | Enchants gear at an enchanting table | Yes | |
 | Brews potions at a brewing stand | Yes | |
-| Repairs gear | No | |
+| Repairs worn gear | Yes | |
 | **Farming and storage** | | |
 | Harvests and plants crops | Yes | |
 | Collects an item and stores it in its chest | Yes | |
