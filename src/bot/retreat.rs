@@ -44,6 +44,8 @@ const QUIET: i64 = 100;
 const PATIENCE: i64 = 3600;
 /// The same with nothing to eat, when waiting does no good.
 const HOPELESS: i64 = 600;
+/// Runs to another bot in good armour for so long before it hides after all.
+const TO_HELP: i64 = 100;
 /// With no more health than this, one more hit of anything may be the end.
 const HARDLY_ANY: f64 = 6.0;
 
@@ -168,6 +170,9 @@ impl Bot {
         let hide = hide && tick >= retreat.no_hiding.get() && foes.iter().all(|f| f.kind != "warden") && !self.is_witch_near();
         // Fit, there's nothing to wait for in a hole: an archer that's out of reach then only needs getting away from.
         let hide = hide && is_badly_off && health < RECOVERED;
+        // Somebody close by can deal with them, so we make for them instead. Hardly alive, that's too much of a risk.
+        let is_new = tick - retreat.last.get() > STAND;
+        let hide = hide && !(health > HARDLY_ANY && self.help_near().is_some() && (is_new || tick - retreat.ran.get() <= TO_HELP));
         let can_build = hide && walls <= self.wall_count() as usize;
         if can_build || hide && has_time && self.can_dig_in() && self.dig_in_ticks() <= QUICK_DIG {
             self.log(format!("Too hurt to go on (health {}): {}", health.ceil(), if can_build { "walling up" } else { "digging in" }));
@@ -288,6 +293,7 @@ impl Bot {
                 self.click_beside(on, side);
                 self.world.borrow_mut().placed(p, self.tick.get());
                 self.life.own.borrow_mut().insert(p);
+                self.life.walls.add(self.world.borrow().dimension, p, self.bag.held_name(), at);
             } else if let Some(m) = crowd.iter().find(|m| m.far < 3.0 && m.can_be_hurt(self.tick.get()))
                 && self.tick.get() - self.survival.fight.last_attack.get() >= SWING_TICKS
             {

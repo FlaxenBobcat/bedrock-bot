@@ -81,6 +81,10 @@ impl Armour {
         all
     }
 
+    pub fn points(self) -> f64 {
+        self.points
+    }
+
     /// What gets through of a blow.
     fn after(self, harm: f64) -> f64 {
         let stops = (self.points - harm / (2.0 + self.toughness / 4.0)).clamp(self.points * 0.2, 20.0);
