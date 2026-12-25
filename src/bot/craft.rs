@@ -253,6 +253,7 @@ impl Bot {
                 None if self.count("furnace") == 0 && !running.is_empty() => break,
                 None => {
                     let p = self.place("furnace").await?;
+                    self.life.own.borrow_mut().insert(p);
                     self.open(p, screen::FURNACE).await?;
                     p
                 }
