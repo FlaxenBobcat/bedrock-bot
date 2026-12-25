@@ -29,6 +29,9 @@ const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 const CORNERS: [(i32, i32); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
 const DIAGONAL: f64 = 1.414;
 const NEVER: f64 = f64::INFINITY;
+/// Ticks we'd rather walk than come down on a field, and than dig beside the land that we were told to dig out.
+const TRAMPLES: f64 = 60.0;
+const OFF_THE_LAND: f64 = 200.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
@@ -151,6 +154,8 @@ pub struct Options {
     pub avoid: Vec<Pos>,
     /// Buildings: nothing in them is ever dug.
     pub keep: Rc<[Cuboid]>,
+    /// The land we're digging out: beside it we dig only if there's no other way.
+    pub land: Option<Cuboid>,
     /// What players stand on: digging it away would drop them.
     pub underfoot: FxHashSet<Pos>,
     /// Keep a block away from lava, fire and long drops where there's room, and off edges over them.
@@ -172,6 +177,7 @@ impl Default for Options {
             bad: FxHashMap::default(),
             avoid: Vec::new(),
             keep: Rc::default(),
+            land: None,
             underfoot: FxHashSet::default(),
             wary: false,
         }
@@ -341,6 +347,9 @@ impl Digging<'_> {
             }
         }
         let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k)) * self.slower.get() + 4.0 + o.dig_penalty;
+        if o.land.is_some_and(|l| !l.contains(pos(x, y, z))) {
+            t += OFF_THE_LAND;
+        }
         for i in 1..8 {
             if !w.kind(x, y + i, z).is_some_and(|k| k.falling) {
                 break;
@@ -379,6 +388,11 @@ impl Digging<'_> {
     fn expand(&self, c: From, price: f64, mut reach: impl FnMut(Move, Pos, f64, Need, More)) {
         let w = self.world;
         let o = self.options;
+        // Coming down on a field tramples it.
+        let mut reach = |kind: Move, to: Pos, cost: f64, need: Need, more: More| {
+            let tramples = matches!(kind, Move::Drop | Move::Gap) && w.kind(to.x, to.y - 1, to.z).is_some_and(|k| k.name == "farmland");
+            reach(kind, to, if tramples { cost + TRAMPLES } else { cost }, need, more);
+        };
         let Pos { x, y, z } = c.at;
         let k0 = w.kind(x, y, z);
         let wet = k0.is_some_and(|k| k.water);
@@ -997,6 +1011,37 @@ mod tests {
         let world = rock(&[("water", [5, 50, 5], [15, 60, 15])]);
         let steps = route(&world, pos(5, 60, 5), Options { dive: true, ..Default::default() }, |p| p.y == 50);
         assert_eq!(steps.len(), 10);
+    }
+
+    #[test]
+    fn a_route_goes_round_rather_than_drop_onto_a_field() {
+        // A step down along the whole way, with a field below it but for one place.
+        let world = rock(&[("air", [0, 60, 8], [31, 60, 31]), ("farmland", [0, 59, 8], [31, 59, 8]), ("stone", [13, 59, 8], [13, 59, 8])]);
+        let goal = Goal { reached: crate::path::goal_near(8, Some(60), 8, 0), guess: crate::path::guess_to(8, Some(60), 8) };
+        let mut search = Search::new(pos(8, 61, 4), goal, Options::default(), Rc::new(|_| NEVER));
+        let Turn::Done(Some(route)) = search.run(&world, &Own::default(), Duration::from_secs(1)) else { panic!("there's a way") };
+        assert!(route.steps.iter().filter(|s| s.kind == Move::Drop).all(|s| s.at.x == 13));
+    }
+
+    #[test]
+    fn beside_the_land_to_dig_out_a_route_digs_only_if_it_must() {
+        // A wall across the way, with an opening at its far end or none.
+        let digs = |opening: bool| {
+            let mut boxes = vec![("stone", [0, 61, 8], [31, 63, 8])];
+            if opening {
+                boxes.push(("air", [20, 61, 8], [20, 63, 8]));
+            }
+            let world = rock(&boxes);
+            let goal = Goal { reached: crate::path::goal_near(8, Some(61), 12, 0), guess: crate::path::guess_to(8, Some(61), 12) };
+            let land = Some(Cuboid { min: pos(0, 61, 11), max: pos(31, 64, 14) });
+            let mut search = Search::new(pos(8, 61, 4), goal, Options { dig: true, land, ..Default::default() }, Rc::new(|_| 10.0));
+            loop {
+                if let Turn::Done(route) = search.run(&world, &Own::default(), Duration::from_secs(1)) {
+                    return route.expect("there's a way").steps.iter().any(|s| s.at.z == 8 && s.at.x != 20);
+                }
+            }
+        };
+        assert!(!digs(true) && digs(false));
     }
 
     #[test]

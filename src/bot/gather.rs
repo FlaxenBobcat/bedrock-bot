@@ -66,6 +66,8 @@ pub struct Memory {
     pub farming: Cell<bool>,
     /// The land we keep to, whatever its height.
     field: Cell<Option<Cuboid>>,
+    /// The land we've been told to dig out.
+    digs: Cell<Option<Cuboid>>,
     /// The armour we make is our own, to be put on at once.
     pub dressing: Cell<bool>,
     /// How good a pickaxe we set out with. Without it we'd rather make another than go on digging by hand.
@@ -122,6 +124,21 @@ impl Memory {
     /// Whether a block is on the land we keep to, if any. An errand of our own may lead anywhere.
     pub(super) fn is_in_field(&self, p: Pos) -> bool {
         self.is_sparing() || self.field.get().is_none_or(|f| f.contains(pos(p.x, f.min.y, p.z)))
+    }
+
+    /// Digs only this land out, and beside it only if there's no other way, until the result is dropped.
+    pub(super) fn dig_out(&self, land: Cuboid) -> Field<'_> {
+        self.digs.set(Some(land));
+        Field(&self.digs)
+    }
+
+    /// The land we're digging out, if any. An errand of our own may lead anywhere.
+    pub(super) fn digs_out(&self) -> Option<Cuboid> {
+        self.digs.get().filter(|_| !self.is_sparing())
+    }
+
+    pub(super) fn may_dig_at(&self, p: Pos) -> bool {
+        self.digs_out().is_none_or(|land| land.contains(p))
     }
 
     /// Off on an errand of our own, until the result is dropped.

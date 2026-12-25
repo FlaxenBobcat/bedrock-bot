@@ -108,6 +108,7 @@ impl Bot {
             trip.options.place_penalty = 20.0;
             choose(&mut trip);
             trip.options.careful |= self.work.chores.is_careful();
+            trip.options.land = self.work.gather.digs_out();
             if self.work.pens.is_gentle() || self.work.sentry.is_gentle() {
                 (trip.options.dig, trip.build) = (false, false);
             }
