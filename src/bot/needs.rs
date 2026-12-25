@@ -15,6 +15,7 @@ use crate::game::data::data;
 use crate::game::kind::is_filler;
 use crate::game::physics::EYE;
 use crate::path::router::{Goal, Place};
+use crate::game::world::World;
 use crate::proto::packets::Clock;
 use crate::proto::{Pos, pos};
 
@@ -43,6 +44,7 @@ pub struct Next {
     pub(super) visit: Cell<i64>,
     shelter: Cell<i64>,
     roost: Cell<i64>,
+    snow: Cell<i64>,
     /// Whether we're to stay up on our tower.
     is_up: Cell<bool>,
 }
@@ -297,6 +299,31 @@ impl Bot {
             wait(40).await;
         }
         Ok(true)
+    }
+
+    /// With nothing to do in a hole in powder snow, which we've dug ourselves free in: gets out of there. Returns whether
+    /// it has set out for that.
+    pub(super) fn leave_snow(self: &Rc<Self>) -> bool {
+        let next = &self.work.gather.next.snow;
+        if self.tick.get() < next.get() {
+            return false;
+        }
+        next.set(self.tick.get() + 20);
+        let is_beside_snow = |world: &World, p: Pos| {
+            let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z)));
+            around.flat_map(|(x, z)| (-1..=1).map(move |y| pos(p.x + x, p.y + y, p.z + z))).any(|q| world.at(q).is_some_and(|k| k.name == "powder_snow"))
+        };
+        if !self.is_free() || self.life.stays_put.get() || !is_beside_snow(&self.world.borrow(), self.feet()) {
+            return false;
+        }
+        next.set(self.tick.get() + 600);
+        self.start_job("getting out of the snow", true, move |bot| async move {
+            let (b, at) = (bot.clone(), bot.feet());
+            let is_out = move |p: Pos| b.world.borrow().stand(p.x, p.y, p.z) && !is_beside_snow(&b.world.borrow(), p);
+            bot.travel(Goal::around(at, is_out), 3).await;
+            Ok(())
+        });
+        true
     }
 
     /// With nothing to do, no bed and no armour: spends the night up on a tower, behind walls that keep out arrows and

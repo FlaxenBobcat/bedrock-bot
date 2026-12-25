@@ -330,7 +330,9 @@ impl Digging<'_> {
         let o = self.options;
         // In a building only what we put up ourselves to stand on may go.
         let kept = o.underfoot.contains(&pos(x, y, z)) || !self.own.contains(&pos(x, y, z)) && o.keep.iter().any(|b| b.contains(pos(x, y, z)));
-        if !o.dig || !k.natural || k.water || k.danger || k.web || kept {
+        // Nobody can stand in powder snow, but it's quickly dug.
+        let is_snow = k.danger && k.name == "powder_snow";
+        if !o.dig || !k.natural && !is_snow || k.water || k.danger && !is_snow || k.web || kept {
             return NEVER;
         }
         if o.careful && k.maybe_built && !self.own.contains(&pos(x, y, z)) {

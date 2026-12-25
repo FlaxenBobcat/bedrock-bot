@@ -73,7 +73,7 @@ module.exports = {
   },
   larder: {
     about: 'Nothing to do for 5 minutes among 18 animals: 16 cooked meals, and two of each kind alive',
-    land: true, kit: { stone_sword: 1, stone_axe: 1, stone_pickaxe: 1, coal: 16, furnace: 1 }, settings: { survival: true }, seconds: 300, long: true,
+    land: true, kit: { stone_sword: 1, stone_axe: 1, stone_pickaxe: 1, coal: 16, furnace: 1 }, settings: { survival: true, autoFood: true }, seconds: 300, long: true,
     ready: async (c) => { let i = 0; for (const [animal, n] of [['cow', 6], ['pig', 4], ['sheep', 4], ['chicken', 4]]) for (let k = 0; k < n; k++, i++) await c.summon(animal, 6 + i % 6 * 2, 3, Math.floor(i / 6) * 4 - 4) },
     check: async (c) => { const [meals, t] = [await c.count(/^cooked_/), await c.tally()]; return { ok: meals >= 16, note: `${meals} of 16, killed ${JSON.stringify(t.killed)}` } },
     after: async (c) => { const k = (await c.tally()).killed || {}; for (const [animal, n] of [['cow', 4], ['pig', 2], ['sheep', 2], ['chicken', 2]]) if ((k[animal] || 0) > n) no(`it took ${k[animal]} of the ${n + 2} ${animal}s`) }
@@ -91,6 +91,6 @@ module.exports = {
   dieatlava: dies('Dies on the bank of a pool of lava', async (c) => {
     const x = c.at(24)[0]; const z = c.at(0, 0, 10)[2]
     const y = (await c.see('ground', x, z))?.y ?? c.origin[1]
-    await c.run(`fill ${x - 6} ${y - 1} ${z - 6} ${x + 6} ${y - 1} ${z + 6} stone`, `fill ${x - 6} ${y} ${z - 6} ${x + 6} ${y + 5} ${z + 6} air`, `fill ${x + 3} ${y - 1} ${z - 3} ${x + 6} ${y - 1} ${z + 3} lava`, `tp ${c.bot.name} ${x} ${y} ${z}`)
+    await c.run(`fill ${x - 6} ${y - 1} ${z - 6} ${x + 6} ${y - 1} ${z + 6} stone`, `fill ${x - 6} ${y} ${z - 6} ${x + 6} ${y + 5} ${z + 6} air`, `fill ${x + 5} ${y - 1} ${z - 3} ${x + 6} ${y - 1} ${z + 3} lava`, `tp ${c.bot.name} ${x} ${y} ${z}`)
   })
 }
