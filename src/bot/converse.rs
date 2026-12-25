@@ -9,6 +9,7 @@ use super::Bot;
 use super::life::End;
 use super::orders::NO_HOME;
 use super::talk::{self, Address, Doubt, Ears, Heard, Order, Question};
+use crate::proto::Pos;
 
 /// How long what someone says is taken for an answer to our question: a minute.
 const ANSWER_WITHIN: i64 = 1200;
@@ -38,6 +39,8 @@ struct Agenda {
     quiet: bool,
     /// The number of the order the step before began.
     order: u64,
+    /// The chest that was near when it was said, for "get some wood and put it in the chest": by then we may be far off.
+    chest: Option<Pos>,
 }
 
 struct Open {
@@ -245,7 +248,8 @@ impl Bot {
                 if let Some(why) = trouble(&orders, self.home().is_some()) {
                     return self.say(why);
                 }
-                *self.life.talk.agenda.borrow_mut() = Agenda { rest: arranged(orders), by: by.into(), quiet, order: 0 };
+                let chest = self.find_chest(self.find_player(by).map_or(self.position.get(), |p| p.pos));
+                *self.life.talk.agenda.borrow_mut() = Agenda { rest: arranged(orders), by: by.into(), quiet, order: 0, chest };
                 self.next_step();
                 if let Some(note) = note {
                     // Ahead of what's being done: a page only shows the last thing said.
@@ -292,6 +296,12 @@ impl Bot {
                 }
             }
         }
+    }
+
+    /// The chest that was near when the sentence was said that we're carrying out.
+    pub(super) fn chest_meant(&self) -> Option<Pos> {
+        let agenda = self.life.talk.agenda.borrow();
+        agenda.chest.filter(|_| agenda.order == self.life.order())
     }
 
     /// Goes on with the rest of a sentence when the step before is over.
