@@ -180,7 +180,7 @@ Say `Rex, tame a wolf`. The bot looks for one if there's none in sight.
 
 - Wolves take bones, cats take raw cod or salmon, and parrots take seeds. The bot uses what's in its bag or the chests at home, and otherwise goes and gets some.
 - Horses, donkeys, mules and llamas take no food. The bot gets on until they stop throwing it off. After that anyone can ride a horse, donkey or mule with a saddle.
-- A wolf, cat or parrot belongs to the bot that tamed it, and the game has no way to pass it on to you. It follows that bot. Say `Rex, tell your pets to stay` to leave them somewhere.
+- A wolf, cat or parrot belongs to the bot that tamed it, and the game has no way to pass it on to you. It follows that bot. Say `Rex, tell your pets to stay` to leave them somewhere. A parrot likes to sit on the bot's shoulder, and the bot steps down from two blocks of dirt or the like to get it off.
 
 It leaves alone animals that are tame already, have a name, or are on a lead.
 
