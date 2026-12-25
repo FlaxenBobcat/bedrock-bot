@@ -311,7 +311,7 @@ impl Bot {
         if self.in_water() || self.is_in_building(self.feet()) || self.is_built_around(self.feet(), 6, -3..=4) {
             return false;
         }
-        next.set(self.tick.get() + 1200);
+        next.set(self.tick.get() + 400);
         self.start_job("spending the night up high", true, move |bot| async move {
             bot.spend_night_up_high().await;
             Ok(())

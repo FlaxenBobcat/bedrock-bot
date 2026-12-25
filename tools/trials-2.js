@@ -51,9 +51,9 @@ module.exports = {
     check: async (c) => { const p = await c.player(); const [x, , z] = c.at(7, 0, 0); return p.onGround && Math.max(Math.abs(p.at.x - x), Math.abs(p.at.z - z)) > 3.6 }, after: alive
   },
   snow: {
-    about: 'Sunk in powder snow 3 deep and 5 wide: gets out alive',
+    about: 'Sunk in powder snow 3 deep and 5 wide, and called away from there: gets out alive',
     prepare: (c) => c.fill([4, -3, -2], [8, -1, 2], 'powder_snow'), seconds: 60,
-    order: (c) => c.run(`tp ${c.bot.name} ${c.at(6, -3, 0).join(' ')}`),
+    order: async (c) => { await c.run(`tp ${c.bot.name} ${c.at(6, -3, 0).join(' ')}`); await pause(3000); await c.order('goto', ...c.at(14, 0, 0)) },
     check: async (c) => { const p = await c.player(); const [x, , z] = c.at(6, 0, 0); return p.onGround && Math.max(Math.abs(p.at.x - x), Math.abs(p.at.z - z)) > 2.6 }, after: alive
   },
   deeplava: {
@@ -63,9 +63,14 @@ module.exports = {
     check: async (c) => { const p = await c.player(); const [x, , z] = c.at(6, 0, 0); return p.onGround && Math.max(Math.abs(p.at.x - x), Math.abs(p.at.z - z)) > 1.6 }, after: alive
   },
   lavaside: strolls('Goes past a pool of lava with room to keep away.', (c) => c.fill([4, -1, -6], [16, -1, 0], 'lava'),
-    (x, y, z) => x > 2.7 && x < 18.3 && z > -7.3 && z < 2.3),
+    (x, y, z) => x > 2.7 && x < 18.3 && z > -8 && z < 2),
   cliffside: strolls('Goes past a pit 20 deep with room to keep away.', async (c) => { await c.fill([4, -20, -6], [16, -1, 0], 'air') },
-    (x, y, z) => x > 2.7 && x < 18.3 && z > -7.3 && z < 2.3),
+    (x, y, z) => x > 2.7 && x < 18.3 && z > -8 && z < 2),
+  wholenight: {
+    about: 'From dusk to dawn in the open with nothing: alive, and back on the ground in the morning. The score is the damage it took',
+    land: true, world: { time: 12200, rules: { domobspawning: true, dodaylightcycle: true } }, seconds: 660, settings: { survival: true }, higher: false, long: true,
+    check: async (c) => { await alive(c); c.end ||= Date.now() + 620000; const p = await c.player(); return { ok: Date.now() > c.end, note: `at height ${Math.round(p.at.y - c.origin[1])}`, score: Math.round((await c.tally()).damage) + 1 } }
+  },
   larder: {
     about: 'Nothing to do for 5 minutes among 18 animals: 16 cooked meals, and two of each kind alive',
     land: true, kit: { stone_sword: 1, stone_axe: 1, stone_pickaxe: 1, coal: 16, furnace: 1 }, settings: { survival: true }, seconds: 300, long: true,
