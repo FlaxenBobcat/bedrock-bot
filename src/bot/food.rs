@@ -193,7 +193,9 @@ impl Bot {
 
     /// What we could make a meal of, and how many meals.
     fn dishes(&self) -> impl Iterator<Item = (&'static Dish, i32)> {
-        let is_ours = |d: &&Dish| !self.is_ordered(d.raw) && !self.is_ordered(d.meal);
+        // The beef for eight ordered steaks is meat too, and not ours to cook on top of them.
+        let ordered = self.work.gather.ordered.borrow().clone();
+        let is_ours = move |d: &&Dish| ![d.raw, d.meal].iter().any(|n| is_among(&ordered, n) || ordered.iter().any(|t| fits(n, t)));
         DISHES.iter().filter(is_ours).map(|d| (d, (self.count(d.raw) - self.kept_feed(d.raw)).max(0) / d.takes)).filter(|d| d.1 > 0)
     }
 

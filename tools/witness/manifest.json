@@ -1,0 +1,6 @@
+{
+  "format_version": 2,
+  "header": { "name": "Witness", "description": "Tells the test tools what is really true in the world", "uuid": "6f0c1c1e-5a0b-4c57-9a53-3a4d2d1b7a10", "version": [1, 0, 0], "min_engine_version": [1, 21, 0] },
+  "modules": [{ "type": "script", "language": "javascript", "uuid": "0a4c5b5c-8d0e-4a0c-8f3e-9d0f6a4be411", "version": [1, 0, 0], "entry": "scripts/main.js" }],
+  "dependencies": [{ "module_name": "@minecraft/server", "version": "2.0.0" }]
+}
