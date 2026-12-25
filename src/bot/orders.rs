@@ -16,10 +16,11 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 46] = [
+pub const FROM_PANEL: [&str; 47] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
     "breed", "light", "ride", "tame", "pets", "enchant", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
+    "food",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -234,6 +235,7 @@ impl Bot {
                 self.stand_down("starting a job");
                 self.start_job("harvesting", true, |bot| async move { bot.harvest().await });
             }
+            "food" => self.order_food(),
             "plant" => self.order_plant(args),
             "pen" => self.order_pen(args, sender),
             "breed" => self.order_breed(args),
@@ -314,6 +316,7 @@ impl Bot {
             "sell <item> [count]",
             "chests",
             "harvest",
+            "food",
             "fish [count]",
             "plant <crop>",
             "pen [forget]",

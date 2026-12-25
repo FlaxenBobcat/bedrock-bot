@@ -172,6 +172,7 @@ $('all').onchange = () => { picked = new Set($('all').checked ? state.bots.map(b
 // fields: what to ask.
 const TYPES = [
   { id: 'farm', name: 'Farm', fields: ['item', 'count', 'then', 'split', 'endless'] },
+  { id: 'food', name: 'Gather food', fields: [], hint: 'Gets whatever food is quickest to reach, such as animals and ripe crops, and cooks it. It stops with about 20 steaks’ worth more than it had, or when it can’t find any more.' },
   { id: 'protect', name: 'Protect', fields: ['player'], hint: 'Stays with them and fights off mobs until you stop it. Makes iron gear first if it has none.' },
   { id: 'follow', name: 'Follow', fields: ['player'], hint: 'Keeps following until you stop it.' },
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },

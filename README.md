@@ -79,6 +79,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `gear iron` or `gear diamond` | Makes and wears a full set of tools and armour |
 | `area look <x> <z> <x> <z>` | Goes round the land between two corners until it has seen all of it. `area chop` chops the trees there and `area harvest` harvests the crops. |
 | `area clear <x> <z> <x> <z> <y> <y>` | Digs out the land between two corners and two heights |
+| `food` | Gathers whatever food is quickest to get, and cooks it: about 20 steaks' worth. **Gather food** in the console does the same |
 | `harvest`, `plant <crop> [count]` | Harvests ripe crops and replants them, or plants new ones |
 | `pen` | Marks the fenced pen you're standing in as one to look after. `pen forget` undoes it. |
 | `breed [animal] [pairs]` | Feeds pairs of animals in the pen, so they have young |
@@ -214,6 +215,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Staying alive** | | |
 | Eats, and swaps worn armour | Yes | |
 | Keeps a supply of food | Yes | |
+| Gathers any food it can find when told to | Yes | |
 | Gets out of lava, fire, water and sand | Yes | |
 | Breaks a long fall with water | Yes | |
 | Survives the night without armour | Yes | |

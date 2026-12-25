@@ -908,7 +908,7 @@ impl Bot {
     pub(super) async fn search(self: &Rc<Self>, jobs: &[PlanStep]) -> Outcome {
         let memory = &self.work.gather;
         let shopping = memory.shopping.get();
-        let names = if shopping.is_some() && jobs.len() > 4 { "something to eat".into() } else { names_of(jobs) };
+        let names = if shopping.is_some() && jobs.len() > 4 { "food".into() } else { names_of(jobs) };
         let tokens = |hunt: bool| jobs.iter().filter(|j| matches!(j.act, Act::Hunt { .. }) == hunt).map(|j| j.token).collect();
         if shopping.is_some_and(|t| !t.far) {
             // Topping up isn't worth a long walk.
