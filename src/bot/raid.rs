@@ -109,7 +109,13 @@ impl Bot {
         }
         self.stand_down("starting a job");
         let bare = if self.is_poorly_equipped() { " I'd do better with iron armour." } else { "" };
-        self.say(format!("{} the village at {}, {}, {}.{bare}", if start { "Starting a raid on" } else { "Defending" }, middle.x, middle.y, middle.z));
+        self.say(format!(
+            "{} the village at {}, {}, {}.{bare}",
+            if start { "Starting a raid on" } else { "Defending" },
+            middle.x,
+            middle.y,
+            middle.z
+        ));
         let progress = Rc::new(Progress { middle: Cell::new(Some(middle)), ..Default::default() });
         self.start_task("fighting a raid", move |bot| {
             let progress = progress.clone();
@@ -126,7 +132,8 @@ impl Bot {
         let bell = self.world.borrow().find(|k| k.name == "bell", from, 1).first().filter(|b| b.1 <= VILLAGE).map(|b| b.0);
         bell.or_else(|| {
             let entities = self.entities.borrow();
-            let all: Vec<Vec3> = entities.values().filter(|e| e.kind.starts_with("villager") && flat(e.pos, from) <= VILLAGE).map(|e| e.pos).collect();
+            let all: Vec<Vec3> =
+                entities.values().filter(|e| e.kind.starts_with("villager") && flat(e.pos, from) <= VILLAGE).map(|e| e.pos).collect();
             let nearest = all.iter().min_by(|a, b| distance(**a, from).total_cmp(&distance(**b, from)))?;
             (all.len() > 1).then(|| pos(nearest.x.floor() as i32, nearest.y.floor() as i32, nearest.z.floor() as i32))
         })
@@ -139,12 +146,11 @@ impl Bot {
         let mates: Vec<Vec3> =
             self.players.borrow().iter().filter(|p| !p.gone && *p.name != *own && self.life.friends.include(&p.name)).map(|p| p.pos).collect();
         let entities = self.entities.borrow();
-        let near = entities
-            .iter()
-            .filter(|(id, e)| is_raider(e.kind) && apart(feet_of(e.pos), middle) <= RANGE && !self.work.gather.is_skipped_mob(**id, tick) && tick >= e.dull);
-        let raiders: Vec<(u64, &str, f64, f64)> = near
-            .map(|(&id, e)| (id, e.kind, distance(e.pos, me), mates.iter().map(|&m| distance(e.pos, m)).fold(f64::INFINITY, f64::min)))
-            .collect();
+        let near = entities.iter().filter(|(id, e)| {
+            is_raider(e.kind) && apart(feet_of(e.pos), middle) <= RANGE && !self.work.gather.is_skipped_mob(**id, tick) && tick >= e.dull
+        });
+        let raiders: Vec<(u64, &str, f64, f64)> =
+            near.map(|(&id, e)| (id, e.kind, distance(e.pos, me), mates.iter().map(|&m| distance(e.pos, m)).fold(f64::INFINITY, f64::min))).collect();
         pick(&raiders).and_then(|id| entities.get(&id).map(|e| (id, e.pos)))
     }
 

@@ -10,10 +10,11 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use super::Bot;
-use super::boss::{After, DRAGON, MOST_TRIES, Mark};
 use super::bag::WEAPON_SLOT;
+use super::boss::{After, DRAGON, MOST_TRIES, Mark};
 use super::fight::Foe;
 use super::script::{Look, Step, turn, until, wait};
+use super::survive::Errand;
 use super::travel::apart;
 use super::walk::{distance, feet_of, flat, middle};
 use super::work::{GiveUp, Outcome};
@@ -31,8 +32,12 @@ const TOWERS: f64 = 43.0;
 const POST: f64 = 14.0;
 /// It's down in the middle when it's this near to it, on the level.
 const DOWN: f64 = 7.0;
-/// Half as wide as it is, as the server sees it.
-const HALF: f64 = 6.5;
+/// Blows only count from so close to its middle, though it's far bigger than that.
+const REACH: f64 = 5.6;
+/// We go round it at this distance.
+const CLOSE: f64 = 4.0;
+/// From further off than this we take a route to it.
+const NEAR: f64 = 10.0;
 /// Shoots at it from no further than this.
 const SHOT: f64 = 60.0;
 /// So many tries at one crystal, before we leave it. An arrow counts as two, and a shot that came to nothing as one.
@@ -176,7 +181,7 @@ impl Bot {
             }
             if let Some(foe) = dragon {
                 self.tell_progress(&foe);
-                if flat(foe.at, vec3(0.0, 0.0, 0.0)) < DOWN && foe.at.y < f64::from(self.feet().y) + 8.0 {
+                if self.is_down(&foe) {
                     turn(self.at_its_feet(foe)).await;
                     continue;
                 }
@@ -208,21 +213,32 @@ impl Bot {
         entities.values().find(|e| e.kind == "area_effect_cloud" && is_close(e.pos)).map(|e| e.pos)
     }
 
+    /// It has come down in the middle, where a sword gets at it.
+    fn is_down(&self, foe: &Foe) -> bool {
+        flat(foe.at, vec3(0.0, 0.0, 0.0)) < DOWN && foe.at.y < f64::from(self.feet().y) + 8.0
+    }
+
     /// It's down in the middle: goes up to it and hits it as often as it can be hurt.
     fn at_its_feet(self: &Rc<Self>, foe: Foe) -> Step {
-        const REACH: f64 = 2.6;
         let (fight, tick, me) = (&self.survival.fight, self.tick.get(), self.position.get());
         self.ready_weapon();
         self.hold_weapon();
-        let outside = |a: f64, b: f64| ((a - b).abs() - HALF).max(0.0);
-        let far = outside(foe.at.x, me.x).hypot(outside(foe.at.z, me.z));
+        let far = flat(foe.at, me);
+        if far > NEAR {
+            // By a proper way, since there are steps and holes on the island.
+            let part = CLOSE / far;
+            let beside = vec3(foe.at.x + (me.x - foe.at.x) * part, f64::from(self.feet().y), foe.at.z + (me.z - foe.at.z) * part);
+            if let Some(step) = self.travel_to(Errand::Mob(foe.id), beside) {
+                return step;
+            }
+        }
         let look = self.face(vec3(foe.at.x, foe.at.y + 2.0, foe.at.z));
         if far <= REACH && foe.can_be_hurt(tick) && (self.on_ground() || self.is_falling()) {
             self.blow(&foe, WEAPON_SLOT, None);
         }
         // A blow on the way down does half as much again.
-        let jump = far <= REACH && self.on_ground() && tick - fight.last_attack.get() >= 3 && !self.has_low_ceiling();
-        Step { push: self.circle(foe.at, HALF + 1.2), jump, sprint: far > REACH, ..Step::look(look) }
+        let jump = self.on_ground() && tick - fight.last_attack.get() >= 3 && !self.has_low_ceiling();
+        Step { push: self.circle(foe.at, CLOSE), jump, sprint: far > REACH, ..Step::look(look) }
     }
 
     /// Whether it has iron bars round it.
@@ -237,7 +253,9 @@ impl Bot {
         let me = self.position.get();
         let next = {
             let (entities, shots) = (self.entities.borrow(), progress.shots.borrow());
-            let all = entities.iter().filter(|(_, e)| e.kind == "ender_crystal" && !self.is_caged(e.pos) && shots.get(&e.unique).is_none_or(|&n| n < PER_CRYSTAL));
+            let all = entities
+                .iter()
+                .filter(|(_, e)| e.kind == "ender_crystal" && !self.is_caged(e.pos) && shots.get(&e.unique).is_none_or(|&n| n < PER_CRYSTAL));
             all.min_by(|a, b| distance(a.1.pos, me).total_cmp(&distance(b.1.pos, me))).map(|(&id, e)| (id, e.unique, e.pos))
         };
         let Some((id, unique, at)) = next else { return false };
@@ -267,7 +285,8 @@ impl Bot {
             }
             let Some(look) = self.aim_past(mark) else { continue };
             loop {
-                if self.breath_near().is_some() || self.survival.hunt.is_won() || !self.has_bow() {
+                let is_down = self.quarry().is_some_and(|f| self.is_down(&f));
+                if is_down || self.breath_near().is_some() || self.survival.hunt.is_won() || !self.has_bow() {
                     return true;
                 }
                 if !self.loose(&|| Some(look), &|| None).await {

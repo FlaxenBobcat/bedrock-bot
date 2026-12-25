@@ -245,14 +245,19 @@ impl Bot {
         if !ask.anyway
             && let Some(lacks) = self.lacks_for_boss()
         {
-            return self.refuse(format!("For the {} I first need {lacks}. Give me that, or say \"boss {} anyway\".", spaced(ask.kind), args.join(" ")));
+            return self.refuse(format!(
+                "For the {} I first need {lacks}. Give me that, or say \"boss {} anyway\".",
+                spaced(ask.kind),
+                args.join(" ")
+            ));
         }
         if ask.kind == DRAGON {
             return self.order_dragon();
         }
         if !ask.summon {
             if !self.entities.borrow().values().any(|e| e.kind == WITHER) {
-                return self.refuse("I see no wither here. To make one, give me 4 soul sand and 3 wither skeleton skulls and say \"boss wither summon\".");
+                return self
+                    .refuse("I see no wither here. To make one, give me 4 soul sand and 3 wither skeleton skulls and say \"boss wither summon\".");
             }
             self.stand_down("starting a job");
             self.say("I'll fight the wither. Keep your distance.");
