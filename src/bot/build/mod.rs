@@ -878,7 +878,7 @@ impl Bot {
         }
         for _ in 0..4 {
             let Err(before) = self.view(p) else { return self.dig_one(p).await };
-            let Some(&first) = before.iter().find(|&&b| also.contains(&b) || self.may_dig(b)) else { return false };
+            let Some(&first) = before.iter().find(|&&b| also.contains(&b) || self.work.gather.may_dig_at(b) && self.may_dig(b)) else { return false };
             if !self.dig_one(first).await {
                 return false;
             }

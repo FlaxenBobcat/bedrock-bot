@@ -223,6 +223,7 @@ impl Bot {
             return GiveUp::because(format!("something is built there, such as {} at {}, {}, {}", spaced(name), p.x, p.y, p.z));
         }
         self.work.stumps.forget_on(land.grown(1));
+        let _land = self.work.gather.dig_out(land);
         let (mut stalls, mut fewest, mut picks_up, mut no_tool) = (0, usize::MAX, true, FxHashSet::default());
         loop {
             wait(1).await;
