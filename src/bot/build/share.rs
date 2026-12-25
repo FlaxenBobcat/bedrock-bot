@@ -56,11 +56,21 @@ pub fn team(tile: usize, tiles: usize, (me, all): (i32, i32)) -> (i32, i32) {
     if all <= tiles { (0, 1) } else { (me / tiles, all / tiles + i32::from((tile as i32) < all % tiles)) }
 }
 
-/// Which of so many strips across the longer side a cell is in.
+/// Strips narrower than this put two bots in each other's way. With so many builders they're cut across as well.
+const NARROW: i32 = 3;
+
+/// Which of so many strips across the longer side a cell is in. For a crowd there are rows of them.
 pub fn strip(p: Pos, area: Cuboid, parts: i32) -> i32 {
     let (x, z) = (area.max.x - area.min.x + 1, area.max.z - area.min.z + 1);
-    let (along, long) = if x >= z { (p.x - area.min.x, x) } else { (p.z - area.min.z, z) };
-    (along * parts / long).clamp(0, parts - 1)
+    let ((along, long), (across, short)) =
+        if x >= z { ((p.x - area.min.x, x), (p.z - area.min.z, z)) } else { ((p.z - area.min.z, z), (p.x - area.min.x, x)) };
+    let is_enough = |rows: i32| (parts + rows - 1) / rows * NARROW <= long;
+    let rows = (1..=(short / NARROW).clamp(1, parts)).find(|&rows| is_enough(rows)).unwrap_or((short / NARROW).clamp(1, parts));
+    let row = (across * rows / short).clamp(0, rows - 1);
+    // The first rows have one more, if it doesn't come out even.
+    let (each, over) = (parts / rows, parts % rows);
+    let in_row = each + i32::from(row < over);
+    row * each + row.min(over) + (along * in_row / long).clamp(0, in_row - 1)
 }
 
 #[cfg(test)]
@@ -100,5 +110,16 @@ mod tests {
         let parts: Vec<i32> = (0..8).map(|z| strip(pos(11, 64, z), area, 2)).collect();
         assert_eq!(parts, [0, 0, 0, 0, 1, 1, 1, 1]);
         assert_eq!(strip(pos(99, 64, 99), area, 3), 2, "outside counts as the nearest strip");
+    }
+
+    #[test]
+    fn everyone_in_a_crowd_gets_some_ground() {
+        for (size, parts) in [(pos(20, 13, 20), 48), (pos(20, 5, 20), 7), (pos(14, 5, 9), 10), (pos(48, 5, 30), 48)] {
+            let area = Cuboid::new(pos(-7, 0, 3), size);
+            let mut cells = vec![0; parts as usize];
+            area.cells().for_each(|p| cells[strip(p, area, parts) as usize] += 1);
+            let (least, most) = (cells.iter().min().unwrap(), cells.iter().max().unwrap());
+            assert!(*least > 0 && *most <= 4 * *least, "{parts} on {size:?}: {cells:?}");
+        }
     }
 }

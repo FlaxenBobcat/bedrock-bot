@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 
 use super::Bot;
+use super::entities::Player;
 use super::hands::REACH;
 use super::script::{Look, Next, Script, Step, turn, wait};
 use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
@@ -907,9 +908,51 @@ impl Mover {
         self.push(bot, dx, dz, Step { sprint: fresh && n.kind == Move::Walk && (d > 1.3 || straight), ..Default::default() })
     }
 
+    /// No block goes where somebody else stands, so of several in one shaft nobody would ever get up. The first by name
+    /// goes first, and the others step aside for a moment.
+    async fn take_turns(&self, bot: &Rc<Bot>, up: Pos) {
+        const ASIDE: u32 = 50;
+        const PATIENCE: u32 = 30;
+        let foot = pos(up.x, up.y - 1, up.z);
+        let others = || {
+            let players = bot.players.borrow();
+            let is_here = |p: &&Player| {
+                let (dx, dz, dy) = (p.pos.x - f64::from(foot.x) - 0.5, p.pos.z - f64::from(foot.z) - 0.5, p.pos.y - EYE - f64::from(foot.y));
+                !p.gone && dx.abs() < 0.82 && dz.abs() < 0.82 && (-1.9..1.0).contains(&dy)
+            };
+            players.iter().filter(is_here).map(|p| p.name.clone()).collect::<Vec<_>>()
+        };
+        let here = others();
+        if here.is_empty() {
+            return;
+        }
+        let is_first = here.iter().all(|name| *name > bot.life.settings.username);
+        let aside = [(1, 0), (0, 1), (-1, 0), (0, -1)].map(|(dx, dz)| pos(foot.x + dx, foot.y, foot.z + dz));
+        let free = aside.into_iter().find(|p| bot.world.borrow().stand(p.x, p.y, p.z)).filter(|_| !is_first);
+        for _ in 0..if free.is_some() { ASIDE } else { PATIENCE } {
+            match free {
+                Some(cell) => turn(self.settle(bot, cell, Step::default())).await,
+                None => turn(self.settle(bot, foot, Step::default())).await,
+            }
+            if free.is_none() && others().is_empty() {
+                break;
+            }
+        }
+        if free.is_some() {
+            // Back to where the way up begins.
+            for _ in 0..20 {
+                if flat(bot.position.get(), middle(foot)) < 0.3 {
+                    break;
+                }
+                turn(self.settle(bot, foot, Step::default())).await;
+            }
+        }
+    }
+
     /// Jumps and puts a block where our feet were.
     async fn pillar(&self, bot: &Rc<Bot>, n: &RouteStep) {
         const DOWN: Look = Look { yaw: 0.0, pitch: 89.0 };
+        self.take_turns(bot, n.at).await;
         if !bot.hold_filler().await {
             return self.lost(bot, Why::Other("no blocks left"));
         }
