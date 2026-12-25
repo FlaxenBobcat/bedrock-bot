@@ -108,7 +108,7 @@ impl Bot {
             trip.options.place_penalty = 20.0;
             choose(&mut trip);
             trip.options.careful |= self.work.chores.is_careful();
-            if self.work.pens.is_gentle() {
+            if self.work.pens.is_gentle() || self.work.sentry.is_gentle() {
                 (trip.options.dig, trip.build) = (false, false);
             }
             let is_gentle = !trip.build;
@@ -240,6 +240,7 @@ impl Bot {
                 // Up on the leaves, as logs often are: take those away and it falls.
                 let under = pos(p.x, p.y - 1, p.z);
                 if self.kind(under).is_some_and(|k| k.leaves)
+                    && !self.work.sentry.is_gentle()
                     && !self.is_in_building(under)
                     && self.distance_to(under) <= REACH
                     && self.dig(under).await

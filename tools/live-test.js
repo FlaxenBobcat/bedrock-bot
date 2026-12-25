@@ -39,12 +39,13 @@ const { values: opt } = parseArgs({
     dragon: { type: 'boolean', default: false }, // only go to the End and kill the dragon, two bots together
     aid: { type: 'boolean', default: false }, // only a bot in diamond that helps one with nothing, and the walls that one puts up
     warn: { type: 'boolean', default: false }, // only whether one of the bots warns a player about what's behind them
+    guard: { type: 'boolean', default: false }, // only two bots that guard a place, from mobs and from a player who attacks
     restart: { type: 'boolean', default: false }, // only the restart of the server
     keep: { type: 'boolean', default: false } // leave the server and the bots running until Ctrl+C
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.warn ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether || opt.raid ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees || opt.wither ? 600000 : 0) + (opt.dragon ? 1200000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.warn || opt.guard ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether || opt.raid ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees || opt.wither ? 600000 : 0) + (opt.dragon ? 1200000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -76,7 +77,7 @@ function gate (port, to) {
 async function joinPlayer (name, folder, port) {
   const b = startBot(opt.bot, name, folder, port, false, { reconnectSeconds: 0, survival: false })
   await until(`${name} joining`, 30, () => { if (b.exit !== undefined) throw new Error(`${name} ended: ${b.log.slice(-300)}`); return b.spawns() > 0 })
-  return { name, type: (message) => b.ask(`say ${message}`, /Command from console: .*/), leave: b.leave }
+  return { name, type: (message) => b.ask(`say ${message}`, /Command from console: .*/), log: () => b.log, leave: b.leave }
 }
 
 // ---- What is tried ----
@@ -1485,6 +1486,89 @@ async function raiding (server, bots) {
   })
 }
 
+// Two bots guard a floor in the air. They have to walk about it and kill what comes up at its edge, leave a visitor
+// alone, and take on a player who attacks one of them. That player is one of our bots too, but the two don't know it.
+async function guarding (server, bots, folder, port) {
+  const [x, y, z] = [1000, 150, 1000]
+  const [guard, mate] = bots
+  const husks = async () => { const from = server.log.length; server.tell('testfor @e[type=husk]'); await sleep(400); return /Found/.test(server.log.slice(from)) }
+  const well = () => { for (const b of bots) if (/Died \(/.test(b.log)) throw new Error(`${b.name} died`) }
+  const accused = (from) => bots.some((b, i) => /says\] (Stop that|.* is attacking us)/.test(b.log.slice(from[i])))
+  const ends = () => bots.map(b => b.log.length)
+  let visitor
+  let raider
+  const ready = await check('a floor to guard', async () => {
+    await room(server, guard, [x, y, z])
+    // It's high up, and this is about guarding, not about who falls off.
+    for (const [x1, z1, x2, z2] of [[-14, -14, 14, -14], [-14, 14, 14, 14], [-14, -14, -14, 14], [14, -14, 14, 14]]) {
+      await server.ask(`fill ${x + x1} ${y} ${z + z1} ${x + x2} ${y + 2} ${z + z2} stone`, /blocks filled/)
+    }
+    for (const b of bots) {
+      for (const [slot, piece] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) server.tell(`replaceitem entity ${b.name} slot.armor.${slot} 0 diamond_${piece}`)
+      server.tell(`give ${b.name} diamond_sword 1`)
+      server.tell(`give ${b.name} cooked_beef 32`)
+      await until('its sword', 10, () => b.has(/^diamond_sword$/))
+    }
+    server.tell(`tp ${mate.name} ${x + 2} ${y} ${z}`)
+    await until('both standing on it', 20, async () => (await mate.state()).position?.y === y)
+    server.tell('effect @a clear')
+  })
+  if (!ready) return
+  await check('walks round the place, apart from each other', async () => {
+    for (const b of bots) await b.order('guard', 'at', String(x), String(y), String(z), '13')
+    const seen = bots.map(() => new Set())
+    let far = 0
+    for (const end = Date.now() + 40000; Date.now() < end; await sleep(500)) {
+      const at = (await Promise.all(bots.map(b => b.state()))).map(s => s.position)
+      at.forEach((p, i) => seen[i].add(`${Math.sign(Math.round((p.x - x) / 5))} ${Math.sign(Math.round((p.z - z) / 5))}`))
+      far = Math.max(far, apart(at[0], at[1]))
+    }
+    if (seen.some(s => s.size < 3) || far < 8) throw new Error(`they saw ${seen.map(s => s.size)} sides, and were ${far.toFixed(0)} blocks apart at most`)
+    return `${seen.map(s => s.size).join(' and ')} sides, up to ${far.toFixed(0)} blocks apart`
+  })
+  await check('kills mobs at the edge', async () => {
+    for (const [dx, dz] of [[12, 12], [-12, -12], [12, -12]]) await server.ask(`summon husk ${x + dx} ${y} ${z + dz}`, /Object successfully summoned/i)
+    await until('three husks dead', 60, async () => { well(); return !await husks() })
+  })
+  await check('leaves a visitor alone, whatever hurts the guards', async () => {
+    visitor = await joinPlayer('TestStranger', folder, port)
+    server.tell(`tp ${visitor.name} ${x + 4} ${y} ${z}`)
+    const from = ends()
+    for (let i = 0; i < 6; i++) { await sleep(1500); server.tell(`damage ${bots[i % 2].name} 1`) }
+    await sleep(1500)
+    if (accused(from) || bots.some((b, i) => /Taking on/.test(b.log.slice(from[i])))) throw new Error('it was taken for an attacker')
+  })
+  await check('takes on a player who attacks', async () => {
+    raider = startBot(opt.bot, 'Raider', folder, port, port + 4, { reconnectSeconds: 0 })
+    await until('the raider joining', 30, () => raider.spawns() > 0)
+    server.tell(`tp Raider ${x} ${y} ${z}`)
+    for (const [slot, piece] of [['chest', 'chestplate'], ['legs', 'leggings']]) server.tell(`replaceitem entity Raider slot.armor.${slot} 0 iron_${piece}`)
+    server.tell('give Raider iron_sword 1')
+    await until('its sword', 10, () => raider.has(/^iron_sword$/))
+    await until('the raider standing there', 20, async () => (await raider.state()).position?.y === y)
+    await sleep(3000)
+    const from = ends()
+    if (accused(from)) throw new Error('it was accused before it did anything')
+    await raider.order('duel', guard.name, 'death')
+    await until('the raider dead', 60, () => { well(); return /Died \(/.test(raider.log) })
+    const taken = bots.filter((b, i) => /Taking on Raider/.test(b.log.slice(from[i])))
+    if (!taken.length) throw new Error('nobody took it on')
+    await until('peace', 20, async () => (await Promise.all(bots.map(b => b.state()))).every(s => !s.duel))
+    if (/Died \(/.test(visitor.log())) throw new Error('the visitor died as well')
+    return `${taken.map(b => b.name).join(' and ')} did, warned first: ${/Stop that, Raider/.test(guard.log.slice(from[0]))}`
+  })
+  await check('stops when it is told to', async () => {
+    for (const b of bots) await b.order('stop')
+    await sleep(500)
+    const from = await Promise.all(bots.map(b => server.where(b.name)))
+    await sleep(6000)
+    const to = await Promise.all(bots.map(b => server.where(b.name)))
+    if (from.some((p, i) => apart(p, to[i]) > 1.5)) throw new Error('it still walks about')
+  })
+  visitor?.leave()
+  raider?.leave()
+}
+
 const STYLES = {
   crystals: { kit: { obsidian: 64, end_crystal: 64 }, used: ['obsidian', 'end_crystal', 'blast'] },
   carts: { kit: { rail: 32, tnt_minecart: 6, arrow: 64 }, flame: true, used: ['rail', 'tnt_minecart', 'cart shot'] },
@@ -1610,7 +1694,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.gather || opt.light || opt.chests || opt.pens || opt.build || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid || opt.raid || opt.wither || opt.dragon ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
+    : (opt.food || opt.gather || opt.light || opt.chests || opt.pens || opt.build || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid || opt.guard || opt.raid || opt.wither || opt.dragon ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1640,6 +1724,7 @@ async function main () {
   else if (joined && opt.raid) await raiding(server, bots)
   else if (joined && opt.wither) await withering(server, bots)
   else if (joined && opt.dragon) await dragons(server, bots)
+  else if (joined && opt.guard) await guarding(server, bots, logs, base)
   else if (joined && opt.duels) await duels(server, bots)
   else if (joined) {
     const [walk, mine, food, die] = bots

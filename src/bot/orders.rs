@@ -211,6 +211,7 @@ impl Bot {
                 }
             },
             "follow" => self.order_follow(args.first().copied().unwrap_or(sender)),
+            "guard" if super::sentry::is_place(args) => self.order_guard_place(args, sender),
             "guard" => self.order_guard(args.first().copied().unwrap_or(sender)),
             "gear" => self.order_gear(args),
             "mine" => self.order_mine(args),
@@ -338,6 +339,7 @@ impl Bot {
             "sleep",
             "gear iron|diamond",
             "guard [player]",
+            "guard home|here|at <x> <y> <z>|place <name> [how far]",
             "raid [start]",
             "boss wither [summon [at x y z]]",
             "boss dragon",

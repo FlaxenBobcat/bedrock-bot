@@ -903,7 +903,7 @@ const VERBS: [(Verb, &str); 53] = [
     ),
     (
         Verb::Raid,
-        "raid|fight the raid|fight off the raid|fight the raiders|fight off the raiders|kill the raiders|stop the raid|stop the raiders|beat the raid|defend the village|protect the village|guard the village|save the village|help the village|defend the villagers|protect the villagers|save the villagers|defend against the raid",
+        "raid|fight the raid|fight off the raid|fight the raiders|fight off the raiders|kill the raiders|stop the raid|stop the raiders|beat the raid|defend the village|protect the village|save the village|help the village|defend the villagers|protect the villagers|save the villagers|defend against the raid",
     ),
     (Verb::StartRaid, "start a raid|start the raid|start raid|raid start|begin a raid|begin the raid|bring on a raid|set off a raid"),
     (Verb::SummonWither, "summon the wither|summon a wither|summon wither|spawn the wither|spawn a wither|make a wither|make the wither|build a wither|build the wither"),
@@ -1390,7 +1390,7 @@ impl Plan {
             Verb::Follow => self.stay_with("follow", "Follow who?", rest, ears)?,
             // "help me fight this creeper": whatever it is, it's us who need the help.
             Verb::Guard if phrase.starts_with("help ") => self.push(order(&["guard", "@me"])),
-            Verb::Guard => self.stay_with("guard", "Guard who?", rest, ears)?,
+            Verb::Guard => self.guard(rest, ears)?,
             Verb::Get { .. } if phrase.starts_with("make") && is_a_portal(rest) => self.push(order(&["portal"])),
             // "make me a healing potion"
             Verb::Get { .. } if phrase.starts_with("make") && super::brew::is_potion(rest) => self.push([order(&["brew"]), rest.to_vec()].concat()),
@@ -1551,9 +1551,32 @@ impl Plan {
         Ok(())
     }
 
+    /// "guard me", "guard the house", "protect our base"
+    fn guard(&mut self, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
+        const HERE: [&str; 9] =
+            ["here", "this place", "this area", "this spot", "this base", "this house", "this", "the place", "the area"];
+        if is_any(rest, &HERE) {
+            self.push(order(&["guard", "here"]));
+            return Ok(());
+        }
+        match place_of(rest, ears) {
+            Some(Place::Home) => self.push(order(&["guard", "@home"])),
+            Some(Place::Named(name)) => {
+                self.push([order(&["guard", "place"]), name.split(' ').map(str::to_owned).collect()].concat());
+            }
+            Some(Place::Coordinates(at)) if at.len() == 3 => self.push([order(&["guard", "at"]), at].concat()),
+            Some(Place::Coordinates(_)) => return cannot("Give me the height as well, such as \"guard 100 64 -200\"."),
+            _ if matches!(rest.first().map(String::as_str), Some("the" | "a" | "our" | "my" | "this")) => {
+                return cannot(unknown_place(without_article(rest)));
+            }
+            _ => self.stay_with("guard", "Guard who?", rest, ears)?,
+        }
+        Ok(())
+    }
+
     fn stay_with(&mut self, what: &'static str, question: &'static str, rest: &[String], ears: &Ears) -> Result<(), Trouble> {
         let who = match rest.first().map(String::as_str) {
-            Some("the" | "a" | "our" | "my" | "this") => return cannot("I look after people, not places or things. Say \"guard me\"."),
+            Some("the" | "a" | "our" | "my" | "this") => return cannot("I follow people, not places or things. Say \"follow me\"."),
             None | Some("me" | "us" | "here") => "@me".into(),
             Some("him" | "her" | "them" | "it") => return ask(question, format!("{what} {{}}"), Slot::Player, None),
             Some(word) => player_named(rest, ears).unwrap_or_else(|| word.into()),
@@ -2102,6 +2125,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         "say" | "move" | "area" => true,
         "enchant" | "brew" => !args.is_empty(),
         "skill" => matches!(args, [] | ["on" | "off"]),
+        "guard" if super::sentry::is_place(args) => super::sentry::is_order(args),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,
             [who] => player(who),

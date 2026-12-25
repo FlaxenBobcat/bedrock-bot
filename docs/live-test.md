@@ -63,6 +63,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 - `--raid` puts two bots in a small village on flat land. One of them drinks an ominous bottle, and they have to win the raid. It takes about four minutes.
 - `--wither` has one bot make a wither, and two fight it. It takes up to nine minutes.
 - `--dragon` sends two bots through an End portal, to shoot the crystals and kill the dragon. It takes up to twenty minutes.
+- `--guard` has two bots guard a place for about three minutes. They have to go round it, kill the mobs that come up at its edge, leave a visitor alone, and fight a player who attacks one of them.
 - `--restart` only tries the restart of the server, in under a minute.
 - `--keep` leaves everything running after the checks, so you can join `127.0.0.1` at the port it prints. Ctrl+C ends it.
 - `--seed <number>` makes a different world, `--home <folder>` puts the copy somewhere else.

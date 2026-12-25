@@ -29,7 +29,7 @@ const CLOSE: f64 = 48.0;
 const SETTLED: i64 = 200;
 const LEFT_ALONE: i64 = 2400;
 /// With this few free slots we don't wait for that.
-const FILLING_UP: usize = 9;
+pub(super) const FILLING_UP: usize = 9;
 /// Ticks between two looks at whether there's anything to do, and after something came of it.
 const OFTEN: i64 = 100;
 const LATER: i64 = 6000;

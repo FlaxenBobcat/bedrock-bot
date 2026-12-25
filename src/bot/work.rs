@@ -140,6 +140,7 @@ pub struct Work {
     /// Where the chests by the building site are.
     pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,
+    pub(super) sentry: super::sentry::Memory,
     pub(super) stumps: super::trees::Stumps,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,

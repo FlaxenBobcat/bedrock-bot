@@ -174,6 +174,7 @@ const TYPES = [
   { id: 'farm', name: 'Farm', fields: ['item', 'count', 'then', 'split', 'endless'] },
   { id: 'food', name: 'Gather food', fields: [], hint: 'Gets whatever food is quickest to reach, such as animals and ripe crops, and cooks it. It stops with about 20 steaks’ worth more than it had, or when it can’t find any more.' },
   { id: 'protect', name: 'Protect', fields: ['player'], hint: 'Stays with them and fights off mobs until you stop it. Makes iron gear first if it has none.' },
+  { id: 'guard', name: 'Guard a place', fields: ['radius', 'xyz'], hint: 'Walks around it and fights off mobs, and players who attack first, until you stop it. Leave the place empty to guard its home chest, or click a spot on the map. Makes iron gear first if it has none.' },
   { id: 'follow', name: 'Follow', fields: ['player'], hint: 'Keeps following until you stop it.' },
   { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
   { id: 'come', name: 'Go to a player', fields: ['player'] },
@@ -297,16 +298,17 @@ function readJob () {
   if (t.id === 'gear') job.tier = $('tier').value
   if (t.id === 'enchant') job.offer = $('offer').value
   if (t.id === 'brew') { job.potion = $('potion').value; job.form = $('form').value; job.splash = $('splash').checked }
-  if (t.id === 'light') {
+  if (t.id === 'light' || t.id === 'guard') {
+    const least = t.id === 'guard' ? 4 : 1
     job.radius = Number($('radius').value)
-    if (!Number.isInteger(job.radius) || job.radius < 1 || job.radius > 48) return complain('radius', 'It has to be from 1 to 48 blocks.')
+    if (!Number.isInteger(job.radius) || job.radius < least || job.radius > 48) return complain('radius', `It has to be from ${least} to 48 blocks.`)
   }
   if (t.id === 'build') {
     job.plan = $('plan').value
     if (!job.plan) return complain('plan-choose', 'Choose a plan file first.')
     job.clear_all = $('around').value === 'all'
   }
-  if (t.id === 'build' || t.id === 'light' || t.id === 'portal') {
+  if (t.id === 'build' || t.id === 'light' || t.id === 'guard' || t.id === 'portal') {
     if (['x', 'y', 'z'].some(k => $(k).value.trim())) {
       for (const k of ['x', 'y', 'z']) {
         job[k] = $(k).value.trim()
