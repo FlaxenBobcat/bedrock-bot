@@ -29,6 +29,7 @@ const { values: opt } = parseArgs({
     pairs: { type: 'string', default: '4' }, // how many pairs fight at the same time, the styles shared out among them
     chests: { type: 'boolean', default: false }, // only what's in the chests at home
     enchant: { type: 'boolean', default: false }, // only an enchanting table
+    repair: { type: 'boolean', default: false }, // only an anvil
     brew: { type: 'boolean', default: false }, // only a brewing stand
     chores: { type: 'boolean', default: false }, // only what a bot does about home by itself
     aid: { type: 'boolean', default: false }, // only a bot in diamond that helps one with nothing, and the walls that one puts up
@@ -37,7 +38,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
+const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.repair ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether ? 360000 : 0) + (opt.tame || opt.chores || opt.trees ? 600000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -368,7 +369,7 @@ async function room (server, bot, [x, y, z]) {
 async function report (bot, seconds, answer, ...order) {
   const from = bot.log.length
   await bot.order(...order)
-  const [said] = await until(`what comes of "${order.join(' ')}"`, seconds, () => /(I enchanted|I brewed|I had to give up|I have no|I'm |Brew |Enchant ).*/.exec(bot.log.slice(from)))
+  const [said] = await until(`what comes of "${order.join(' ')}"`, seconds, () => /(I enchanted|I repaired|I brewed|I had to give up|I have no|I'm |Brew |Enchant ).*/.exec(bot.log.slice(from)))
   if (!answer.test(said)) throw new Error(`it said: ${said}`)
   return said
 }
@@ -561,6 +562,115 @@ async function brewing (server, bot) {
     await has('potion', 4, 1)
     await has('potion', 5, 0)
     return said
+  })
+}
+
+// An anvil and a barrel. The bot's own bag, which the server fills, says how worn things are.
+async function repairing (server, bot) {
+  const at = [1000, 150, 1000]
+  const [x, y, z] = at
+  const [anvil, chest] = [`${x} ${y} ${z - 5}`, `${x + 6} ${y} ${z}`]
+  const things = async () => { const s = await bot.state(); return [...s.items, ...s.armour, s.offhand].filter(Boolean) }
+  let hasAnvil = false
+  const find = async (item) => (await things()).filter(i => i.id === item)
+  const start = async (...all) => {
+    // Any use can be an anvil's last.
+    if (hasAnvil) server.tell(`setblock ${anvil} anvil`)
+    server.tell(`clear ${bot.name}`)
+    await until('an empty bag', 15, async () => !(await things()).length)
+    for (const [item, n = 1, damage = 0] of all) server.tell(`give ${bot.name} ${item} ${n} ${damage}`)
+    await until('its things', 15, async () => (await things()).length >= all.length)
+    await sleep(1500)
+  }
+  const level = async (n) => { server.tell(`xp -100L ${bot.name}`); if (n) server.tell(`xp ${n}L ${bot.name}`); await sleep(1000) }
+  const damageOf = async (item, right) => {
+    await sleep(1500)
+    const found = await find(item)
+    if (found.length !== 1 || !right(found[0].damage)) throw new Error(`there's ${JSON.stringify(found)}`)
+    return `${found[0].damage} of ${found[0].max} worn`
+  }
+  const magic = (item) => new RegExp(`^${item}$`)
+
+  if (!await check('a room', () => room(server, bot, at))) return
+  await check('says no without an anvil', async () => {
+    await start(['diamond_pickaxe', 1, 1200], ['diamond', 5])
+    return report(bot, 20, /no anvil within/, 'repair', 'pickaxe')
+  })
+  await check('makes one of two without an anvil, for no levels', async () => {
+    await start(['iron_axe', 1, 200], ['iron_axe', 1, 190])
+    const said = await report(bot, 30, /I repaired the iron axe [^.]*\.$/, 'repair', 'axe')
+    return `${said} ${await damageOf('iron_axe', d => d > 100 && d < 140)}`
+  })
+  await server.ask(`setblock ${anvil} anvil`, /Block placed/i)
+  hasAnvil = true
+  await sleep(1000)
+  await check('says no without levels', async () => {
+    await start(['diamond_pickaxe', 1, 1200], ['diamond', 5])
+    await level(0)
+    return report(bot, 20, /takes level 1, and I'm at level 0/, 'repair', 'pickaxe')
+  })
+  await check('repairs with the material, and keeps enchantments', async () => {
+    await level(10)
+    server.tell(`enchant ${bot.name} efficiency 3`)
+    await sleep(1500)
+    const said = await report(bot, 30, /I repaired the diamond pickaxe .*That took 3 levels, so I'm at level 7 now/, 'repair', 'your', 'diamond', 'pickaxe')
+    if (await bot.has(magic('diamond')) !== 2) throw new Error(`${await bot.has(magic('diamond'))} diamonds left`)
+    const [found] = await server.ask(`enchant ${bot.name} efficiency 3`, /can't be combined.*|succeeded.*|.*ench.*/i)
+    return `${said} ${await damageOf('diamond_pickaxe', d => d < 100)}; enchanting it again: ${found}`
+  })
+  await check('makes one of two at the anvil', async () => {
+    await start(['bow', 1, 300])
+    server.tell(`enchant ${bot.name} power 2`)
+    await sleep(500)
+    server.tell(`give ${bot.name} bow 1 340`)
+    await sleep(1500)
+    const said = await report(bot, 30, /I repaired the bow .*That took 2 levels, so I'm at level 5 now/, 'repair', 'bow')
+    return `${said} ${await damageOf('bow', d => d > 150 && d < 260)}`
+  })
+  await check('repairs what it wears, and puts it back on', async () => {
+    await start(['iron_chestplate', 1, 200], ['iron_helmet', 1, 100], ['iron_ingot', 20])
+    await until('wearing it', 15, async () => (await bot.state()).armour.filter(Boolean).length === 2)
+    await level(20)
+    const said = await report(bot, 60, /I repaired the .* and the /, 'repair', 'your', 'armour')
+    await until('wearing it again', 15, async () => (await bot.state()).armour.filter(Boolean).length === 2)
+    return `${said} ${await damageOf('iron_chestplate', d => d < 30)}, ${await damageOf('iron_helmet', d => d < 30)}`
+  })
+  await check('takes the shield out of its other hand for it', async () => {
+    await start(['shield', 1, 300], ['oak_planks', 8])
+    await until('holding it', 15, async () => (await bot.state()).offhand?.id === 'shield')
+    const said = await report(bot, 60, /I repaired the shield/, 'repair', 'shield')
+    await until('holding it again', 15, async () => { const { offhand } = await bot.state(); return offhand?.id === 'shield' && offhand.damage < 60 })
+    return said
+  })
+  await check('loses nothing when told to stop', async () => {
+    for (let ms = 0; ms <= 800; ms += 80) {
+      await start(['iron_sword', 1, 200], ['iron_ingot', 5])
+      server.tell(`xp 5L ${bot.name}`)
+      await bot.order('repair', 'sword')
+      await sleep(1100 + ms)
+      await bot.order('stop')
+      await sleep(1500)
+      const [sword] = await find('iron_sword')
+      const ingots = await bot.has(magic('iron_ingot'))
+      const isWhole = sword && (sword.damage === 200 && ingots === 5 || sword.damage < 200 && ingots === 2)
+      if (!isWhole) throw new Error(`${JSON.stringify(sword)} and ${ingots} ingots after stopping at ${1100 + ms} ms`)
+    }
+  })
+  await check('gets the material from a chest', async () => {
+    await start(['diamond_sword', 1, 1500])
+    await server.ask(`setblock ${chest} barrel`, /Block placed/i)
+    await server.ask(`replaceitem block ${chest} slot.container 0 diamond 10`, /Replaced/i)
+    await until('seeing the barrel', 20, async () => /I'll use/.test(await bot.order('home', ...chest.split(' ')).catch(() => '')))
+    await level(20)
+    const said = await report(bot, 60, /I repaired the diamond sword .*4 levels/, 'repair')
+    return `${said} ${await damageOf('diamond_sword', d => d < 50)}`
+  })
+  await check('sees to its gear by itself with nothing to do', async () => {
+    await start(['iron_chestplate', 1, 200], ['iron_ingot', 10], ['cooked_beef', 20])
+    const from = bot.log.length
+    await bot.order('goto', String(x), String(y), String(z))
+    await until('repairing', 240, () => /Repaired the iron chestplate/.test(bot.log.slice(from)))
+    return damageOf('iron_chestplate', d => d < 30)
   })
 }
 
@@ -1302,7 +1412,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores, joinSeconds: 15 }))
+    : (opt.food || opt.light || opt.chests || opt.pens || opt.villagers || opt.nether || opt.enchant || opt.repair || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores || opt.repair, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1322,6 +1432,7 @@ async function main () {
   else if (joined && opt.pens) await keeping(server, bots[0])
   else if (joined && opt.villagers) await trading(server, bots[0])
   else if (joined && opt.enchant) await enchanting(server, bots[0])
+  else if (joined && opt.repair) await repairing(server, bots[0])
   else if (joined && opt.tame) await taming(server, bots[0])
   else if (joined && opt.brew) await brewing(server, bots[0])
   else if (joined && opt.rides) await riding(server, bots[0])

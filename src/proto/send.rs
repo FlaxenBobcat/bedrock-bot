@@ -217,12 +217,15 @@ pub fn close_container(window: i32, kind: i32) -> Writer {
 
 /// What a request calls each group of slots.
 pub mod container {
+    pub const ANVIL_INPUT: u8 = 0;
+    pub const ANVIL_MATERIAL: u8 = 1;
     pub const ARMOUR: u8 = 6;
     pub const CONTAINER: u8 = 7;
     pub const BREWING_INPUT: u8 = 9;
     pub const BREWING_RESULT: u8 = 10;
     pub const BREWING_FUEL: u8 = 11;
     pub const HOTBAR_AND_INVENTORY: u8 = 12;
+    pub const CRAFTING_INPUT: u8 = 13;
     pub const ENCHANTING_INPUT: u8 = 22;
     pub const ENCHANTING_LAPIS: u8 = 23;
     pub const FURNACE_FUEL: u8 = 24;
@@ -269,7 +272,7 @@ pub enum Change {
         times: u8,
         squares: Vec<(String, u16)>,
     },
-    /// Takes an offer of a villager so many times.
+    /// Takes an offer of a villager so many times, or what a recipe makes of the things in the crafting squares.
     Trade {
         recipe: u32,
         times: u8,
@@ -277,6 +280,10 @@ pub enum Change {
     /// Takes one of the offers of an enchanting table.
     Enchant {
         offer: u32,
+    },
+    /// Takes what an anvil makes of the things in it. An item without a name keeps none.
+    Repair {
+        name: String,
     },
 }
 
@@ -319,9 +326,17 @@ pub fn item_request(id: i32, changes: &[Change]) -> Writer {
             Change::Enchant { offer } => {
                 w.varint(10).u8(12).varint(*offer).u8(1);
             }
+            Change::Repair { .. } => {
+                w.varint(13).u8(15).varint(0).bytes(&0i32.to_le_bytes());
+            }
         }
     }
-    w.varint(0).bytes(&0i32.to_le_bytes());
+    let names: Vec<&String> = changes.iter().filter_map(|c| if let Change::Repair { name } = c { Some(name) } else { None }).collect();
+    w.varint(names.len() as u32);
+    for name in names {
+        w.string(name);
+    }
+    w.bytes(&0i32.to_le_bytes());
     w
 }
 

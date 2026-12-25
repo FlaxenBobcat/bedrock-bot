@@ -60,6 +60,8 @@ const SOME_TORCHES: i32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Chore {
+    /// Our own gear.
+    Repair,
     Harvest,
     Light,
     /// What to get, and how many.
@@ -193,6 +195,7 @@ impl Bot {
         let place = Place { server: self.life.settings.server(), dimension: self.world.borrow().dimension, home };
         let Some(chore) = self.next_chore(&place) else { return };
         let label = match chore {
+            Chore::Repair => "repairing its gear".to_owned(),
             Chore::Harvest => "harvesting the crops at home".to_owned(),
             Chore::Light => "looking for dark spots at home".to_owned(),
             Chore::Restock(token, _) => format!("getting more {} for the chests", spaced(token)),
@@ -203,11 +206,17 @@ impl Bot {
             async move {
                 let Some(claim) = Claim::take(place, chore) else { return Ok(()) };
                 let result = match chore {
+                    Chore::Repair => bot.repair_unasked().await,
                     Chore::Harvest => bot.harvest_home(home).await,
                     Chore::Light => bot.light_home(&claim.place).await,
                     Chore::Restock(token, count) => bot.restock(home, token, count).await,
                 };
-                claim.rest.set(if matches!(result, Ok(true)) { DONE } else { FRUITLESS });
+                claim.rest.set(match result {
+                    // The next bot has gear of its own to see to.
+                    _ if chore == Chore::Repair => Duration::ZERO,
+                    Ok(true) => DONE,
+                    _ => FRUITLESS,
+                });
                 if let Err(why) = result {
                     bot.log(format!("That chore will have to wait: {why}"));
                 }
@@ -222,6 +231,9 @@ impl Bot {
     }
 
     fn next_chore(&self, place: &Place) -> Option<Chore> {
+        if is_open(place, Chore::Repair) && self.has_repairs() {
+            return Some(Chore::Repair);
+        }
         if is_open(place, Chore::Harvest) && self.ripe_at(place.home) >= WORTH_IT {
             return Some(Chore::Harvest);
         }

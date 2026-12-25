@@ -256,7 +256,7 @@ const SPELLED_OUT: [(&str, &str); 36] = [
 const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here home house me my the some and then of for from chest \
     mine dig chop cut tree trees farm keep getting mining chopping digging fish fishing catch sleep bed gear armor deposit empty bag \
     inventory take put store harvest crops plant sow surface fight duel spar guard protect defend help watch back safe kill hunt \
-    teleport build trade enchant attack please thanks thank what where why how are you doing need want have can could would make craft \
+    teleport build trade enchant repair attack please thanks thank what where why how are you doing need want have can could would make craft \
     wall floor tower bridge stairs house base long wide high tall deep \
     find with along over meet walk head travel run return remember this set drop throw toss hand pass collect gather stack stacks \
     dozen few couple bunch lots loads half all every another more enough yes something anything there going your everything stuff \
@@ -763,6 +763,7 @@ enum Verb {
     Sell,
     LookAtVillagers,
     Enchant,
+    Repair,
     Brew,
     Attack,
     Shear,
@@ -780,7 +781,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 49] = [
+const VERBS: [(Verb, &str); 50] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -867,6 +868,7 @@ const VERBS: [(Verb, &str); 49] = [
         "look at the villagers|check the villagers|check the trades|look at the trades|trade with the villagers|trade with villagers|visit the villagers|villagers",
     ),
     (Verb::Enchant, "enchant"),
+    (Verb::Repair, "repair|go repair|go and repair|fix|fix up|patch up|mend"),
     (Verb::Brew, "brew|brew up|brew me|brew us"),
     (Verb::Attack, "attack"),
     (Verb::Shear, "shear"),
@@ -1396,6 +1398,7 @@ impl Plan {
             Verb::Brew => self.push([order(&["brew"]), rest.to_vec()].concat()),
             Verb::Enchant if without_article(rest).is_empty() => return cannot(ENCHANT_WHAT),
             Verb::Enchant => self.push([order(&["enchant"]), rest.to_vec()].concat()),
+            Verb::Repair => self.push([order(&["repair"]), rest.to_vec()].concat()),
             Verb::Attack => return cannot(NO_ATTACKING),
             Verb::Shear => {
                 let count = if let Some((Amount::Exactly(n), _)) = amount_at(rest) { n } else { usual("wool") };
@@ -2054,6 +2057,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         "help" | "pos" | "map" | "status" | "surface" | "harvest" | "sleep" | "stop" | "store" | "chests" | "villagers" => args.is_empty(),
         "say" | "move" | "area" => true,
         "enchant" | "brew" => !args.is_empty(),
+        "repair" => true,
         "skill" => matches!(args, [] | ["on" | "off"]),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,
