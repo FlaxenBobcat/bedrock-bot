@@ -94,14 +94,14 @@ impl Chest {
     }
 
     /// How many more of an item go in.
-    fn room_for(&self, name: &str) -> i32 {
+    pub fn room_for(&self, name: &str) -> i32 {
         let most = i32::from(stack_size(name));
         let pile = self.items.get(name).copied().unwrap_or_default();
         (pile.slots as i32 * most - pile.count).max(0) + self.free_slots() as i32 * most
     }
 
     /// The kind of thing that takes up most of it.
-    fn family(&self) -> Option<Family> {
+    pub fn family(&self) -> Option<Family> {
         let mut slots: BTreeMap<Family, usize> = BTreeMap::new();
         for (name, pile) in &self.items {
             *slots.entry(family_of(name)).or_default() += pile.slots;

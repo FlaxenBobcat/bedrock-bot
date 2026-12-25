@@ -134,6 +134,10 @@ pub struct Work {
     pub lessons: RefCell<super::build::aim::Lessons>,
     pub(super) watch: super::watch::Watch,
     pub(super) house: super::housekeeping::House,
+    /// What we're building with next, and how many of it: not to be thrown away or put in a chest.
+    pub(super) needed: RefCell<Vec<(Token, i32)>>,
+    /// Where the chests by the building site are.
+    pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,
     pub(super) stumps: super::trees::Stumps,
     /// The last spot whose light we have seen to.
@@ -230,6 +234,8 @@ impl Bot {
         self.work.gather.farming.set(false);
         self.work.gather.dressing.set(false);
         self.work.gather.pick.set(0);
+        self.work.needed.take();
+        self.work.yard.set(None);
     }
 
     pub fn stop_job(&self) {

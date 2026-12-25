@@ -307,7 +307,7 @@ impl Bot {
     }
 }
 
-fn ground_at(world: &World, x: i32, z: i32) -> Option<i32> {
+pub(super) fn ground_at(world: &World, x: i32, z: i32) -> Option<i32> {
     for y in (MIN_Y + 4..=200).rev() {
         let Some(k) = world.kind(x, y, z) else { continue };
         if k.water || k.lava {

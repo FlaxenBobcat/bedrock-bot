@@ -96,7 +96,11 @@ impl Bot {
 
     /// The chests we know at home. Those that are gone are forgotten.
     pub fn chests_at_home(&self) -> Vec<Chest> {
-        let Some(home) = self.home() else { return Vec::new() };
+        self.home().map_or_else(Vec::new, |home| self.chests_around(home))
+    }
+
+    /// The same around another place where we keep things.
+    pub(super) fn chests_around(&self, home: Pos) -> Vec<Chest> {
         let (stores, server) = (&self.life.stores, self.life.settings.server());
         let world = self.world.borrow();
         let is_gone = |c: &Chest| c.dimension == world.dimension && c.blocks().any(|p| world.at(p).is_some_and(|k| !is_chest(k.name)));
@@ -117,7 +121,7 @@ impl Bot {
 
     /// Writes down what's in the chest that's open.
     pub(super) fn note_chest(&self, p: Pos) {
-        let is_ours = self.home().is_some_and(|home| away(home, p) <= AROUND_HOME);
+        let is_ours = [self.home(), self.work.yard.get()].into_iter().flatten().any(|c| away(c, p) <= AROUND_HOME);
         let name = self.block_name(p);
         let chest = {
             let contents = self.bag.container();
