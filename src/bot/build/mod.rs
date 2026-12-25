@@ -317,10 +317,7 @@ impl Bot {
             let piece = pieces[i];
             match self.work_on(&mut making, &mut site, i, piece, &share).await? {
                 Left::Nothing => {
-                    // Each piece counts once, for whoever sees first that it's done.
-                    if !share.is_done(i) {
-                        making.built.push(self.count_done(&plan, origin, piece.fill));
-                    }
+                    making.built.push(self.count_done(&plan, origin, piece.fill));
                     share.note_done(i);
                     got_further = true;
                 }
@@ -338,6 +335,10 @@ impl Bot {
                     got_further |= better;
                 }
             }
+        }
+        // Another bot may have seen to the last of it.
+        if pieces.len() == 1 && making.built.is_empty() {
+            making.built.push(self.count_done(&plan, origin, pieces[0].fill));
         }
         let taken = share.taken();
         let is_closed = self.step_out(&mut making, &mut site).await;
@@ -372,8 +373,9 @@ impl Bot {
         loop {
             // A round that finds nothing to do mustn't go on to the next within the same tick.
             wait(1).await;
-            // Another bot may have found out before us.
-            if share.is_done(number) {
+            // Another bot may have found out before us. Once we've begun here we see for ourselves, as there may be scaffolding
+            // of ours to take away.
+            if first.is_none() && share.is_done(number) {
                 return Ok(Left::Nothing);
             }
             if let Err(why) = self.go_to_site(area).await {
