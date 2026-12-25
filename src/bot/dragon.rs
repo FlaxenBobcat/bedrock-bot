@@ -13,7 +13,7 @@ use super::Bot;
 use super::bag::WEAPON_SLOT;
 use super::boss::{After, DRAGON, MOST_TRIES, Mark};
 use super::fight::Foe;
-use super::script::{Look, Step, turn, until, wait};
+use super::script::{Look, Step, turn, unless, until, wait};
 use super::survive::Errand;
 use super::travel::apart;
 use super::walk::{distance, feet_of, flat, middle};
@@ -42,8 +42,16 @@ const NEAR: f64 = 10.0;
 const SHOT: f64 = 60.0;
 /// So many tries at one crystal, before we leave it. An arrow counts as two, and a shot that came to nothing as one.
 const PER_CRYSTAL: u32 = 20;
-/// Its breath stays about as a cloud this wide, and a bit of room.
+/// Its breath stays about as a cloud this wide, and a bit of room. Armour is no help against it.
 const CLOUD: f64 = 5.0;
+/// How far off a ball of its breath is that we keep out of the way of.
+const BALL: f64 = 24.0;
+/// What a route through a cloud costs for each block, in ticks.
+const FOUL: f64 = 60.0;
+/// With less health than this we stay away from it when it's down, and eat.
+const SHAKEN: f64 = 11.0;
+/// Without the dragon in view for so many ticks, an open way home means that it's dead.
+const UNSEEN: i64 = 60;
 /// Ticks without seeing it before it's gone.
 const GONE: i64 = 2400;
 
@@ -140,23 +148,120 @@ impl Bot {
                 return Ok(());
             }
             self.now("Crossing over to the island");
-            self.travel(Goal::near(heart, TOWERS - 10.0, 40), 2).await;
+            self.go(Goal::near(heart, TOWERS - 10.0, 40)).await;
             turn(Step::default()).await;
         }
         GiveUp::because("I can't get over to the dragon's island. Give me a stack of cobblestone to build a way")
     }
 
+    // ---- Its breath ----
+
+    /// Where its breath hangs, or is about to.
+    fn clouds(&self) -> Vec<Vec3> {
+        let me = self.position.get();
+        let entities = self.entities.borrow();
+        let floor = me.y - EYE;
+        let landing = |at: Vec3, v: Vec3| {
+            // It comes down in a straight line.
+            let ticks = if v.y < -0.01 { ((at.y - floor) / -v.y).clamp(0.0, 40.0) } else { 0.0 };
+            vec3(at.x + v.x * ticks, floor, at.z + v.z * ticks)
+        };
+        let clouds = entities.values().filter_map(|e| match e.kind {
+            "area_effect_cloud" => Some(e.pos),
+            "dragon_fireball" if distance(e.pos, me) < BALL => Some(landing(e.pos, e.velocity)),
+            _ => None,
+        });
+        clouds.filter(|c| (c.y - floor).abs() < 4.0).collect()
+    }
+
+    /// Whether we're in its breath, or nearly.
+    pub(super) fn is_in_breath(&self) -> bool {
+        let me = self.position.get();
+        self.is_in_end() && self.clouds().into_iter().any(|c| flat(c, me) < CLOUD)
+    }
+
+    /// What it costs a route to go through its breath.
+    pub(super) fn foul_air(&self) -> Vec<(Pos, f64)> {
+        if !self.is_in_end() {
+            return Vec::new();
+        }
+        let r = CLOUD.ceil() as i32;
+        let around = (-r..=r).flat_map(|x| (-r..=r).map(move |z| (x, z))).filter(|&(x, z)| f64::from(x).hypot(f64::from(z)) <= CLOUD);
+        let cells = |c: Vec3| {
+            let c = pos(c.x.floor() as i32, c.y.floor() as i32, c.z.floor() as i32);
+            around.clone().flat_map(move |(x, z)| (-3..=3).map(move |y| (pos(c.x + x, c.y + y, c.z + z), FOUL)))
+        };
+        self.clouds().into_iter().flat_map(cells).collect()
+    }
+
+    /// The way closest to the one we want that doesn't lead into its breath, or if we're in it, that leads out. None: we'd
+    /// better stay where we are.
+    fn clear_way(&self, want: Option<Push>) -> Option<Push> {
+        let clouds = self.clouds();
+        let me = self.position.get();
+        let is_in = clouds.iter().any(|&c| flat(c, me) < CLOUD);
+        if clouds.is_empty() {
+            return want;
+        }
+        let ways = (0..16).map(|i| (f64::from(i) * std::f64::consts::TAU / 16.0).sin_cos()).filter(|w| self.is_safe_way(w.0, w.1));
+        let ways = want.into_iter().chain(ways);
+        let room = |w: Push, far: f64| {
+            let len = w.0.hypot(w.1).max(1e-6);
+            let at = vec3(me.x + w.0 / len * far, me.y, me.z + w.1 / len * far);
+            clouds.iter().map(|&c| flat(c, at) - CLOUD).fold(f64::INFINITY, f64::min)
+        };
+        if is_in {
+            return ways.max_by(|&a, &b| room(a, 4.0).total_cmp(&room(b, 4.0)));
+        }
+        let turned = |w: Push| want.map_or(0.0, |v| -(v.0 * w.0 + v.1 * w.1) / (v.0.hypot(v.1) * w.0.hypot(w.1)).max(1e-6));
+        ways.filter(|&w| (1..=3).all(|far| room(w, f64::from(far)) > 0.0)).min_by(|&a, &b| turned(a).total_cmp(&turned(b)))
+    }
+
+    /// Out of its breath, as fast as we can.
+    fn leave_breath(&self) -> Step {
+        let me = self.position.get();
+        match self.clear_way(None) {
+            Some(w) => self.run_from(vec3(me.x - w.0 * 9.0, me.y, me.z - w.1 * 9.0)),
+            None => Step::default(),
+        }
+    }
+
+    /// Travels, but not on into its breath: routes go round what's there, and we stop for what comes down on the way.
+    async fn go(self: &Rc<Self>, goal: Goal) -> bool {
+        for _ in 0..6 {
+            if let Some(is_there) = unless(|| self.is_in_breath(), self.travel(goal.clone(), 1)).await {
+                return is_there;
+            }
+            self.mover.stop();
+            let end = self.tick.get() + 100;
+            while self.is_in_breath() && self.tick.get() < end {
+                turn(self.leave_breath()).await;
+            }
+        }
+        false
+    }
+
+    /// The way home in the middle only opens once it's dead.
+    fn is_way_home_open(&self) -> bool {
+        let middle = vec3(0.0, 64.0, 0.0);
+        self.is_in_end() && self.world.borrow().find(|k| k.name == "end_portal", middle, 1).first().is_some_and(|f| f.1 < 16.0)
+    }
+
     async fn fight_dragon(self: &Rc<Self>, progress: &Progress) -> Outcome {
         progress.tries.set(progress.tries.get() + 1);
-        if progress.tries.get() > MOST_TRIES {
-            return GiveUp::because("the dragon keeps killing me. I need better armour, or help");
-        }
         if !self.is_in_end() {
             self.enter_end().await?;
         }
         let _patient = self.work.watch.patiently();
-        self.cross_over().await?;
         let _after = After::begin(self, DRAGON);
+        // The others may have finished it while we were away.
+        let is_over = || self.survival.hunt.is_won() || self.quarry().is_none() && self.is_way_home_open();
+        if progress.tries.get() > MOST_TRIES && !until(200, is_over).await {
+            return GiveUp::because("the dragon keeps killing me. I need better armour, or help");
+        }
+        if !is_over() {
+            self.cross_over().await?;
+        }
         let mut seen = self.tick.get();
         loop {
             if self.survival.hunt.is_won() {
@@ -167,21 +272,24 @@ impl Bot {
             let dragon = self.quarry();
             if dragon.is_some() {
                 seen = tick;
+            } else if tick - seen > UNSEEN && self.is_way_home_open() {
+                self.survival.hunt.note_slain();
+                continue;
             } else if tick - seen > GONE {
                 return GiveUp::because("I see no dragon here. It may be dead already");
             }
-            if let Some(cloud) = self.breath_near() {
-                turn(self.run_from(cloud)).await;
+            if self.is_in_breath() {
+                turn(self.leave_breath()).await;
                 continue;
             }
-            let push = || self.circle(vec3(0.0, 0.0, 0.0), POST);
+            let push = || self.clear_way(self.circle(vec3(0.0, 0.0, 0.0), POST));
             if let Some(step) = self.snack(push()) {
                 turn(step).await;
                 continue;
             }
             if let Some(foe) = dragon {
                 self.tell_progress(&foe);
-                if self.is_down(&foe) {
+                if self.is_down(&foe) && self.health.get() + self.absorption.get() > SHAKEN {
                     turn(self.at_its_feet(foe)).await;
                     continue;
                 }
@@ -198,19 +306,11 @@ impl Bot {
             }
             // Near the middle, where it comes down.
             if flat(self.position.get(), vec3(0.0, 0.0, 0.0)) > POST + 12.0 {
-                self.travel(Goal::near(pos(0, self.feet().y, 0), POST + 4.0, 12), 1).await;
+                self.go(Goal::near(pos(0, self.feet().y, 0), POST + 4.0, 12)).await;
             }
             let look = dragon.map(|f| self.face(vec3(f.at.x, f.at.y + 2.0, f.at.z)));
             turn(Step { push: push(), look, ..Default::default() }).await;
         }
-    }
-
-    /// The middle of a cloud of its breath that we're in, or nearly.
-    fn breath_near(&self) -> Option<Vec3> {
-        let me = self.position.get();
-        let entities = self.entities.borrow();
-        let is_close = |at: Vec3| flat(at, me) < CLOUD && (at.y - me.y + EYE).abs() < 3.0;
-        entities.values().find(|e| e.kind == "area_effect_cloud" && is_close(e.pos)).map(|e| e.pos)
     }
 
     /// It has come down in the middle, where a sword gets at it.
@@ -228,7 +328,8 @@ impl Bot {
             // By a proper way, since there are steps and holes on the island.
             let part = CLOSE / far;
             let beside = vec3(foe.at.x + (me.x - foe.at.x) * part, f64::from(self.feet().y), foe.at.z + (me.z - foe.at.z) * part);
-            if let Some(step) = self.travel_to(Errand::Mob(foe.id), beside) {
+            let is_clear = self.clouds().is_empty();
+            if is_clear && let Some(step) = self.travel_to(Errand::Mob(foe.id), beside) {
                 return step;
             }
         }
@@ -238,7 +339,7 @@ impl Bot {
         }
         // A blow on the way down does half as much again.
         let jump = self.on_ground() && tick - fight.last_attack.get() >= 3 && !self.has_low_ceiling();
-        Step { push: self.circle(foe.at, CLOSE), jump, sprint: far > REACH, ..Step::look(look) }
+        Step { push: self.clear_way(self.circle(foe.at, CLOSE)), jump, sprint: far > REACH, ..Step::look(look) }
     }
 
     /// Whether it has iron bars round it.
@@ -278,7 +379,7 @@ impl Bot {
             if let Some(back) = back {
                 let part = 1.0 - back / len;
                 let spot = feet_of(vec3(at.x * part - at.z / len * aside, self.position.get().y, at.z * part + at.x / len * aside));
-                self.travel(Goal::near(spot, 3.0, 12), 1).await;
+                self.go(Goal::near(spot, 3.0, 12)).await;
             }
             if !is_there() {
                 return true;
@@ -286,7 +387,7 @@ impl Bot {
             let Some(look) = self.aim_past(mark) else { continue };
             loop {
                 let is_down = self.quarry().is_some_and(|f| self.is_down(&f));
-                if is_down || self.breath_near().is_some() || self.survival.hunt.is_won() || !self.has_bow() {
+                if is_down || self.is_in_breath() || self.survival.hunt.is_won() || !self.has_bow() {
                     return true;
                 }
                 if !self.loose(&|| Some(look), &|| None).await {
@@ -296,7 +397,7 @@ impl Bot {
                     return true;
                 }
                 // Up and down again takes some seconds.
-                if until(if look.pitch < -60.0 { 110 } else { 50 }, || !is_there()).await {
+                if until(if look.pitch < -60.0 { 110 } else { 50 }, || !is_there() || self.is_in_breath()).await && !is_there() {
                     self.log("That crystal is gone");
                     return true;
                 }

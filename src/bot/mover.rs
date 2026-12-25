@@ -231,6 +231,7 @@ impl Mover {
         };
         let mut options = trip.options.clone();
         options.bad = self.bad.borrow().clone();
+        options.bad.extend(bot.foul_air());
         options.avoid = self.avoid.borrow().clone();
         options.underfoot = bot.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect();
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
