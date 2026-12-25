@@ -304,7 +304,8 @@ async function runWorld (build, extra, trials, round, logs, keep) {
       continue
     }
     for (let i = 0; i < l.team; i++) {
-      const name = `TestBot${++made}`
+      // Bots take each other for friends by their names, so one that plays a person needs another kind of name.
+      const name = `${l.trial.person && i === l.team - 1 ? 'Walker' : 'TestBot'}${++made}`
       const b = startBot(build.program, name, home, world.port, ports[made - 1], { autoFood: false, autoChores: false, reconnectSeconds: 0, joinSeconds: 120, listenTo: ['TestPlayer'], ...l.trial.settings })
       bots.push(b); l.bots.push(b)
       joined.push(until(`${name} joining`, 150, () => { if (b.exit !== undefined) throw new Error(`${name} ended: ${b.log.slice(-300)}`); return b.spawns() > 0 }))
