@@ -183,7 +183,7 @@ impl Bot {
     }
 
     /// The first height above the ground around a building: as it's written down, or as we find it.
-    async fn ground_of(self: &Rc<Self>, plan: &Blueprint, name: &str, origin: Pos) -> Outcome<i32> {
+    async fn ground_of(self: &Rc<Self>, plan: &Arc<Blueprint>, name: &str, origin: Pos) -> Outcome<i32> {
         let written = |bot: &Bot| bot.building_at(plan, name, origin, 0).0.ground;
         if let Some(ground) = written(self) {
             return Ok(ground);
@@ -191,6 +191,8 @@ impl Bot {
         let area = self.building_at(plan, name, origin, 0).0.area();
         // A wide site shows enough of itself from anywhere near it.
         if !site::shows_ground(&self.world.borrow(), area) {
+            // We may be in a tree on the site. To us that's part of a building as soon as another bot has written the site down.
+            let _way = self.open_up(plan, origin, 1);
             self.go_to_site(column(origin, plan.size, parts::split(plan.size)[0])).await?;
         }
         // Another bot may have been there before us.

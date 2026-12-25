@@ -69,8 +69,6 @@ const SPOTS_PER_TICK: usize = 200;
 /// Blocks in a row that we can't get at before we look at the whole site again, and the ticks we leave those alone.
 const MOST_MISSED: u32 = 8;
 const NOT_AGAIN: i64 = 2400;
-/// Times we set out for the site before we take it that there's no way to it.
-const AT_SITE_TRIES: u32 = 6;
 /// Ticks we'd rather walk than dig through a block that isn't in the way of the building.
 const AROUND_ROOMS: f64 = 20.0;
 /// Pieces of a plan looked through in a tick, to count what's to do in them.
@@ -129,7 +127,7 @@ enum Put {
 }
 
 /// We may dig our way through the site for as long as this is around.
-struct Way<'a>(&'a RefCell<Option<Opens>>);
+pub(super) struct Way<'a>(&'a RefCell<Option<Opens>>);
 
 impl Drop for Way<'_> {
     fn drop(&mut self) {
@@ -257,6 +255,7 @@ impl Bot {
         let tiles = pieces.iter().map(|p| p.tile + 1).max().unwrap_or(1);
         // Of a wide one, we go straight to the ground that's ours.
         if tiles == 1 {
+            let _way = self.open_up(&plan, origin, 1);
             self.go_to_site(area).await?;
         }
         // Read again: another bot may have begun it while we were on the way.
@@ -664,14 +663,8 @@ impl Bot {
         let range = f64::from(wide) / 2.0 + 12.0;
         if apart(self.feet(), centre) > range || !self.is_mapped(area) {
             self.now(format!("Going to the building site at {}, {}, {}", centre.x, area.min.y, centre.z));
-            // Among a crowd, or on a server that's falling behind, there may be no way out for a moment.
-            for _ in 0..AT_SITE_TRIES {
-                self.travel(Goal::near(centre, range - 4.0, high + 16), 8).await;
-                if until(100, || self.is_mapped(area)).await {
-                    break;
-                }
-                self.step_aside().await;
-            }
+            self.travel(Goal::near(centre, range - 4.0, high + 16), 8).await;
+            until(100, || self.is_mapped(area)).await;
         }
         if self.is_mapped(area) { Ok(()) } else { GiveUp::because("I can't get to the building site") }
     }
@@ -1030,7 +1023,7 @@ impl Bot {
 
     /// Until the result is dropped, we may dig our way through the ground a building goes into, for the lowest `below` of
     /// its layers. What's as planned stays, and rather through what's to go than through the rock around it.
-    fn open_up(&self, plan: &Arc<Blueprint>, origin: Pos, below: i32) -> Way<'_> {
+    pub(super) fn open_up(&self, plan: &Arc<Blueprint>, origin: Pos, below: i32) -> Way<'_> {
         if below > 0 {
             let plan = plan.clone();
             let opens = move |p: Pos, found: u16| {
