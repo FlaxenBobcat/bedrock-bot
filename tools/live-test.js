@@ -923,7 +923,7 @@ async function taming (server, bot) {
     server.tell(`tickingarea add ${x - 25} ${y} ${z - 25} ${x + 25} ${y} ${z + 25} field true`)
     await until('the ground', 60, async () => {
       const from = server.log.length
-      server.tell(`fill ${x - 25} ${y - 1} ${z - 25} ${x + 25} ${y - 1} ${z + 25} grass_block`)
+      server.tell(`fill ${x - 25} ${y - 3} ${z - 25} ${x + 25} ${y - 1} ${z + 25} grass_block`)
       await sleep(1500)
       return /blocks filled/.test(server.log.slice(from))
     })
@@ -967,6 +967,23 @@ async function taming (server, bot) {
   for (const [kind, food] of [['wolf', 'bone'], ['cat', 'cod'], ['parrot', 'wheat_seeds']]) {
     if (await check(`tames a ${kind}`, () => tame(kind, 1, food))) await check(`the ${kind} comes along, and stays when told to`, () => minds(kind))
   }
+  // It gets on a shoulder a few seconds after it's tamed, and then no click reaches it.
+  await check('gets a parrot off its shoulder to have it stay', async () => {
+    await tame('parrot', 1, 'wheat_seeds')
+    const perches = async () => {
+      const [text] = await server.ask(`execute as ${bot.name} at @s positioned ~ ~1.5 ~ run testfor @e[type=parrot,r=0.9]`, /Found .*|No targets matched.*/)
+      return text.startsWith('Found')
+    }
+    await until('it on a shoulder', 60, async () => await perches() && (await sleep(1500), await perches()))
+    await back()
+    server.tell(`give ${bot.name} dirt 2`) // it digs none this close to a fence
+    await until('its dirt', 10, () => bot.has(/^dirt$/))
+    await until('it on a shoulder there', 60, perches)
+    const from = bot.log.length
+    await bot.order('pets', 'stay')
+    await until('sitting down', 60, () => /1 of my pets will stay/.test(bot.log.slice(from))).catch(doing)
+    if (!/off my shoulder/.test(bot.log.slice(from))) throw new Error('it was not on a shoulder')
+  })
   await check('tames two horses', () => tame('horse', 2))
   await check('is off the horse again, where the server has it', async () => {
     const from = await server.where(bot.name)
