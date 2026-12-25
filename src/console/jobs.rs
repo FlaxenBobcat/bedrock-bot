@@ -51,12 +51,20 @@ pub enum Step {
 }
 
 impl Step {
+    /// Whether it can be broken off and given again later without doing any of it twice.
+    fn can_wait(&self) -> bool {
+        match self {
+            Step::Order { name, .. } => ["farm", "guard", "follow", "goto", "ride", "build", "area", "light", "gear", "store"].contains(&&**name),
+            Step::Collect { .. } | Step::Return => true,
+        }
+    }
+
     fn order(name: &str, args: &[&str]) -> Step {
         Step::Order { name: name.into(), args: args.iter().map(|a| a.to_string()).collect() }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub label: String,
     /// It goes on until told otherwise.
@@ -423,6 +431,9 @@ pub struct Job {
     /// How many of the item to collect it had when it began.
     #[serde(default)]
     pub had: Option<i32>,
+    /// The schedule it's from.
+    #[serde(default)]
+    pub schedule: Option<u64>,
     /// What it's waiting for.
     #[serde(default)]
     pub note: String,
@@ -439,7 +450,24 @@ pub struct Job {
 impl Job {
     pub fn new(id: u64, plan: Plan) -> Job {
         let Plan { label, endless, steps } = plan;
-        Job { id, label, endless, steps, step: 0, from: None, had: None, note: String::new(), last: String::new(), order: None, retry_at: None }
+        Job {
+            id,
+            label,
+            endless,
+            steps,
+            step: 0,
+            from: None,
+            had: None,
+            schedule: None,
+            note: String::new(),
+            last: String::new(),
+            order: None,
+            retry_at: None,
+        }
+    }
+
+    pub fn can_wait(&self) -> bool {
+        self.steps.get(self.step).is_none_or(Step::can_wait)
     }
 }
 

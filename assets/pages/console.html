@@ -145,6 +145,7 @@
       <div class="buttons">
         <button class="main" id="now">Start now</button>
         <button type="button" id="later">Add to queue</button>
+        <button type="button" id="plan-times">Schedule</button>
         <span class="gap"></span>
         <button type="button" id="stop">Stop job</button>
         <button type="button" id="wake">Start bots</button>
@@ -204,6 +205,7 @@
         <div class="buttons">
           <button class="main" id="spot-now">Go here</button>
           <button type="button" id="spot-later">Add to queue</button>
+          <button type="button" id="spot-times">Schedule</button>
         </div>
       </form>
     </div>
@@ -212,6 +214,12 @@
       <p class="dim" id="map-note"></p>
       <button type="button" id="map-wipe">Wipe map</button>
     </div>
+  </section>
+
+  <section id="schedules" aria-labelledby="schedules-title">
+    <h2 id="schedules-title">Schedule</h2>
+    <p id="schedules-none" class="dim">Nothing planned. To have a job done at set times, choose it under “Give a job” or on the map, and press “Schedule”.</p>
+    <ul id="schedule-list"></ul>
   </section>
 </main>
 
@@ -262,6 +270,42 @@
       <p id="open-page" class="dim"></p>
     </div>
   </div>
+</dialog>
+
+<dialog id="timing" aria-labelledby="timing-title">
+  <div class="bar">
+    <h2 id="timing-title">Schedule</h2>
+    <button type="button" id="timing-close">Close</button>
+  </div>
+  <form id="timing-form">
+    <p id="timing-job"></p>
+    <fieldset>
+      <legend class="hidden">When</legend>
+      <label class="type"><input type="radio" name="how" value="at" checked><span>At set times</span></label>
+      <label class="type"><input type="radio" name="how" value="every"><span>Every so often</span></label>
+    </fieldset>
+    <div id="timing-at">
+      <div id="timing-times" role="group" aria-label="Times"></div>
+      <button type="button" id="timing-more">Add a time</button>
+      <fieldset id="timing-days"><legend>On these days</legend></fieldset>
+      <p id="timing-clock" class="dim"></p>
+    </div>
+    <div id="timing-every" hidden>
+      <label for="timing-count">Every</label>
+      <input id="timing-count" type="number" min="1" step="1" value="2">
+      <label for="timing-unit" class="hidden">Minutes, hours or days</label>
+      <select id="timing-unit"><option value="1">minutes</option><option value="60" selected>hours</option><option value="1440">days</option></select>
+    </div>
+    <div>
+      <label class="tick"><input type="checkbox" id="timing-first" aria-describedby="timing-first-note"> Interrupt a job it’s busy with</label>
+      <p id="timing-first-note" class="dim">It carries on with that afterwards. Otherwise it finishes that first, so tick this for a bot that farms, follows or protects until you stop it.</p>
+    </div>
+    <div>
+      <label class="tick"><input type="checkbox" id="timing-join" aria-describedby="timing-join-note"> Join the server for it</label>
+      <p id="timing-join-note" class="dim">If the bot isn’t in the game, it joins, does the job and leaves again. Otherwise it skips that time.</p>
+    </div>
+    <div class="buttons"><button class="main" id="timing-save">Save</button></div>
+  </form>
 </dialog>
 
 <dialog id="setup" aria-labelledby="setup-title">
