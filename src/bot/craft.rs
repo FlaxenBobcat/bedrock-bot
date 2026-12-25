@@ -153,9 +153,25 @@ impl Bot {
                 .map(|(slot, &n)| Change::Consume { count: n as u8, from: open_place(&self.bag, slot) }),
         );
         let from = Place { kind: container::CREATED, slot: 50, stack_id: self.bag.next_id() };
+        // With more than one thing made, the server wants to hear which one we take, the first included.
+        if recipe.output.len() > 1 {
+            changes.push(Change::Result { which: 0 });
+        }
         changes.push(Change::Put { count: total as u8, from, to: open_place(&self.bag, to) });
+        // What the recipe leaves over, such as the buckets the milk for a cake came in, each to an empty slot.
+        let mut empty = (0..BAG_SIZE).filter(|&slot| slot != to && self.bag.items()[slot].is_empty());
+        for (which, left) in recipe.output.iter().enumerate().skip(1) {
+            let Some(to) = empty.next() else { return 0 };
+            changes.push(Change::Result { which: which as u8 });
+            let from = Place { kind: container::CREATED, slot: 50, stack_id: self.bag.next_id() };
+            changes.push(Change::Put { count: (i32::from(left.count) * batch) as u8, from, to: open_place(&self.bag, to) });
+        }
         let what = if total > 1 { format!("crafted {name} x{total}") } else { format!("crafted {name}") };
-        if self.ask(changes, what, Some(made)).await { batch } else { 0 }
+        let is_made = self.ask(changes, what, Some(made)).await;
+        if is_made && recipe.output.len() > 1 {
+            self.refresh_bag(); // the answer doesn't say which slot holds what
+        }
+        if is_made { batch } else { 0 }
     }
 
     /// Where a recipe takes "any planks", the server wants to know which, for each square. Fills the squares from
