@@ -274,7 +274,7 @@ async function attempt (c) {
 
 const worlds = new Map() // for --hold
 
-async function runWorld (build, extra, trials, round, logs) {
+async function runWorld (build, extra, trials, round, logs, keep) {
   const label = `trial-${build.name}-${process.pid}-${worlds.size}`
   const spots = Number(opt.bots)
   worlds.set(label, null)
@@ -308,6 +308,7 @@ async function runWorld (build, extra, trials, round, logs) {
   const from = await clock()
   const rows = await Promise.all(lanes.map(async (l, i) => {
     const row = { build: build.name, round, ...await attempt(lane(world, l.trial, i, l.bots, l.spot)) }
+    keep(row)
     say(`  ${row.build} ${row.trial} #${row.spot}: ${row.end} in ${row.seconds.toFixed(0)} s${row.score !== undefined ? `, score ${row.score}` : ''}${row.deaths ? `, died ${row.deaths}x` : ''}${row.end === 'done' ? row.note ? `. ${row.note}` : '' : `. ${row.note || ''} | ${row.last || row.said || ''}`}`)
     return row
   }))
@@ -316,7 +317,6 @@ async function runWorld (build, extra, trials, round, logs) {
   for (const r of rows) r.pace = pace
   if (pace < 19) say(`  ${build.name}: the server only managed ${pace.toFixed(1)} of 20 ticks a second, so times are too long. Use fewer bots.`)
   if (!opt.hold) await closeWorld(label)
-  return rows
 }
 
 async function closeWorld (label) {
@@ -336,7 +336,7 @@ function table (head, rows) {
 }
 
 function show (rows, trials) {
-  const builds = [...new Set(rows.map(r => r.build))]
+  const builds = opt.builds.split(',').map(b => b.split('=')[0]).filter(b => rows.some(r => r.build === b)) // the first is what the others are held against
   console.log()
   table(['Trial', 'Build', 'Done', 'Usual time', 'Slowest', 'Score', 'Deaths', 'Damage', 'What went wrong'], trials.flatMap(t => builds.map(b => {
     const mine = rows.filter(r => r.trial === t.name && r.build === b)
@@ -419,14 +419,18 @@ async function main () {
   for (const kind of new Set(trials.map(t => t.land ? 'land' : 'flat'))) await makeWorld(kind, logs)
   if (opt.make) return
   const rows = []
-  const keep = () => { for (const f of [path.join(logs, 'results.json'), opt.out].filter(Boolean)) fs.writeFileSync(f, JSON.stringify(rows, null, 1)) }
+  // Written down one by one, so that there's something to show if it's broken off.
+  const keep = (row) => { if (row) rows.push(row); for (const f of [path.join(logs, 'results.json'), opt.out].filter(Boolean)) fs.writeFileSync(f, JSON.stringify(rows, null, 1)) }
+  let shown = false
+  process.on('exit', () => { if (!shown) show(rows, trials) })
   for (let round = 1; round <= Number(opt.rounds); round++) {
     await Promise.all(builds.flatMap(b => [...kinds].map(async ([key, list]) => {
-      try { rows.push(...await runWorld(b, JSON.parse(key), list, round, logs)) } catch (e) { say(`${b.name}: this one didn't work out: ${e.message}`); process.exitCode = 2 }
+      try { await runWorld(b, JSON.parse(key), list, round, logs, keep) } catch (e) { say(`${b.name}: this one didn't work out: ${e.message}`); process.exitCode = 2 }
       keep()
     })))
   }
   show(rows, trials)
+  shown = true
   console.log(`\nLogs and results: ${logs}`)
   if (opt.hold) { const [port] = await freePorts(1); answering(port); await new Promise(() => {}) }
   if (rows.some(r => r.end !== 'done')) process.exitCode ||= 1

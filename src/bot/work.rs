@@ -267,15 +267,11 @@ impl Bot {
         self.work.table.set(None);
         let place = feet_of(died_at);
         self.work.deaths.borrow_mut().push((place, self.tick.get()));
-        let Some(job) = self.work.job.take() else { return };
-        let make = job.again.make.clone();
         self.note_bag();
         let lost = had_things(self.work.carried.get(), self.tick.get()).then_some(place);
         let died = self.tick.get();
         let dimension = self.world.borrow().dimension;
-        let bot = self.clone();
-        drop(job.run);
-        let run = Script::new(async move {
+        let fetch = move |bot: Rc<Bot>| async move {
             until(200, || bot.health.get() > 0.0).await;
             wait(20).await;
             // With "keep inventory" on there's nothing to go back for.
@@ -284,6 +280,22 @@ impl Bot {
             {
                 bot.go_back_for(place, died).await;
             }
+        };
+        let Some(job) = self.work.job.take() else {
+            // Whoever dies while following someone or doing nothing wants its things back as well.
+            if lost.is_some() && self.life.settings.auto_respawn {
+                self.start_job("fetching my things", true, move |bot| async move {
+                    fetch(bot).await;
+                    Ok(())
+                });
+            }
+            return;
+        };
+        let make = job.again.make.clone();
+        let bot = self.clone();
+        drop(job.run);
+        let run = Script::new(async move {
+            fetch(bot.clone()).await;
             make(bot).await
         });
         *self.work.job.borrow_mut() = Some(Job { run: Some(run), ..job });

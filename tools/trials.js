@@ -90,6 +90,16 @@ module.exports = {
     check: async (c) => { const got = await c.count('cooked_beef'); return { ok: got >= 8, note: `${got} of 8, ${(await c.tally()).killed.cow || 0} cows`, score: Math.round((await c.tally()).walked) + 1 } }
   },
 
+  anyfood: {
+    about: 'Told to gather food among 18 animals: 12 cooked meals, and two of each kind alive. The score is the walking it took',
+    land: true, kit: { stone_sword: 1, stone_axe: 1, stone_pickaxe: 1, coal: 16, furnace: 1 }, order: ['food'], seconds: 300, higher: false,
+    ready: async (c) => { let i = 0; for (const [animal, n] of [['cow', 6], ['pig', 4], ['sheep', 4], ['chicken', 4]]) for (let k = 0; k < n; k++, i++) await c.summon(animal, 6 + i % 6 * 2, 3, Math.floor(i / 6) * 4 - 4) },
+    check: async (c) => {
+      const [meals, t] = [await c.count(/^cooked_/), await c.tally()]
+      return { ok: meals >= 12, note: `${meals} of 12, killed ${JSON.stringify(t.killed)}`, score: Math.round(t.walked) + 1 }
+    }
+  },
+
   // ---- Getting around ----
   walk: {
     about: 'Goes 100 blocks over real land and stands there, as the server sees it',
@@ -184,10 +194,10 @@ module.exports = {
     check: async (c) => { const got = await c.count('iron_ingot', c.bots[1]); const left = (await c.chests([0, 0, -6], [0, 0, -6]))[0].items.reduce((n, t) => n + t.n, 0); return { ok: got === 25 && left === 15, note: `player ${got}, chest ${left}, bot ${await c.count('iron_ingot')}` } }
   },
   replant: {
-    about: 'Cuts four oaks and plants as many saplings again',
+    about: 'Cuts oaks for 16 logs and plants a sapling for each one cut down',
     pad: { half: 20, floor: 'grass_block' }, kit: { iron_axe: 1, oak_sapling: 2 }, order: ['mine', 'wood', '16'], long: true, seconds: 240, settings: { replantTrees: true },
     prepare: async (c) => { await c.fill([-20, -3, -20], [20, -2, 20], 'dirt'); for (const [x, z] of [[8, 8], [8, -8], [-8, 8], [-8, -8]]) { await c.fill([x - 1, 3, z - 1], [x + 1, 5, z + 1], 'oak_leaves'); await c.fill([x, 0, z], [x, 4, z], 'oak_log') } },
-    check: async (c) => { const f = await c.blocks([-18, 0, -18], [18, 0, 18]); const n = sum(f, /sapling/); return { ok: n >= 4 && await c.count(LOGS) >= 16, note: `${n} saplings, ${sum(f, LOGS)} stumps, ${await c.count(LOGS)} logs` } }
+    check: async (c) => { const f = await c.blocks([-18, 0, -18], [18, 0, 18]); const n = sum(f, /sapling/); const left = Math.ceil(sum(f, LOGS) / 5); return { ok: n + left >= 4 && await c.count(LOGS) >= 16, note: `${n} saplings, ${left} of 4 trees still standing or half cut, ${await c.count(LOGS)} logs` } }
   },
   breed: {
     about: 'Two cows and wheat in its bag: a calf, by the server\'s count, and the gate is shut',
