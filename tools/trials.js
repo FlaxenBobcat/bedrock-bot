@@ -213,7 +213,7 @@ module.exports = {
   house: {
     about: 'Four bots build one house of planks together: walls stand, and nobody is stuck in them',
     team: 4, pad: { half: 20, floor: 'grass_block' }, kit: { oak_planks: 256, oak_log: 64, glass: 32, torch: 16, cobblestone: 128 }, seconds: 300, long: true,
-    order: async (c) => { for (const b of c.bots) await b.order('build', 'house', '7', 'at', ...c.at(4, 0, 4).map(String)) },
+    order: async (c) => { for (const b of c.bots) await b.order('build', 'house', 'oak_planks', 'at', ...c.at(4, 0, 4).map(String)) },
     check: async (c) => { const f = await c.blocks([-18, 0, -18], [18, 10, 18]); const working = (await Promise.all(c.bots.map(b => b.state()))).filter(s => s.job).length; const n = Object.values(f).reduce((a, b) => a + b, 0); return { ok: n > 80 && !working, note: `${n} blocks: ${JSON.stringify(f)}` } }
   },
 
