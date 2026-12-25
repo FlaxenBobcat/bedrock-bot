@@ -46,7 +46,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.repair || opt.warn || opt.guard ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether || opt.raid ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees || opt.wither ? 600000 : 0) + (opt.dragon ? 1200000 : 0)
+const RUN_LIMIT = (opt.repair ? 200000 : 0) + (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.repair || opt.warn || opt.guard ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether || opt.raid ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees || opt.wither ? 600000 : 0) + (opt.dragon ? 1200000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -678,7 +678,7 @@ async function brewing (server, bot) {
 }
 
 // An anvil and a barrel. The bot's own bag, which the server fills, says how worn things are.
-async function repairing (server, bot) {
+async function repairing (server, bot, bots) {
   const at = [1000, 150, 1000]
   const [x, y, z] = at
   const [anvil, chest] = [`${x} ${y} ${z - 5}`, `${x + 6} ${y} ${z}`]
@@ -768,6 +768,24 @@ async function repairing (server, bot) {
       if (!isWhole) throw new Error(`${JSON.stringify(sword)} and ${ingots} ingots after stopping at ${1100 + ms} ms`)
     }
   })
+  await check('several bots share one anvil', async () => {
+    server.tell(`setblock ${anvil} anvil`)
+    for (const b of bots) {
+      server.tell(`clear ${b.name}`)
+      server.tell(`tp ${b.name} ${x + bots.indexOf(b)} ${y} ${z + 2}`)
+      server.tell(`xp 20L ${b.name}`)
+      server.tell(`give ${b.name} iron_sword 1 200`)
+      server.tell(`give ${b.name} iron_ingot 5`)
+    }
+    await sleep(3000)
+    return (await Promise.all(bots.map(async b => {
+      const said = await report(b, 60, /I repaired the iron sword/, 'repair', 'sword')
+      await sleep(1500)
+      const sword = (await b.state()).items.find(i => i?.id === 'iron_sword')
+      if (!(sword?.damage < 60) || await b.has(magic('iron_ingot')) !== 2) throw new Error(`${b.name}: ${JSON.stringify(sword)}; ${said}`)
+      return sword.damage
+    }))).join(', ')
+  })
   await check('gets the material from a chest', async () => {
     await start(['diamond_sword', 1, 1500])
     await server.ask(`setblock ${chest} barrel`, /Block placed/i)
@@ -783,6 +801,22 @@ async function repairing (server, bot) {
     await bot.order('goto', String(x), String(y), String(z))
     await until('repairing', 240, () => /Repaired the iron chestplate/.test(bot.log.slice(from)))
     return damageOf('iron_chestplate', d => d < 30)
+  })
+  await check('puts an enchanted tool by before it breaks', async () => {
+    await start(['iron_pickaxe', 1, 225])
+    server.tell(`enchant ${bot.name} efficiency 1`)
+    await sleep(500)
+    server.tell(`give ${bot.name} oak_log 6`)
+    // Deep enough not to fall through.
+    server.tell(`fill ${x - 14} ${y - 4} ${z - 14} ${x + 14} ${y - 4} ${z + 14} bedrock`)
+    server.tell(`fill ${x - 14} ${y - 3} ${z - 14} ${x + 14} ${y - 2} ${z + 14} stone`)
+    server.tell(`fill ${x - 8} ${y} ${z + 4} ${x - 3} ${y + 2} ${z + 8} stone`)
+    await bot.order('get', 'cobblestone', '40')
+    await until('40 cobblestone', 150, async () => await bot.has(magic('cobblestone')) >= 40)
+    await bot.order('stop')
+    const worn = await damageOf('iron_pickaxe', d => d > 230 && d < 250)
+    if (!await bot.has(/^(wooden|stone)_pickaxe$/)) throw new Error('it has no other pickaxe')
+    return worn
   })
 }
 
@@ -1809,7 +1843,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.gather || opt.light || opt.chests || opt.pens || opt.build || opt.villagers || opt.nether || opt.enchant || opt.repair || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid || opt.guard || opt.raid || opt.wither || opt.dragon ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores || opt.repair, joinSeconds: 15 }))
+    : (opt.food || opt.gather || opt.light || opt.chests || opt.pens || opt.build || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid || opt.guard || opt.raid || opt.wither || opt.dragon ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores || opt.repair, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1831,7 +1865,7 @@ async function main () {
   else if (joined && opt.pens) await keeping(server, bots[0])
   else if (joined && opt.villagers) await trading(server, bots[0])
   else if (joined && opt.enchant) await enchanting(server, bots[0])
-  else if (joined && opt.repair) await repairing(server, bots[0])
+  else if (joined && opt.repair) await repairing(server, bots[0], bots)
   else if (joined && opt.tame) await taming(server, bots[0])
   else if (joined && opt.brew) await brewing(server, bots[0])
   else if (joined && opt.rides) await riding(server, bots[0])

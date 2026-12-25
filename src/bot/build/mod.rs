@@ -25,7 +25,7 @@ use super::bag::spaced;
 use super::buildings::Building;
 use super::craft::stack_size;
 use super::hands::{PLACE_SLOT, REACH, beyond};
-use super::planner::{Act, Blocked, Token, tool_level};
+use super::planner::{Act, Blocked, Token};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
 use super::walk::{distance, flat, middle};
@@ -395,7 +395,7 @@ impl Bot {
     }
 
     fn has_pickaxe(&self) -> bool {
-        self.bag.slot_names().into_iter().any(|n| tool_level(n, "pickaxe") > 0)
+        self.pick_level() > 0
     }
 
     /// The lowest of these cells that we hold something for, as many as one round deals with. Of those at one height, the
@@ -776,7 +776,7 @@ impl Bot {
         for (kind, wooden, stone) in
             [("shovel", "wooden_shovel", "stone_shovel"), ("axe", "wooden_axe", "stone_axe"), ("pickaxe", "wooden_pickaxe", "stone_pickaxe")]
         {
-            let has_one = || self.bag.slot_names().into_iter().any(|n| tool_level(n, kind) > 0);
+            let has_one = || self.uses_left(kind, 1) > 0;
             if has_one() || gave_up.contains(kind) {
                 continue;
             }
