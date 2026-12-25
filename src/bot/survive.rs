@@ -173,6 +173,7 @@ impl Bot {
         if let Some(step) = self.escape() {
             return Some(step);
         }
+        self.mind_raiders();
         if let Some(foe) = self.rival() {
             return Some(self.fight_rival(foe));
         }
@@ -206,7 +207,7 @@ impl Bot {
         if let Some(step) = self.cure() {
             return Some(step);
         }
-        if let Some(step) = self.seek_rival().or_else(|| self.come_to_aid()) {
+        if let Some(step) = self.seek_rival().or_else(|| self.come_to_aid()).or_else(|| self.defend()) {
             return Some(step);
         }
         if survival.fight.is_on() {

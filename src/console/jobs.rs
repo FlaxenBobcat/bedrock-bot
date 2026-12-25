@@ -11,6 +11,7 @@ use crate::bot::brew;
 use crate::bot::build::plans;
 use crate::bot::lighting::MOST_RADIUS;
 use crate::bot::report::{Place, Report, Thing};
+use crate::bot::sentry;
 use crate::game::data::data;
 
 /// The items that people can choose from: what the game shows, by id.
@@ -194,6 +195,16 @@ impl Wish {
                 }
             }
             "protect" => endless(format!("Protect {}", self.player()?), Step::order("guard", &[self.player()?])),
+            "guard" => {
+                let radius = whole(&self.radius, "How far", sentry::LEAST_RADIUS, sentry::MOST_RADIUS)?.to_string();
+                match self.place()? {
+                    None => endless(format!("Guard home and {radius} blocks around it"), Step::order("guard", &["home", &radius])),
+                    Some(at) => {
+                        let [x, y, z] = at.map(|n| n.to_string());
+                        endless(format!("Guard {radius} blocks around {x}, {y}, {z}"), Step::order("guard", &["at", &x, &y, &z, &radius]))
+                    }
+                }
+            }
             "follow" => endless(format!("Follow {}", self.player()?), Step::order("follow", &[self.player()?])),
             "come" => once(format!("Go to {}", self.player()?), vec![Step::order("come", &[self.player()?])]),
             "goto" | "ride" => {
@@ -490,6 +501,12 @@ mod tests {
             steps(json!({ "type": "light", "radius": "12", "x": 1, "y": 64, "z": -3 })),
             [Step::order("light", &["12", "at", "1", "64", "-3"])]
         );
+        let guard = plan(json!({ "type": "guard", "radius": 20, "x": "", "y": "", "z": "" })).unwrap();
+        assert!(guard.endless && guard.steps == [Step::order("guard", &["home", "20"])]);
+        assert_eq!(
+            steps(json!({ "type": "guard", "radius": 20, "x": 1, "y": 64, "z": -3 })),
+            [Step::order("guard", &["at", "1", "64", "-3", "20"])]
+        );
     }
 
     #[test]
@@ -528,6 +545,7 @@ mod tests {
             json!({ "type": "dance" }),
             json!({ "type": "light", "radius": 99 }),
             json!({ "type": "light", "radius": 9, "x": 1 }),
+            json!({ "type": "guard", "radius": 2 }),
             json!({ "type": "bring", "item": "torch", "count": 5 }),
             json!({ "type": "area", "work": "chop" }),
             json!({ "type": "area", "work": "chop", "land": { "x": [0, 500], "z": [0, 5] } }),

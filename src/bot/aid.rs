@@ -108,7 +108,7 @@ impl Bot {
 
     /// Whether we're free and fit to fight for someone else. `on`: we're at it already.
     fn can_help(&self, on: bool) -> bool {
-        let is_bound = self.course.ward().is_some() || self.course.leading().is_some() || self.life.stays_put.get();
+        let is_bound = self.course.ward().is_some() || self.course.leading().is_some() || self.work.sentry.post().is_some() || self.life.stays_put.get();
         let is_busy = self.survival.duel().is_some() || self.survival.passage.get() != Passage::No || self.is_riding() || self.survival.is_eating();
         // What we're doing at a chest or a table is soon done.
         let is_at_screen = !on && self.bag.screen.get().is_some();

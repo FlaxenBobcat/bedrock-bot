@@ -108,6 +108,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `enchant <item> [with <enchantment>]` | Enchants an item at a table nearby or at home, with the best offer it has the levels for. Say `cheap` for the cheapest instead. |
 | `brew <potion> [long/strong] [splash] [count]` | Brews up to 12 potions at a brewing stand nearby or at home, such as `brew strong healing 3` |
 | `guard [player]` | Protects a player from mobs |
+| `guard home [blocks]` | Guards the home chest and 24 blocks around it, or as far as you say (4 to 48). `guard here`, `guard at <x> <y> <z>` and `guard place <name>` do the same for another spot |
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
 | `say <text>` | Says something in chat |
@@ -119,6 +120,14 @@ Once a bot has a home chest, it keeps track of every chest and barrel within 16 
 It keeps its tools, weapons, armour, some food, torches, a stack of building blocks and anything it's holding for a player. It leaves trapped chests alone, puts nothing in a chest that touches a hopper, and never digs or builds to reach a chest. Your home chest is the exception: it uses that one whatever kind it is.
 
 Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
+
+### Guarding a base
+
+Say `Rex, guard the house`, or choose **Guard a place** in the console. The bot walks around the place day and night and goes after any mob that comes near, until you tell it to stop. It wears iron armour or better for this. It takes that from the chests at home if there is any, and otherwise makes it first, which takes a while. Several bots guarding the same place spread out around it.
+
+Players who come by are left alone. If one hits a bot or someone on your list of players to listen to, the bot tells them to stop. If they do it again within half a minute, it fights them until they die or leave. It never fights your own bots or anyone on that list, and it doesn't use crystals or TNT near your base.
+
+It only goes after mobs it can see or that stand under open sky, so it won't dig for the ones in caves below.
 
 ### Trading with villagers
 
@@ -257,7 +266,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |
 | Builds a starter base | Yes | |
 | Several bots build together | Yes | |
-| Guards a base | No | |
+| Guards a base | Yes | |
 | **Fighting** | | |
 | Fights mobs, and leaves a fight it's losing | Yes | |
 | A bot in good armour protects bots without any | Yes | |

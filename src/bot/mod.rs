@@ -55,6 +55,7 @@ pub mod run;
 pub mod script;
 mod seek;
 pub mod senses;
+pub mod sentry;
 pub mod stores;
 pub mod survey;
 pub mod survive;
@@ -315,6 +316,7 @@ impl Bot {
         self.feel(&event);
         self.watch_line(&event);
         self.watch_rides(&event);
+        self.watch_players(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
             Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
@@ -460,6 +462,7 @@ impl Bot {
             self.make_way();
         }
         self.hear_rival(sender, message);
+        self.hear_of_duel(sender, message);
         self.hear(sender, message, false);
     }
 

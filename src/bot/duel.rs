@@ -19,6 +19,7 @@ use super::mace::Mace;
 use super::pearls::Pearls;
 use super::script::{Look, Step};
 use super::senses::Tally;
+use super::sentry::Post;
 use super::survive::{Errand, HURT_START};
 use super::tactics::{Kind, Tactics, swing_risk, tactics_for};
 use super::walk::{flat, heading};
@@ -34,6 +35,8 @@ const LONG_LENGTH: i64 = 6000;
 const YIELD: f64 = 7.0;
 /// Out of sight in a fight to the death: they have thirty seconds to turn up again.
 const MISSING: i64 = 600;
+/// The same for somebody who attacked the place we guard: then they've gone.
+const GONE: i64 = 100;
 /// With so little life left, the totem stays in our hand: it does nothing in the bag.
 const FRAIL: f64 = 8.0;
 /// A shield broken with an axe stays down for so many ticks.
@@ -89,6 +92,8 @@ pub struct Duel {
     called: Cell<Option<i64>>,
     has_begun: Cell<bool>,
     pub(super) to_death: bool,
+    /// It's no duel but someone who attacked us at the place we guard: only there, and with nothing that blows it up.
+    pub(super) post: Option<Post>,
     /// The order it came with, by number.
     order: u64,
     /// When and where we last saw one of them.
@@ -139,6 +144,7 @@ impl Duel {
             called: Cell::new(has_countdown.then_some(i64::MAX)),
             has_begun: Cell::default(),
             to_death,
+            post: None,
             order,
             met: Cell::default(),
             tactics: RefCell::new(tactics),
@@ -239,6 +245,18 @@ impl Bot {
         self.survival.duel.replace(Some(Rc::new(Duel::new(foes, starts, has_people, to_death, self.life.order(), tactics))));
     }
 
+    /// Fights whoever attacked us at the place we guard.
+    pub(super) fn take_on(&self, names: Vec<String>, post: Post) {
+        // It belongs to no order: guarding goes on when it's over.
+        const NO_ORDER: u64 = u64::MAX;
+        let tactics = tactics_for(Kind { several: names.len() > 1, strong: self.is_strong(), open: false });
+        self.senses.tally.replace(Tally::default());
+        self.survival.throwing.set(None);
+        self.survival.fight.lower_bow();
+        let duel = Duel { post: Some(post), ..Duel::new(names, self.tick.get(), false, true, NO_ORDER, tactics) };
+        self.survival.duel.replace(Some(Rc::new(duel)));
+    }
+
     /// Whom we're sparring with.
     pub(super) fn duel_with(&self) -> Option<String> {
         self.survival.duel().map(|d| d.name.borrow().clone())
@@ -264,6 +282,12 @@ impl Bot {
         self.survival.throwing.set(None);
         self.survival.fight.stop();
         let (name, health) = (duel.name.borrow(), self.health.get().ceil());
+        if duel.post.is_some() {
+            if why != "won" {
+                self.forget_raiders();
+            }
+            return self.log(format!("The fight with {name} is over: {why} (health {health})"));
+        }
         self.life.conclude(
             duel.order,
             End::Done(match why {
@@ -286,6 +310,7 @@ impl Bot {
     pub(super) fn lose_duel(&self) {
         if let Some(duel) = self.survival.duel.take() {
             self.log_result(&duel, "lost");
+            self.forget_raiders();
             self.life.conclude(duel.order, End::Done("Lost.".into()));
         }
     }
@@ -293,7 +318,7 @@ impl Bot {
     /// Another bot says when it gives in or thinks it's over.
     pub(super) fn hear_rival(&self, sender: &str, message: &str) {
         let Some(duel) = self.survival.duel() else { return };
-        if !duel.has_several() && *duel.name.borrow() == sender && name_is!(message, r"^(I yield|Duel with .*over)") {
+        if duel.post.is_none() && !duel.has_several() && *duel.name.borrow() == sender && name_is!(message, r"^(I yield|Duel with .*over)") {
             self.survival.duel.take();
             self.survival.fight.stop();
             self.life.conclude(duel.order, End::Done("Won.".into()));
@@ -310,7 +335,7 @@ impl Bot {
         let players = self.players.borrow();
         let mut all: Vec<Foe> = players
             .iter()
-            .filter(|p| !p.gone && duel.is_against(&p.name))
+            .filter(|p| !p.gone && duel.is_against(&p.name) && duel.post.is_none_or(|post| post.is_about(p.pos)))
             .filter_map(|p| {
                 let id = p.id?;
                 let at = vec3(p.pos.x, p.pos.y - EYE, p.pos.z);
@@ -344,6 +369,11 @@ impl Bot {
     pub(super) fn rival(&self) -> Option<Foe> {
         let duel = self.survival.duel()?;
         let tick = self.tick.get();
+        // We've been told to do something else.
+        if duel.post.is_some() && duel.post != self.work.sentry.post() {
+            self.end_duel("no longer on guard");
+            return None;
+        }
         if duel.is_counting_down(tick) {
             let left = (duel.starts - tick + 19) / 20;
             if duel.called.replace(Some(left)) != Some(left) {
@@ -390,8 +420,9 @@ impl Bot {
             flat(f.at, me) + f.left * 0.15 - if *duel.name.borrow() == name_of(f.id) { 1.5 } else { 0.0 } - if f.turned { busy } else { 0.0 }
         };
         let Some(foe) = self.rivals(&duel).into_iter().min_by(|a, b| cost(a).total_cmp(&cost(b))) else {
-            if !duel.to_death || duel.met.get().is_some_and(|m| tick - m.0 > MISSING) {
-                self.end_duel("time is up");
+            let patience = if duel.post.is_some() { GONE } else { MISSING };
+            if !duel.to_death || duel.met.get().is_some_and(|m| tick - m.0 > patience) {
+                self.end_duel(if duel.post.is_some() { "they've gone" } else { "time is up" });
             }
             return None;
         };
@@ -449,7 +480,7 @@ impl Bot {
         }
         let is_busy = self.survival.is_eating() || self.survival.throwing.get().is_some() || self.survival.fight.drawing_since().is_some();
         let is_free = duel.is_all_out() && !is_busy;
-        let is_down = is_free && !duel.mace.is_in_air();
+        let is_down = is_free && !duel.mace.is_in_air() && duel.post.is_none();
         let glimpse = if is_down { self.mind_crystals(&duel.blasts, &foe).or_else(|| self.place_cart(&duel.carts, &foe)) } else { None };
         let own = self.pearl_back(&duel.pearls).or_else(|| if is_free { self.special_way(&duel, &foe) } else { None });
         let step = own.unwrap_or_else(|| self.duel_step(&duel, foe));
@@ -459,8 +490,11 @@ impl Bot {
 
     /// The ways to fight that need something special, for whoever has it. None: the usual way.
     fn special_way(&self, duel: &Duel, foe: &Foe) -> Option<Step> {
-        self.mace_step(duel, foe)
-            .or_else(|| self.brace(duel, foe))
+        let mace = self.mace_step(duel, foe);
+        if duel.post.is_some() {
+            return mace;
+        }
+        mace.or_else(|| self.brace(duel, foe))
             .or_else(|| self.shoot_cart(&duel.carts, foe))
             .or_else(|| self.pearl_after(&duel.pearls, duel, foe))
     }
@@ -580,7 +614,9 @@ impl Bot {
     /// gets hurt: lets them, answers while theirs is down, and is out of reach by the time they can swing again.
     fn riposte(self: &Rc<Self>, duel: &Duel, foe: &Foe, look: Look) -> Option<Step> {
         let (fight, tick, s) = (&self.survival.fight, self.tick.get(), duel.tactics());
-        if duel.has_several() || foe.far > s.counter_gap {
+        // Without a shield we'd only stand off out of reach. A guard is there to drive them away, so it goes in.
+        let goes_in = duel.post.is_some() && !self.bag.has_shield();
+        if duel.has_several() || foe.far > s.counter_gap || goes_in {
             duel.lured.set(None);
             return None;
         }

@@ -83,6 +83,7 @@ impl Bot {
                 let kind = lasting(kind.strip_prefix("minecraft:").unwrap_or(kind));
                 if is_shot(kind) {
                     self.note_shot(*position, detail(metadata, meta::OWNER));
+                    self.note_archer(detail(metadata, meta::OWNER));
                 }
                 let mut mind = Mind::default();
                 mind.read(metadata, tick);
