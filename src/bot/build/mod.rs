@@ -24,7 +24,6 @@ use super::Bot;
 use super::bag::spaced;
 use super::buildings::Building;
 use super::craft::stack_size;
-use super::handover::Wanted;
 use super::hands::{PLACE_SLOT, REACH, beyond};
 use super::planner::{Act, Blocked, Token, tool_level};
 use super::script::{Step, turn, until, wait};
@@ -202,8 +201,7 @@ impl Bot {
         }
         site.ground = ground.or(site.ground);
         self.begin_building(&site)?;
-        let place = (site.server.clone(), site.dimension);
-        let share = share::join(format!("{} {} {origin:?} {record}", site.server, site.dimension), &self.life.settings.username, place, site.area());
+        let share = share::join(format!("{} {} {origin:?} {record}", site.server, site.dimension), &self.life.settings.username);
         if !until(200, || self.planner().is_some()).await {
             return GiveUp::because("I have not learned the recipes yet");
         }
@@ -253,18 +251,9 @@ impl Bot {
                     }
                 }
             }
-            // Somebody may have left, and their pieces are ours now. Till then we work for those who aren't done.
-            let is_over = || !(0..pieces.len()).any(|i| !done[i] && share::is_ours(pieces[i].tile, tiles, share.part()));
-            if is_over() {
-                share.set_done();
-                while is_over() && share.has_others_at_work() {
-                    self.now(format!("Helping the others with {name}"));
-                    let _patient = self.work.watch.patiently();
-                    self.lend_a_hand(&mut making, &site, &share).await;
-                }
-                if is_over() {
-                    break;
-                }
+            // Somebody may have left, and their pieces are ours now.
+            if !(0..pieces.len()).any(|i| !done[i] && share::is_ours(pieces[i].tile, tiles, share.part())) {
+                break;
             }
             if let Some(piece) = stuck
                 && (pieces.len() == 1 || !got_further)
@@ -322,17 +311,15 @@ impl Bot {
                         waited = (wrong, 0);
                     }
                     waited.1 += 1;
-                    share.set_finished(Some(share::strip_area(whole, strips, part)));
                 }
                 // When they get no further, we lend a hand with what's left.
                 if has_work {
                     todo.dig.retain(|&p| is_ours(p));
                     todo.place.retain(|c| is_ours(c.0));
-                    share.set_finished(None);
                 } else if waited.1 <= MOST_WAITS {
                     self.now(format!("Waiting for the others to finish {}", making.name));
                     let _patient = self.work.watch.patiently();
-                    self.lend_a_hand(making, site, share).await;
+                    wait(100).await;
                     continue;
                 }
             }
@@ -378,7 +365,7 @@ impl Bot {
                     self.now(&*status);
                 }
             }
-            self.fetch_materials(&todo.place, area, making, site, share).await;
+            self.fetch_materials(&todo.place, area, making, site).await;
             self.go_to_site(area).await?;
             let next = self.next_to_place(&todo.place);
             self.place_cells(&next, &making.without).await;
@@ -557,13 +544,6 @@ impl Bot {
         // Water and lava can't be dug away, and neither can blocks like bedrock.
         let can_go = |k: &Kind| !k.water && !k.lava && k.block.hardness.is_some_and(|h| h >= 0.0);
         todo.dig.retain(|&p| !(own.contains(&p) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
-        // What others stand on is for them to take away, unless the plan has something else there.
-        let empty: Vec<Pos> = todo.dig.iter().copied().filter(|&p| wants_nothing(p)).collect();
-        let theirs = share::others_scaffolds(&self.place_key(), &empty, &self.life.settings.username);
-        if !theirs.is_empty() {
-            let theirs: FxHashSet<Pos> = theirs.into_iter().collect();
-            todo.dig.retain(|p| !theirs.contains(p));
-        }
         todo
     }
 
@@ -722,18 +702,13 @@ impl Bot {
     }
 
     /// Fetches the next materials. A bag that's too full for them is no reason to stop: placing what we have makes room.
-    async fn fetch_materials(self: &Rc<Self>, place: &[(Pos, u16)], area: Cuboid, making: &mut Making<'_>, site: &Building, share: &share::Share) {
+    async fn fetch_materials(self: &Rc<Self>, place: &[(Pos, u16)], area: Cuboid, making: &mut Making<'_>, site: &Building) {
         let batch = self.next_batch(place, area, making);
         // Dirt that's only for climbing isn't fetched again for every block of it we've used.
         let is_built_with = |item: &str| place.iter().any(|c| todo::needs(c.1).is_some_and(|n| n.0 == item));
         let is_enough = |&(item, n): &(Token, i32)| self.count(item) >= if item == "dirt" && !is_built_with(item) { n / 2 } else { n };
-        let missing = || batch.iter().copied().filter(|c| !is_enough(c)).collect::<Vec<(Token, i32)>>();
-        let mut targets = missing();
-        self.work.needed.replace(batch.clone());
-        if !targets.is_empty() && share.has_others() {
-            self.wait_for_helpers(&targets, share).await;
-            targets = missing();
-        }
+        let targets: Vec<(Token, i32)> = batch.iter().copied().filter(|c| !is_enough(c)).collect();
+        self.work.needed.replace(batch);
         if targets.is_empty() {
             return;
         }
@@ -746,44 +721,6 @@ impl Bot {
             making.stacks = (making.stacks / 2).max(FEWEST_STACKS);
             self.close_screen();
             self.make_space(making, site).await;
-        }
-    }
-
-    /// Asks those who have no work of their own just now for what we lack, and waits for it if one of them has some.
-    async fn wait_for_helpers(self: &Rc<Self>, targets: &[(Token, i32)], share: &share::Share) {
-        /// Ticks until somebody has to say yes, and until they have to be here.
-        const ANSWER: u32 = 140;
-        const BRINGING: u32 = 600;
-        share.ask_for(targets.iter().map(|&(item, n)| (item, n - self.count(item))).collect());
-        let _patient = self.work.watch.patiently();
-        if until(ANSWER, || share.is_served()).await {
-            self.now("Waiting for another bot to bring me materials");
-            until(BRINGING, || !share.is_served()).await;
-        }
-        share.ask_for(Vec::new());
-    }
-
-    /// While our own part is done and others still build: brings them what they lack, and carries off what lies about.
-    async fn lend_a_hand(self: &Rc<Self>, making: &mut Making<'_>, site: &Building, share: &share::Share) {
-        /// How far off the building things are picked up, and the free slots with which we take them to the chests.
-        const NEARBY: f64 = 24.0;
-        const ENOUGH_ROOM: usize = 12;
-        for _ in 0..5 {
-            if let Some((who, item, n)) = share.take_wish(|item| self.count(item)) {
-                self.now(format!("Bringing {who} {n} {}", spaced(item)));
-                if let Err(why) = self.give(Wanted::Token(item.into(), n), &who).await {
-                    self.log(format!("I couldn't bring {who} any {}: {why}", spaced(item)));
-                }
-                share.wish_is_over(&who, item);
-                return;
-            }
-            wait(20).await;
-        }
-        if self.bag.free_slots() > yard::FILLING_UP {
-            self.collect(&|_| true, NEARBY).await;
-        }
-        if self.bag.free_slots() <= ENOUGH_ROOM {
-            self.put_by(making, site, None).await;
         }
     }
 
@@ -1016,8 +953,7 @@ impl Bot {
         };
         let Some(state) = data().block(filler).map(|b| b.state) else { return false };
         let hint = aim::hint(wanted);
-        let finished = share::finished_parts(&self.place_key());
-        let free = |c: Pos| !finished.iter().any(|f| f.contains(c)) && c != p && self.kind(c).is_some_and(|k| k.replaceable && !k.water && !k.lava);
+        let free = |c: Pos| c != p && self.kind(c).is_some_and(|k| k.replaceable && !k.water && !k.lava);
         // Where we look is what we click the near side of.
         let ahead = hint.heading.map(|way| [2, 5, 3, 4][usize::from(way)]);
         let rows = (0..6).filter(|&face| hint.allows_face(face)).filter_map(|face| {
@@ -1032,7 +968,6 @@ impl Bot {
                 return false;
             }
             self.life.own.borrow_mut().insert(cell);
-            self.note_scaffold(cell);
         }
         true
     }
@@ -1251,20 +1186,6 @@ impl Bot {
         }
     }
 
-    fn place_key(&self) -> share::Place {
-        (self.life.settings.server(), self.world.borrow().dimension)
-    }
-
-    /// Writes down that a block at a site was put there only to stand on, and that it's ours to take away.
-    pub(super) fn note_scaffold(&self, p: Pos) {
-        share::note_scaffold(&self.place_key(), p, &self.life.settings.username);
-    }
-
-    /// The parts of what's being built here that are finished. Scaffolding in those is a last resort.
-    pub(super) fn finished_parts(&self) -> Rc<[Cuboid]> {
-        share::finished_parts(&self.place_key()).into()
-    }
-
     /// The blocks of ours about a site that aren't part of the plan.
     fn scaffolding(&self, area: Cuboid, plan: &Blueprint) -> Vec<Pos> {
         let around = area.grown(8);
@@ -1293,15 +1214,12 @@ impl Bot {
             temps.sort_unstable_by_key(|p| (Reverse(p.y), p.x, p.z));
             let also: FxHashSet<Pos> = temps.iter().copied().collect();
             for p in temps {
-                if !self.dig_cell(p, &also).await {
-                    self.log(format!("I can't get at my scaffolding at {}, {}, {}", p.x, p.y, p.z));
+                if self.dig_cell(p, &also).await {
+                    self.life.own.borrow_mut().remove(&p);
+                    went = true;
                 }
-                // If we couldn't, it counts as a block in the way from now on, for us and for the others.
-                self.life.own.borrow_mut().remove(&p);
-                share::release_scaffold(&self.place_key(), p);
             }
             self.collect(&|n| is_filler(n), 6.0).await;
-            went = true;
         }
         self.note_temps(site, plan);
         went
