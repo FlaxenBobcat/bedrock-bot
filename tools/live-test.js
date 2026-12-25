@@ -338,8 +338,9 @@ async function storing (server, bot, folder, port) {
     await until('the things in its bag', 20, async () => await bot.has(/^raw_iron$/) === 384 && await bot.has(/^iron_sword$/) === 1)
     await until('an empty bag', 60, async () => await bot.has(/^(raw_iron|bone)$/) === 0 && await bot.has(/^cobblestone$/) <= 64)
     if (!await bot.has(/^iron_sword$/)) throw new Error('it gave up its sword')
-    const reply = await bot.order('stock', 'cobblestone')
-    if (!/640 cobblestone|576 cobblestone/.test(reply) || !reply.includes(chests[0].at.replaceAll(' ', ', '))) throw new Error(`it said: ${reply}`)
+    // It counts what's in the chest once it has closed it.
+    const reply = await until('the cobblestone counted', 10, async () => { const r = await bot.order('stock', 'cobblestone'); return /640 cobblestone|576 cobblestone/.test(r) && r })
+    if (!reply.includes(chests[0].at.replaceAll(' ', ', '))) throw new Error(`it said: ${reply}`)
     return reply
   })
   await check('brings something from the chests', async () => {
