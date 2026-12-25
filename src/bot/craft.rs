@@ -421,8 +421,10 @@ impl Bot {
     fn gear_missing(&self, material: &str, tier: &str) -> Vec<(Token, i32)> {
         // No iron pickaxe needed if the diamonds for a better one are in hand.
         let is_passed_over = |kind: &str| material == "iron" && kind == "pickaxe" && tier == "diamond" && self.count("diamond") >= 3;
-        let kinds = ["pickaxe", "sword", "chestplate", "leggings", "helmet", "boots"];
-        let missing = kinds.into_iter().filter(|k| !self.has_at_least(material, k) && !is_passed_over(k));
+        // An iron axe or shovel on the way to diamond ones would only cost iron.
+        let is_stopgap = |kind: &str| material == "iron" && tier == "diamond" && matches!(kind, "axe" | "shovel");
+        let kinds = ["pickaxe", "sword", "chestplate", "leggings", "helmet", "boots", "axe", "shovel"];
+        let missing = kinds.into_iter().filter(|k| !self.has_at_least(material, k) && !is_passed_over(k) && !is_stopgap(k));
         let mut todo: Vec<(Token, i32)> = missing.map(|k| (super::bag::lasting(&format!("{material}_{k}")), 1)).collect();
         if !self.bag.has_shield() && self.count("shield") == 0 {
             todo.push(("shield", 1));
