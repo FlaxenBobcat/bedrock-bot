@@ -70,7 +70,7 @@ fn walk(world: &World, asked: &Value) -> Value {
     for way in list(&asked["ways"]) {
         let push = way["push"].as_array().map(|p| (num(&p[0]), num(&p[1])));
         let on = |name: &str| way[name] == true;
-        let how = Effort { jump: on("jump"), sprint: on("sprint"), floating: on("floating"), diving: false, holding: false, slow: num(&way["slow"]) };
+        let how = Effort { jump: on("jump"), sprint: on("sprint"), floating: on("floating"), diving: false, holding: false, flat: false, slow: num(&way["slow"]) };
         for _ in 0..10 {
             p = body.step(world, p, push, how);
             ticks.push(json!([round(p.x), round(p.y), round(p.z), round(body.vel.y), body.on_ground]));

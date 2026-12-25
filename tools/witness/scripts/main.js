@@ -112,7 +112,7 @@ const answers = {
     const food = attempt(() => p.getComponent('minecraft:player.hunger').currentValue)
     return {
       at: whole(p.location), dimension: short(p.dimension.id), health: p.getComponent('minecraft:health').currentValue, food,
-      level: p.level, xp: p.getTotalXp(), held: p.selectedSlotIndex, sleeping: p.isSleeping, onGround: p.isOnGround, inWater: p.isInWater,
+      level: p.level, xp: p.getTotalXp(), held: p.selectedSlotIndex, sleeping: p.isSleeping, swimming: p.isSwimming, onGround: p.isOnGround, inWater: p.isInWater,
       riding: attempt(() => short(p.getComponent('minecraft:riding').entityRidingOn.typeId)),
       effects: p.getEffects().map(e => `${short(e.typeId)} ${e.amplifier + 1}`),
       bag: Array.from({ length: bag.size }, (_, i) => thing(bag.getItem(i))).map((t, slot) => t && { slot, ...t }).filter(Boolean),

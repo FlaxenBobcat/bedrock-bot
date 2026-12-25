@@ -224,6 +224,12 @@ impl Bot {
         can_dig(&self.world.borrow(), &self.life.own.borrow(), &options, &self.dig_table(), p)
     }
 
+    /// The same for whoever is under water already: then it doesn't matter if more of it comes in.
+    pub(super) fn may_dig_in_water(&self, p: Pos) -> bool {
+        let options = Options { keep: self.kept(), flood: true, ..Default::default() };
+        can_dig(&self.world.borrow(), &self.life.own.borrow(), &options, &self.dig_table(), p)
+    }
+
     /// Where we see a block from here, or what's in front of it.
     pub fn view(&self, p: Pos) -> Result<View, Vec<Pos>> {
         self.world.borrow().view(self.position.get(), p)
@@ -288,7 +294,7 @@ impl Bot {
             }
             let me = self.position.get();
             let eyes = pos(me.x.floor() as i32, me.y.floor() as i32, me.z.floor() as i32);
-            let is_under = self.is_water(eyes);
+            let is_under = self.is_water(self.head());
             // In water we hold on to the bottom, if it's close: afloat it takes five times as long.
             let depth = if is_under { 3 } else { 2 };
             let dive = self.in_water() && (2..=depth).any(|d| self.is_solid(pos(eyes.x, eyes.y - d, eyes.z)));

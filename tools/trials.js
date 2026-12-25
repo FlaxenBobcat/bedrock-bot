@@ -18,6 +18,19 @@ const field = async (c) => { // 80 ripe wheat round a block of water
   await c.put(0, -1, 0, 'water')
   await c.fill([-4, 0, -4], [4, 0, 4], 'wheat ["growth"=7]')
 }
+// A lake 13 wide and 14 deep beside the bot, with rock up to `bed`, and more laid in it.
+const lake = async (c, bed, more) => {
+  // The land isn't always there for the first try.
+  for (let i = 0; i < 5; i++) {
+    await c.fill([2, -14, -6], [14, -1, 6], 'water')
+    await c.fill([2, -14, -6], [14, bed, 6], 'stone')
+    for (const [a, b, block] of more) await c.fill(a, b, block)
+    if ((await c.blocks([2, bed + 3, -6], [14, -1, 6])).water === 169 * (-bed - 3)) return
+    await sleep(1000)
+  }
+  no('the lake is not there')
+}
+const isUp = async (c) => { await alive(c); return (await c.player()).at.y > c.origin[1] - 2.6 }
 const home = async (c, items = {}) => { await c.chest(0, 0, -6, items); c.home = c.at(0, 0, -6) }
 const settleHome = async (c) => { await c.ask(`home ${c.home.join(' ')}`, /I'll use.*|I can't.*|no chest.*/i) }
 
@@ -52,6 +65,21 @@ module.exports = {
     seconds: 45, prepare: async (c) => { await c.fill([4, -8, -4], [12, -1, 4], 'stone'); await c.fill([5, -7, -3], [11, -1, 3], 'water'); await c.fill([5, 0, -3], [10, 0, 3], 'stone') },
     order: (c) => c.run(`tp ${c.bot.name} ${c.at(7, -6, 0).join(' ')}`),
     check: async (c) => { const p = await c.player(); return !p.inWater && p.at.y >= c.origin[1] - 1 }, after: alive
+  },
+  shelf: {
+    about: 'In deep water, in a gap one block high under a shelf of rock: comes up alive',
+    seconds: 45, prepare: (c) => lake(c, -14, [[[5, -12, -1], [8, -12, 1], 'stone']]),
+    order: (c) => c.run(`tp ${c.bot.name} ${c.at(6, -13, 0).join(' ')}`), check: isUp, after: alive
+  },
+  slot: {
+    about: 'In deep water, in a tunnel one block high with a way out at its end: comes up alive',
+    seconds: 45, prepare: (c) => lake(c, -11, [[[6, -13, 0], [9, -13, 0], 'water'], [[9, -12, 0], [9, -11, 0], 'water']]),
+    order: (c) => c.run(`tp ${c.bot.name} ${c.at(6, -13, 0).join(' ')}`), check: isUp, after: alive
+  },
+  shutin: {
+    about: 'Shut in a hole one block high under a lake: digs through the ceiling and comes up alive',
+    kit: { stone_pickaxe: 1 }, seconds: 45, prepare: (c) => lake(c, -12, [[[5, -13, 0], [7, -13, 0], 'water']]),
+    order: (c) => c.run(`tp ${c.bot.name} ${c.at(6, -13, 0).join(' ')}`), check: isUp, after: alive
   },
   fall: {
     about: 'Falls 60 blocks with a water bucket: lands alive, and has its bucket of water again',

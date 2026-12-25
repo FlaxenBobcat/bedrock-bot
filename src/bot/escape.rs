@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::f64::consts::TAU;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::entities::LONG_AGO;
@@ -13,13 +13,21 @@ use super::hands::{PLACE_SLOT, beyond};
 use super::script::{Look, Next, Script, Step, turn, until, wait};
 use super::senses::effect;
 use super::survive::Errand;
-use super::walk::{WALK_SPEED, middle};
+use super::walk::{WALK_SPEED, heading, middle};
 use crate::game::kind::{Kind, is_filler};
 use crate::game::physics::{EYE, HALF_WIDTH};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// Ticks we let the server take us for swimming before we push away from what makes it think so.
 const FLAT: u32 = 5;
+/// Near enough to the middle of a block for its walls not to hold us.
+const CENTRED: f64 = 0.1;
+/// Steeply up, in degrees.
+const UPWARDS: f64 = -80.0;
+/// How high our eyes are then.
+const FLAT_EYE: f64 = 0.4;
+/// So many blocks through a low gap are quicker than digging through its ceiling.
+const SQUEEZE: i32 = 12;
 
 /// The place in the hotbar for a bucket.
 pub(super) const BUCKET_SLOT: usize = 6;
@@ -142,10 +150,32 @@ fn has_room(k: &Kind) -> bool {
     k.open || k.water || is_harmful(k)
 }
 
+/// The first cell of the shortest way through a gap to where there's room, if it's not too far.
+fn way_through(from: Pos, fits: impl Fn(Pos) -> bool, has_room: impl Fn(Pos) -> bool) -> Option<Pos> {
+    let mut seen = FxHashSet::from_iter([from]);
+    let mut queue = VecDeque::from([(from, 0, from)]);
+    while let Some((at, far, first)) = queue.pop_front() {
+        for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+            let p = pos(at.x + dx, at.y + dy, at.z + dz);
+            if !fits(p) || !seen.insert(p) {
+                continue;
+            }
+            let first = if far == 0 { p } else { first };
+            if has_room(p) {
+                return Some(first);
+            }
+            if far < SQUEEZE {
+                queue.push_back((p, far + 1, first));
+            }
+        }
+    }
+    None
+}
+
 impl Bot {
     /// What getting away from harm asks for in this tick, if anything.
     pub(super) fn escape(self: &Rc<Self>) -> Option<Step> {
-        self.come_loose().or_else(|| self.go_on_escaping()).or_else(|| self.leave_harm()).or_else(|| self.soften_fall()).or_else(|| self.put_out())
+        self.come_loose().or_else(|| self.squeeze_out()).or_else(|| self.go_on_escaping()).or_else(|| self.leave_harm()).or_else(|| self.soften_fall()).or_else(|| self.put_out())
     }
 
     fn feet_height(&self) -> f64 {
@@ -163,9 +193,63 @@ impl Bot {
     fn come_loose(&self) -> Option<Step> {
         let escapes = &self.survival.escapes;
         escapes.flat.set(if escapes.is_swimming.get() && self.in_water() { escapes.flat.get() + 1 } else { 0 });
+        if escapes.flat.get() <= FLAT || !self.can_stand_in(self.cell(0.1)) {
+            return None;
+        }
         let me = self.position.get();
         let push = (me.x.floor() + 0.5 - me.x, me.z.floor() + 0.5 - me.z);
-        (escapes.flat.get() > FLAT).then(|| Step { push: Some(push), ..Default::default() })
+        // Whoever swims goes where it looks, so any push keeps us there unless we look up.
+        let look = Look { yaw: self.look.get().yaw, pitch: UPWARDS };
+        Some(Step { push: (push.0.hypot(push.1) > CENTRED).then_some(push), look: Some(look), ..Default::default() })
+    }
+
+    /// The server has us lying flat in the water. Then we're a third as high, and our head is hardly above our feet.
+    pub(super) fn is_flat(&self) -> bool {
+        self.survival.escapes.is_swimming.get() && self.in_water()
+    }
+
+    /// The cell our head is in.
+    pub(super) fn head(&self) -> Pos {
+        self.cell(if self.is_flat() { FLAT_EYE } else { EYE })
+    }
+
+    /// Whether there's water or air both in this cell and in the one over it.
+    fn can_stand_in(&self, p: Pos) -> bool {
+        let world = self.world.borrow();
+        [p, pos(p.x, p.y + 1, p.z)].iter().all(|&p| world.passable_at(p) || world.at(p).is_some_and(|k| k.water))
+    }
+
+    /// Under water in a gap one block high we can only lie flat, and there's no going up: we'd drown under its ceiling. So
+    /// this swims to where there's room to stand, or else digs through the ceiling.
+    fn squeeze_out(self: &Rc<Self>) -> Option<Step> {
+        let escapes = &self.survival.escapes;
+        if escapes.flat.get() <= FLAT || escapes.script.borrow().is_some() {
+            return None;
+        }
+        let feet = self.cell(0.1);
+        let found = {
+            let world = self.world.borrow();
+            let fits = |p: Pos| world.passable_at(p) || world.at(p).is_some_and(|k| k.water);
+            way_through(feet, fits, |p| self.can_stand_in(p))
+        };
+        if let Some(next) = found {
+            if escapes.flat.get() == FLAT + 1 {
+                self.log("No room to stand under water: swimming out");
+            }
+            let me = self.position.get();
+            let (dx, dz) = (f64::from(next.x) + 0.5 - me.x, f64::from(next.z) + 0.5 - me.z);
+            let speed = WALK_SPEED / dx.hypot(dz).max(WALK_SPEED);
+            let look = Look { yaw: heading(dx, dz), pitch: if next.y < feet.y { -UPWARDS } else { 0.0 } };
+            return Some(Step { push: Some((dx * speed, dz * speed)), look: Some(look), dive: next.y < feet.y, ..Default::default() });
+        }
+        let lid = pos(feet.x, feet.y + 1, feet.z);
+        if self.tick.get() < escapes.stuck.get() || !self.may_dig_in_water(lid) {
+            return None;
+        }
+        self.log("Shut in under water: digging through the ceiling");
+        let bot = self.clone();
+        self.begin_escape(async move { bot.dig_one(lid).await });
+        self.go_on_escaping()
     }
 
     // ---- Digging out ----
@@ -207,7 +291,7 @@ impl Bot {
     /// The block our head is in, or else our legs.
     fn buried_by(&self) -> Option<Pos> {
         let holds = |k: &Kind| k.full && k.bulk && k.natural || k.name == "powder_snow";
-        [EYE, 0.3].map(|up| self.cell(up)).into_iter().find(|&p| self.kind(p).is_some_and(holds))
+        [self.head(), self.cell(0.3)].into_iter().find(|&p| self.kind(p).is_some_and(holds))
     }
 
     async fn dig_out(self: Rc<Self>) -> bool {
@@ -567,6 +651,15 @@ mod tests {
         assert_eq!((onto("stone", 3.0), onto("stone", 4.0), onto("stone", 23.0)), (0.0, 1.0, 20.0));
         assert_eq!(onto("slime", 60.0), 0.0);
         assert_eq!(onto("hay_block", 23.0), 4.0);
+    }
+
+    #[test]
+    fn finds_the_end_of_a_low_gap() {
+        // Along z = 0 from 0 to 4, with room to stand only at the far end.
+        let fits = |p: Pos| p.y == 0 && p.z == 0 && (0..=4).contains(&p.x);
+        assert_eq!(way_through(pos(1, 0, 0), fits, |p| p.x == 4), Some(pos(2, 0, 0)));
+        assert_eq!(way_through(pos(1, 0, 0), fits, |_| false), None, "shut in");
+        assert_eq!(way_through(pos(0, 0, 0), |p| p.y == 0 && p.z == 0, |p| p.x == 40), None, "too far");
     }
 
     #[test]
