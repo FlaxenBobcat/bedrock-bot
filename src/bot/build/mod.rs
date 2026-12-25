@@ -348,7 +348,9 @@ impl Bot {
             self.now(&*status);
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
             // Unless the rest got stuck: then we go for it all, rather than give up with it never tried.
-            let last = if stalls == 0 { self.hunted(&todo.place) } else { Vec::new() };
+            let animals = if stalls == 0 { self.hunted(&todo.place) } else { Vec::new() };
+            // Neither does it wait for ladders and torches that we'd first have to go and find wood or coal for.
+            let last = if stalls == 0 { [animals.clone(), self.fittings_we_lack(&todo.place)].concat() } else { Vec::new() };
             // Asking how to get each thing takes a few milliseconds, so the round goes on in the next tick.
             wait(1).await;
             if todo::put_off(&mut todo.place, &last) && todo.dig.is_empty() {
@@ -356,9 +358,9 @@ impl Bot {
                 if making.name == "base" && self.leave_out_unseen(&todo.place, &mut making.without) {
                     continue;
                 }
-                if !making.said_stands {
+                if !making.said_stands && !animals.is_empty() {
                     making.said_stands = true;
-                    let names = last.iter().map(|&item| spaced(item)).collect::<Vec<_>>().join(", ");
+                    let names = animals.iter().map(|&item| spaced(item)).collect::<Vec<_>>().join(", ");
                     self.say(format!("It stands. Still to come is what takes an animal: {names}."));
                 }
             }
@@ -662,6 +664,12 @@ impl Bot {
     /// The materials for these cells that take an animal.
     fn hunted(&self, place: &[(Pos, u16)]) -> Vec<&'static str> {
         todo::bill(place.iter().map(|c| c.1)).into_iter().filter(|&(item, n)| self.animals_for(item, n).is_some()).map(|c| c.0).collect()
+    }
+
+    /// What hangs or stands on other blocks in these cells and that we have none of.
+    fn fittings_we_lack(&self, place: &[(Pos, u16)]) -> Vec<&'static str> {
+        let fittings = todo::bill(place.iter().map(|c| c.1).filter(|&s| todo::hangs(s)));
+        fittings.into_keys().filter(|&item| self.count(item) == 0).collect()
     }
 
     /// Whether enough of these animals are about for what they drop.

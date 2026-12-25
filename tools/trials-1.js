@@ -82,15 +82,15 @@ function crew (about, team, size, low, more = {}) {
 
 const TOOLS = { diamond_pickaxe: 1, diamond_shovel: 1, diamond_axe: 1, cooked_beef: 16 }
 
-const shape = (words, count, material, given, box = [-4, -2, -4, 24, 12, 24]) => ({
+const shape = (words, count, material, given, extra = {}) => ({
   about: `Builds ${words.join(' ')}: ${count ? `${count} blocks` : 'all of its blocks'} of ${material}, no scaffolding left, the rest in its bag`,
-  kit: { [material]: given }, seconds: 180, order: (c) => c.order('build', ...words, 'at', ...c.at(4, 0, 4)),
+  kit: { [material]: given, ...extra }, seconds: 180, order: (c) => c.order('build', ...words, 'at', ...c.at(4, 0, 4)),
   check: async (c) => {
     if ((await c.bot.state()).job) return { ok: false, note: 'still at work' }
     const f = await c.blocks([-12, 0, -12], [26, 16, 26])
     const left = await c.count(material)
     const said = reports(c)[0] || ''
-    const other = Object.keys(f).filter(k => k !== material)
+    const other = Object.keys(f).filter(k => k !== material && !extra[k])
     return { ok: /^Done: (\d+) of \1 /.test(said) && f[material] + left === given && !other.length, note: `${JSON.stringify(f)}, ${left} left in its bag. ${said}` }
   }
 })
@@ -100,11 +100,18 @@ module.exports = {
     { seconds: 420, kit: { cobblestone: 384, oak_planks: 384, dirt: 64, ...TOOLS } }),
   cellar6: crew('Six bots dig out and build rooms under the ground, 20 by 9 by 20', 6, [20, 9, 20], -9,
     { seconds: 480, kit: { cobblestone: 384, oak_planks: 384, dirt: 64, ...TOOLS } }),
+  cellar4: crew('Four bots dig out and build one storey of rooms under the ground, 14 by 5 by 14', 4, [14, 5, 14], -5,
+    { seconds: 300, kit: { cobblestone: 192, oak_planks: 192, dirt: 32, ...TOOLS } }),
   crowd48: crew('48 bots in one program on rooms under the ground only 20 wide', 48, [20, 13, 20], -13,
     { seconds: 480, most: 1, kit: { cobblestone: 128, oak_planks: 128, dirt: 32, ...TOOLS } }),
   floor: shape(['floor', '6', '6', 'cobblestone'], 36, 'cobblestone', 64),
-  tower: shape(['tower', '5', '8', 'cobblestone'], 0, 'cobblestone', 320),
+  tower: shape(['tower', '5', '8', 'cobblestone'], 134, 'cobblestone', 320, { ladder: 8, dirt: 24 }),
   bridge: { ...shape(['bridge', '10', 'cobblestone'], 0, 'cobblestone', 64) },
-  stairs: { ...shape(['stairs', '6', 'cobblestone'], 0, 'cobblestone', 128) },
+  stairs: { ...shape(['stairs', '6', 'cobblestone'], 5, 'cobblestone', 128, { stone_stairs: 6, dirt: 24 }) },
+  // The way to look for wood is long, so whatever can stand already has to stand by then.
+  noladder: {
+    ...shape(['tower', '5', '8', 'cobblestone'], 134, 'cobblestone', 320, { dirt: 24 }), about: 'A tower without ladders in its bag or a tree about: the walls stand within two minutes all the same',
+    long: true, check: async (c) => { const f = await c.blocks([-12, 0, -12], [26, 16, 26]); return { ok: f.cobblestone >= 134, note: JSON.stringify(f) } }
+  },
   walls: shape(['wall', '12', '5', 'cobblestone'], 60, 'cobblestone', 128)
 }
