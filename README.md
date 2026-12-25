@@ -139,6 +139,8 @@ Take a bot to a village and say `Rex, look at the villagers`. It walks up to eac
 
 Then say "buy 12 bread", "buy me a mending book" or "sell your wheat". The bot goes to the villager with the best price, and on to the next one if that one runs out. It pays with what it carries, and fetches the rest from the chests at home. It never uses anything enchanted or renamed as payment, or anything it's holding for a player. On its way to a villager's side it doesn't dig or build.
 
+If nobody nearby sells the enchanted book you want, the bot asks a new librarian for other offers. It takes the lectern away and puts it back, over and over, until the book comes up, for up to 10 minutes. It needs a book and some emeralds before it starts, and it only does this by day, with a librarian nobody has traded with yet. A lectern inside a building your bots put up stays where it is.
+
 Villagers don't trade while they sleep, and a baby or one without work has nothing to sell.
 
 ### Enchanting
@@ -149,7 +151,7 @@ The table decides what's on offer. If it doesn't have the enchantment you asked 
 
 ### Repairing gear
 
-Say `Rex, repair your gear`, or name something, as in `repair your diamond pickaxe`. Two worn ones of the same plain item become one, which costs nothing and can be done anywhere. For anything else the bot uses an anvil within 48 blocks, or one near its home chest. There it uses the material the item is made of, such as diamonds for a diamond pickaxe, from its bag or the chests at home, and pays with its own levels. As for any player, an anvil breaks after a while. Things like bows, tridents and fishing rods have no such material, so they need a second worn one.
+Say `Rex, repair your gear`, or name something, as in `repair your diamond pickaxe`. Two worn ones of the same plain item become one, which costs nothing and can be done anywhere. For anything else the bot uses an anvil within 48 blocks, or one near its home chest. There it uses the material the item is made of, such as diamonds for a diamond pickaxe, from its bag or the chests at home, and pays with its own levels. As for any player, an anvil breaks after a while. An enchanted or named tool that's about to break is put away until it's repaired, and the bot makes a plain one to carry on with. Things like bows, tridents and fishing rods have no such material, so they need a second worn one.
 
 Enchantments and names stay on the item. The bot never uses up anything enchanted, named or held for a player to repair something else. `repair` without a name leaves out what's hardly worn, and plain wooden and stone things. To get your own gear repaired, give it to the bot, have it do the repair and ask for it back.
 
@@ -157,7 +159,7 @@ A bot near its home chest also repairs its gear by itself when it has nothing to
 
 ### Brewing
 
-Say `Rex, brew 3 healing potions`. The bot uses a brewing stand within 48 blocks, or one near its home chest, if there's nothing in it already. It takes the ingredients from its bag or the chests at home, with nether wart and glass bottles or water bottles, fills the bottles at water nearby, and waits at the stand until they're done. Each step takes 20 seconds. If something is missing, it says what before it starts. Tell it to stop and it takes its bottles back out.
+Say `Rex, brew 3 healing potions`. The bot uses a brewing stand within 48 blocks, or one near its home chest. If another bot is brewing there, it waits for its turn. It takes the ingredients from its bag or the chests at home, with nether wart and glass bottles or water bottles, fills the bottles at water nearby, and waits at the stand until they're done. Each step takes 20 seconds. If something is missing, it says what before it starts. Tell it to stop and it takes its bottles back out.
 
 It can brew healing, regeneration, strength, swiftness, fire resistance, night vision, water breathing, slow falling, leaping, invisibility, poison, weakness, harming and slowness. Add `long` (redstone) or `strong` (glowstone dust) where the game has such a potion, and `splash` (gunpowder) for ones to throw. The stand burns blaze powder: one is enough for 20 steps.
 

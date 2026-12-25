@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::Bot;
-use super::bag::{BAG_SIZE, Slot, armour_of, enchantments, is_spent, lasting, open_place, spaced, wear};
+use super::bag::{BAG_SIZE, Slot, armour_of, enchantments, is_spent, lasting, open_place, own_name, spaced, wear};
 use super::planner::{Token, fits, tool_level};
 use super::script::{until, wait};
 use super::travel::apart;
@@ -16,7 +16,6 @@ use super::work::{GiveUp, Outcome};
 use crate::game::data::data;
 use crate::path::router::Goal;
 use crate::proto::Pos;
-use crate::proto::nbt::Tag;
 use crate::proto::packets::{Item, screen};
 use crate::proto::send::{Change, Place, container};
 
@@ -204,16 +203,6 @@ impl Wear {
     fn goes_with(&self, spare: &Wear) -> bool {
         self.name == spare.name && spare.is_plain && spare.damage > 0 && self.left() + spare.left() <= self.uses
     }
-}
-
-/// The name somebody gave an item. Empty: none.
-fn own_name(item: &Item) -> String {
-    let details = item.details();
-    let name = details.as_ref().and_then(|d| match d.get("display")?.get("Name")? {
-        Tag::String(name) => Some(name.to_string()),
-        _ => None,
-    });
-    name.unwrap_or_default()
 }
 
 /// What to do for something.

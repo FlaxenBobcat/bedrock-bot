@@ -218,6 +218,7 @@ impl Bot {
         }
         if let Some(unique) = self.entities.borrow().get(&id).map(|e| e.unique) {
             self.work.pets.note(unique, metadata);
+            self.note_job(unique, metadata);
         }
         let named = metadata.iter().any(|(key, value)| *key == meta::NAMETAG && matches!(value, MetaValue::Text(name) if !name.is_empty()));
         if named || flags.is_some_and(|f| f & (flag::TAMED | flag::LEASHED | flag::SADDLED) != 0) {

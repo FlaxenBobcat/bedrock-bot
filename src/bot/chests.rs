@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::Bot;
-use super::bag::{Slot, food_points, open_place, spaced};
+use super::bag::{Slot, food_points, is_put_by, open_place, spaced};
 use super::craft::stack_size;
 use super::food::{self, meal_points};
 use super::planner::{Token, first_source, fits, is_coal, is_log, is_planks, tool_level};
@@ -223,7 +223,12 @@ impl Bot {
     }
 
     fn best_tool_of(&self, kind: &str) -> Option<usize> {
-        self.bag.best(|n| tool_level(n, kind).into()).map(|b| b.slot)
+        let items = self.bag.items();
+        let level = |slot: usize| {
+            let name = self.bag.name_of(&items[slot]);
+            if is_put_by(name, &items[slot]) { 0 } else { tool_level(name, kind) }
+        };
+        (0..items.len()).filter(|&s| level(s) > 0).max_by_key(|&s| (level(s), std::cmp::Reverse(s)))
     }
 
     // ---- Farming ----
@@ -373,7 +378,9 @@ impl Bot {
         keep.extend(["crafting_table", "furnace", "shears", "bow", "arrow"].iter().map(|n| self.bag.has(n)));
         keep.push(self.bag.find(is_log).or_else(|| self.bag.find(is_planks)));
         keep.push(self.bag.find(is_coal));
-        keep.into_iter().flatten().collect()
+        let items = self.bag.items();
+        let put_by = (0..items.len()).filter(|&s| is_put_by(self.bag.name_of(&items[s]), &items[s]));
+        keep.into_iter().flatten().chain(put_by).collect()
     }
 
     /// Puts down a chest of our own, out in the open, and makes it the home one.

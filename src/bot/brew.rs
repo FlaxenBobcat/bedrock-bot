@@ -32,6 +32,11 @@ const BREW_TICKS: i64 = 400;
 const LATE: i64 = 200;
 /// Ticks within which a stand starts, if it takes the ingredient at all.
 const START_TICKS: i64 = 60;
+/// Ticks after which what lies in a stand that isn't working counts as left there, and how long we wait for our turn.
+const ABANDONED: i64 = 600;
+const LONGEST_WAIT: i64 = 12000;
+/// The number and kind of everything in a stand.
+type Inside = Vec<(i32, u32)>;
 
 /// The numbers of the potions that others are made from.
 const WATER: u32 = 0;
@@ -291,12 +296,10 @@ impl Bot {
 
     /// Fills the stand once, and waits until every step is done.
     async fn brew_round(self: &Rc<Self>, steps: &[Token], from: u32, count: i32, result: (&str, u32)) -> Outcome {
-        let stand = self.open_empty_stand().await?;
-        // From here on what's in it is ours, and comes back when the screen closes.
-        self.bag.is_brewing.set(true);
+        let stand = self.claim_stand(from).await?;
         for (i, step) in steps.iter().enumerate() {
             self.now(format!("Brewing: {} ({} of {})", spaced(step), i + 1, steps.len()));
-            for slot in BOTTLES.take(if i == 0 { count as usize } else { 0 }) {
+            for slot in BOTTLES.take(if i == 0 { count as usize } else { 0 }).skip(1) {
                 self.put_in_stand(stand, |i| i.meta == from && self.bag.name_of(i) == "potion", slot).await?;
             }
             self.brew_step(stand, step).await?;
@@ -357,29 +360,72 @@ impl Bot {
         Ok(())
     }
 
-    /// Opens the nearest stand with nothing in it.
+    /// Opens an empty stand and puts the first bottle in. The server lets only one of us have that place, so whoever
+    /// gets it has the stand, and the others leave alone what's in it.
+    async fn claim_stand(self: &Rc<Self>, from: u32) -> Outcome<Pos> {
+        for _ in 0..8 {
+            let stand = self.open_empty_stand().await?;
+            let first = *BOTTLES.start();
+            let Some(slot) = self.bag.items().iter().position(|i| i.meta == from && self.bag.name_of(i) == "potion") else {
+                return GiveUp::because("I've lost the bottles I need for this. Ask me again");
+            };
+            let bottle = Item { count: 1, ..self.bag.item(Slot::Bag(slot)) };
+            let to = table_place(screen::BREWING, first, 0).expect("a stand has places for bottles");
+            let change = Change::Put { count: 1, from: open_place(&self.bag, slot), to };
+            if self.ask(vec![change], "the first bottle into the brewing stand".into(), Some(bottle)).await {
+                // From here on what's in it is ours, and comes back when the screen closes.
+                self.bag.is_brewing.set(true);
+                return Ok(stand);
+            }
+            self.close_screen();
+            wait(22).await;
+        }
+        GiveUp::because("somebody else keeps using the brewing stand. Ask me again later")
+    }
+
+    /// Opens the nearest stand with nothing in it. If somebody is brewing in all of them, it waits for its turn.
     async fn open_empty_stand(self: &Rc<Self>) -> Outcome<Pos> {
-        let mut busy = None;
-        for _ in 0..4 {
-            let stand = match (self.find_table("brewing_stand").await, busy) {
-                (Ok(stand), _) => stand,
-                (Err(_), Some(Pos { x, y, z })) => {
-                    return GiveUp::because(format!("there's something in the brewing stand at {x}, {y}, {z} already. Take it out first"));
+        // What was in each stand when we last looked, and since when.
+        let mut busy: Vec<(Pos, Inside, i64)> = Vec::new();
+        let began = self.tick.get();
+        loop {
+            let stand = match self.find_table("brewing_stand").await {
+                Ok(stand) => stand,
+                Err(why) => {
+                    // The one we looked at the longest ago is next.
+                    let Some((stand, _, since)) = busy.first().cloned() else { return Err(why) };
+                    let now = self.tick.get();
+                    if busy.iter().all(|b| now - b.2 > ABANDONED) || now - began > LONGEST_WAIT {
+                        let Pos { x, y, z } = stand;
+                        return GiveUp::because(if now - since > ABANDONED {
+                            format!("there's something in the brewing stand at {x}, {y}, {z} already. Take it out first")
+                        } else {
+                            "somebody else keeps using the brewing stand. Ask me again later".into()
+                        });
+                    }
+                    self.now("Waiting for the brewing stand");
+                    let _patient = self.work.watch.patiently();
+                    // Not everyone at the same moment.
+                    wait(100 + (self.me.get() % 40) as u32).await;
+                    stand
                 }
-                (Err(why), None) => return Err(why),
             };
             self.now("Going to the brewing stand");
             self.walk_up_to(stand).await?;
             self.open(stand, screen::BREWING).await?;
             until(20, || !self.bag.container().is_empty()).await;
+            let inside: Inside = self.bag.container().iter().take(FUEL).map(|i| (i.id, i.meta)).collect();
             if self.bag.container().iter().take(FUEL).all(Item::is_empty) {
                 return Ok(stand);
             }
+            let is_working = self.bag.dials()[0] > 0;
             self.close_screen();
             self.skip(stand, 2400);
-            busy = Some(stand);
+            let now = self.tick.get();
+            let old = busy.iter().position(|b| b.0 == stand).map(|i| busy.remove(i));
+            let since = old.filter(|o| o.1 == inside && !is_working).map_or(now, |o| o.2);
+            busy.push((stand, inside, since));
         }
-        GiveUp::because("all the brewing stands here have something in them already")
     }
 
     /// Moves one of something in the bag into a slot of the stand.

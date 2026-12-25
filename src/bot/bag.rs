@@ -97,6 +97,21 @@ pub(super) fn is_spent(name: &str, item: &Item) -> bool {
     uses > 0 && uses - damage <= LAST_HITS
 }
 
+/// The name somebody gave an item. Empty: none.
+pub(super) fn own_name(item: &Item) -> String {
+    let details = item.details();
+    let name = details.as_ref().and_then(|d| match d.get("display")?.get("Name")? {
+        Tag::String(name) => Some(name.to_string()),
+        _ => None,
+    });
+    name.unwrap_or_default()
+}
+
+/// Too good to break: with a few more hits left, an enchanted or named item is put by until it's repaired.
+pub(super) fn is_put_by(name: &str, item: &Item) -> bool {
+    is_spent(name, item) && (!enchantments(item).is_empty() || !own_name(item).is_empty())
+}
+
 pub fn weapon_score(name: &str) -> f64 {
     let material = |m: &str| match m {
         "wooden" | "golden" => 1.0,
@@ -870,9 +885,19 @@ impl Bot {
 
     /// Keeps the best weapon in the first slot of the hotbar.
     pub fn ready_weapon(&self) -> bool {
-        let there = weapon_score(self.bag.name_in(Slot::Bag(WEAPON_SLOT)));
-        self.bag.best(weapon_score).is_some_and(|w| {
-            w.slot != WEAPON_SLOT && w.score > there && self.move_item(Slot::Bag(w.slot), Slot::Bag(WEAPON_SLOT), format!("{} ready to use", w.name))
+        let best = {
+            let items = self.bag.items();
+            let score = |slot: usize| {
+                let name = self.bag.name_of(&items[slot]);
+                let score = weapon_score(name);
+                // One that's put by is still better than our fists.
+                if score > 0.0 && is_put_by(name, &items[slot]) { score * 0.01 } else { score }
+            };
+            let there = score(WEAPON_SLOT);
+            (0..BAG_SIZE).map(|s| (s, score(s))).filter(|s| s.1 > there).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+        };
+        best.is_some_and(|(slot, _)| {
+            self.move_item(Slot::Bag(slot), Slot::Bag(WEAPON_SLOT), format!("{} ready to use", self.bag.name_in(Slot::Bag(slot))))
         })
     }
 
@@ -994,6 +1019,17 @@ mod tests {
         assert_eq!(settle_held(0, Some(3), 0), (0, false));
         assert_eq!(settle_held(0, Some(400), 1), (1, false), "the server's own choice");
         assert_eq!(settle_held(0, None, 8), (8, false), "on joining");
+    }
+
+    #[test]
+    fn only_what_is_too_good_to_break_is_put_by() {
+        let worn = |damage: i32, more: &[u8]| {
+            let extra = [&[255, 255, 1, 10, 0, 0, 3, 6, 0][..], b"Damage", &damage.to_le_bytes(), more, &[0]].concat();
+            Item { extra: extra.into(), ..Default::default() }
+        };
+        let magic = [&[9, 4, 0][..], b"ench", &[10, 1, 0, 0, 0, 2, 2, 0], b"id", &[15, 0, 2, 3, 0], b"lvl", &[3, 0, 0]].concat();
+        assert!(is_put_by("iron_pickaxe", &worn(240, &magic)));
+        assert!(!is_put_by("iron_pickaxe", &worn(200, &magic)) && !is_put_by("iron_pickaxe", &worn(240, &[])));
     }
 
     #[test]
