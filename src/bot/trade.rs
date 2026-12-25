@@ -598,10 +598,29 @@ impl Bot {
     async fn read_villagers(self: &Rc<Self>, since: u64) -> (usize, usize) {
         let (mut read, mut failed) = (0, Vec::new());
         let start = self.feet();
-        for _ in 0..MOST_VISITS {
+        // Where we last saw each of them.
+        let mut seen: BTreeMap<i64, Pos> = BTreeMap::new();
+        for _ in 0..2 * MOST_VISITS {
             let known = self.known_traders();
             let is_new = |v: &(u64, i64)| !failed.contains(&v.1) && !known.iter().any(|t| t.who == v.1 && t.seen >= since);
-            let Some((id, who)) = self.villagers_in_view().into_iter().find(is_new) else { break };
+            let in_view = self.villagers_in_view();
+            for v in &in_view {
+                if let Some(e) = self.entities.borrow().get(&v.0) {
+                    seen.insert(v.1, block_of(e.pos));
+                }
+            }
+            let Some((id, who)) = in_view.into_iter().find(is_new) else {
+                // Those at the other end of the village are out of our sight by now.
+                let here = self.feet();
+                let left = seen.iter().filter(|(who, _)| is_new(&(0, **who)));
+                let Some((&who, &at)) = left.min_by(|a, b| away(*a.1, here).total_cmp(&away(*b.1, here))) else { break };
+                self.tread(Goal::near(at, 6.0, 4)).await;
+                if !until(40, || self.villagers_in_view().iter().any(|v| v.1 == who)).await {
+                    failed.push(who);
+                    self.climb_back(start).await;
+                }
+                continue;
+            };
             self.now("Looking at what the villagers sell");
             let is_open = self.open_trades(id).await;
             self.leave_trades(false).await;
