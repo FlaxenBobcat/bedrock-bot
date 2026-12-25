@@ -229,10 +229,10 @@ module.exports = {
 
   // ---- Fighting and helping ----
   mobs: {
-    about: 'Three zombies against iron armour and a sword: all dead, by its hand, and it lives. The score is the damage it took',
+    about: 'Six husks at once against iron armour and a sword: all dead, by its hand, and it lives. The score is the damage it took',
     kit: { iron_sword: 1, cooked_beef: 8 }, wear: IRON, seconds: 60, higher: false,
-    order: async (c) => { for (const x of [-8, 8, 10]) await c.summon('husk', x, 0, 8, 'minecraft:as_adult') },
-    check: async (c) => { const t = await c.tally(); return { ok: t.killed.husk === 3, note: `${t.killed.husk || 0} of 3`, score: Math.round(t.damage) + 1 } }, after: alive
+    order: async (c) => { for (let i = 0; i < 6; i++) await c.summon('husk', i * 3 - 8, 0, 9, 'minecraft:as_adult') },
+    check: async (c) => { const t = await c.tally(); return { ok: t.killed.husk === 6, note: `${t.killed.husk || 0} of 6`, score: Math.round(t.damage) + 1 } }, after: alive
   },
   retreat: {
     about: 'Six husks against nothing at all, with dirt: alive after 40 seconds. The score is the damage it took',
