@@ -437,6 +437,11 @@ async function cellar (server, bot, folder) {
     await bot.ask(`build cellar at ${x - wide / 2} ${low} ${z - wide / 2}`, /Reading the plan.*/)
     ;[said] = await until('its report', 540, () => /(Done: \d+ of|I had to give up|I can't).*/.exec(bot.log.slice(from)))
     if (!/Done: (\d{2,}) of \1 blocks/.test(said)) throw new Error(said)
+    // The cellar has no door, so it has to open a wall to get out, and close it again.
+    const open = /I had to open a wall to get out, and couldn't.*/.exec(bot.log.slice(from))
+    if (open) throw new Error(open[0])
+    const { x: bx, y: by, z: bz } = (await bot.state()).position
+    if (Math.abs(bx - x) < wide / 2 && Math.abs(bz - z) < wide / 2 && by >= low && by < y) throw new Error('it shut itself in')
     return said
   })
   await check('puts what it dug into chests, sorted', async () => {

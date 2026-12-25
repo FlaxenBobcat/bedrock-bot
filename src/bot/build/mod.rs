@@ -45,6 +45,10 @@ use parts::Part;
 const STALLS: u32 = 3;
 /// Rounds of 5 seconds that we wait for the others while nothing of what's left gets done.
 const MOST_WAITS: u32 = 6;
+/// How often we try to leave a finished building and close it behind us.
+const TRIES_TO_LEAVE: usize = 3;
+/// The most cells of open space we look through for a way out.
+const BIGGEST_ROOM: usize = 8000;
 /// Stacks of materials fetched at a time. The rest of the bag is for tools, food and what digging gives.
 const STACKS: u32 = 20;
 const FEWEST_STACKS: u32 = 3;
@@ -154,6 +158,18 @@ fn keep_first<T, K: Ord>(list: &mut Vec<T>, most: usize, order: impl Fn(&T) -> K
     }
 }
 
+/// Whether the open space around a cell stays within an area. One too big to look through counts as open.
+fn is_enclosed(from: Pos, area: Cuboid, is_solid: impl Fn(Pos) -> bool) -> bool {
+    let (mut seen, mut next) = (FxHashSet::from_iter([from]), vec![from]);
+    while let Some(p) = next.pop() {
+        if !area.contains(p) || seen.len() > BIGGEST_ROOM {
+            return false;
+        }
+        next.extend((0..6).map(|face| beyond(p, face)).filter(|&c| !is_solid(c) && seen.insert(c)));
+    }
+    true
+}
+
 impl Bot {
     /// The buildings nobody digs into, in the dimension we're in.
     pub fn kept(&self) -> Rc<[Cuboid]> {
@@ -259,8 +275,9 @@ impl Bot {
                 return GiveUp::because(self.what_is_left(&making, piece));
             }
         }
+        let is_closed = self.step_out(&mut making, &mut site).await;
         self.take_table_back(site.area()).await;
-        site.done = done.iter().all(|&d| d) && making.taken.is_empty();
+        site.done = done.iter().all(|&d| d) && making.taken.is_empty() && is_closed;
         if let Some(yard) = self.life.buildings.latest(&site).and_then(|b| b.yard) {
             self.work.needed.take();
             self.put_by(&mut making, &site, Some(yard)).await;
@@ -1142,31 +1159,68 @@ impl Bot {
 
     // ---- Getting about, and tidying up ----
 
-    /// Goes out of the building before going off, through the door if there is one.
-    async fn get_out(self: &Rc<Self>, area: Cuboid) {
+    /// Whether the room we stand in has no way out of the building, not even one too small for us.
+    fn is_shut_in(&self, area: Cuboid) -> bool {
+        is_enclosed(self.feet(), area, |p| self.is_solid(p))
+    }
+
+    /// Leaves a finished building that has no door: opens a wall, goes out, and closes it again from there. Returns
+    /// whether the wall is whole again.
+    async fn step_out(self: &Rc<Self>, making: &mut Making<'_>, site: &mut Building) -> bool {
+        let (area, origin, plan) = (site.area(), making.origin, making.plan);
+        let mut open: Vec<(Pos, u16)> = Vec::new();
+        for _ in 0..TRIES_TO_LEAVE {
+            if self.is_shut_in(area) {
+                self.now(format!("Going out of {}", making.name));
+                let planned = |p: Pos| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).map(|w| (p, w));
+                open.extend(self.get_out(area).await.into_iter().filter_map(planned));
+            }
+            open.retain(|&(p, w)| kind_of(w).name != "air" && !self.state_at(p).is_some_and(|s| todo::is_done(w, s)));
+            if open.is_empty() {
+                break;
+            }
+            self.now(format!("Closing the wall of {}", making.name));
+            self.fetch_materials(&open, area, making, site).await;
+            self.place_cells(&open, &making.without).await;
+            self.tidy(site, plan).await;
+        }
+        open.retain(|&(p, w)| !self.state_at(p).is_some_and(|s| todo::is_done(w, s)));
+        if let Some((p, _)) = open.first() {
+            self.say(format!("I had to open a wall to get out, and couldn't close it again at {}, {}, {}.", p.x, p.y, p.z));
+        }
+        open.is_empty()
+    }
+
+    /// Goes out of the building before going off, through the door if there is one. Returns the cells of the walls it
+    /// opened for that.
+    async fn get_out(self: &Rc<Self>, area: Cuboid) -> Vec<Pos> {
+        let mut opened = Vec::new();
         let f = self.feet();
         // On top of it counts as in it: the way down may be a drop.
         if !area.grown(2).contains(f) {
-            return;
+            return opened;
         }
         let half = |low: i32, high: i32| f64::from(high - low + 1) / 2.0;
         let far = half(area.min.x, area.max.x).hypot(half(area.min.z, area.max.z)) + 1.5;
         let centre = area.middle();
         if self.reach_spot(Goal::off(centre, far)).await {
-            return;
+            return opened;
         }
-        // Walled in: open a wall, which gets filled again on the next round.
+        // Walled in: open a wall, which gets filled again on the next round, or by `step_out`.
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let cells = (1..64).map(|d| pos(f.x + dx * d, f.y, f.z + dz * d)).take_while(|&c| area.contains(c));
             let Some(wall) = cells.into_iter().find(|&c| self.is_solid(c) || self.is_solid(pos(c.x, c.y + 1, c.z))) else { continue };
             let none = FxHashSet::default();
             for p in [pos(wall.x, wall.y + 1, wall.z), wall] {
-                self.dig_cell(p, &none).await;
+                if self.block_name(p) != "air" && self.dig_cell(p, &none).await {
+                    opened.push(p);
+                }
             }
             if self.reach_spot(Goal::off(centre, far)).await {
-                return;
+                return opened;
             }
         }
+        opened
     }
 
     /// The blocks of ours about a site that aren't part of the plan.
@@ -1219,6 +1273,17 @@ mod tests {
         let many: Vec<(&str, u32)> = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].into_iter().map(|n| (n, 1)).collect();
         assert!(list(many).ends_with(", 1 h, 2 more kinds"));
         assert_eq!(list([]), "nothing");
+    }
+
+    #[test]
+    fn a_room_with_a_gap_in_its_wall_isnt_enclosed() {
+        let area = Cuboid { min: pos(0, 0, 0), max: pos(4, 4, 4) };
+        let inside = Cuboid { min: pos(1, 1, 1), max: pos(3, 3, 3) };
+        let wall = |p: Pos| area.contains(p) && !inside.contains(p);
+        let gap = pos(4, 1, 2);
+        assert!(is_enclosed(pos(2, 1, 2), area, wall));
+        assert!(!is_enclosed(pos(2, 1, 2), area, |p| wall(p) && p != gap));
+        assert!(!is_enclosed(pos(9, 1, 2), area, wall), "we're outside already");
     }
 
     #[test]
