@@ -16,15 +16,19 @@ use serde::{Deserialize, Serialize};
 use super::Bot;
 use super::bag::{BAG_SIZE, Screen, lasting, open_place, spaced};
 use super::craft::stack_size;
+use super::entities::detail;
 use super::gather::block_of;
+use super::hands::REACH;
 use super::life::Watched;
 use super::planner::{Token, fits};
 use super::script::{Step, turn, until, wait};
 use super::stores::{away, now};
+use super::walk::{distance, middle};
 use super::work::{GiveUp, Outcome};
+use crate::game::physics::EYE;
 use crate::path::router::Goal;
 use crate::proto::nbt::Tag;
-use crate::proto::packets::{Item, screen};
+use crate::proto::packets::{Item, Metadata, screen};
 use crate::proto::send::{self, Change, Place, Touch, container};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
@@ -43,6 +47,13 @@ const MOST_TOLD: usize = 4;
 const MOST: i32 = 2304;
 /// Where the price goes on a villager's counter: what requests call the two places, and their slots.
 const COUNTERS: [(u8, u8); 2] = [(container::TRADE_FIRST, 4), (container::TRADE_SECOND, 5)];
+/// How far from a librarian its lectern may be, in blocks, how long we go on asking one for other offers, in ticks, and
+/// the least an enchanted book costs.
+const LECTERN: f64 = 16.0;
+const LONGEST_RENEWAL: i64 = 12000;
+const CHEAPEST_BOOK: i32 = 5;
+/// Ticks within which a villager notices that its workplace is gone, or back.
+const FORGETS: u32 = 300;
 /// Any kind of the item will do.
 const ANY_KIND: i64 = 32767;
 
@@ -417,7 +428,12 @@ fn read(file: &Path) -> Result<Atlas, String> {
 #[derive(Default)]
 pub struct Memory {
     shown: RefCell<Option<Shown>>,
+    /// The number of each villager's trade, 0 for none, by its lasting id.
+    jobs: RefCell<BTreeMap<i64, i64>>,
 }
+
+/// Where a villager's trade is in what the server tells us about it.
+const JOB: u32 = 2;
 
 /// How far a trade has got. It's kept when dying starts the job again.
 #[derive(Default)]
@@ -442,6 +458,12 @@ impl Bot {
         let new = Screen { window, kind: screen::TRADING };
         if self.bag.screen.get() != Some(new) {
             self.on_screen(new);
+        }
+    }
+
+    pub(super) fn note_job(&self, who: i64, metadata: &Metadata) {
+        if let Some(job) = detail(metadata, JOB) {
+            self.work.trading.jobs.borrow_mut().insert(who, job);
         }
     }
 
@@ -476,15 +498,33 @@ impl Bot {
 
     /// Walks up to a villager without digging or building, and opens its trades. Returns whether they're open.
     async fn open_trades(self: &Rc<Self>, id: u64) -> bool {
-        const REACH: f64 = 2.5;
+        // A villager that walks about, or runs from a zombie, is out of a closer reach again before we've clicked on it.
+        const REACH: f64 = 3.2;
+        const CLOSE: f64 = 2.0;
+        const LONGEST: i64 = 400;
         self.close_screen();
         self.work.watch.aim_at_mob(id);
         let whereabouts = || self.entities.borrow().get(&id).map(|e| e.pos);
-        let mut clicks = 0;
-        for _ in 0..10 {
+        let (mut clicks, mut misses) = (0, 0);
+        let began = self.tick.get();
+        while self.tick.get() - began < LONGEST {
             let Some(at) = whereabouts() else { return false };
             if self.reach_to(at) > REACH || !self.can_see(at) {
-                self.tread(Goal::near(block_of(at), 2.0, 1)).await;
+                // Next to it isn't enough: there may be a wall in between, such as beside its bed.
+                let bot = self.clone();
+                let sees = move |f: Pos| {
+                    let eyes = vec3(f64::from(f.x) + 0.5, f64::from(f.y) + EYE, f64::from(f.z) + 0.5);
+                    let level = (at.y - f64::from(f.y)).abs();
+                    let flat = (at.x - eyes.x).hypot(at.z - eyes.z);
+                    level <= 1.5 && flat <= CLOSE && bot.can_see_from(eyes, at)
+                };
+                if !self.tread(Goal::around(block_of(at), sees)).await {
+                    misses += 1;
+                    if misses >= 3 {
+                        return false;
+                    }
+                    wait(10).await; // (it may be on its way out of there)
+                }
                 turn(Step::default()).await;
                 continue;
             }
@@ -545,14 +585,42 @@ impl Bot {
         }
     }
 
+    /// Following a villager can end in a hole or a cave with no way out on foot, and then we'd reach none of the others.
+    /// Going back to where we began may take some digging.
+    async fn climb_back(self: &Rc<Self>, start: Pos) {
+        if self.feet().y < start.y - 2 && !self.tread(Goal::near(start, 3.0, 2)).await {
+            self.travel(Goal::near(start, 3.0, 2), 2).await;
+        }
+    }
+
     /// Goes to every villager around that we haven't read since then. Returns how many we've read, and how many we
     /// couldn't.
     async fn read_villagers(self: &Rc<Self>, since: u64) -> (usize, usize) {
         let (mut read, mut failed) = (0, Vec::new());
-        for _ in 0..MOST_VISITS {
+        let start = self.feet();
+        // Where we last saw each of them.
+        let mut seen: BTreeMap<i64, Pos> = BTreeMap::new();
+        for _ in 0..2 * MOST_VISITS {
             let known = self.known_traders();
             let is_new = |v: &(u64, i64)| !failed.contains(&v.1) && !known.iter().any(|t| t.who == v.1 && t.seen >= since);
-            let Some((id, who)) = self.villagers_in_view().into_iter().find(is_new) else { break };
+            let in_view = self.villagers_in_view();
+            for v in &in_view {
+                if let Some(e) = self.entities.borrow().get(&v.0) {
+                    seen.insert(v.1, block_of(e.pos));
+                }
+            }
+            let Some((id, who)) = in_view.into_iter().find(is_new) else {
+                // Those at the other end of the village are out of our sight by now.
+                let here = self.feet();
+                let left = seen.iter().filter(|(who, _)| is_new(&(0, **who)));
+                let Some((&who, &at)) = left.min_by(|a, b| away(*a.1, here).total_cmp(&away(*b.1, here))) else { break };
+                self.tread(Goal::near(at, 6.0, 4)).await;
+                if !until(40, || self.villagers_in_view().iter().any(|v| v.1 == who)).await {
+                    failed.push(who);
+                    self.climb_back(start).await;
+                }
+                continue;
+            };
             self.now("Looking at what the villagers sell");
             let is_open = self.open_trades(id).await;
             self.leave_trades(false).await;
@@ -562,6 +630,7 @@ impl Bot {
                 self.work.gather.note_progress();
             } else {
                 failed.push(who);
+                self.climb_back(start).await;
             }
         }
         (read, failed.len())
@@ -692,9 +761,136 @@ impl Bot {
         find()
     }
 
+    // ---- New offers ----
+
+    /// Has a librarian that nobody has traded with yet think of other books, until one of them is the one we want: it
+    /// does that when its lectern goes and comes back. Returns why not, if it didn't come to that.
+    async fn renew_offers(self: &Rc<Self>, wish: Wish) -> Outcome<Option<String>> {
+        let what = wish.what();
+        let nobody = || format!("no villager I know sells {what}. Say trades to hear what they do trade");
+        let is_new = |t: &Trader| t.profession == "librarian" && t.level == 0 && t.offers.iter().all(|o| o.used == 0);
+        let here = self.feet();
+        let mut librarians: Vec<Trader> = self.known_traders().into_iter().filter(|t| is_new(t) && away(t.pos(), here) <= AROUND).collect();
+        librarians.sort_by(|a, b| away(a.pos(), here).total_cmp(&away(b.pos(), here)));
+        if librarians.is_empty() {
+            return Ok(Some(nobody()));
+        }
+        let have = |token| self.count(token) + self.in_stock(token);
+        if have("book") == 0 || have("emerald") < CHEAPEST_BOOK {
+            return Ok(Some(format!(
+                "{}. A new librarian here may come to sell it, but I need a book and some emeralds before I ask for other offers",
+                nobody()
+            )));
+        }
+        if self.is_night() {
+            return Ok(Some(format!("{}. By day I can have a new librarian here think of other offers", nobody())));
+        }
+        for librarian in librarians {
+            let lecterns = self.world.borrow().find(|k| k.name == "lectern", middle(librarian.pos()), 4);
+            let near = |&(p, off): &(Pos, f64)| off <= LECTERN && self.may_go(p) && !self.is_in_building(p);
+            let Some((lectern, _)) = lecterns.into_iter().find(near) else { continue };
+            if let Some(tries) = self.renew_at(&librarian, lectern, wish).await? {
+                self.log(format!("The librarian came up with a {what} after {tries} tries"));
+                return Ok(None);
+            }
+        }
+        Ok(Some(format!("no villager I know sells {what}, and the new librarians here didn't come up with it. Ask me again to go on trying")))
+    }
+
+    /// Takes a librarian's lectern away and puts it back until it offers what we want. Returns how many tries that took.
+    async fn renew_at(self: &Rc<Self>, librarian: &Trader, mut lectern: Pos, wish: Wish) -> Outcome<Option<u32>> {
+        let began = self.tick.get();
+        for tries in 1.. {
+            if self.tick.get() - began > LONGEST_RENEWAL || self.is_night() {
+                break;
+            }
+            self.now(format!("Having the librarian think of other books (try {tries})"));
+            self.make_room(&["lectern", "emerald", "book"]).await?;
+            let had = self.count("lectern");
+            if !(self.stroll_into_view(lectern).await && self.dig_one(lectern).await) {
+                break;
+            }
+            wait(10).await;
+            self.collect(&|n| n == "lectern", 6.0).await;
+            // It has to notice that its work is gone, or else it keeps its offers. One that never does has been traded with.
+            let has_job = || self.work.trading.jobs.borrow().get(&librarian.who).is_some_and(|j| *j != 0);
+            let has_lost_it = until(FORGETS, || !has_job()).await;
+            let Some(place) = self.put_back(lectern, had).await? else {
+                return GiveUp::because(format!("I took the lectern at {}, {}, {} and couldn't put it back", lectern.x, lectern.y, lectern.z));
+            };
+            lectern = place;
+            if !has_lost_it {
+                break;
+            }
+            until(FORGETS, has_job).await;
+            let mut offers = None;
+            for _ in 0..8 {
+                wait(20).await;
+                let id = self.entities.borrow().iter().find(|(_, e)| e.unique == librarian.who).map(|(&id, _)| id);
+                let Some(id) = id else { return Ok(None) };
+                if self.open_trades(id).await {
+                    offers = self.work.trading.shown.borrow().as_ref().map(|s| s.offers.clone());
+                    self.leave_trades(false).await;
+                    break;
+                }
+            }
+            // It may have taken up another trade, or none.
+            let Some(offers) = offers else { return Ok(None) };
+            self.work.gather.note_progress();
+            let on_sale = |o: &Offer| o.level == 0 && wish.is_met_by(o);
+            if offers.iter().any(on_sale) {
+                return Ok(Some(tries));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Puts the lectern back where it was, or right beside that if the villager has gone to stand there. `had`: how many
+    /// we carried before we took it. Returns where it is.
+    async fn put_back(self: &Rc<Self>, lectern: Pos, had: i32) -> Outcome<Option<Pos>> {
+        let beside = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)];
+        for round in 0..4 {
+            // The server may not have let us take it.
+            if self.block_name(lectern) == "lectern" {
+                return Ok(Some(lectern));
+            }
+            if self.count("lectern") <= had {
+                self.collect(&|n| n == "lectern", 8.0).await;
+            }
+            let spots = beside.iter().take(if round < 2 { 1 } else { beside.len() });
+            for p in spots.map(|(x, z)| pos(lectern.x + x, lectern.y, lectern.z + z)) {
+                if self.count("lectern") > 0 && self.block_name(p) == "air" && self.put_lectern(p).await? {
+                    return Ok(Some(p));
+                }
+            }
+            wait(10).await;
+        }
+        Ok(None)
+    }
+
+    async fn put_lectern(self: &Rc<Self>, p: Pos) -> Outcome<bool> {
+        let is_taken = self.entities.borrow().values().any(|e| {
+            let off = |a: f64, b: i32| (a - f64::from(b) - 0.5).abs() < 0.8;
+            e.item.is_none() && off(e.pos.x, p.x) && off(e.pos.z, p.z) && (e.pos.y - f64::from(p.y)).abs() < 1.5
+        });
+        if is_taken || !self.is_solid(pos(p.x, p.y - 1, p.z)) {
+            return Ok(false);
+        }
+        // From beside it: we may be standing where it goes, having picked it up there.
+        let bot = self.clone();
+        let below = middle(pos(p.x, p.y - 1, p.z));
+        let will_do = move |f: Pos| {
+            let eyes = vec3(f64::from(f.x) + 0.5, f64::from(f.y) + EYE, f64::from(f.z) + 0.5);
+            (f.x, f.z) != (p.x, p.z) && distance(eyes, below) <= REACH - 0.6 && bot.world.borrow().view(eyes, p).is_ok()
+        };
+        Ok(self.stroll(Goal::around(p, will_do)).await && self.place_at(p, "lectern", false, false).await?.is_some())
+    }
+
     /// Buys or sells so many, going from one villager to the next until it's done. The reason when that isn't all of it.
     async fn trade(self: &Rc<Self>, wish: Wish, count: i32, tally: &Tally) -> Outcome<Option<String>> {
         let mut has_looked = false;
+        let mut has_renewed = false;
+        let start = self.feet();
         let mut has_checked_chests = false;
         // Those that didn't open, or refused.
         let mut skipped: Vec<i64> = Vec::new();
@@ -711,13 +907,21 @@ impl Bot {
                     self.read_villagers(now().saturating_sub(FRESH)).await;
                     continue;
                 }
+                let is_sold = known.iter().any(|t| t.offers.iter().any(|o| o.level <= t.level && wish.is_met_by(o)));
+                if matches!(wish, Wish::Magic(_)) && !is_sold && skipped.is_empty() && !known.is_empty() && !std::mem::replace(&mut has_renewed, true)
+                {
+                    if let Some(why) = self.renew_offers(wish).await? {
+                        return Ok(Some(why));
+                    }
+                    continue;
+                }
                 let what = wish.what();
                 return Ok(Some(match () {
                     () if self.known_traders().is_empty() => "I don't see any villagers with work here. Take me to a village".into(),
                     () if !skipped.is_empty() => {
                         "the villager wouldn't trade. It may be asleep, busy with someone else, or out of my reach. Ask me again later".into()
                     }
-                    () if !known.iter().any(|t| t.offers.iter().any(|o| o.level <= t.level && wish.is_met_by(o))) => {
+                    () if !is_sold => {
                         let verb = if matches!(wish, Wish::Sell(_)) { "buys" } else { "sells" };
                         format!("no villager I know {verb} {what}. Say trades to hear what they do trade")
                     }
@@ -776,6 +980,7 @@ impl Bot {
             };
             if !self.open_trades(id).await {
                 self.leave_trades(false).await;
+                self.climb_back(start).await;
                 skipped.push(trader.who);
                 continue;
             }
