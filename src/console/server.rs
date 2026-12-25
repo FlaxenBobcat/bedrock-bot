@@ -108,6 +108,7 @@ impl Console {
             "listen" => self.set_listener(&order.name, order.on),
             "ore" => self.set_choice("onlyOreInSight", order.on),
             "chores" => self.set_choice("autoChores", order.on),
+            "warn" => self.set_choice("warnPlayers", order.on),
             "most" => self.set_most_bots(order.most),
             "quit" if self.is_outside => refuse(409, "This program is started and stopped from outside."),
             "quit" => {
