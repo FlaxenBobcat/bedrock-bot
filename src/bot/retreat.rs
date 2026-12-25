@@ -134,7 +134,7 @@ impl Bot {
     /// Away from a fight that we're losing.
     pub(super) fn retreat(self: &Rc<Self>) -> Option<Step> {
         let (retreat, tick) = (&self.survival.retreat, self.tick.get());
-        if self.course.ward().is_some() {
+        if self.course.ward().is_some() || self.survival.hunt.is_on() {
             return None;
         }
         // (Some of the drowned have a trident to throw.)
@@ -203,7 +203,7 @@ impl Bot {
         let health = self.health.get() + self.absorption.get();
         let can_heal = self.hunger.get() >= 18.0 || self.bag.last_resort().is_some();
         // What a witch throws comes through walls.
-        let is_busy = self.is_working() && self.course.ward().is_none() && !self.is_witch_near();
+        let is_busy = self.is_working() && !self.survival.hunt.is_on() && self.course.ward().is_none() && !self.is_witch_near();
         if !is_busy || !had_better_lie_low(health, self.is_night(), self.is_poorly_equipped(), can_heal) {
             return None;
         }
