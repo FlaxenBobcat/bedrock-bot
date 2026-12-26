@@ -748,6 +748,7 @@ async function openSetup () {
   $('setup-port').value = s.port
   $('ore-in-sight').checked = s.onlyOreInSight
   $('chores').checked = s.autoChores
+  $('own-gear').checked = s.autoGear
   $('warn').checked = s.warnPlayers
   $('most-bots').value = s.maxBots
   $('most-bots').max = s.highestMaxBots
@@ -764,7 +765,7 @@ async function ask (what, body) {
     return await (await fetch(`/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-panel': '1' }, body: JSON.stringify(body) })).json()
   } catch { return { error: 'The console program is not answering. Close this window and start it again.' } }
 }
-for (const [id, what] of [['ore-in-sight', 'ore'], ['chores', 'chores'], ['warn', 'warn']]) {
+for (const [id, what] of [['ore-in-sight', 'ore'], ['chores', 'chores'], ['own-gear', 'own-gear'], ['warn', 'warn']]) {
   const box = $(id)
   box.onchange = async () => {
     const on = box.checked

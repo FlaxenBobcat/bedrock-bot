@@ -443,7 +443,7 @@ impl Bot {
     }
 
     /// The pieces of a material that we have yet to make.
-    fn gear_missing(&self, material: &str, tier: &str) -> Vec<(Token, i32)> {
+    pub(super) fn gear_missing(&self, material: &str, tier: &str) -> Vec<(Token, i32)> {
         // No iron pickaxe needed if the diamonds for a better one are in hand.
         let is_passed_over = |kind: &str| material == "iron" && kind == "pickaxe" && tier == "diamond" && self.count("diamond") >= 3;
         // An iron axe or shovel on the way to diamond ones would only cost iron.
