@@ -123,6 +123,14 @@ pub fn swing(me: u64) -> Writer {
     w
 }
 
+/// An emote, such as a wave, for the others to see. The server fills in who we are.
+pub fn emote(me: u64, id: &str, ticks: u32) -> Writer {
+    const UNSAID: u8 = 2;
+    let mut w = Writer::packet(138);
+    w.varint64(me).string(id).varint(ticks).string("").string("").u8(UNSAID);
+    w
+}
+
 pub fn equip(me: u64, item: &Item, slot: usize) -> Writer {
     let mut w = Writer::packet(31);
     w.varint64(me);

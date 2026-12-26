@@ -323,6 +323,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Helping players** | | |
 | Guards a player from mobs | Yes | |
 | Hands you items | Yes | |
+| Comes over and waves when you turn up, and crouches and jumps along with you | Yes | |
 | Stops when you hit it, and leaves that tree, ore or mob alone | Yes | |
 | Brings back your things after you die | Yes | |
 | Offers food, a totem or a spare tool | Yes | |

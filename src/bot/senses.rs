@@ -30,6 +30,9 @@ pub mod effect {
     pub const RAID_OMEN: i32 = 36;
 }
 
+/// The flag of a player who crouches.
+const SNEAKING: i64 = 1 << 1;
+
 /// A mob that dies within this many ticks of our blow counts as ours.
 const KILL_TICKS: i64 = 60;
 
@@ -47,6 +50,7 @@ pub struct Other {
     pub hunger: f64,
     /// Using what's in their hand, such as drawing a bow, since this tick.
     pub using: Option<i64>,
+    pub sneaking: bool,
     /// Their shield is up, and since when it last was.
     pub blocking: bool,
     pub raised: i64,
@@ -73,6 +77,7 @@ impl Default for Other {
             worn_out: None,
             hunger: 20.0,
             using: None,
+            sneaking: false,
             blocking: false,
             raised: LONG_AGO,
             armour: Armour::default(),
@@ -233,6 +238,7 @@ impl Bot {
         }
         self.senses.note(id, |o| {
             if let Some(flags) = flags {
+                o.sneaking = flags & SNEAKING != 0;
                 o.using = (flags & meta::flag::USING_ITEM != 0).then(|| o.using.unwrap_or(self.tick.get()));
             }
             if let Some(more) = more {

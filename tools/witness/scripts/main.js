@@ -13,7 +13,7 @@ const attempt = (f, other) => { try { return f() } catch { return other } }
 
 const tallies = new Map()
 const tally = (name) => {
-  if (!tallies.has(name)) tallies.set(name, { broke: {}, placed: {}, killed: {}, used: {}, hurtBy: {}, damage: 0, deaths: [], rode: {}, slept: 0, dimensions: {}, walked: 0, turned: 0, jerks: 0, mostTurn: 0, fell: 0, chat: [] })
+  if (!tallies.has(name)) tallies.set(name, { broke: {}, placed: {}, killed: {}, used: {}, hurtBy: {}, damage: 0, deaths: [], rode: {}, slept: 0, dimensions: {}, walked: 0, turned: 0, jerks: 0, mostTurn: 0, fell: 0, crouched: 0, jumped: 0, emotes: [], chat: [] })
   return tallies.get(name)
 }
 const add = (counts, key, n = 1) => { counts[key] = (counts[key] || 0) + n }
@@ -36,6 +36,8 @@ world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) => {
   if (isPlayer(deadEntity)) tally(deadEntity.name).deaths.push({ cause: damageSource.cause, by: by && attempt(() => by.name || short(by.typeId)), tick: system.currentTick, at: whole(deadEntity.location) })
 })
 
+attempt(() => world.afterEvents.playerEmote.subscribe(({ player, personaPieceId }) => tally(player.name).emotes.push(personaPieceId)))
+
 const last = new Map()
 system.runInterval(() => {
   for (const p of world.getAllPlayers()) {
@@ -57,6 +59,7 @@ system.runInterval(() => {
 
 // How the head turns, from one tick to the next. Nobody turns by more than 60 degrees in a twentieth of a second.
 const heads = new Map()
+const jumping = new Set()
 system.runInterval(() => {
   for (const p of world.getAllPlayers()) {
     const now = p.getRotation()
@@ -65,6 +68,9 @@ system.runInterval(() => {
     if (!old) continue
     const by = Math.hypot(((now.y - old.y + 540) % 360) - 180, now.x - old.x)
     const t = tally(p.name)
+    if (p.isSneaking) t.crouched++
+    if (p.isJumping && !jumping.has(p.name)) t.jumped++
+    if (p.isJumping) jumping.add(p.name); else jumping.delete(p.name)
     t.turned += by
     t.mostTurn = Math.max(t.mostTurn, by)
     if (by > 60) t.jerks++
