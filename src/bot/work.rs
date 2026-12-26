@@ -143,8 +143,13 @@ pub struct Work {
     pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,
     pub(super) sentry: super::sentry::Memory,
+    pub(super) backoff: super::backoff::Memory,
     pub(super) repairs: super::repair::Memory,
     pub(super) stumps: super::trees::Stumps,
+    /// The tick to look again for something to throw away.
+    pub(super) clutter_next: Cell<i64>,
+    /// The block we've begun to dig, and from which side.
+    pub(super) digging: Cell<Option<(Pos, i32)>>,
     /// The last spot whose light we have seen to.
     pub(super) light_seen: Cell<Option<Pos>>,
     /// We're lighting a whole area, by a plan.

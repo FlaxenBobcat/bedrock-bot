@@ -376,6 +376,10 @@ impl Bot {
         let token = self.planner()?.token_for(&(if is_number { rest } else { args }).join("_"))?;
         let count = if is_number { last.parse::<i32>().unwrap_or(MOST).min(MOST) } else { usual };
         let label = if count > 0 { format!("{count} {}", spaced(token)) } else { spaced(token) };
+        let mut asked = self.life.asked.borrow_mut();
+        if !asked.contains(&token) {
+            asked.push(token);
+        }
         (count > 0 || !is_number).then_some(Wanted { token, count, label })
     }
 
