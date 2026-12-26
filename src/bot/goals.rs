@@ -193,9 +193,12 @@ impl Bot {
         }
     }
 
-    /// Whether we're on our own and still working towards a home and iron gear: what's only nice to have can wait until then.
+    /// Whether we're on our own and still working towards a home and iron gear: what's only nice to have can wait until then,
+    /// or until we get no further with those.
     pub(super) fn has_no_time_yet(&self) -> bool {
-        self.life.on_its_own.get() && [Goal::House, Goal::IronGear].into_iter().any(|g| !self.is_reached(g))
+        let (rests, tick) = (self.work.goals.rests.borrow(), self.tick.get());
+        let is_open = |g: &Goal| rests.get(g).is_none_or(|&until| until <= tick) && !self.is_reached(*g);
+        self.life.on_its_own.get() && [Goal::House, Goal::IronGear, Goal::SharedHome].iter().any(is_open)
     }
 
     /// Whether to go on through the night without armour: on our own, with the tools to mine iron, and no iron gear yet.
