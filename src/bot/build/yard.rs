@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::{Making, share, wall};
 use crate::bot::Bot;
-use crate::bot::bag::Slot;
+use crate::bot::bag::{Slot, spaced};
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::chests::is_chest;
 use crate::bot::hands::opens;
@@ -498,22 +498,27 @@ impl Bot {
     /// Takes a tool of some kind that others have put in the chests by the site. Returns whether we got one.
     pub(super) async fn take_tool_at_site(self: &Rc<Self>, tool: &'static str) -> bool {
         let Some(yard) = self.yard_near() else { return false };
+        self.take_at_site(&yard, tool, 1).await > 0
+    }
+
+    /// Takes up to so many of something out of the nearest chest of a site with any. Returns how many we got.
+    pub(super) async fn take_at_site(self: &Rc<Self>, yard: &Yard, item: &'static str, count: i32) -> i32 {
         let here = self.feet();
-        let has_one = |c: &Chest| c.items.get(tool).is_some_and(|pile| pile.count > 0);
+        let has_some = |c: &Chest| c.items.get(item).is_some_and(|pile| pile.count > 0);
         let chests = self.chests_by_site(yard.pos());
-        let Some(p) = chests.iter().filter(|c| has_one(c)).map(Chest::pos).min_by(|&a, &b| away(a, here).total_cmp(&away(b, here))) else {
-            return false;
+        let Some(p) = chests.iter().filter(|c| has_some(c)).map(Chest::pos).min_by(|&a, &b| away(a, here).total_cmp(&away(b, here))) else {
+            return 0;
         };
         self.work.yard.set(Some(yard.pos()));
-        self.now("Getting a tool from the chests by the site");
+        self.now(format!("Getting {} from the chests by the site", spaced(item)));
         let Ok(kind) = self.open_chest(p).await else {
             self.close_screen();
-            return false;
+            return 0;
         };
-        let slot = (0..self.bag.container().len()).find(|&s| self.name_in_chest(s) == tool);
+        let slot = (0..self.bag.container().len()).find(|&s| self.name_in_chest(s) == item);
         let got = match slot {
-            Some(slot) => self.take_out(kind, slot, 1).await > 0,
-            None => false,
+            Some(slot) => self.take_out(kind, slot, count).await,
+            None => 0,
         };
         self.leave_chest(p);
         got

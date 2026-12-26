@@ -2,12 +2,21 @@
 //! before they're needed, or bring food and tools there, so that the rest needn't stop for it. Whoever comes by while a job is open
 //! takes it, and goes back to building once there's enough. When that bot leaves, the job is open again.
 
+use std::cell::Cell;
 use std::rc::Rc;
+
+use rustc_hash::FxHashSet;
 
 use super::{Making, share};
 use crate::bot::Bot;
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::food::{FULL, meals_in};
+use crate::bot::gather::is_ripe;
+use crate::bot::planner::crop;
+use crate::bot::walk::middle;
+use crate::game::cuboid::Cuboid;
+use crate::game::kind::Kind;
+use crate::proto::Pos;
 
 /// Fewer bots than this do it all themselves.
 const FEWEST: usize = 4;
@@ -22,6 +31,14 @@ const AT_ONCE: usize = 8;
 const FAINT: f64 = 2.0;
 /// Searches for food, each of up to some hundred blocks, before we come back with nothing.
 const SEARCHES: usize = 3;
+/// How far from the chests a site's field may be, plants in it for each builder and in all, and sown in one go: fewer if the
+/// seeds have to come out of the grass first.
+const FIELD: i32 = 56;
+const PLANTS_EACH: usize = 12;
+const MOST_PLANTS: usize = 600;
+const SOWN_AT_ONCE: usize = 48;
+const FROM_GRASS: i32 = 16;
+const MOST_OF_IT: f64 = 0.6;
 /// Free slots to begin a job with.
 const ROOM: usize = 20;
 /// Trips before a bot goes back to building, so that nobody is stuck with it.
@@ -157,6 +174,14 @@ impl Bot {
                 continue;
             }
             let had = self.food_in_bag();
+            self.tend_field(yard, share).await;
+            if self.food_in_bag() > had {
+                // What we've harvested only has to be cooked, and it isn't worth a trip for fuel to do the last few as well.
+                let _ = self.gather_food(self.food_in_bag() * MOST_OF_IT).await;
+                if self.bring_to_builders().await {
+                    continue;
+                }
+            }
             // Having walked far for nothing, we look on from there: the next one to go would only see the same land again.
             for _ in 0..SEARCHES {
                 if self.gather_food(had + FULL).await.is_ok() || self.food_in_bag() > had || share.is_all_done() {
@@ -173,6 +198,51 @@ impl Bot {
         true
     }
 
+    /// Harvests what's ripe on the land around the chests of a site, and sows more where there's water beside the soil. It
+    /// takes half an hour to grow, so until then the food comes from elsewhere.
+    async fn tend_field(self: &Rc<Self>, yard: &Yard, share: &share::Share) {
+        self.go_to_yard(yard).await;
+        let around = Cuboid { min: yard.pos(), max: yard.pos() }.grown(FIELD);
+        let _field = self.work.gather.keep_to(around);
+        let is_ours = |p: Pos| around.contains(p) && !self.is_in_building(p);
+        let grows = |ripe: bool| {
+            let is_crop = |k: &Kind| crop(k.name).is_some() && (!ripe || is_ripe(k));
+            self.world.borrow().find_where(is_crop, is_ours, middle(yard.pos()), MOST_PLANTS).len()
+        };
+        if grows(true) > 0 {
+            let total = Cell::new(0);
+            if let Err(why) = self.harvest_all(&total).await {
+                self.log(format!("The field by the site: {why}"));
+            }
+            self.log(format!("Harvested {} by the site", total.get()));
+        }
+        let short = (share.builders() * PLANTS_EACH).min(MOST_PLANTS).saturating_sub(grows(false));
+        if short == 0 || self.find_plot(&FxHashSet::default()).is_none() {
+            return;
+        }
+        let mut left = short.min(SOWN_AT_ONCE) as i32;
+        let before = left;
+        // What feeds the most first.
+        for seed in ["potato", "carrot", "wheat_seeds"] {
+            if left > 0 && self.count(seed) < left {
+                self.take_at_site(yard, seed, left - self.count(seed)).await;
+            }
+            // With nothing else to sow, there are seeds in the grass.
+            let count = match self.count(seed).min(left) {
+                0 if seed == "wheat_seeds" && left == before => left.min(FROM_GRASS),
+                n => n,
+            };
+            if count > 0 {
+                if let Err(why) = self.plant(seed, count).await {
+                    self.log(format!("No field by the site: {why}"));
+                    break;
+                }
+                left -= count;
+            }
+        }
+        self.pack_up().await;
+    }
+
     /// Keeps a few new stone tools in the chests by the site. Returns false if we can't.
     async fn supply_tools(self: &Rc<Self>, yard: &Yard, share: &share::Share) -> bool {
         for _ in 0..TRIPS {
@@ -180,7 +250,9 @@ impl Bot {
             let there = |tool: &str| chests.iter().filter_map(|c| c.items.get(tool)).map(|pile| pile.count).sum::<i32>();
             let short = SPARE.map(|(tool, per)| {
                 let wanted = (share.builders() as i32 / per).clamp(FEWEST_SPARE, MOST_SPARE);
-                (tool, (wanted - there(tool)).clamp(0, TOOLS_AT_ONCE))
+                // Shovels are needed all the same: soil takes a pickaxe as long as a bare hand.
+                let is_needless = tool == "stone_pickaxe" && share.has_picks_to_hand();
+                (tool, if is_needless { 0 } else { (wanted - there(tool)).clamp(0, TOOLS_AT_ONCE) })
             });
             if short.iter().all(|s| s.1 == 0) || share.is_all_done() {
                 return true;

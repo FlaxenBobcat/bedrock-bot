@@ -106,10 +106,6 @@ impl Site {
     }
 
     fn is_open(&self, job: Job, now: Instant) -> bool {
-        // With spares in everybody's bag there's no need for stone ones.
-        if job == Job::Tools && self.carried(1) >= 2 * self.builders.len() as i32 {
-            return false;
-        }
         let at_it = self.helpers.iter().filter(|h| h.1 == job).count();
         at_it < supply::hands_for(job, self.builders.len(), self.left()) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
     }
@@ -273,6 +269,11 @@ impl Share {
             site.bags.retain(|b| b.0 != self.name);
             site.bags.push((self.name.clone(), has));
         });
+    }
+
+    /// Whether we have good pickaxes to spare, so that nobody has to make stone ones.
+    pub fn has_picks_to_hand(&self) -> bool {
+        self.with(|site| site.carried(1) >= 2 * site.builders.len() as i32)
     }
 
     /// Whether there are chests in the bags for a while yet, so that nobody has to fetch wood for more.
