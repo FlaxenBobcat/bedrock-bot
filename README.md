@@ -137,7 +137,7 @@ A bot normally waits for orders. In the console, press the dots on its row and t
 9. The chores are done, and the chests have logs, cobblestone, torches, coal and iron.
 10. It has diamond tools and armour.
 
-It goes for speed. It cuts the wood it needs before it sets off to build, builds the house of stone, makes an iron pickaxe from the first iron it finds, and goes on mining through the night, even if that gets it killed now and then. In a group, one bot in four builds the house while the others go for iron.
+It goes for speed. It cuts the wood it needs before it sets off to build, builds the house of stone and goes on mining through the night, even if that gets it killed now and then. In a group, one bot in four builds the house while the others go for iron.
 
 Your orders come first. It starts on its own goals again two minutes after your last one is done, and not at all after `stop`. When a goal comes to nothing, it goes on to the next and tries again after five minutes. Ask "what are you doing?" or "why?" and it tells you which goal it's on. The console shows it too.
 
