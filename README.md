@@ -123,7 +123,7 @@ Once a bot has a home chest, it keeps track of every chest and barrel within 16 
 
 It keeps its tools, weapons, armour, some food, torches, a stack of building blocks and anything it's holding for a player. It leaves trapped chests alone, puts nothing in a chest that touches a hopper, and never digs or builds to reach a chest. Your home chest is the exception: it uses that one whatever kind it is.
 
-Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. Bots run from the same console share what they know.
+Ask "what's in the chests?" or "how much iron do we have?". When you say "get me 20 iron", it looks in the chests first and gets the rest itself. When it crafts, gears up or builds within 200 blocks of home, it also uses what the chests have before it goes out for more. For wood, dirt and cobblestone it only does that within 48 blocks. Bots run from the same console share what they know.
 
 ### Guarding a base
 
@@ -298,6 +298,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Collects an item and stores it in its chest | Yes | |
 | Remembers what's in the chests at home | Yes | |
 | Puts its loot away by itself | Yes | |
+| Crafts and builds with what's in the chests before going out for more | Yes | |
 | Brings you things from the chests | Yes | |
 | Sorts items into different chests | Yes | |
 | Chops, harvests or clears land marked out on the map | Yes | |
