@@ -146,6 +146,8 @@ pub struct Work {
     pub(super) backoff: super::backoff::Memory,
     pub(super) repairs: super::repair::Memory,
     pub(super) stumps: super::trees::Stumps,
+    /// The tick to look again for something to throw away.
+    pub(super) clutter_next: Cell<i64>,
     /// The block we've begun to dig, and from which side.
     pub(super) digging: Cell<Option<(Pos, i32)>>,
     /// The last spot whose light we have seen to.

@@ -187,6 +187,18 @@ module.exports = {
       return { ok: got.every(n => n >= 4), note: `${got.join(', ')} logs`, score: Math.round(walked) + 1 }
     }
   },
+  declutter: {
+    about: 'A bag that fills up, no chest and nothing to do: junk and worse gear go, all else stays, also the dirt it was told to get',
+    pad: { half: 20, floor: 'dirt' }, seconds: 60, long: true, higher: false,
+    kit: { stone_sword: 1, iron_sword: 1, stone_pickaxe: 1, iron_pickaxe: 2, leather_helmet: 1, iron_helmet: 1, diorite: 128, rotten_flesh: 20, diamond: 3, oak_sapling: 5, golden_boots: 1, cobblestone: 64, bread: 8, bone: 4, string: 4, coal: 5, raw_iron: 6, oak_log: 9, bucket: 1, feather: 2, leather: 2, paper: 2, book: 1, emerald: 2, clay_ball: 8, apple: 2, stick: 4 },
+    order: ['mine', 'dirt', '3'],
+    check: async (c) => {
+      const n = async (...ids) => { const all = []; for (const id of ids) all.push(await c.count(id)); return all.join() }
+      const gone = await n('stone_sword', 'stone_pickaxe', 'leather_helmet', 'diorite', 'rotten_flesh', 'clay_ball')
+      const kept = await n('iron_sword', 'iron_pickaxe', 'diamond', 'oak_sapling', 'golden_boots', 'cobblestone', 'raw_iron', 'dirt')
+      return { ok: gone === '0,0,0,0,0,0' && kept === '1,2,3,5,1,64,6,3', note: `junk left ${gone}, kept ${kept}` }
+    }
+  },
   backoff: {
     about: 'A player hits the bot while it chops: it stops, leaves that tree standing and gets its logs from the other one',
     pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, kit: { stone_axe: 1 }, seconds: 80, long: true, higher: false,

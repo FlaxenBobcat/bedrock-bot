@@ -396,6 +396,8 @@ pub struct Life {
     /// The last order was to stop, so we do no chores until the next one.
     pub stays_put: Cell<bool>,
     pub last_reply: RefCell<String>,
+    /// What we've been told to get. That's not for us to throw away.
+    pub asked: RefCell<Vec<super::planner::Token>>,
     pub unfinished: RefCell<Option<Unfinished>>,
     pub progress: RefCell<Progress>,
     /// Waiting for someone to sign in.
@@ -428,6 +430,7 @@ impl Life {
             walls: Walls::default(),
             quiet: Cell::default(),
             stays_put: Cell::default(),
+            asked: RefCell::default(),
             last_reply: RefCell::default(),
             unfinished: RefCell::default(),
             progress: RefCell::default(),
