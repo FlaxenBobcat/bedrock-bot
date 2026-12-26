@@ -153,6 +153,8 @@ pub struct Work {
     pub(super) stumps: super::trees::Stumps,
     /// The tick to look again for something to throw away.
     pub(super) clutter_next: Cell<i64>,
+    /// The tick from which a builder with a full bag may go to the chests by the site again.
+    pub(super) store_next: Cell<i64>,
     /// The block we've begun to dig, and from which side.
     pub(super) digging: Cell<Option<(Pos, i32)>>,
     /// The last spot whose light we have seen to.

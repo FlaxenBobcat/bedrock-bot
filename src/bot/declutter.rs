@@ -81,6 +81,14 @@ impl Bot {
             return false;
         }
         self.start_job("clearing out its bag", true, |bot| async move {
+            // Where there's a site with chests, things go in there.
+            if bot.life.settings.auto_store && let Some(yard) = bot.yard_near() {
+                bot.now("Taking what I don't need to the chests by the site");
+                if bot.fill_chests(&yard).await {
+                    bot.work.clutter_next.set(bot.tick.get() + LATER);
+                    return Ok(());
+                }
+            }
             let things: Vec<(usize, u16)> = bot.clutter().into_iter().map(|s| (s, bot.bag.items()[s].count)).collect();
             let names: Vec<&str> = things.iter().map(|t| bot.bag.name_in(Slot::Bag(t.0))).collect();
             let list = things.iter().zip(&names).map(|(t, name)| format!("{} {}", t.1, spaced(name))).collect::<Vec<_>>().join(", ");
