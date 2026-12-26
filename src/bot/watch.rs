@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -109,6 +110,12 @@ impl Watch {
 
     pub fn aim_at_mob(&self, id: u64) {
         self.aim.replace(Aim { blocks: Vec::new(), mob: Some(id) });
+    }
+
+    /// The blocks, or the mob, that the job is going for.
+    pub fn aimed(&self) -> (Vec<Pos>, Option<u64>) {
+        let aim = self.aim.borrow();
+        (aim.blocks.clone(), aim.mob)
     }
 
     /// We've dug or put down a block where there was `was`.
@@ -304,16 +311,21 @@ impl Bot {
     }
 
     fn begin_detour(self: &Rc<Self>) {
-        self.mover.stop();
-        self.close_screen();
         let bot = self.clone();
-        self.work.watch.detour.replace(Some(Script::new(async move {
+        self.detour(async move {
             let from = bot.feet();
             let goal = Goal { reached: Rc::new(move |p| apart(p, from) >= AWAY), guess: Rc::new(move |p| (AWAY - apart(p, from)).max(0.0) * STEP) };
             bot.pop_over(goal, 1).await;
             // Whatever the job was waiting for on the way is over.
             bot.mover.stop();
-        })));
+        });
+    }
+
+    /// Does this before the job goes on.
+    pub(super) fn detour(&self, run: impl Future<Output = ()> + 'static) {
+        self.mover.stop();
+        self.close_screen();
+        self.work.watch.detour.replace(Some(Script::new(run)));
     }
 
     /// A step away from the trouble, while there's one to take.

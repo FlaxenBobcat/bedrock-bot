@@ -5,6 +5,7 @@
 
 mod aid;
 pub mod area;
+mod backoff;
 pub mod bag;
 mod beds;
 mod blasts;
@@ -494,6 +495,7 @@ impl Bot {
         self.work.gather.shaft.set(None);
         self.work.table.set(None);
         self.work.skip.borrow_mut().clear();
+        self.work.backoff.forget();
         self.entities.borrow_mut().clear();
         self.players.borrow_mut().iter_mut().for_each(|p| p.gone = true);
         // After a death the respawn messages give our place, and the server kicks a player who shows a loading screen.

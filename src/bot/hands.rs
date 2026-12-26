@@ -327,10 +327,12 @@ impl Bot {
                 |all: &[i32]| Step { actions: all.iter().map(|&action| BlockAction { action, at: p, face: side.into() }).collect(), ..still.clone() };
             let act = |action| acts(&[action]);
             let server_times = self.server_times_digging.get();
+            self.work.digging.set(Some((p, side.into())));
             turn(act(action::START_BREAK)).await;
             for _ in 1..ticks as u32 {
                 turn(if server_times { act(action::CONTINUE_BREAK) } else { still.clone() }).await;
             }
+            self.work.digging.set(None);
             // Carry on as if it's gone; the server puts it back if it disagrees. When we time it ourselves that's before
             // the turn, or it could wipe out gravel that has just fallen in.
             if server_times {
@@ -350,6 +352,13 @@ impl Bot {
             }
         }
         is_gone()
+    }
+
+    /// Lets go of a block that we were digging when something came between: the server would go on with it.
+    pub(super) async fn let_go(&self) {
+        if let Some((at, face)) = self.work.digging.take() {
+            turn(Step { actions: vec![BlockAction { action: action::ABORT_BREAK, at, face }], ..Step::default() }).await;
+        }
     }
 
     // ---- Holding ----
