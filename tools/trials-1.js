@@ -108,7 +108,7 @@ module.exports = {
   hall24: crew('24 bots dig out and build rooms 50 by 5 by 50 under the ground, wider than one piece of ground', 24, [50, 5, 50], -5,
     { seconds: 540, most: 1, pad: { half: 58, floor: 'grass_block' }, kit: { cobblestone: 320, oak_planks: 320, dirt: 32, ...TOOLS } }),
   starter: {
-    about: 'A starter base from an empty bag on real land: bed, crafting table, furnaces, chest and door, in closed walls',
+    about: 'A starter base from an empty bag on real land: bed, crafting table, furnace, smoker, chest and door, in closed walls',
     land: true, seconds: 840, order: ['build', 'base'],
     check: async (c) => {
       if ((await c.bot.state()).job) return { ok: false, note: 'still at work' }
@@ -116,7 +116,7 @@ module.exports = {
       if (!at) return { ok: false, note: 'it never said where' }
       const [x, y, z] = at.slice(1).map(Number)
       const f = (await c.see('count', [x, y, z], [x + 6, y + 4, z + 6])).counts
-      const missing = ['bed', 'crafting_table', 'furnace', 'chest', 'wooden_door'].filter(n => !Object.keys(f).some(k => k === n || k.endsWith('_' + n.replace('wooden_', '')) || k === 'lit_' + n))
+      const missing = ['bed', 'crafting_table', 'furnace', 'smoker', 'chest', 'wooden_door'].filter(n => !Object.keys(f).some(k => k === n || k.endsWith('_' + n.replace('wooden_', '')) || k === 'lit_' + n))
       return { ok: !missing.length && !f.dirt, note: `missing: ${missing.join(', ') || 'nothing'}. ${JSON.stringify(f)}. ${reports(c)[0]}` }
     }
   },
