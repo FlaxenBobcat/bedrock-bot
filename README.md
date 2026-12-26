@@ -289,6 +289,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Lights the tunnels it works in | Yes | |
 | Lights an area so mobs can't spawn | Yes | |
 | Mines only ore it has seen | Yes | |
+| Bots don't go for the same ore or tree | Yes | |
 | Enchants gear at an enchanting table | Yes | |
 | Brews potions at a brewing stand | Yes | |
 | Repairs worn gear | Yes | |

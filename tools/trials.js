@@ -176,6 +176,17 @@ module.exports = {
 
   // ---- Gathering and crafting ----
   wood: { about: '16 logs, from nothing', land: true, order: ['mine', 'wood', '16'], seconds: 180, check: has(LOGS, 16) },
+  owntree: {
+    about: 'Four bots of one console and eight trees of four logs in a row: each bot gets four logs, without two of them at one tree',
+    pad: { half: 34, floor: 'grass_block' }, team: 4, together: true, kit: { stone_axe: 1 }, seconds: 90, long: true, higher: false,
+    prepare: async (c) => { for (let i = 0; i < 8; i++) { await c.fill([5 + i * 4, 0, 6], [5 + i * 4, 3, 6], 'oak_log'); await c.fill([4 + i * 4, 4, 5], [6 + i * 4, 4, 7], 'oak_leaves ["persistent_bit"=true]') } },
+    order: async (c) => { for (const b of c.bots) await c.give({ stone_axe: 1 }, b); await sleep(1000); await Promise.all(c.bots.map(b => b.order('mine', 'wood', '4'))); c.from = Date.now() },
+    check: async (c) => {
+      const got = await Promise.all(c.bots.map(b => c.count(LOGS, b)))
+      const walked = (await Promise.all(c.bots.map(b => c.tally(b)))).reduce((n, t) => n + t.walked, 0)
+      return { ok: got.every(n => n >= 4), note: `${got.join(', ')} logs`, score: Math.round(walked) + 1 }
+    }
+  },
   cobble: { about: '32 cobblestone with a stone pickaxe', land: true, kit: TOOLS, order: ['mine', 'cobble', '32'], seconds: 180, check: has(/^cobble(stone|d_deepslate)$/, 32) },
   ironpick: { about: 'An iron pickaxe from nothing', land: true, order: ['get', 'iron_pickaxe'], seconds: 600, check: has('iron_pickaxe') },
   irongear: {
