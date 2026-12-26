@@ -414,18 +414,76 @@ impl Bot {
     }
 
     /// Puts down an empty chest where the next one for a kind of thing goes.
-    pub(super) async fn put_chest_ahead(self: &Rc<Self>, yard: &Yard, family: Family) -> bool {
+    pub(super) async fn put_chest_ahead(self: &Rc<Self>, yard: &Yard, family: Family) -> Option<Pos> {
         self.work.yard.set(Some(yard.pos()));
         for _ in 0..3 {
             let is_free = |s: &Spot| matches!(s, Spot::Free(p) if !self.is_skipped(*p));
             let look = |row: i32, n: i32| self.look_at_spot(yard, row, n).filter(is_free);
-            let Some(Spot::Free(p)) = next_spot(yard, &self.chests_in_rows(yard), family, look) else { return false };
+            let Some(Spot::Free(p)) = next_spot(yard, &self.chests_in_rows(yard), family, look) else { return None };
             if self.travel(Goal::beside(p), 4).await && matches!(self.place_at(p, "chest", false, false).await, Ok(Some(_))) {
-                return true;
+                return Some(p);
             }
             self.skip(p, LATER);
         }
-        false
+        None
+    }
+
+    /// Puts so many of these tools into the chest for them, and a new chest for them down if there's none with room.
+    /// Returns how many went in.
+    pub(super) async fn put_tools_by(self: &Rc<Self>, yard: &Yard, tools: &[(&'static str, i32)]) -> i32 {
+        self.work.yard.set(Some(yard.pos()));
+        let ready = chest_for(tools[0].0, &self.chests_in_rows(yard), self.feet()).map(Chest::pos);
+        let p = match ready {
+            Some(p) => p,
+            None => {
+                if self.count("chest") == 0 {
+                    self.try_for("chest", 1).await;
+                }
+                let Some(p) = self.put_chest_ahead(yard, Family::Gear).await else { return 0 };
+                p
+            }
+        };
+        let Ok(kind) = self.open_chest(p).await else {
+            self.close_screen();
+            self.skip(p, LATER);
+            return 0;
+        };
+        let names = self.bag.slot_names();
+        let given: Vec<usize> = tools
+            .iter()
+            .flat_map(|&(tool, n)| {
+                let slots: Vec<usize> = (0..names.len()).filter(|&s| names[s] == tool).collect();
+                // The first is the one we use ourselves.
+                slots.into_iter().skip(1).take(n as usize)
+            })
+            .collect();
+        let put = self.store(kind, |slot| !given.contains(&slot)).await.stacks;
+        self.leave_chest(p);
+        put
+    }
+
+    /// Takes a tool of some kind that others have put in the chests by the site. Returns whether we got one.
+    pub(super) async fn take_tool_at_site(self: &Rc<Self>, tool: &'static str) -> bool {
+        let Some(yard) = self.yard_near() else { return false };
+        let here = self.feet();
+        let has_one = |c: &Chest| c.items.get(tool).is_some_and(|pile| pile.count > 0);
+        let chests = self.chests_by_site(yard.pos());
+        let Some(p) = chests.iter().filter(|c| has_one(c)).map(Chest::pos).min_by(|&a, &b| away(a, here).total_cmp(&away(b, here))) else {
+            return false;
+        };
+        self.work.yard.set(Some(yard.pos()));
+        self.now("Getting a tool from the chests by the site");
+        let Ok(kind) = self.open_chest(p).await else {
+            self.close_screen();
+            return false;
+        };
+        let slot = (0..self.bag.container().len()).find(|&s| self.name_in_chest(s) == tool);
+        let got = match slot {
+            Some(slot) => self.take_out(kind, slot, 1).await > 0,
+            None => false,
+        };
+        self.leave_chest(p);
+        got
     }
 
     fn look_at_spot(&self, yard: &Yard, row: i32, n: i32) -> Option<Spot> {

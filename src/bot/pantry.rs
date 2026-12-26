@@ -27,7 +27,7 @@ fn chest_to_eat_from(chests: Vec<Chest>, far: impl Fn(&Chest) -> f64) -> Option<
 
 impl Bot {
     /// The chests of the nearest site that isn't finished.
-    fn yard_near(&self) -> Option<Yard> {
+    pub(super) fn yard_near(&self) -> Option<Yard> {
         let (server, dimension, here) = (self.life.settings.server(), self.world.borrow().dimension, self.feet());
         let all = self.life.buildings.all();
         let yards = all.iter().filter(|b| !b.done && b.server == server && b.dimension == dimension).filter_map(|b| b.yard);

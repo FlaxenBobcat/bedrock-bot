@@ -1,5 +1,5 @@
 //! Jobs beside the digging on a big build that several bots share. A few of them fetch wood and put chests down by the site
-//! before they're needed, or bring food there, so that the rest needn't stop for it. Whoever comes by while a job is open
+//! before they're needed, or bring food and tools there, so that the rest needn't stop for it. Whoever comes by while a job is open
 //! takes it, and goes back to building once there's enough. When that bot leaves, the job is open again.
 
 use std::rc::Rc;
@@ -23,6 +23,11 @@ const FAILED_FOR: u64 = 180;
 const AT_ONCE: usize = 8;
 /// Trips before a bot goes back to building, so that nobody is stuck with it.
 const TRIPS: usize = 12;
+/// Spare tools to have in the chests: one for every so many builders, within limits, and made so many at a time.
+const SPARE: [(&str, i32); 2] = [("stone_pickaxe", 3), ("stone_shovel", 6)];
+const FEWEST_SPARE: i32 = 2;
+const MOST_SPARE: i32 = 24;
+const TOOLS_AT_ONCE: i32 = 6;
 /// Food to have in the chests for each builder, in hunger points.
 const FOOD_EACH: f64 = 20.0;
 
@@ -30,22 +35,25 @@ const FOOD_EACH: f64 = 20.0;
 pub enum Job {
     Chests,
     Food,
+    Tools,
 }
 
 impl Job {
-    pub const ALL: [Job; 2] = [Job::Chests, Job::Food];
+    pub const ALL: [Job; 3] = [Job::Chests, Job::Food, Job::Tools];
 }
 
 /// How many bots a job is for, on a site with so many builders and so many blocks to go.
-pub fn hands_for(builders: usize, left: usize) -> usize {
-    if builders < FEWEST || left < BIG { 0 } else { (1 + builders / PER_BOT).min(MOST) }
+pub fn hands_for(job: Job, builders: usize, left: usize) -> usize {
+    // Tools are quickly made.
+    let per_bot = if job == Job::Tools { 2 * PER_BOT } else { PER_BOT };
+    if builders < FEWEST || left < BIG { 0 } else { (1 + builders / per_bot).min(MOST) }
 }
 
 impl Bot {
     /// The jobs we'd take: the settings may be against them.
     pub(super) fn jobs_for_us(&self, making: &Making<'_>) -> Vec<Job> {
         let settings = &self.life.settings;
-        let is_on = |job: &Job| if *job == Job::Chests { settings.auto_store } else { settings.auto_food };
+        let is_on = |job: &Job| if *job == Job::Food { settings.auto_food } else { settings.auto_store };
         if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
     }
 
@@ -59,6 +67,7 @@ impl Bot {
                 (None, _) => false,
                 (Some(yard), Job::Chests) => self.supply_chests(&yard, share).await,
                 (Some(yard), Job::Food) => self.supply_food(&yard, share).await,
+                (Some(yard), Job::Tools) => self.supply_tools(&yard, share).await,
             };
             shift.rest(if went_well { ENOUGH_FOR } else { FAILED_FOR });
         }
@@ -89,7 +98,7 @@ impl Bot {
             let mut placed = 0;
             // The others have filled some more by now, so we look again.
             for family in self.rows_short_of_chests(yard).into_iter().take(self.count("chest").max(0) as usize) {
-                placed += usize::from(self.put_chest_ahead(yard, family).await);
+                placed += usize::from(self.put_chest_ahead(yard, family).await.is_some());
             }
             self.log(format!("Put down {placed} empty chests by the site"));
             if placed == 0 {
@@ -117,6 +126,33 @@ impl Bot {
         }
         true
     }
+
+    /// Keeps a few new stone tools in the chests by the site. Returns false if we can't.
+    async fn supply_tools(self: &Rc<Self>, yard: &Yard, share: &share::Share) -> bool {
+        for _ in 0..TRIPS {
+            let chests = self.chests_by_site(yard.pos());
+            let there = |tool: &str| chests.iter().filter_map(|c| c.items.get(tool)).map(|pile| pile.count).sum::<i32>();
+            let short = SPARE.map(|(tool, per)| {
+                let wanted = (share.builders() as i32 / per).clamp(FEWEST_SPARE, MOST_SPARE);
+                (tool, (wanted - there(tool)).clamp(0, TOOLS_AT_ONCE))
+            });
+            if short.iter().all(|s| s.1 == 0) || share.is_all_done() {
+                return true;
+            }
+            self.log("My job for now: tools for those who build");
+            for (tool, n) in short.into_iter().filter(|s| s.1 > 0) {
+                self.try_for(tool, self.count(tool) + n).await;
+            }
+            self.pack_up().await;
+            self.go_to_yard(yard).await;
+            let put = self.put_tools_by(yard, &short).await;
+            self.log(format!("Put {put} tools in the chests by the site"));
+            if put == 0 {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 #[cfg(test)]
@@ -125,10 +161,11 @@ mod tests {
 
     #[test]
     fn more_builders_and_big_builds_get_more_help() {
-        assert_eq!(hands_for(3, 700_000), 0, "a few do it all themselves");
-        assert_eq!(hands_for(20, 500), 0, "a house needs no chests");
-        assert_eq!(hands_for(5, 10_000), 1);
-        assert_eq!(hands_for(95, 700_000), 4);
-        assert_eq!(hands_for(400, 700_000), 5);
+        assert_eq!(hands_for(Job::Chests, 3, 700_000), 0, "a few do it all themselves");
+        assert_eq!(hands_for(Job::Chests, 20, 500), 0, "a house needs no chests");
+        assert_eq!(hands_for(Job::Food, 5, 10_000), 1);
+        assert_eq!(hands_for(Job::Chests, 95, 700_000), 4);
+        assert_eq!(hands_for(Job::Tools, 95, 700_000), 2);
+        assert_eq!(hands_for(Job::Food, 400, 700_000), 5);
     }
 }
