@@ -12,6 +12,7 @@ mod share;
 pub mod site;
 mod supply;
 pub mod todo;
+mod wall;
 mod yard;
 
 use std::cell::RefCell;
@@ -556,7 +557,7 @@ impl Bot {
             while !in_the_way.is_empty() {
                 // With no chest for it, what we dig is left lying, but only for as long as it takes to try again.
                 let may_try = making.no_chests_until;
-                let jobs = self.jobs_for_us(making);
+                let jobs = self.jobs_for_us(making, share);
                 let is_full = || {
                     // A bot with nothing in its hands to put away is as good as any for a job that's open.
                     share.is_job_open(&jobs) || if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }

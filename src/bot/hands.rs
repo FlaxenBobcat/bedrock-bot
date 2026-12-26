@@ -530,6 +530,9 @@ impl Bot {
                     for dy in [0, 1, -1] {
                         let f = self.feet();
                         let p = pos(f.x + dx, f.y + dy, f.z + dz);
+                        if round < 2 && self.is_among_chests(p) {
+                            continue;
+                        }
                         if let Some(at) = self.place_at(p, name, cut, round == 2).await? {
                             return Ok(at);
                         }

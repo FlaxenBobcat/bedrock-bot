@@ -51,6 +51,9 @@ pub struct Yard {
     pub at: [i32; 3],
     /// Which way is away from the building, along x and z.
     pub out: [i32; 2],
+    /// Whether the chests stand in walls. Older yards have single ones, with a block between any two.
+    #[serde(default)]
+    pub walls: bool,
 }
 
 impl Yard {
@@ -214,7 +217,7 @@ mod tests {
         let first = hut([0, 64, 0], true);
         assert_eq!((one.settle_ground(&first, 70).unwrap(), other.settle_ground(&first, 65).unwrap()), (70, 70), "the first one counts");
         // What one bot finds out isn't lost when another writes down what it knows.
-        let (here, there) = (Yard { at: [5, 64, 0], out: [1, 0] }, Yard { at: [0, 64, 9], out: [0, 1] });
+        let (here, there) = (Yard { at: [5, 64, 0], out: [1, 0], walls: false }, Yard { at: [0, 64, 9], out: [0, 1], walls: false });
         assert_eq!((one.settle_yard(&first, here).unwrap(), other.settle_yard(&first, there).unwrap()), (here, here));
         one.save(Building { checked: vec![2], ..first.clone() }).unwrap();
         other.save(Building { checked: vec![1], ..first.clone() }).unwrap();
