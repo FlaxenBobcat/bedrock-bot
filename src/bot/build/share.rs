@@ -49,6 +49,9 @@ struct Dig {
 /// left of it may lie behind water or lava.
 const HELD_UP: Duration = Duration::from_secs(45);
 const LOOKS: u32 = 8;
+/// Ground this many layers deeper than what's beside it no longer waits: somebody dug a pit there before, and it would
+/// take hours to come level with it.
+const FAR_BELOW: i32 = 5;
 /// Counts for the ground that nobody has looked at yet. Its layers aren't known, only how much there is in all of them.
 const UNSEEN: usize = 6000;
 
@@ -118,7 +121,9 @@ impl Site {
         if self.builders.len() < 2 {
             return None;
         }
-        self.digs.iter().filter(|d| !d.is_held_up(now) && self.is_beside(tile, d.tile)).filter_map(|d| d.top).map(|t| t.0).max()
+        let ours = self.digs.iter().find(|d| d.tile == tile).and_then(|d| d.top).map(|t| t.0);
+        let is_near = |top: &i32| ours.is_none_or(|ours| top - ours < FAR_BELOW);
+        self.digs.iter().filter(|d| !d.is_held_up(now) && self.is_beside(tile, d.tile)).filter_map(|d| d.top).map(|t| t.0).filter(is_near).max()
     }
 
     /// Whether there's nothing to do on some ground until the others are as deep.
@@ -417,6 +422,17 @@ mod tests {
         assert_eq!(one.note_dig(1, Some((8, 100)), Some(0)), (Some(9), true));
         assert_eq!(one.note_dig(2, Some((8, 100)), Some(0)), (Some(8), false), "that's two pieces away");
         assert_eq!(one.note_dig(2, Some((7, 100)), Some(0)), (Some(8), true));
+    }
+
+    #[test]
+    fn an_old_pit_goes_on_beside_ground_thats_far_higher() {
+        let one = join("an old pit".into(), "One", &pieces(3), &[]);
+        let _two = join("an old pit".into(), "Two", &pieces(3), &[]);
+        one.note_dig(0, Some((20, 100)), Some(0));
+        assert_eq!(one.note_dig(1, Some((16, 100)), Some(0)), (Some(20), true), "that will soon be level");
+        assert_eq!(one.note_dig(1, Some((15, 100)), Some(0)), (Some(15), false));
+        assert_eq!(one.note_dig(2, Some((14, 100)), Some(0)), (Some(15), true), "it still keeps level with the rest of the pit");
+        assert_eq!(one.note_dig(0, Some((19, 100)), Some(0)), (Some(19), false), "and the high ground goes down as before");
     }
 
     #[test]
