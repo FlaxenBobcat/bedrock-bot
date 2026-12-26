@@ -342,13 +342,31 @@ const TICKS_PER_BLOCK: f64 = 8.0;
 /// Exploring for something takes about this long.
 const UNSEEN: f64 = 6000.0;
 
-/// How many furnaces make the quickest job of it. They all burn at once, so it's done when the fullest one is.
-pub fn furnaces_for(count: i32) -> i32 {
+/// So much raw food makes it worth having a smoker.
+const WORTH_A_SMOKER: i32 = 8;
+/// The logs that go into a smoker, on top of a furnace.
+const SMOKER_LOGS: i32 = 4;
+
+/// Whether a smoker takes it. It cooks food twice as fast as a furnace, and nothing else.
+pub fn is_for_smoker(name: &str) -> bool {
+    matches!(name, "raw_meat" | "beef" | "porkchop" | "mutton" | "chicken" | "rabbit" | "cod" | "salmon" | "potato" | "kelp")
+}
+
+/// How many smokers to use for so much food, of those there are.
+pub fn smokers_for(food: i32, have: i32) -> i32 {
+    have.min((food + 3) / 4)
+}
+
+/// How many furnaces make the quickest job of it, beside so many smokers. They all burn at once, so it's done when the
+/// last one is. A smoker does the work of two, but only on food.
+pub fn furnaces_for(food: i32, rest: i32, smokers: i32) -> i32 {
+    let shared = |count: i32, among: i32| if count == 0 { 0 } else { (count + among - 1) / among };
     let ticks = |furnaces: i32| {
-        let in_the_fullest = (count + furnaces - 1) / furnaces;
+        let in_the_fullest = shared(food + rest, furnaces + 2 * smokers).max(shared(rest, furnaces));
         f64::from(furnaces) * FURNACE_TICKS + f64::from(in_the_fullest) * SMELT_TICKS
     };
-    (1..=8).min_by(|&a, &b| ticks(a).total_cmp(&ticks(b))).unwrap_or(1)
+    let least = i32::from(smokers == 0 || rest > 0);
+    (least..=8).min_by(|&a, &b| ticks(a).total_cmp(&ticks(b))).unwrap_or(1)
 }
 
 // ---- The order of the steps ----
@@ -357,7 +375,7 @@ pub fn furnaces_for(count: i32) -> i32 {
 fn takes(step: &PlanStep) -> Vec<Token> {
     let (way, more): (&Way, &[Token]) = match &step.act {
         Act::Craft(way) => (way, if way.size > 2 { &["crafting_table"] } else { &[] }),
-        Act::Smelt(way) => (way, &["furnace", "fuel", "coal", "planks"]),
+        Act::Smelt(way) => (way, &["furnace", "smoker", "fuel", "coal", "planks"]),
         Act::Gather { pick, blocks } => {
             let blade = blocks.contains(&"web").then_some("wooden_sword");
             return std::iter::once(pickaxe_for(*pick)).chain(blade).collect();
@@ -564,6 +582,8 @@ pub struct Means {
     pub table: bool,
     /// So many furnaces are, with nothing in them as far as we know.
     pub furnaces: i32,
+    /// And so many smokers.
+    pub smokers: i32,
     /// How far the nearest water is, if there is any to fish in.
     pub water: Option<f64>,
     pub blocked: Blocked,
@@ -1203,6 +1223,21 @@ impl Planning<'_> {
         true
     }
 
+    /// A smoker for the food, if the logs for one are at hand. We keep it, so it may cost more than it saves this once.
+    fn add_smoker(&mut self) -> bool {
+        let short = (SMOKER_LOGS - self.held("log")).max(0);
+        let each = self.cost.get("log").copied().unwrap_or(f64::INFINITY);
+        if short > 0 && f64::from(short) * each > 2.0 * FURNACE_TICKS {
+            return false;
+        }
+        let saved = self.draft.clone();
+        let is_made = self.need("smoker", 1);
+        if !is_made {
+            self.draft = saved;
+        }
+        is_made
+    }
+
     /// Something to burn. Planks will do for a few, coal is better for many.
     fn add_fuel(&mut self) -> Result<(), String> {
         let is_smelt = |s: &&PlanStep| matches!(s.act, Act::Smelt(_));
@@ -1211,11 +1246,21 @@ impl Planning<'_> {
             return Ok(());
         }
         let kinds = self.draft.steps.iter().filter(is_smelt).count() as i32;
+        let is_food = |s: &&PlanStep| matches!(&s.act, Act::Smelt(way) if is_for_smoker(way.needs[0].0));
+        let food: i32 = self.draft.steps.iter().filter(is_food).map(|s| s.count).sum();
+        let mut smokers = smokers_for(food, self.means.smokers + self.held("smoker"));
+        if smokers == 0 && food >= WORTH_A_SMOKER && self.add_smoker() {
+            smokers = 1;
+        }
         self.missing = None;
-        // Each furnace needs its own share, rounded up.
-        let wanted = furnaces_for(total);
-        let share = |i: i32| (f64::from(total - i) / f64::from(wanted)).ceil();
-        let burn = |each: f64| (0..wanted).map(|i| (share(i) / each).ceil() as i32).sum::<i32>() + kinds - 1;
+        // Each needs its own share, rounded up. A smoker takes two.
+        let wanted = furnaces_for(food, total - food, smokers);
+        let parts = wanted + 2 * smokers;
+        let share = |i: i32| (f64::from((total - i).max(0)) / f64::from(parts)).ceil();
+        let burn = |each: f64| {
+            let in_smokers = (0..smokers).map(|i| share(2 * i) + share(2 * i + 1));
+            in_smokers.chain((2 * smokers..parts).map(share)).map(|n| (n / each).ceil() as i32).sum::<i32>() + kinds - 1
+        };
         let (coal, wood) = (burn(8.0), burn(1.5));
         let spare = self.held("fuel");
         let mut fuel = ("fuel", coal);
@@ -1353,10 +1398,38 @@ mod tests {
 
     #[test]
     fn no_more_furnaces_than_are_worth_making() {
-        assert_eq!(furnaces_for(1), 1);
-        assert_eq!(furnaces_for(8), 2);
-        assert_eq!(furnaces_for(30), 5, "a sixth saves less than it takes to make");
-        assert_eq!(furnaces_for(500), 8);
+        assert_eq!(furnaces_for(0, 1, 0), 1);
+        assert_eq!(furnaces_for(8, 0, 0), 2);
+        assert_eq!(furnaces_for(0, 30, 0), 5, "a sixth saves less than it takes to make");
+        assert_eq!(furnaces_for(0, 500, 0), 8);
+    }
+
+    #[test]
+    fn a_smoker_does_the_work_of_furnaces() {
+        assert_eq!(furnaces_for(8, 0, 1), 0, "a smoker is enough for a little food");
+        assert_eq!(furnaces_for(32, 0, 1), 2, "and has help with a lot");
+        assert_eq!(furnaces_for(8, 1, 1), 1, "ore needs a furnace all the same");
+        assert_eq!((smokers_for(8, 3), smokers_for(1, 1), smokers_for(0, 1)), (2, 1, 0));
+    }
+
+    #[test]
+    fn food_is_cooked_in_a_smoker_when_there_is_wood_for_one() {
+        let planner = knows(&[
+            ("cooked_beef", true, &[("beef", 1)], 1),
+            ("iron_ingot", true, &[("raw_iron", 1)], 1),
+            ("furnace", false, &[("cobblestone", 8)], 1),
+            ("smoker", false, &[("furnace", 1), ("log", 4)], 1),
+            ("planks", false, &[("log", 1)], 4),
+        ]);
+        let plan = |targets: &[(Token, i32)], logs: i32, smokers: i32| {
+            let have = vec![("beef", 8), ("raw_iron", 8), ("coal", 8), ("cobblestone", 64), ("oak_log", logs)];
+            describe(&planner.plan(targets, &Means { have, smokers, ..Default::default() }).expect("a plan"))
+        };
+        assert_eq!(plan(&[("cooked_beef", 8)], 4, 0), "smelt 8 cooked beef; craft 1 furnace, 1 smoker");
+        assert_eq!(plan(&[("cooked_beef", 8)], 0, 0), "smelt 8 cooked beef; craft 2 furnace", "no trees around");
+        assert_eq!(plan(&[("cooked_beef", 2)], 4, 0), "smelt 2 cooked beef; craft 1 furnace", "too little to bother");
+        assert_eq!(plan(&[("cooked_beef", 8)], 4, 1), "smelt 8 cooked beef", "one is standing there");
+        assert_eq!(plan(&[("iron_ingot", 8)], 4, 1), "smelt 8 iron ingot; craft 2 furnace", "it's no use for ore");
     }
 
     /// A way of making something: what, whether in a furnace, from what, and how many of it that makes.

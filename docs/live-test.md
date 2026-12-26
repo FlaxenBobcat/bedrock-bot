@@ -44,6 +44,7 @@ The exit code is 0 if all passed, 1 if some failed and 2 if the run broke off. T
 - `--light` sends in one bot, puts it in a dark hall, counts the monsters that come up there, has it light the hall and counts again.
 - `--food 300` sends in one bot with nothing to do, puts animals around it, and reports for 300 seconds how much food it lays in.
 - `--gather` sends in one bot, puts animals and ripe carrots around it, and tells it to gather food without saying which. It has to get more than one kind, cook the meat and stop by itself. It takes up to about ten minutes.
+- `--smoker` gives one bot raw meat and what a smoker takes. It has to make the smoker, cook in it and take it along, then walk to one that's standing there, and still smelt iron in a furnace. It takes about four minutes.
 - `--pens` sends in one bot and a pen of cows, and checks that it breeds them, shuts the gate, and leaves two grown ones however hungry it is. It takes about four minutes.
 - `--nether` sends in one bot, which builds a portal, goes to the Nether and back, and walks past lava there. It takes about two minutes.
 - `--tame` sends one bot into a field with wild animals for about two and a half minutes. It has to tame a wolf, a cat, a parrot, two horses, a donkey and a llama, and its pets have to come along or stay as told.
