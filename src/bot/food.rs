@@ -421,8 +421,10 @@ impl Bot {
         self.say("Gathering food: whatever I can get quickest.");
         self.start_task("gathering food", move |bot| async move {
             loop {
-                let Need { ready, raw, .. } = bot.need();
-                bot.gather_food(ready + raw + FULL).await?;
+                // What's left from an earlier trip goes there first.
+                if bot.need().ready < FULL || !bot.bring_to_builders().await {
+                    bot.gather_food(bot.food_in_bag() + FULL).await?;
+                }
                 // Where others are building they eat it as fast as we bring it.
                 if !bot.bring_to_builders().await {
                     return Ok(());

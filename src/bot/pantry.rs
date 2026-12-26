@@ -9,9 +9,12 @@ use super::food::meals_in;
 use super::planner::{Token, fits};
 use super::stores::{Chest, away};
 use super::travel::apart;
+use crate::path::router::Goal;
 
 /// How far off the chests of a site may be, along the ground: a big one is this wide.
 const REACH: f64 = 400.0;
+/// The same for bringing food there: a search for it can end a long way off.
+const FAR: f64 = 2000.0;
 /// What a builder takes at a time, in hunger points, so that there's some left for the next.
 const SHARE: f64 = 40.0;
 /// Below this much hunger, and with nothing to eat, a builder goes to see what there is.
@@ -33,11 +36,15 @@ fn chest_to_eat_from(chests: Vec<Chest>, far: impl Fn(&Chest) -> f64) -> Option<
 impl Bot {
     /// The chests of the nearest site that isn't finished.
     pub(super) fn yard_near(&self) -> Option<Yard> {
+        self.yard_within(REACH)
+    }
+
+    fn yard_within(&self, range: f64) -> Option<Yard> {
         let (server, dimension, here) = (self.life.settings.server(), self.world.borrow().dimension, self.feet());
         let all = self.life.buildings.all();
         let yards = all.iter().filter(|b| !b.done && b.server == server && b.dimension == dimension).filter_map(|b| b.yard);
         let far = |y: &Yard| apart(y.pos(), here);
-        yards.filter(|y| far(y) <= REACH).min_by(|a, b| far(a).total_cmp(&far(b)))
+        yards.filter(|y| far(y) <= range).min_by(|a, b| far(a).total_cmp(&far(b)))
     }
 
     /// With a full bag, on an errand for something we're building: takes what we don't need to the chests by the site, so
@@ -87,10 +94,13 @@ impl Bot {
 
     /// Brings the food we've gathered to a site where others are at work. Returns whether there is one, and it's there.
     pub(super) async fn bring_to_builders(self: &Rc<Self>) -> bool {
-        let Some(yard) = self.yard_near().filter(|y| self.has_builders_near(y.pos(), REACH)) else { return false };
+        let Some(yard) = self.yard_within(FAR).filter(|y| self.has_builders_near(y.pos(), REACH)) else { return false };
         let [x, y, z] = yard.at;
         self.say(format!("Bringing the food to the chests by the site at {x}, {y}, {z}, for those who build there."));
         let before = self.bag.meals();
+        if apart(self.feet(), yard.pos()) > 32.0 {
+            self.travel_far(Goal::near(yard.pos(), 8.0, 64), yard.pos()).await;
+        }
         self.fill_chests(&yard).await;
         self.bag.meals() < before
     }

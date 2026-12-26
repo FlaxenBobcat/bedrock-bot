@@ -137,6 +137,10 @@ impl Bot {
                 return true;
             }
             self.log("My job for now: food for those who build");
+            // What's left from an earlier trip goes there first.
+            if self.bag.meals() >= FULL && self.bring_to_builders().await {
+                continue;
+            }
             let had = self.food_in_bag();
             // Having walked far for nothing, we look on from there: the next one to go would only see the same land again.
             for _ in 0..SEARCHES {
