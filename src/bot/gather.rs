@@ -1413,16 +1413,38 @@ impl Bot {
     }
 
     /// Soil at the water's edge with open sky above it, nearest first.
-    fn find_plot(&self, tried: &FxHashSet<Pos>) -> Option<Pos> {
-        let world = self.world.borrow();
-        let soil = world.find(|k| matches!(k.name, "farmland" | "dirt" | "grass_block"), self.position.get(), 3000);
+    pub(super) fn find_plot(&self, tried: &FxHashSet<Pos>) -> Option<Pos> {
+        const FAR: f64 = 60.0;
+        let (world, here) = (self.world.borrow(), self.position.get());
+        let is = |p: Pos, wanted: fn(&Kind) -> bool| world.kind(p.x, p.y, p.z).is_some_and(wanted);
+        // From the water's edge, as on a meadow there's far too much soil to look at.
+        let is_edge = |w: Pos| [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(x, z)| is(pos(w.x + x, w.y, w.z + z), |k| !k.water));
+        let edge = world.find_where(|k| k.water, is_edge, here, 600);
         let is_clear = |k: &Kind| matches!(k.name, "air" | "short_grass" | "tall_grass" | "fern" | "large_fern" | "dandelion" | "poppy");
-        soil.into_iter().take_while(|s| s.1 <= 60.0).map(|s| s.0).find(|&p| {
+        let will_do = |p: Pos| {
             !tried.contains(&p)
+                && is(p, |k| matches!(k.name, "farmland" | "dirt" | "grass_block"))
+                && is(pos(p.x, p.y + 1, p.z), is_clear)
+                && is(pos(p.x, p.y + 2, p.z), |k| k.name == "air")
                 && !self.is_forbidden(p.x.into(), p.z.into())
-                && world.kind(p.x, p.y + 1, p.z).is_some_and(is_clear)
-                && world.kind(p.x, p.y + 2, p.z).is_some_and(|k| k.name == "air")
-                && (-3..=3).any(|x| (-3..=3).any(|z| world.kind(p.x + x, p.y, p.z + z).is_some_and(|k| k.water)))
-        })
+                && !self.is_in_building(p)
+                && !self.is_among_chests(pos(p.x, p.y + 1, p.z))
+                && self.work.gather.is_in_field(p)
+        };
+        let beside = |w: Pos| (-3..=3).flat_map(move |x| (-3..=3).map(move |z| pos(w.x + x, w.y, w.z + z)));
+        let mut best: Option<(f64, Pos)> = None;
+        for (w, off) in edge {
+            // Soil is at most a few blocks nearer than its water.
+            if off > FAR || best.is_some_and(|b| b.0 < off - 5.0) {
+                break;
+            }
+            for p in beside(w) {
+                let off = distance(middle(p), here);
+                if best.is_none_or(|b| off < b.0) && will_do(p) {
+                    best = Some((off, p));
+                }
+            }
+        }
+        best.map(|b| b.1)
     }
 }

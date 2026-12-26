@@ -280,6 +280,8 @@ Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose o
 
 When a bot's bag is filling up, it puts chests beside the building and takes there what it doesn't need. They stand in walls, six wide and three high, on the flattest land there, which it clears and levels. Stone and earth have walls of their own, and things there are few of share one. Bots run from the same console share them. It says where they are. There's room for 486 chests; after that, or if it can't make one, it throws rock and earth away. With `autoStore` set to `false` it makes no chests.
 
+With four or more bots on a big build, a few of them work for the rest: they put up chests, make stone shovels and pickaxes, and bring food. Where there's water near the chests, the ones on food also sow a field beside it, with the potatoes, carrots and seeds from the chests. They harvest what's ripe, bake it and put it in the chests.
+
 In the console the plan is also drawn on the map, at its real size. Click the map where its middle should go, and X, height and Z are filled in. The slider shows one layer at a time, and “Put this layer at ground level” sets the height by it, for a plan that has a cellar or lies underground.
 
 “3D view” turns the map into the land with the building on it, as a see-through ghost that moves along when you change the numbers. The slider cuts it off at a layer, and “See through the ground” shows what’s below. Land is shown up to 32 chunks away, as far as the bots have seen it. W, A, S and D move you about, and “Full screen” lets you fly through it with the mouse to look around.
