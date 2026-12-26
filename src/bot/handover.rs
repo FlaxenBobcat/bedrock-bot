@@ -135,7 +135,7 @@ fn told(things: &[Thrown]) -> String {
 }
 
 /// "16 oak log, 2 bread", adding up what's the same.
-fn listed<'a>(things: impl Iterator<Item = (&'a str, u16)>) -> String {
+pub(super) fn listed<'a>(things: impl Iterator<Item = (&'a str, u16)>) -> String {
     let mut all: Vec<(&str, u32)> = Vec::new();
     for (name, count) in things {
         match all.iter_mut().find(|a| a.0 == name) {
@@ -234,20 +234,31 @@ pub fn all_but_a_weapon(names: &[&str]) -> Vec<usize> {
 impl Bot {
     /// Throws things to a player, sees that they got them, and tries once more from closer if not. Returns what they got.
     pub async fn give(self: &Rc<Self>, wanted: Wanted, to: &str) -> Outcome<Vec<(&'static str, i32)>> {
+        self.hand_over(wanted, to, true).await
+    }
+
+    /// The same for another bot. What came of it is for our log only.
+    pub(super) async fn hand_to_bot(self: &Rc<Self>, wanted: Wanted, to: &str) -> Outcome<Vec<(&'static str, i32)>> {
+        self.hand_over(wanted, to, false).await
+    }
+
+    async fn hand_over(self: &Rc<Self>, wanted: Wanted, to: &str, aloud: bool) -> Outcome<Vec<(&'static str, i32)>> {
+        let tell = |text: String| if aloud { self.say(text) } else { self.log(text) };
         // Said at once if we haven't got it, before walking anywhere.
         self.pack(&wanted).await?;
         let whereabouts = || self.find_player(to).map(|p| p.pos);
         if whereabouts().is_none() {
-            self.say("I can't find you. Come where I can see you.");
+            tell("I can't find you. Come where I can see you.".into());
             return Err(GiveUp::Told);
         }
         let deadline = self.tick.get() + i64::from(TIME_LIMIT);
         if !self.approach(&whereabouts, FIRST).await {
-            self.say("I couldn't get to you. Come closer and ask again.");
+            tell("I couldn't get to you. Come closer and ask again.".into());
             return Err(GiveUp::Told);
         }
         // Other bots hear this and make room, or they'd catch it instead.
-        self.announce(format!("{} handing {to} {}", super::STAND_BACK, wanted.told()));
+        let what = if aloud { wanted.told() } else { "some things".into() };
+        self.announce(format!("{} handing {to} {what}", super::STAND_BACK));
         wait(50).await;
         // Only now: on the way, things may have changed places in the bag.
         let parcels = self.pack(&wanted).await?;
@@ -279,7 +290,7 @@ impl Bot {
         }
         self.close_screen();
         let lying = lying.map(|(t, at)| (told(&[t]), at));
-        self.say(report(&Outcomes { theirs: told(&theirs), kept: told(&kept), others: told(&others), lying, was_at_their_feet }));
+        tell(report(&Outcomes { theirs: told(&theirs), kept: told(&kept), others: told(&others), lying, was_at_their_feet }));
         if theirs.is_empty() {
             return Err(GiveUp::Told);
         }

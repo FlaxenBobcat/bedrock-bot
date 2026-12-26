@@ -64,7 +64,7 @@ pub struct Member {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Household {
-    id: u32,
+    pub(super) id: u32,
     /// Where it's going to be, before that's settled.
     #[serde(default)]
     aim: Option<[i32; 2]>,
