@@ -212,12 +212,18 @@ impl Share {
     }
 
     pub fn note_done(&self, piece: usize) {
-        self.with(|site| site.pieces[piece].done = true);
+        self.with(|site| {
+            site.pieces[piece].done = true;
+            // Nobody has to wait for ground with nothing left to dig.
+            let tile = site.pieces[piece].tile;
+            site.digs.retain(|d| d.tile != tile);
+        });
     }
 
     pub fn note_taken(&self, tile: usize) {
         self.with(|site| {
             site.pieces.iter_mut().filter(|p| p.tile == tile).for_each(|p| p.done = true);
+            site.digs.retain(|d| d.tile != tile);
             if !site.taken.contains(&tile) {
                 site.taken.push(tile);
             }
@@ -324,7 +330,11 @@ mod tests {
         // Only a few blocks are left higher up, and there's more below.
         assert_eq!(ann.note_dig(0, None, Some(3)), (Some(19), true));
         assert_eq!(ann.note_dig(0, None, None), (Some(19), false), "with nothing to dig there's building to do");
-        drop(all);
+        // Finished ground is off the list, however it was when we last looked.
+        ann.note_dig(2, Some((20, 90)), Some(3));
+        assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(20), true));
+        ann.note_done(2);
+        assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(19), false));
     }
 
     #[test]
