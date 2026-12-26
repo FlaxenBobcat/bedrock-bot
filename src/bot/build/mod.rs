@@ -501,7 +501,7 @@ impl Bot {
             }
             self.fetch_materials(&todo.place, area, making, site).await;
             self.go_to_site(area).await?;
-            let next = self.next_to_place(&todo.place, making);
+            let next = self.next_to_place(&todo.place, making, strips == 1);
             let began = self.tick.get();
             self.place_cells(&next, &making.without).await;
             self.note_temps(site, plan);
@@ -522,7 +522,7 @@ impl Bot {
 
     /// The lowest of these cells that we hold something for, as many as one round deals with. Of those at one height, the
     /// ones with something to click now come first: the others may have to wait for them.
-    fn next_to_place(&self, cells: &[(Pos, u16)], making: &Making<'_>) -> Vec<(Pos, u16)> {
+    fn next_to_place(&self, cells: &[(Pos, u16)], making: &Making<'_>, is_alone: bool) -> Vec<(Pos, u16)> {
         let held: FxHashSet<&str> = self.bag.slot_names().into_iter().collect();
         let can: Vec<(Pos, u16)> = cells.iter().copied().filter(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0))).collect();
         // Put on top of a cell that isn't dug out yet, or that we've nothing for, a block would shut that in: a floor under a
@@ -535,7 +535,8 @@ impl Bot {
             missing.and_then(todo::needs).is_some_and(|n| !making.without.contains(n.0) && !(is_open && held.contains(n.0)))
         };
         let mut next: Vec<(Pos, u16)> = can.iter().copied().filter(|c| !shuts_in(c)).collect();
-        if next.is_empty() {
+        // By ourselves we'd get no further. With others about, one of them is at it, or stands in the way for a moment.
+        if next.is_empty() && is_alone {
             next = can;
         }
         keep_first(&mut next, 3 * MOST_TO_PLACE, |c| c.0.y);
