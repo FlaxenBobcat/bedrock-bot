@@ -527,12 +527,19 @@ impl Bot {
         let can: Vec<(Pos, u16)> = cells.iter().copied().filter(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0))).collect();
         // Put on top of a cell that isn't dug out yet, or that we've nothing for, a block would shut that in: a floor under a
         // wall can't be seen from anywhere any more.
-        let shuts_in = |c: &(Pos, u16)| {
-            let below = pos(c.0.x, c.0.y - 1, c.0.z);
-            let cell = pos(below.x - making.origin.x, below.y - making.origin.y, below.z - making.origin.z);
-            let missing = making.plan.at(cell).filter(|&w| kind_of(w).bulk && self.state_at(below).is_some_and(|s| !todo::is_done(w, s)));
-            let is_open = self.kind(below).is_some_and(|k| k.replaceable);
+        // Nor may it count on one that somebody else is to put there.
+        let planned = |p: Pos| making.plan.at(pos(p.x - making.origin.x, p.y - making.origin.y, p.z - making.origin.z));
+        let covers = |p: Pos| {
+            let below = pos(p.x, p.y - 1, p.z);
+            let missing = planned(below).filter(|&w| kind_of(w).bulk && self.state_at(below).is_some_and(|s| !todo::is_done(w, s)));
+            let is_open = self.kind(below).is_some_and(|k| k.replaceable) && cells.iter().any(|c| c.0 == below);
             missing.and_then(todo::needs).is_some_and(|n| !making.without.contains(n.0) && !(is_open && held.contains(n.0)))
+        };
+        let shuts_in = |&(p, w): &(Pos, u16)| {
+            // The other half of a bed lies beside it.
+            let is_bed = |p: &Pos| planned(*p).is_some_and(|w| kind_of(w).name == "bed");
+            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| pos(p.x + x, p.y, p.z + z));
+            covers(p) || kind_of(w).name == "bed" && beside.into_iter().filter(is_bed).any(covers)
         };
         let mut next: Vec<(Pos, u16)> = can.iter().copied().filter(|c| !shuts_in(c)).collect();
         // By ourselves we'd get no further. With others about, one of them is at it, or stands in the way for a moment.
