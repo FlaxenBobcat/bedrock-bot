@@ -46,9 +46,9 @@ pub fn looks_built(k: &Kind) -> bool {
 }
 
 /// What a big dig comes across without anybody having built there: a dungeon, a vein, where lava met water, and the
-/// torches that bots leave in caves.
+/// torches and crafting tables that bots leave behind. Where somebody lives there's more than just a table.
 pub fn is_found_in_rock(name: &str) -> bool {
-    matches!(name, "cobblestone" | "mossy_cobblestone" | "torch" | "wall_torch" | "raw_iron_block" | "raw_copper_block")
+    matches!(name, "cobblestone" | "mossy_cobblestone" | "torch" | "wall_torch" | "crafting_table" | "raw_iron_block" | "raw_copper_block")
 }
 
 /// The first block in a box that looks built, unless it's one we may take away.
@@ -353,7 +353,10 @@ mod tests {
         let look = |w: &World| built_in(w, area, |p| w.at(p).is_some_and(|k| is_found_in_rock(k.name)));
         w.set_named(pos(0, 61, 5), "mossy_cobblestone");
         w.set_named(pos(1, 61, 5), "raw_iron_block");
+        w.set_named(pos(1, 64, 5), "crafting_table");
         assert_eq!(look(&w), None);
+        w.set_named(pos(0, 64, 5), "chest");
+        assert_eq!(look(&w), Some((pos(0, 64, 5), "chest")), "a table beside a chest is somebody's");
         w.set_named(pos(0, 64, 5), "oak_planks");
         assert_eq!(look(&w), Some((pos(0, 64, 5), "oak_planks")));
     }
