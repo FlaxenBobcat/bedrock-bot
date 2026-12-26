@@ -28,6 +28,10 @@ pub enum Shape {
     Stairs(i32, i32),
     House,
     Base,
+    /// For the bots that share a home: a house with only beds in it, which each of them lays down for itself.
+    Bunkhouse,
+    /// So many double chests, in two rows that face each other.
+    Stores(i32),
 }
 
 impl Shape {
@@ -41,13 +45,16 @@ impl Shape {
             Shape::Stairs(a, b) => format!("stairs {a} {b}"),
             Shape::House => "house".into(),
             Shape::Base => "base".into(),
+            Shape::Bunkhouse => "bunkhouse".into(),
+            // The same one gets more chests later on.
+            Shape::Stores(_) => "chest area".into(),
         }
     }
 
     /// What it's made of if nothing is said: the walls, then floors and roofs. None: the wood that grows nearby.
     pub fn usual_materials(self) -> (Option<&'static str>, Option<&'static str>) {
         match self {
-            Shape::Base | Shape::House => (Some("cobblestone"), None),
+            Shape::Base | Shape::House | Shape::Bunkhouse => (Some("cobblestone"), None),
             _ => (Some("cobblestone"), Some("cobblestone")),
         }
     }
@@ -207,6 +214,8 @@ pub fn make(shape: Shape, turn: u8, walls: &str, floors: &str, glazed: bool) -> 
         }
         Shape::House => ground(house(turn, solid, state(floors, &[]), glazed, false), 1),
         Shape::Base => ground(house(turn, solid, state(floors, &[]), glazed, true), 1),
+        Shape::Bunkhouse => ground(bunkhouse(turn, solid, state(floors, &[])), 1),
+        Shape::Stores(pairs) => ground(stores(turn, solid, pairs), 1),
     }
 }
 
@@ -275,6 +284,79 @@ fn house(turn: u8, walls: u16, planks: u16, glazed: bool, furnished: bool) -> Bl
     f.plan
 }
 
+const BUNKS_WIDE: i32 = 7;
+const BUNKS_DEEP: i32 = 10;
+/// Beds along each of its two long walls.
+const ALONG: i32 = 7;
+
+/// A house 7 wide and 9 deep with a door at one end and an aisle down the middle. The places for the beds, with their heads
+/// to the long walls, are left as they are.
+fn bunkhouse(turn: u8, walls: u16, planks: u16) -> Blueprint {
+    let mut f = Frame::new(turn, BUNKS_WIDE, 5, BUNKS_DEEP);
+    let air = state("air", &[]);
+    for (x, z) in (0..BUNKS_WIDE).flat_map(|x| (1..BUNKS_DEEP).map(move |z| (x, z))) {
+        let is_wall = x == 0 || z == 1 || x == BUNKS_WIDE - 1 || z == BUNKS_DEEP - 1;
+        f.set(x, 0, z, planks);
+        for y in (1..4).filter(|&y| is_wall || y > 1 || x == 3) {
+            f.set(x, y, z, if is_wall { walls } else { air });
+        }
+        f.set(x, 4, z, planks);
+    }
+    let door = WAYS[(f.heading(FORWARD) + 1) % 4];
+    for (y, upper) in [(1, "0"), (2, "1")] {
+        f.set(3, y, 1, state("wooden_door", &[("minecraft:cardinal_direction", door), ("upper_block_bit", upper), ("open_bit", "0")]));
+        f.set(3, y, 0, air);
+    }
+    for (x, y, z, side) in [(2, 2, 0, FORWARD), (4, 2, 0, FORWARD), (3, 2, 8, FORWARD), (1, 3, 4, LEFT), (5, 3, 4, RIGHT)] {
+        let torch = state("torch", &[("torch_facing_direction", WAYS[f.heading(side)])]);
+        f.set(x, y, z, torch);
+    }
+    f.plan
+}
+
+/// Where a bed goes in a base or a bunkhouse: the cells of its foot, of its head, and of whoever lays it down. None: there's
+/// no such bed.
+pub fn bed_in(shape: Shape, turn: u8, number: usize) -> Option<[Pos; 3]> {
+    if shape == Shape::Base {
+        let f = Frame::new(turn, 7, 5, 7);
+        return (number == 0).then(|| [f.cell(5, 1, 3), f.cell(5, 1, 4), f.cell(5, 1, 2)]);
+    }
+    let (row, is_right) = (number as i32 / 2, number % 2 == 1);
+    let f = Frame::new(turn, BUNKS_WIDE, 5, BUNKS_DEEP);
+    let (foot, head) = if is_right { (4, 5) } else { (2, 1) };
+    (row < ALONG).then(|| [f.cell(foot, 1, 2 + row), f.cell(head, 1, 2 + row), f.cell(3, 1, 2 + row)])
+}
+
+/// A floor 9 wide and 5 deep, with double chests along both long sides. The places for more are left as they are.
+fn stores(turn: u8, floor: u16, pairs: i32) -> Blueprint {
+    let mut f = Frame::new(turn, 9, 3, 5);
+    for (x, z) in (0..9).flat_map(|x| (0..5).map(move |z| (x, z))) {
+        f.set(x, 0, z, floor);
+        let is_row = z == 0 || z == 4;
+        (1..3).filter(|&y| !is_row || y == 2).for_each(|y| f.set(x, y, z, state("air", &[])));
+    }
+    for (x, z, way) in (0..pairs).map(pair) {
+        let chest = state("chest", &[("minecraft:cardinal_direction", WAYS[f.heading(way)])]);
+        (0..2).for_each(|half| f.set(x + half, 1, z, chest));
+    }
+    for (x, z) in [(2, 0), (8, 0), (2, 4), (8, 4)] {
+        f.set(x, 1, z, state("torch", &[("torch_facing_direction", "top")]));
+    }
+    f.plan
+}
+
+/// Where a pair of chests begins, and the way they face.
+fn pair(number: i32) -> (i32, i32, u8) {
+    let x = number / 2 * 3;
+    if number % 2 == 0 { (x, 4, BACK) } else { (x, 0, FORWARD) }
+}
+
+/// The cell of the first chest of a pair in a chest area.
+pub fn pair_in(turn: u8, number: i32) -> Pos {
+    let (x, z, _) = pair(number);
+    Frame::new(turn, 9, 3, 5).cell(x, 1, z)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +411,35 @@ mod tests {
                 let wall = name_at(&plan, pos(p.x + x, p.y, p.z + z));
                 assert_eq!(wall, "cobblestone", "torch at {p:?}, turned {turn}, glazed {glazed}");
             }
+        }
+    }
+
+    #[test]
+    fn a_bunkhouse_has_room_for_fourteen_beds() {
+        for turn in 0..4 {
+            let plan = make(Shape::Bunkhouse, turn, "cobblestone", "oak_planks", false).plan;
+            let beds: Vec<[Pos; 3]> = (0..99).map_while(|n| bed_in(Shape::Bunkhouse, turn, n)).collect();
+            assert_eq!(beds.len(), 14);
+            let mut cells: Vec<Pos> = beds.iter().flat_map(|b| [b[0], b[1]]).collect();
+            // Nothing is said about them, so that nobody digs up a bed that's there.
+            assert!(cells.iter().all(|&c| plan.at(c).is_none() && name_at(&plan, pos(c.x, 0, c.z)) == "oak_planks"));
+            assert!(beds.iter().all(|b| name_at(&plan, b[2]) == "air"));
+            cells.sort_unstable_by_key(|c| (c.x, c.z));
+            cells.dedup();
+            assert_eq!(cells.len(), 28);
+            let house = make(Shape::Base, turn, "cobblestone", "oak_planks", false).plan;
+            let [foot, head, stand] = bed_in(Shape::Base, turn, 0).unwrap();
+            assert_eq!([name_at(&house, foot), name_at(&house, head), name_at(&house, stand)], ["bed", "bed", "air"]);
+        }
+    }
+
+    #[test]
+    fn a_chest_area_takes_more_chests() {
+        for turn in 0..4 {
+            let few = make(Shape::Stores(4), turn, "cobblestone", "cobblestone", false).plan;
+            let count = |plan: &Blueprint| plan.cells().filter(|c| kind_of(c.1).name == "chest").count();
+            assert_eq!((count(&few), count(&make(Shape::Stores(6), turn, "cobblestone", "cobblestone", false).plan)), (8, 12));
+            assert_eq!((name_at(&few, pair_in(turn, 3)), few.at(pair_in(turn, 4))), ("chest", None));
         }
     }
 

@@ -223,7 +223,7 @@ impl Bot {
 
     /// The houses we've put up ourselves. What lives around them isn't anybody's.
     pub fn houses(&self) -> Vec<Cuboid> {
-        self.buildings_here(|b| matches!(b.plan.split('|').next(), Some("base" | "house")))
+        self.buildings_here(|b| matches!(b.plan.split('|').next(), Some("base" | "house" | "bunkhouse")))
     }
 
     fn buildings_here(&self, is_it: impl Fn(&Building) -> bool) -> Vec<Cuboid> {
@@ -501,7 +501,7 @@ impl Bot {
             }
             self.fetch_materials(&todo.place, area, making, site).await;
             self.go_to_site(area).await?;
-            let next = self.next_to_place(&todo.place);
+            let next = self.next_to_place(&todo.place, making, strips == 1);
             let began = self.tick.get();
             self.place_cells(&next, &making.without).await;
             self.note_temps(site, plan);
@@ -522,9 +522,30 @@ impl Bot {
 
     /// The lowest of these cells that we hold something for, as many as one round deals with. Of those at one height, the
     /// ones with something to click now come first: the others may have to wait for them.
-    fn next_to_place(&self, cells: &[(Pos, u16)]) -> Vec<(Pos, u16)> {
+    fn next_to_place(&self, cells: &[(Pos, u16)], making: &Making<'_>, is_alone: bool) -> Vec<(Pos, u16)> {
         let held: FxHashSet<&str> = self.bag.slot_names().into_iter().collect();
-        let mut next: Vec<(Pos, u16)> = cells.iter().copied().filter(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0))).collect();
+        let can: Vec<(Pos, u16)> = cells.iter().copied().filter(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0))).collect();
+        // Put on top of a cell that isn't dug out yet, or that we've nothing for, a block would shut that in: a floor under a
+        // wall can't be seen from anywhere any more.
+        // Nor may it count on one that somebody else is to put there.
+        let planned = |p: Pos| making.plan.at(pos(p.x - making.origin.x, p.y - making.origin.y, p.z - making.origin.z));
+        let covers = |p: Pos| {
+            let below = pos(p.x, p.y - 1, p.z);
+            let missing = planned(below).filter(|&w| kind_of(w).bulk && self.state_at(below).is_some_and(|s| !todo::is_done(w, s)));
+            let is_open = self.kind(below).is_some_and(|k| k.replaceable) && cells.iter().any(|c| c.0 == below);
+            missing.and_then(todo::needs).is_some_and(|n| !making.without.contains(n.0) && !(is_open && held.contains(n.0)))
+        };
+        let shuts_in = |&(p, w): &(Pos, u16)| {
+            // The other half of a bed lies beside it.
+            let is_bed = |p: &Pos| planned(*p).is_some_and(|w| kind_of(w).name == "bed");
+            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| pos(p.x + x, p.y, p.z + z));
+            covers(p) || kind_of(w).name == "bed" && beside.into_iter().filter(is_bed).any(covers)
+        };
+        let mut next: Vec<(Pos, u16)> = can.iter().copied().filter(|c| !shuts_in(c)).collect();
+        // By ourselves we'd get no further. With others about, one of them is at it, or stands in the way for a moment.
+        if next.is_empty() && is_alone {
+            next = can;
+        }
         keep_first(&mut next, 3 * MOST_TO_PLACE, |c| c.0.y);
         let mut rated: Vec<(bool, (Pos, u16))> = next.into_iter().map(|c| (!self.has_support(c.0, c.1), c)).collect();
         keep_first(&mut rated, MOST_TO_PLACE, |r| (r.1.0.y, r.0));
@@ -1143,7 +1164,11 @@ impl Bot {
                     }
                     pending.push((p, wanted));
                 }
-                Put::Failed => self.log(format!("I couldn't put {} at {}, {}, {}", spaced(kind_of(wanted).name), p.x, p.y, p.z)),
+                Put::Failed => {
+                    self.log(format!("I couldn't put {} at {}, {}, {}", spaced(kind_of(wanted).name), p.x, p.y, p.z));
+                    // Whatever goes on top of it would only make it harder to get at.
+                    pending.retain(|c| c.0 != pos(p.x, p.y + 1, p.z));
+                }
             }
         }
     }

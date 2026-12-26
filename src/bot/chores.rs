@@ -181,7 +181,7 @@ impl Bot {
     /// Whether a block may be gathered now: it's on the land we keep to, and not part of somebody's home.
     pub(super) fn may_gather(&self, p: Pos) -> bool {
         let is_free = |home: Pos| f64::from(p.x - home.x).hypot(f64::from(p.z - home.z)) >= GROUNDS && !self.block_name(p).ends_with("cobblestone");
-        self.work.gather.is_in_field(p) && self.work.chores.home.get().is_none_or(is_free)
+        self.work.gather.is_in_field(p) && !self.is_on_others_land(p) && self.work.chores.home.get().is_none_or(is_free)
     }
 
     /// With nothing to do, starts on a chore about home. Called every tick that there's no job.

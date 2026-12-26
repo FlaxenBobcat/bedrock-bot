@@ -257,7 +257,7 @@ impl Bot {
     }
 
     /// Anywhere that a block is within reach and in view from.
-    fn in_view(self: &Rc<Self>, p: Pos) -> Goal {
+    pub(super) fn in_view(self: &Rc<Self>, p: Pos) -> Goal {
         let bot = self.clone();
         let sees = move |f: Pos| {
             let eyes = vec3(f64::from(f.x) + 0.5, f64::from(f.y) + EYE, f64::from(f.z) + 0.5);

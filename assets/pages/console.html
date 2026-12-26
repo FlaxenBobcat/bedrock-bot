@@ -106,6 +106,10 @@
           <label for="near">Which chest</label>
           <select id="near"><option value="bot">Nearest the bot</option><option value="player">Nearest a player</option></select>
         </div>
+        <div class="field" data-for="whose">
+          <label for="whose">Who lives together</label>
+          <select id="whose"><option value="">Share them out evenly</option><option value="player">All in one bot’s home</option></select>
+        </div>
         <div class="field small" data-for="radius">
           <label for="radius">Blocks each way</label>
           <input id="radius" type="number" min="1" max="48" value="16">
@@ -337,6 +341,15 @@
     <p id="chores-note" class="dim">After two minutes with nothing to do, bots near their home chest repair their worn gear, harvest and replant ripe crops, put torches in dark spots, and get more wood, cobblestone and torches when the chests run low. An order comes first, and after “stop” they stay put until the next one.</p>
     <label class="tick"><input type="checkbox" id="own-gear" aria-describedby="own-gear-note"> Improve their own gear</label>
     <p id="own-gear-note" class="dim">After two minutes with nothing to do, bots go and make themselves iron gear by day, and then diamond gear. They take nothing from within 40 blocks of where you left them, and come back afterwards.</p>
+  </section>
+  <section id="homes" aria-labelledby="homes-title">
+    <h3 id="homes-title">How many bots share a home</h3>
+    <form id="home">
+      <label for="home-size" class="hidden">Bots in a home</label>
+      <input id="home-size" type="number" min="1" step="1" aria-describedby="home-note" required>
+      <button>Save</button>
+    </form>
+    <p id="home-note" class="dim">Up to four more squeeze in. With a fifth, some of them start another home, 150 blocks away or more.</p>
   </section>
   <section id="limit" aria-labelledby="limit-title">
     <h3 id="limit-title">How many bots may run at once</h3>

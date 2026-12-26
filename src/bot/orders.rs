@@ -16,11 +16,11 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 50] = [
+pub const FROM_PANEL: [&str; 51] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
     "breed", "light", "ride", "tame", "pets", "enchant", "repair", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
-    "food", "raid", "boss",
+    "food", "raid", "boss", "settle",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -171,7 +171,7 @@ impl Bot {
     }
 
     pub(super) fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
-        let is_note = name == "place" && args.first() != Some(&"go") || name == "pen" || name == "portal" && args.first() == Some(&"list");
+        let is_note = name == "place" && args.first() != Some(&"go") || name == "pen" || name == "settle" && args == ["list"] || name == "portal" && args.first() == Some(&"list");
         if QUESTIONS.contains(&name) || name == "skill" || is_note {
             return self.carry_out(name, args, sender);
         }
@@ -226,6 +226,7 @@ impl Bot {
             "stock" => self.order_stock(args),
             "chests" => self.order_chests(),
             "store" => self.order_store(),
+            "settle" => self.order_settle(args),
             "trades" => self.order_trades(args),
             "villagers" => self.order_villagers(),
             "buy" => self.order_trade(args, false),
@@ -314,6 +315,8 @@ impl Bot {
             "stock [item]",
             "bring <item> [count] [player]",
             "store",
+            "settle [with <bot>]",
+            "settle leave|list",
             "trades [item]",
             "villagers",
             "buy <item> [count]",

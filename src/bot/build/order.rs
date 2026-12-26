@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, TryRecvError};
 
 use super::shapes::{self, Shape};
-use super::{PER_TICK, column, parts, plans, site};
+use super::{PER_TICK, at_offset, column, parts, plans, site};
 use crate::bot::Bot;
 use crate::bot::buildings::{self, Building};
 use crate::bot::orders::coordinate;
@@ -15,6 +15,8 @@ use crate::bot::script::{until, wait};
 use crate::bot::walk::feet_of;
 use crate::bot::work::{GiveUp, Outcome};
 use crate::game::blueprint::Blueprint;
+use crate::game::cuboid::Cuboid;
+use crate::game::kind::kind_of;
 use crate::proto::{Pos, Vec3, pos};
 
 /// How far off trees count as growing nearby.
@@ -24,6 +26,9 @@ const WOODS: [&str; 9] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oa
 const WOOD_ENOUGH: i32 = 32;
 /// Glass for the windows is worth it if there's sand this close. Further off it takes minutes to fetch five blocks of it.
 const SAND_NEARBY: f64 = 32.0;
+
+/// Room to walk between the buildings of a home that bots share.
+const PASSAGE: i32 = 2;
 
 /// Ticks that reading a plan may take. The biggest take seconds, and bots with other plans wait for each other.
 const READ_TIME: u32 = 6000;
@@ -148,7 +153,7 @@ impl Bot {
         let origin = match order.origin.get().or_else(|| was_known.as_ref().map(Building::origin)).or(order.at) {
             Some(origin) => origin,
             None => {
-                let chosen = self.choose_slowly(plan.size, sunk, order.anchor, order.yaw).await?;
+                let chosen = self.choose_slowly(plan.size, sunk, order.anchor, order.yaw, &self.kept()).await?;
                 // Another bot with the same order may have chosen meanwhile.
                 known(self).map_or(chosen, |b| b.origin())
             }
@@ -207,8 +212,8 @@ impl Bot {
     }
 
     /// Looks for a place over as many ticks as it takes.
-    async fn choose_slowly(&self, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64>) -> Outcome<Pos> {
-        let mut search = site::Search::new(size, sunk, anchor, yaw, &self.kept());
+    async fn choose_slowly(&self, size: Pos, sunk: i32, anchor: Vec3, yaw: Option<f64>, taken: &[Cuboid]) -> Outcome<Pos> {
+        let mut search = site::Search::new(size, sunk, anchor, yaw, taken);
         loop {
             let found = search.step(&self.world.borrow(), PER_TICK);
             if let Some(found) = found {
@@ -279,6 +284,61 @@ impl Bot {
             }
         }
         Ok(Project { record: format!("{key}|{walls} {floors}"), plan: made.plan, turn, origin, is_known: known.is_some() })
+    }
+
+    /// Finds room for a building of a home that bots share, in front of a place, and writes it down. Returns its lowest corner.
+    pub(in crate::bot) async fn site_for(&self, shape: Shape, anchor: Vec3, yaw: f64) -> Outcome<Pos> {
+        let turn = heading_of(yaw);
+        let (walls, floors) = self.materials(shape, None, None).map_err(GiveUp::Because)?;
+        let made = shapes::make(shape, turn, &walls, &floors, false);
+        let taken: Vec<_> = self.kept().iter().map(|b| b.grown(PASSAGE)).collect();
+        let origin = self.choose_slowly(made.plan.size, made.sunk, anchor, Some(yaw), &taken).await?;
+        self.note_early(&made.plan, &format!("{}|{walls} {floors}", shape.key()), origin, turn);
+        if self.shape_at(shape, origin).is_none() { GiveUp::because("something is in the way") } else { Ok(origin) }
+    }
+
+    /// The building of that shape at a place, as it's written down.
+    fn shape_at(&self, shape: Shape, origin: Pos) -> Option<Building> {
+        self.known_building(|name| name.split('|').next() == Some(shape.key().as_str()), Some(origin))
+    }
+
+    /// Takes a building off the list that nobody has begun on.
+    pub(in crate::bot) fn forget_site(&self, origin: Pos) {
+        if let Some(site) = self.known_building(|_| true, Some(origin))
+            && let Err(e) = self.life.buildings.forget(&site)
+        {
+            self.log(format!("I can't take a building off my list: {e}"));
+        }
+    }
+
+    /// Builds one of those buildings together with whoever else is at it. One that's finished is left as it is.
+    pub(in crate::bot) async fn raise(self: &Rc<Self>, shape: Shape, origin: Pos) -> Outcome {
+        let Some(site) = self.shape_at(shape, origin) else { return GiveUp::because("I don't know where it goes any more") };
+        let (walls, floors) = self.materials(shape, None, Some(&site)).map_err(GiveUp::Because)?;
+        let plan = shapes::make(shape, site.turn, &walls, &floors, false).plan;
+        let has_more = matches!(shape, Shape::Stores(pairs) if self.pair_at(origin, pairs - 1).is_some_and(|p| self.block_name(p) != "chest"));
+        if site.done && !has_more {
+            return Ok(());
+        }
+        self.build(Arc::new(plan), site.plan, origin, site.turn, None).await
+    }
+
+    /// Where a bed goes in one of them: its foot, its head, and where to stand to lay it down.
+    pub(in crate::bot) fn bed_in(&self, shape: Shape, origin: Pos, number: usize) -> Option<[Pos; 3]> {
+        let cells = shapes::bed_in(shape, self.shape_at(shape, origin)?.turn, number)?;
+        Some(cells.map(|c| at_offset(origin, c)))
+    }
+
+    /// The first chest of a pair in a chest area.
+    pub(in crate::bot) fn pair_at(&self, origin: Pos, number: i32) -> Option<Pos> {
+        Some(at_offset(origin, shapes::pair_in(self.shape_at(Shape::Stores(0), origin)?.turn, number)))
+    }
+
+    /// The chest in a base.
+    pub(in crate::bot) fn chest_in(&self, origin: Pos) -> Option<Pos> {
+        let turn = self.shape_at(Shape::Base, origin)?.turn;
+        let plan = shapes::make(Shape::Base, turn, "cobblestone", "oak_planks", false).plan;
+        plan.cells().find(|c| kind_of(c.1).name == "chest").map(|c| at_offset(origin, c.0))
     }
 
     fn start_building(self: &Rc<Self>, project: Project) {

@@ -202,6 +202,8 @@ impl Wish {
                     _ => once(format!("Farm {count} {label}"), vec![collect]),
                 }
             }
+            "settle" if self.player.is_empty() => once("Settle in a shared home".into(), vec![Step::order("settle", &[])]),
+            "settle" => once(format!("Live with {}", self.player()?), vec![Step::order("settle", &["with", self.player()?])]),
             "food" => once("Gather food".into(), vec![Step::order("food", &[])]),
             "protect" => endless(format!("Protect {}", self.player()?), Step::order("guard", &[self.player()?])),
             "guard" => {
@@ -515,6 +517,8 @@ mod tests {
         );
         assert!(plan(json!({ "type": "brew", "potion": "night vision", "form": "strong", "count": 3 })).is_err());
         assert_eq!(steps(json!({ "type": "ride", "vehicle": "boat", "x": "-12", "z": 7 })), [Step::order("ride", &["boat", "-12", "7"])]);
+        assert_eq!(steps(json!({ "type": "settle" })), [Step::order("settle", &[])]);
+        assert_eq!(steps(json!({ "type": "settle", "player": "Rex" })), [Step::order("settle", &["with", "Rex"])]);
         assert_eq!(steps(json!({ "type": "food" })), [Step::order("food", &[])]);
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);

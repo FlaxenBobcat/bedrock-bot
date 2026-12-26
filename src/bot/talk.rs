@@ -286,7 +286,7 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     tame pet pets wolf wolves dog dogs cat cats parrot parrots horse horses donkey donkeys mule mules llama llamas \
     brew potion potions splash strong healing regeneration swiftness strength poison weakness leaping harming invisibility \
     ride horse minecart \
-    raid raids raiders wither dragon ender boss summon fight off attack kill";
+    settle raid raids raiders wither dragon ender boss summon fight off attack kill";
 
 /// Everyday words that are no slip of the fingers, however close they are to one of ours.
 const COMMON: &str = "about after again also always am an around as at back bad be because been before being best better between big \
@@ -789,6 +789,7 @@ enum Verb {
     GetOff,
     /// Put away what it doesn't need, in the chests at home.
     Store,
+    Settle,
     /// Look in the chests at home again.
     LookInChests,
     /// Against the raiders of a village.
@@ -801,7 +802,7 @@ const GET: Verb = Verb::Get { hand_over: false };
 const BRING: Verb = Verb::Get { hand_over: true };
 
 /// How each thing is asked for. The longest phrase that fits counts.
-const VERBS: [(Verb, &str); 54] = [
+const VERBS: [(Verb, &str); 55] = [
     (
         Verb::Stop,
         "stop|halt|wait|stay|freeze|cancel|never mind|nevermind|abort|quit|enough|that is enough|do not follow me|leave me alone|do not move|hold on|hold it",
@@ -912,6 +913,7 @@ const VERBS: [(Verb, &str); 54] = [
         Verb::Store,
         "store|put your loot away|put away your loot|put the loot away|put away the loot|store your loot|store the loot|stash your loot|stash your stuff|stash|put things away|put your stuff in the chests|put your things in the chests|put everything in the chests|put it in the chests|put them in the chests|put it all in the chests|put your loot in the chests|put your loot in the chest",
     ),
+    (Verb::Settle, "settle|settle down|settle in|find a home|make a home|start a home|share a home|move in together|find yourselves a home|make yourselves a home"),
     (
         Verb::LookInChests,
         "check the chests|check the chest|check our chests|check my chests|check your chests|check all the chests|look in the chests|look in the chest|look in all the chests|look through the chests|chests|count the chests|check the storage",
@@ -1409,6 +1411,7 @@ impl Plan {
             Verb::Harvest => self.push(order(&["harvest"])),
             Verb::Deposit => self.push(order(&["deposit"])),
             Verb::Store => self.push(order(&["store"])),
+            Verb::Settle => self.push(order(&["settle"])),
             Verb::LookInChests => self.push(order(&["chests"])),
             Verb::Sleep => self.push(order(&["sleep"])),
             Verb::Surface => self.push(order(&["surface"])),
@@ -2180,6 +2183,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
             _ => false,
         },
         "gear" => matches!(args, [] | ["iron" | "diamond"]),
+        "settle" => matches!(args, [] | ["leave" | "list"] | ["with", _, ..]),
         "pen" => matches!(args, [] | ["forget"]),
         "breed" => match args {
             [] => true,

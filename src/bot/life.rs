@@ -14,6 +14,7 @@ use super::buildings::Register;
 use super::chests::read_home;
 use super::converse;
 use super::course::Plans;
+use super::household::Households;
 use super::places::Places;
 use super::stores::Stores;
 use super::survey::Scout;
@@ -67,6 +68,8 @@ pub struct Settings {
     pub auto_store: bool,
     /// Whether to harvest, light dark spots and restock the chests at home when there's nothing to do.
     pub auto_chores: bool,
+    /// How many bots a home is for that they share. A few more squeeze in before some of them start another one.
+    pub home_size: usize,
     /// Whether to work on our own gear when there's nothing to do.
     pub auto_gear: bool,
     /// Whether to tell players in the game's chat about danger they don't see.
@@ -107,6 +110,7 @@ impl Default for Settings {
             auto_food: true,
             auto_store: true,
             auto_chores: true,
+            home_size: super::household::LARGEST,
             auto_gear: true,
             warn_players: true,
             replant_trees: true,
@@ -186,6 +190,11 @@ impl Settings {
     /// And so is what's in the chests.
     pub fn stores_file(&self) -> PathBuf {
         self.names_file_or_own().with_file_name("chests.json")
+    }
+
+    /// And who lives in which home.
+    pub fn households_file(&self) -> PathBuf {
+        self.places_file().with_file_name("households.json")
     }
 
     /// And what villagers sell.
@@ -390,6 +399,7 @@ pub struct Life {
     pub buildings: Register,
     pub stores: Stores,
     pub traders: Traders,
+    pub households: Households,
     /// Pens whose animals we breed and may eat.
     pub(super) pens: Watched<Places>,
     /// The chest to fill.
@@ -425,6 +435,7 @@ impl Life {
             buildings: Register::new(settings.buildings_file.clone().unwrap_or_else(|| settings.folder.join("buildings.json"))),
             stores: Stores::new(settings.stores_file()),
             traders: Traders::new(settings.traders_file()),
+            households: Households::new(settings.households_file(), settings.server()),
             listeners: Listeners::new(settings.listen_file.clone()),
             pens: Watched::new(Some(settings.pens_file())),
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
