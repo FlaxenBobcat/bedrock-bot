@@ -102,7 +102,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `lead <place> [player]` | Shows you the way to a place |
 | `build <plan> [at x y z]` | Builds from a plan file, with its lowest corner there. `build` alone lists the plans. Below the ground it digs out only the rooms, or everything if you add `clear-all` after the place. |
 | `build <shape> <size> [material] [at x y z]` | Builds a `wall`, `floor`, `tower`, `bridge`, `stairs` or `house`, such as `build wall 10 3` |
-| `build base` | Builds a starter house with a bed, a crafting table, furnaces and a home chest |
+| `build base` | Builds a starter house with a bed, a crafting table, a furnace, a smoker and a home chest |
 | `light [blocks] [home]` | Puts torches wherever mobs could spawn, up to 16 blocks away or as far as you say (48 at most). Add `at x y z` for another place. |
 | `nether`, `overworld` | Goes through a portal to the Nether, or back |
 | `portal [at x y z]` | Builds a Nether portal near you, or near a place, and lights it. `portal go` goes through the nearest one, and `portal list` says which it knows. |
