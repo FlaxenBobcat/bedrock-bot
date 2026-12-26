@@ -956,7 +956,8 @@ impl Bot {
                         && (!taken.contains(&p) || vein.contains(&p))
                         && self.may_gather(p)
                         && !self.is_in_building(p)
-                        && !(is_dry && is_beside_water(&world, p))
+                        // (Water may have run in as we dug our way here. We've come for these all the same.)
+                        && (vein.contains(&p) || !(is_dry && is_beside_water(&world, p)))
                         && (!is_fair || !is_buried(k.name) || self.is_known(p))
                 });
                 // What's in view first: to get at the others we have to dig our way through.
