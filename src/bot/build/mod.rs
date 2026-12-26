@@ -207,6 +207,12 @@ fn layer(p: Pos) -> i32 {
     p.y.div_euclid(LAYER)
 }
 
+/// Whether one of the others is nearer to something than we are.
+fn is_theirs(at: Vec3, me: Vec3, others: &[Vec3]) -> bool {
+    let ours = distance(me, at);
+    others.iter().any(|&other| distance(other, at) < ours)
+}
+
 /// The highest layer with a block that will do. A dig goes down a layer at a time: whoever takes what's in reach below
 /// digs a hole of their own, and then everyone has to climb and bridge their way across the holes.
 fn top_layer(cells: &[Pos], will_do: impl Fn(Pos) -> bool) -> Option<i32> {
@@ -448,12 +454,22 @@ impl Bot {
                 self.life.own.borrow_mut().retain(|&p| !area.contains(p));
                 return Ok(Left::Ahead);
             }
-            let all = todo.dig.len();
-            todo.dig.retain(|&p| floor.is_none_or(|floor| layer(p) >= floor));
-            let is_layered = todo.dig.len() < all;
+            let (open, below): (Vec<Pos>, Vec<Pos>) = todo.dig.iter().partition(|&&p| floor.is_none_or(|floor| layer(p) >= floor));
+            todo.dig = open;
+            let is_layered = !below.is_empty();
             let (part, strips) = share.team(piece.tile);
             // Whoever is done with their strip of a layer helps with the rest of it, as there's more to come below.
             let lends_a_hand = is_layered && !todo.dig.iter().any(|&p| share::strip(p, area, strips) == part);
+            // When the others are nearer to all that's left, we'd only be walking behind them. Then we begin on the next one.
+            let mut leaves_rest = false;
+            if strips > 1 && lends_a_hand {
+                let next = below.iter().copied().filter(|&p| floor.is_some_and(|floor| layer(p) == floor - 1));
+                let next: Vec<Pos> = next.filter(|&p| share::strip(p, area, strips) == part && !self.is_skipped(p)).collect();
+                leaves_rest = !next.is_empty();
+                if leaves_rest && self.are_all_theirs(&todo.dig) {
+                    (todo.dig, leaves_rest) = (next, false);
+                }
+            }
             if strips > 1 && !lends_a_hand {
                 let whole = if making.tiles == 1 { site.area() } else { area };
                 let is_ours = |p: Pos| share::strip(p, whole, strips) == part;
@@ -546,7 +562,8 @@ impl Bot {
                     // A bot with nothing in its hands to put away is as good as any for a job that's open.
                     share.is_job_open(&jobs) || if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }
                 };
-                in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full).await;
+                let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells);
+                in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
                 if !in_the_way.is_empty() {
                     let has_helped = self.help_out(making, site, share).await;
                     if self.bag.free_slots() <= yard::FILLING_UP || !picks_up {
@@ -1027,28 +1044,52 @@ impl Bot {
     }
 
     /// The highest block we can get at from where we stand, so that we walk as little as we can. Else the highest of all
-    /// of them, the closest first, but those that are more trouble last.
+    /// of them, the closest first, but those that are more trouble last. What somebody else is nearer to we leave to them
+    /// while there's anything else, or we'd all be standing round the same last few blocks.
     fn next_to_dig(&self, cells: &[Pos]) -> usize {
         let me = self.position.get();
+        let others = self.fellows();
         let is_afloat = self.digs_slowly();
         // What somebody stands on comes last: without it they'd fall, in a pit a long way.
         let held = self.under_others();
         let top = top_layer(cells, |p| !held.contains(&p) && self.trouble_with(p) == Trouble::None);
         let in_reach = |p: Pos| {
             let is_close = !is_afloat && !held.contains(&p) && top.is_none_or(|top| layer(p) >= top) && self.distance_to(p) <= REACH - 0.4;
-            is_close && self.trouble_with(p) == Trouble::None && self.keeps_footing(self.feet(), p) && self.view(p).is_ok()
+            is_close && !is_theirs(middle(p), me, &others) && self.trouble_with(p) == Trouble::None && self.keeps_footing(self.feet(), p) && self.view(p).is_ok()
         };
         let best = |only_reachable: bool| {
             let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
             // Of what's in reach the highest, and otherwise the nearest of the layer.
             let height = |p: Pos| if only_reachable { p.y } else { layer(p) };
-            let key = |i: usize| ((held.contains(&cells[i]), trouble(i), Reverse(height(cells[i]))), distance(me, middle(cells[i])));
-            (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).min_by(|&a, &b| {
-                let (a, b) = (key(a), key(b));
-                a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
-            })
+            let key = |i: usize| (held.contains(&cells[i]), trouble(i), Reverse(height(cells[i])));
+            let fit: Vec<(usize, _)> = (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).map(|i| (i, key(i))).collect();
+            let first = fit.iter().map(|&(_, key)| key).min()?;
+            let last = |i: usize| (!only_reachable && is_theirs(middle(cells[i]), me, &others), distance(me, middle(cells[i])));
+            let fit = fit.into_iter().filter(|f| f.1 == first).map(|(i, _)| (i, last(i)));
+            fit.min_by(|(_, a), (_, b)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))).map(|(i, _)| i)
         };
         best(true).or_else(|| best(false)).expect("there are some left")
+    }
+
+    /// Where the other bots are that we can see.
+    fn fellows(&self) -> Vec<Vec3> {
+        self.players.borrow().iter().filter(|p| !p.gone && self.life.friends.include(&p.name)).map(|p| p.pos).collect()
+    }
+
+    /// Whether another bot is nearer to each of these than we are.
+    fn are_all_theirs(&self, cells: &[Pos]) -> bool {
+        let (me, others) = (self.position.get(), self.fellows());
+        cells.iter().all(|&p| is_theirs(middle(p), me, &others))
+    }
+
+    /// Picks up what lies about, except what another bot is nearer to.
+    async fn collect_ours(self: &Rc<Self>, range: f64) {
+        let is_ours = |id: u64, _: &'static str| {
+            let at = self.entities.borrow().get(&id).map(|e| e.pos);
+            let me = self.position.get();
+            at.is_some_and(|at| distance(at, me) <= range + EYE && !is_theirs(at, me, &self.fellows()))
+        };
+        self.collect_where(&is_ours, range).await;
     }
 
     /// Leaves just over the top of a building, which would keep us from working on its roof. Leaves that somebody put
@@ -1061,13 +1102,15 @@ impl Bot {
     }
 
     /// Takes out what's in the way, and picks up what comes of it unless told not to. `no_tool`: the tools there's no way to
-    /// get. `is_enough`: asked now and then whether to stop. Returns what's left then.
+    /// get. `is_enough`: asked now and then whether to stop. Returns what's left then. `is_left`: asked whether what's left can
+    /// be left to the others.
     pub(super) async fn clear_site(
         self: &Rc<Self>,
         cells: &[Pos],
         no_tool: &mut FxHashSet<&'static str>,
         picks_up: bool,
         is_enough: &dyn Fn() -> bool,
+        is_left: &dyn Fn(&[Pos]) -> bool,
     ) -> Vec<Pos> {
         let mut pending = cells.to_vec();
         let also: FxHashSet<Pos> = cells.iter().copied().collect();
@@ -1077,6 +1120,11 @@ impl Bot {
             if dug % 24 == 0 {
                 self.eat_at_site().await;
                 self.tools_for_site(&pending, no_tool).await;
+            }
+            pending.retain(|&p| self.block_name(p) != "air");
+            if pending.is_empty() || is_left(&pending) {
+                pending.clear();
+                break;
             }
             let p = pending.swap_remove(self.next_to_dig(&pending));
             if !self.dig_cell(p, &also).await {
@@ -1092,14 +1140,14 @@ impl Bot {
             missed = 0;
             dug += 1;
             if dug % 24 == 0 && picks_up {
-                self.collect(&|_| true, 5.0).await;
+                self.collect_ours(5.0).await;
             }
             if dug % 8 == 0 && is_enough() {
                 return pending;
             }
         }
         if dug > 0 && picks_up {
-            self.collect(&|_| true, 6.0).await;
+            self.collect_ours(6.0).await;
         }
         pending
     }
@@ -1647,6 +1695,15 @@ mod tests {
         assert_eq!(layer(pos(0, 8, 0)), layer(pos(0, 6, 0)));
         assert_ne!(layer(pos(0, 0, 0)), layer(pos(0, -1, 0)));
         assert_eq!(top_layer(&cells, |_| false), None);
+    }
+
+    #[test]
+    fn two_on_one_spot_each_have_a_side_of_their_own() {
+        let (ann, bob) = (Vec3 { x: 4.4, y: 65.6, z: 0.5 }, Vec3 { x: 4.6, y: 65.6, z: 0.5 });
+        let ours = |me, others: &[Vec3]| (0..9).filter(|&x| !is_theirs(middle(pos(x, 64, 0)), me, others)).collect::<Vec<_>>();
+        assert_eq!(ours(ann, &[bob]), [0, 1, 2, 3, 4]);
+        assert_eq!(ours(bob, &[ann]), [4, 5, 6, 7, 8]);
+        assert_eq!(ours(bob, &[]).len(), 9);
     }
 
     #[test]
