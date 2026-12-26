@@ -13,7 +13,7 @@ use super::chests::is_chest;
 use super::handover::Wanted;
 use super::orders::NO_HOME;
 use super::planner::{Token, fits};
-use super::stores::{AROUND_HOME, Chest, away, best_for, is_whole, now, stock_text};
+use super::stores::{AROUND_HOME, AROUND_SITE, Chest, away, best_for, is_whole, now, stock_text};
 use super::travel::apart;
 use super::walk::middle;
 use super::work::{GiveUp, Outcome};
@@ -101,10 +101,19 @@ impl Bot {
 
     /// The same around another place where we keep things.
     pub(super) fn chests_around(&self, home: Pos) -> Vec<Chest> {
+        self.chests_within(home, AROUND_HOME)
+    }
+
+    /// The same beside a building site.
+    pub(super) fn chests_by_site(&self, yard: Pos) -> Vec<Chest> {
+        self.chests_within(yard, AROUND_SITE)
+    }
+
+    fn chests_within(&self, home: Pos, range: f64) -> Vec<Chest> {
         let (stores, server) = (&self.life.stores, self.life.settings.server());
         let world = self.world.borrow();
         let is_gone = |c: &Chest| c.dimension == world.dimension && c.blocks().any(|p| world.at(p).is_some_and(|k| !is_chest(k.name)));
-        let (gone, there): (Vec<Chest>, Vec<Chest>) = stores.around(&server, home).into_iter().partition(is_gone);
+        let (gone, there): (Vec<Chest>, Vec<Chest>) = stores.around(&server, home, range).into_iter().partition(is_gone);
         if !gone.is_empty() {
             let places: Vec<Pos> = gone.iter().map(Chest::pos).collect();
             if let Err(why) = stores.forget(&server, world.dimension, &places) {
@@ -121,7 +130,8 @@ impl Bot {
 
     /// Writes down what's in the chest that's open.
     pub(super) fn note_chest(&self, p: Pos) {
-        let is_ours = [self.home(), self.work.yard.get()].into_iter().flatten().any(|c| away(c, p) <= AROUND_HOME);
+        let places = [(self.home(), AROUND_HOME), (self.work.yard.get(), AROUND_SITE)];
+        let is_ours = places.iter().any(|&(at, range)| at.is_some_and(|c| away(c, p) <= range));
         let name = self.block_name(p);
         let chest = {
             let contents = self.bag.container();

@@ -44,7 +44,7 @@ impl Bot {
         }
         let here = self.feet();
         let yard = self.yard_near().map(|y| y.pos());
-        let chest = yard.and_then(|y| chest_to_eat_from(self.chests_around(y), |c| away(c.pos(), here)));
+        let chest = yard.and_then(|y| chest_to_eat_from(self.chests_by_site(y), |c| away(c.pos(), here)));
         let Some(chest) = chest else {
             self.feed().await;
             return;

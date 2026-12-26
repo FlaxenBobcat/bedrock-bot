@@ -23,9 +23,12 @@ use crate::proto::{Pos, pos};
 /// With this few free slots we take things to the chests. Making more of those takes some room too.
 pub const FILLING_UP: usize = 6;
 /// Rows to each side of the one in the middle, and chests in a row. There's a block between any two, to walk through and
-/// so that they don't join. All of them are close enough to the first to be on our list of chests.
+/// so that they don't join. All of them are close enough to the first to be on our list of chests. A row only gets longer
+/// as it fills up, and a dig of 700,000 blocks takes 400 chests.
 const ROWS: i32 = 5;
-const LONG: i32 = 7;
+const LONG: i32 = 40;
+/// How far along the rows a place has to be any good for them to begin with.
+const NEAR: i32 = 7;
 const APART: i32 = 2;
 /// How far from the building the first ones are.
 const OFF: i32 = 4;
@@ -42,7 +45,7 @@ const MADE_AT_ONCE: usize = 4;
 /// Free slots it takes to make a chest from nothing: logs, planks, sticks, a sword, a table and the chest, and one to spare.
 const TO_CRAFT: usize = 7;
 /// Ticks before we try again after that came to nothing.
-const LATER: i64 = 6000;
+const LATER: i64 = 1200;
 
 /// What a spot for a chest has.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -246,7 +249,7 @@ impl Bot {
                 self.pick_up_again(&mut aside).await;
                 continue;
             }
-            let mut chests = self.chests_around(yard.pos());
+            let mut chests = self.chests_by_site(yard.pos());
             let dimension = self.world.borrow().dimension;
             chests.retain(|c| c.dimension == dimension && row_of(yard, c.pos()).is_some());
             let usable: Vec<Chest> = chests.iter().filter(|c| !useless.contains(&c.pos())).cloned().collect();
@@ -271,7 +274,7 @@ impl Bot {
             };
             // It may be another bot's by now, for something else.
             self.note_chest(p);
-            let now = self.chests_around(yard.pos()).iter().find(|c| c.covers(p)).and_then(Chest::family);
+            let now = self.chests_by_site(yard.pos()).iter().find(|c| c.covers(p)).and_then(Chest::family);
             let mut went_in = 0;
             if now.is_none() || now == family {
                 let (loot, names) = (self.surplus(), self.bag.slot_names());
@@ -395,7 +398,7 @@ impl Bot {
             let ground = ground_at(&self.world.borrow(), yard.at[0], yard.at[2]);
             let Some(ground) = ground else { continue };
             yard.at[1] = ground + 1;
-            let spots: Vec<Spot> = rows().flat_map(|row| (0..LONG).map(move |n| (row, n))).filter_map(|(row, n)| self.look_at_spot(&yard, row, n)).collect();
+            let spots: Vec<Spot> = rows().flat_map(|row| (0..NEAR).map(move |n| (row, n))).filter_map(|(row, n)| self.look_at_spot(&yard, row, n)).collect();
             // A chest that's there already is somebody's.
             if spots.len() < ENOUGH || spots.iter().any(|s| matches!(s, Spot::Chest(_))) {
                 continue;
@@ -466,7 +469,7 @@ mod tests {
             for (row, n) in rows().flat_map(|row| (0..LONG).map(move |n| (row, n))) {
                 let (x, z) = column(&yard, row, n);
                 assert!(!area.grown(2).contains(pos(x, 62, z)));
-                assert!(away(pos(x, UNEVEN, z), yard.pos()) <= crate::bot::stores::AROUND_HOME);
+                assert!(away(pos(x, UNEVEN, z), yard.pos()) <= crate::bot::stores::AROUND_SITE);
                 assert_eq!(row_of(&yard, pos(x, 0, z)), Some(row));
             }
         }

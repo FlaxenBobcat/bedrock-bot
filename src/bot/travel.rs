@@ -277,7 +277,7 @@ impl Bot {
     /// The same, choosing by which entity it is as well.
     pub async fn collect_where(self: &Rc<Self>, wanted: &dyn Fn(u64, &'static str) -> bool, range: f64) {
         let t = self.tick.get();
-        for _ in 0..12 {
+        for _ in 0..24 {
             let me = self.position.get();
             let feet = vec3(me.x, me.y - EYE, me.z);
             let nearest = {
