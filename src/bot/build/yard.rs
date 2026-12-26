@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::Making;
+use super::{Making, share};
 use crate::bot::Bot;
 use crate::bot::bag::Slot;
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::chests::is_chest;
 use crate::bot::hands::opens;
 use crate::bot::planner::{is_log, is_planks};
-use crate::bot::script::wait;
+use crate::bot::script::{until, wait};
 use crate::bot::stores::{Chest, Family, away, family_of};
 use crate::bot::travel::{apart, ground_at};
 use crate::game::cuboid::Cuboid;
@@ -44,6 +44,12 @@ const ROUND: usize = 40;
 const MADE_AT_ONCE: usize = 4;
 /// Free slots it takes to make a chest from nothing: logs, planks, sticks, a sword, a table and the chest, and one to spare.
 const TO_CRAFT: usize = 7;
+/// Empty chests to have ready for stone and for earth: so many, and one more for every few that are full.
+const READY: usize = 2;
+const FULL_PER_READY: usize = 4;
+const MOST_READY: usize = 10;
+/// Ticks to wait for a chest when others are at making them.
+const WAITS: u32 = 400;
 /// Ticks before we try again after that came to nothing.
 const LATER: i64 = 1200;
 
@@ -126,6 +132,30 @@ fn next_spot(yard: &Yard, chests: &[Chest], family: Family, look: impl Fn(i32, i
             (!is_used).then_some(found)
         })
     })
+}
+
+/// The kinds of things whose rows are short of empty chests, each as often as it's short, and in turn. `look`: as for
+/// `next_spot`.
+fn short_of(yard: &Yard, chests: &[Chest], look: impl Fn(i32, i32) -> Option<Spot>) -> Vec<Family> {
+    let is_used = |p: Pos| chests.iter().any(|c| c.covers(p) && !c.items.is_empty());
+    let empty_in = |row: i32| (0..LONG).filter(|&n| matches!(look(row, n), Some(Spot::Chest(p)) if !is_used(p))).count();
+    let used: Vec<(i32, Family)> = chests.iter().filter_map(|c| Some((row_of(yard, c.pos())?, c.family()?))).collect();
+    // Those in rows that nobody uses yet will do for anything.
+    let mut spare: usize = rows().filter(|r| !used.iter().any(|u| u.0 == *r)).map(empty_in).sum();
+    let kinds: BTreeSet<Family> = [Family::Stone, Family::Earth].into_iter().chain(used.iter().map(|u| u.1)).collect();
+    let short = kinds.into_iter().map(|family| {
+        let full = used.iter().filter(|u| u.1 == family).count();
+        let its_rows: BTreeSet<i32> = used.iter().filter(|u| u.1 == family).map(|u| u.0).collect();
+        let is_plenty = matches!(family, Family::Stone | Family::Earth);
+        let wanted = if is_plenty { (READY + full / FULL_PER_READY).min(MOST_READY) } else { 1 };
+        let mut left = wanted.saturating_sub(its_rows.into_iter().map(empty_in).sum());
+        let from_spare = left.min(spare);
+        spare -= from_spare;
+        left -= from_spare;
+        (family, left)
+    });
+    let short: Vec<(Family, usize)> = short.collect();
+    (0..MOST_READY).flat_map(|turn| short.iter().filter(move |s| s.1 > turn).map(|s| s.0)).collect()
 }
 
 /// Rock and earth, which there's always more of.
@@ -249,9 +279,7 @@ impl Bot {
                 self.pick_up_again(&mut aside).await;
                 continue;
             }
-            let mut chests = self.chests_by_site(yard.pos());
-            let dimension = self.world.borrow().dimension;
-            chests.retain(|c| c.dimension == dimension && row_of(yard, c.pos()).is_some());
+            let chests = self.chests_in_rows(yard);
             let usable: Vec<Chest> = chests.iter().filter(|c| !useless.contains(&c.pos())).cloned().collect();
             let found = loot.iter().filter_map(|&s| chest_for(names[s], &usable, here)).map(Chest::pos);
             let (p, family) = match found.min_by(|&a, &b| away(a, here).total_cmp(&away(b, here))) {
@@ -327,7 +355,8 @@ impl Bot {
         useless: &[Pos],
         aside: &mut Aside,
     ) -> Option<Pos> {
-        for _ in 0..3 {
+        let mut has_waited = false;
+        for _ in 0..4 {
             if apart(self.feet(), yard.pos()) > 32.0 {
                 self.go_to_yard(yard).await;
             }
@@ -336,6 +365,13 @@ impl Bot {
                 Spot::Chest(p) => return Some(p),
                 Spot::Free(p) => p,
             };
+            if self.count("chest") == 0 && !has_waited && share::has_chests_made(&self.life.settings.username) {
+                has_waited = true;
+                self.now("Waiting for the next chest by the site");
+                let _patient = self.work.watch.patiently();
+                until(WAITS, || matches!(next_spot(yard, chests, family, look), Some(Spot::Chest(_)))).await;
+                continue;
+            }
             if self.count("chest") == 0 {
                 if self.bag.free_slots() < TO_CRAFT && aside.is_empty() {
                     self.go_to_yard(yard).await;
@@ -364,6 +400,34 @@ impl Bot {
         None
     }
 
+    /// The chests by a site that are in its rows.
+    fn chests_in_rows(&self, yard: &Yard) -> Vec<Chest> {
+        let dimension = self.world.borrow().dimension;
+        let mut chests = self.chests_by_site(yard.pos());
+        chests.retain(|c| c.dimension == dimension && row_of(yard, c.pos()).is_some());
+        chests
+    }
+
+    /// What there should be more empty chests for by a site.
+    pub(super) fn rows_short_of_chests(&self, yard: &Yard) -> Vec<Family> {
+        short_of(yard, &self.chests_in_rows(yard), |row, n| self.look_at_spot(yard, row, n))
+    }
+
+    /// Puts down an empty chest where the next one for a kind of thing goes.
+    pub(super) async fn put_chest_ahead(self: &Rc<Self>, yard: &Yard, family: Family) -> bool {
+        self.work.yard.set(Some(yard.pos()));
+        for _ in 0..3 {
+            let is_free = |s: &Spot| matches!(s, Spot::Free(p) if !self.is_skipped(*p));
+            let look = |row: i32, n: i32| self.look_at_spot(yard, row, n).filter(is_free);
+            let Some(Spot::Free(p)) = next_spot(yard, &self.chests_in_rows(yard), family, look) else { return false };
+            if self.travel(Goal::beside(p), 4).await && matches!(self.place_at(p, "chest", false, false).await, Ok(Some(_))) {
+                return true;
+            }
+            self.skip(p, LATER);
+        }
+        false
+    }
+
     fn look_at_spot(&self, yard: &Yard, row: i32, n: i32) -> Option<Spot> {
         let (x, z) = column(yard, row, n);
         let world = self.world.borrow();
@@ -375,14 +439,14 @@ impl Bot {
         }
     }
 
-    async fn go_to_yard(self: &Rc<Self>, yard: &Yard) -> bool {
+    pub(super) async fn go_to_yard(self: &Rc<Self>, yard: &Yard) -> bool {
         let [x, _, z] = yard.at;
         let there = pos(x, 0, z);
         self.travel(Goal { reached: Rc::new(move |f| apart(f, there) <= 8.0), guess: guess_to(x, None, z) }, 8).await
     }
 
     /// Where the chests of a site are, or are to go: outside of it, on open ground, as close to us as can be.
-    async fn yard_of(self: &Rc<Self>, site: &Building) -> Option<Yard> {
+    pub(super) async fn yard_of(self: &Rc<Self>, site: &Building) -> Option<Yard> {
         let known = || self.life.buildings.latest(site).and_then(|b| b.yard);
         if let Some(yard) = known() {
             return Some(yard);
@@ -453,6 +517,23 @@ mod tests {
         };
         assert_eq!(next_spot(&YARD, &chests, Family::Stone, look), at(0, 1), "on in its own row");
         assert_eq!(next_spot(&YARD, &chests, Family::Ore, look), at(-1, 0), "a row nobody uses");
+    }
+
+    #[test]
+    fn empty_chests_are_wanted_where_things_come_in() {
+        let look = |chests: &[(i32, i32)]| {
+            let chests = chests.to_vec();
+            move |row: i32, n: i32| {
+                let (x, z) = column(&YARD, row, n);
+                let p = pos(x, 64, z);
+                Some(if chests.contains(&(row, n)) { Spot::Chest(p) } else { Spot::Free(p) })
+            }
+        };
+        let (stone, earth) = (Family::Stone, Family::Earth);
+        assert_eq!(short_of(&YARD, &[], look(&[])), [stone, earth, stone, earth], "two of each to begin with");
+        let used = [chest(0, 0, "cobblestone", 27), chest(1, 0, "dirt", 3)];
+        assert_eq!(short_of(&YARD, &used, look(&[(0, 0), (1, 0), (0, 1), (0, 2), (1, 1)])), [earth]);
+        assert_eq!(short_of(&YARD, &used, look(&[(0, 0), (1, 0), (-1, 0), (-1, 1), (-1, 2), (-1, 3)])), [], "an unused row will do");
     }
 
     #[test]

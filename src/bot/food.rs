@@ -26,7 +26,7 @@ const FOR_NOW: f64 = 12.0;
 pub(super) const JOB: f64 = 80.0;
 /// The same for when there's nothing to do.
 const IDLE_LOW: f64 = 64.0;
-const FULL: f64 = 160.0;
+pub(super) const FULL: f64 = 160.0;
 
 /// At this many points of hunger we can't run any more. Without anything to eat, nothing is spared then.
 const STARVING: f64 = 6.0;
@@ -252,6 +252,12 @@ impl Bot {
     fn need(&self) -> Need {
         let raw = self.dishes().map(|(d, n)| d.points * f64::from(n)).sum();
         Need { hunger: self.hunger.get(), ready: self.bag.meals(), raw, is_hurt: self.health.get() <= HURT }
+    }
+
+    /// All we have to eat with us, raw or not, in hunger points.
+    pub(super) fn food_in_bag(&self) -> f64 {
+        let Need { ready, raw, .. } = self.need();
+        ready + raw
     }
 
     pub(super) fn is_starving(&self) -> bool {

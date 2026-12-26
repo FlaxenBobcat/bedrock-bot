@@ -10,6 +10,7 @@ pub mod rooms;
 pub mod shapes;
 mod share;
 pub mod site;
+mod supply;
 pub mod todo;
 mod yard;
 
@@ -538,12 +539,19 @@ impl Bot {
             while !in_the_way.is_empty() {
                 // With no chest for it, what we dig is left lying, but only for as long as it takes to try again.
                 let may_try = making.no_chests_until;
+                let jobs = self.jobs_for_us(making);
                 let is_full = || {
-                    if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }
+                    // A bot with nothing in its hands to put away is as good as any for a job that's open.
+                    share.is_job_open(&jobs) || if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }
                 };
                 in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full).await;
                 if !in_the_way.is_empty() {
-                    picks_up = self.make_space(making, site).await;
+                    let has_helped = self.help_out(making, site, share).await;
+                    if self.bag.free_slots() <= yard::FILLING_UP || !picks_up {
+                        picks_up = self.make_space(making, site).await;
+                    } else if !has_helped {
+                        continue; // somebody else took that job
+                    }
                     self.go_to_site(area).await?;
                     self.now(&*status);
                 }
