@@ -12,6 +12,7 @@ mod share;
 pub mod site;
 mod supply;
 pub mod todo;
+mod wall;
 mod yard;
 
 use std::cell::RefCell;

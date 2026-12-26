@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::{Making, share};
+use super::{Making, share, wall};
 use crate::bot::Bot;
 use crate::bot::bag::Slot;
 use crate::bot::buildings::{Building, Yard};
@@ -65,9 +65,14 @@ enum Spot {
 /// Things laid down for a while: from where, and which they are.
 type Aside = Vec<(Pos, Vec<u64>)>;
 
-/// The rows, from the middle outwards.
-fn rows() -> impl Iterator<Item = i32> {
-    std::iter::once(0).chain((1..=ROWS).flat_map(|r| [r, -r]))
+/// The rows, from the middle outwards. Where the chests stand in walls, each wall counts as a row.
+fn rows(yard: &Yard) -> Vec<i32> {
+    if yard.walls { wall::walls() } else { std::iter::once(0).chain((1..=ROWS).flat_map(|r| [r, -r])).collect() }
+}
+
+/// How many chests go in a row.
+fn long(yard: &Yard) -> i32 {
+    if yard.walls { wall::IN_WALL } else { LONG }
 }
 
 /// The column of a chest: its row, and how far along it is.
@@ -78,7 +83,10 @@ fn column(yard: &Yard, row: i32, n: i32) -> (i32, i32) {
 
 /// The row a chest is in, if it's one of these.
 fn row_of(yard: &Yard, p: Pos) -> Option<i32> {
-    rows().find(|&row| (0..LONG).any(|n| column(yard, row, n) == (p.x, p.z)))
+    if yard.walls {
+        return wall::wall_of(yard, p);
+    }
+    rows(yard).into_iter().find(|&row| (0..LONG).any(|n| column(yard, row, n) == (p.x, p.z)))
 }
 
 /// Where a chest goes, or is, in a column near a height.
@@ -128,7 +136,7 @@ fn next_spot(yard: &Yard, chests: &[Chest], family: Family, look: impl Fn(i32, i
         let of_row = chests.iter().filter(|c| row_of(yard, c.pos()) == Some(row));
         of_row.min_by_key(|c| apart_from(yard, c.pos())).map(Chest::family)
     };
-    let kinds: Vec<(i32, Option<Option<Family>>)> = rows().map(|row| (row, kind_of_row(row))).collect();
+    let kinds: Vec<(i32, Option<Option<Family>>)> = rows(yard).into_iter().map(|row| (row, kind_of_row(row))).collect();
     let rank = |kind: Option<Option<Family>>| match kind.flatten() {
         Some(kind) if kind == family => 0,
         Some(kind) if !is_plenty(kind) && !is_plenty(family) => 1,
@@ -139,7 +147,7 @@ fn next_spot(yard: &Yard, chests: &[Chest], family: Family, look: impl Fn(i32, i
     let mut kinds = kinds;
     kinds.sort_by_key(|k| rank(k.1));
     kinds.into_iter().find_map(|(row, _)| {
-        (0..LONG).find_map(|n| {
+        (0..long(yard)).find_map(|n| {
             let found = look(row, n)?;
             // One we know and that has something in it is full, or it would have been chosen.
             let is_used = matches!(found, Spot::Chest(p) if chests.iter().any(|c| c.covers(p) && !c.items.is_empty()));
@@ -152,9 +160,9 @@ fn next_spot(yard: &Yard, chests: &[Chest], family: Family, look: impl Fn(i32, i
 /// `next_spot`.
 fn short_of(yard: &Yard, chests: &[Chest], builders: usize, look: impl Fn(i32, i32) -> Option<Spot>) -> Vec<Family> {
     let is_used = |p: Pos| chests.iter().any(|c| c.covers(p) && !c.items.is_empty());
-    let empty_in = |row: i32| (0..LONG).filter(|&n| matches!(look(row, n), Some(Spot::Chest(p)) if !is_used(p))).count();
+    let empty_in = |row: i32| (0..long(yard)).filter(|&n| matches!(look(row, n), Some(Spot::Chest(p)) if !is_used(p))).count();
     let used: Vec<(i32, Family)> = chests.iter().filter_map(|c| Some((row_of(yard, c.pos())?, c.family()?))).collect();
-    let mut empty: BTreeMap<i32, usize> = rows().map(|row| (row, empty_in(row))).collect();
+    let mut empty: BTreeMap<i32, usize> = rows(yard).into_iter().map(|row| (row, empty_in(row))).collect();
     let mut take = |row: i32, left: &mut usize| {
         let there = empty.entry(row).or_default();
         let taken = (*there).min(*left);
@@ -169,7 +177,7 @@ fn short_of(yard: &Yard, chests: &[Chest], builders: usize, look: impl Fn(i32, i
         used.iter().filter(|u| u.1 == *family).for_each(|u| take(u.0, left));
     }
     for (_, left) in &mut short {
-        rows().for_each(|row| take(row, left));
+        rows(yard).into_iter().for_each(|row| take(row, left));
     }
     (0..MOST_READY).flat_map(|turn| short.iter().filter(move |s| s.1 > turn).map(|s| s.0)).collect()
 }
@@ -195,15 +203,15 @@ fn apart_from(yard: &Yard, p: Pos) -> i32 {
 }
 
 /// Places for the chests around a building, and which way is out from each.
-fn places(area: Cuboid) -> Vec<Yard> {
+pub(super) fn places(area: Cuboid) -> Vec<Yard> {
     let mut all = Vec::new();
     for x in (area.min.x..=area.max.x).step_by(STEP_ALONG) {
-        all.push(Yard { at: [x, 0, area.min.z - OFF], out: [0, -1] });
-        all.push(Yard { at: [x, 0, area.max.z + OFF], out: [0, 1] });
+        all.push(Yard { at: [x, 0, area.min.z - OFF], out: [0, -1], walls: false });
+        all.push(Yard { at: [x, 0, area.max.z + OFF], out: [0, 1], walls: false });
     }
     for z in (area.min.z..=area.max.z).step_by(STEP_ALONG) {
-        all.push(Yard { at: [area.min.x - OFF, 0, z], out: [-1, 0] });
-        all.push(Yard { at: [area.max.x + OFF, 0, z], out: [1, 0] });
+        all.push(Yard { at: [area.min.x - OFF, 0, z], out: [-1, 0], walls: false });
+        all.push(Yard { at: [area.max.x + OFF, 0, z], out: [1, 0], walls: false });
     }
     all
 }
@@ -410,7 +418,7 @@ impl Bot {
                 }
                 continue; // somebody else may have used that spot meanwhile
             }
-            if self.travel(Goal::beside(p), 4).await && matches!(self.place_at(p, "chest", false, false).await, Ok(Some(_))) {
+            if self.put_chest(yard, p).await {
                 return Some(p);
             }
             self.skip(p, LATER);
@@ -431,6 +439,13 @@ impl Bot {
         short_of(yard, &self.chests_in_rows(yard), builders, |row, n| self.look_at_spot(yard, row, n))
     }
 
+    async fn put_chest(self: &Rc<Self>, yard: &Yard, p: Pos) -> bool {
+        if yard.walls {
+            return self.put_in_wall(yard, p).await;
+        }
+        self.travel(Goal::beside(p), 4).await && matches!(self.place_at(p, "chest", false, false).await, Ok(Some(_)))
+    }
+
     /// Puts down an empty chest where the next one for a kind of thing goes.
     pub(super) async fn put_chest_ahead(self: &Rc<Self>, yard: &Yard, family: Family) -> Option<Pos> {
         self.work.yard.set(Some(yard.pos()));
@@ -438,7 +453,7 @@ impl Bot {
             let is_free = |s: &Spot| matches!(s, Spot::Free(p) if !self.is_skipped(*p));
             let look = |row: i32, n: i32| self.look_at_spot(yard, row, n).filter(is_free);
             let Some(Spot::Free(p)) = next_spot(yard, &self.chests_in_rows(yard), family, look) else { return None };
-            if self.travel(Goal::beside(p), 4).await && matches!(self.place_at(p, "chest", false, false).await, Ok(Some(_))) {
+            if self.put_chest(yard, p).await {
                 return Some(p);
             }
             self.skip(p, LATER);
@@ -505,6 +520,18 @@ impl Bot {
     }
 
     fn look_at_spot(&self, yard: &Yard, row: i32, n: i32) -> Option<Spot> {
+        if yard.walls {
+            let p = wall::place_in(yard, row, n);
+            let below = pos(p.x, p.y - 1, p.z);
+            let k = self.kind(p)?;
+            if is_chest(k.name) {
+                return Some(Spot::Chest(p));
+            }
+            let is_dry = |p: Pos| self.kind(p).is_some_and(|k| !k.water && !k.lava);
+            // At the bottom the land is levelled first. Above, a chest stands on another.
+            let will_do = if p.y == yard.at[1] { is_dry(p) && is_dry(below) } else { is_chest(self.block_name(below)) };
+            return (will_do && self.may_go(p) && !self.is_in_building(p)).then_some(Spot::Free(p));
+        }
         let (x, z) = column(yard, row, n);
         let world = self.world.borrow();
         let found = spot(|p| world.at(p), x, z, yard.at[1])?;
@@ -533,31 +560,39 @@ impl Bot {
         if apart(all.first()?.pos(), here) > 24.0 {
             self.go_to_yard(&all[0]).await;
         }
+        if let Some(yard) = self.choose_land(site).await {
+            return self.settle_yard(site, yard);
+        }
         for mut yard in all.into_iter().take(PLACES) {
             wait(1).await;
             let ground = ground_at(&self.world.borrow(), yard.at[0], yard.at[2]);
             let Some(ground) = ground else { continue };
             yard.at[1] = ground + 1;
-            let spots: Vec<Spot> = rows().take(NEAR_ROWS).flat_map(|row| (0..NEAR).map(move |n| (row, n))).filter_map(|(row, n)| self.look_at_spot(&yard, row, n)).collect();
+            let spots: Vec<Spot> = rows(&yard).into_iter().take(NEAR_ROWS).flat_map(|row| (0..NEAR).map(move |n| (row, n))).filter_map(|(row, n)| self.look_at_spot(&yard, row, n)).collect();
             // A chest that's there already is somebody's.
             if spots.len() < ENOUGH || spots.iter().any(|s| matches!(s, Spot::Chest(_))) {
                 continue;
             }
-            if let Some(yard) = known() {
-                return Some(yard);
-            }
-            let yard = match self.life.buildings.settle_yard(site, yard) {
-                Ok(yard) => yard,
-                Err(why) => {
-                    self.log(format!("I can't write down where the chests are: {why}"));
-                    return None;
-                }
-            };
-            let [x, y, z] = yard.at;
-            self.say(format!("What we dig up goes into chests by the site, at {x}, {y}, {z}, sorted by kind."));
-            return Some(yard);
+            return self.settle_yard(site, yard);
         }
         None
+    }
+
+    /// Writes down where the chests of a site go, unless another bot already has.
+    fn settle_yard(&self, site: &Building, yard: Yard) -> Option<Yard> {
+        if let Some(yard) = self.life.buildings.latest(site).and_then(|b| b.yard) {
+            return Some(yard);
+        }
+        let yard = match self.life.buildings.settle_yard(site, yard) {
+            Ok(yard) => yard,
+            Err(why) => {
+                self.log(format!("I can't write down where the chests are: {why}"));
+                return None;
+            }
+        };
+        let [x, y, z] = yard.at;
+        self.say(format!("What we dig up goes into chests by the site, at {x}, {y}, {z}, sorted by kind."));
+        Some(yard)
     }
 }
 
@@ -567,7 +602,7 @@ mod tests {
     use crate::bot::stores::Pile;
     use crate::game::world::World;
 
-    const YARD: Yard = Yard { at: [10, 64, 0], out: [1, 0] };
+    const YARD: Yard = Yard { at: [10, 64, 0], out: [1, 0], walls: false };
 
     fn chest(row: i32, n: i32, item: &str, slots: usize) -> Chest {
         let (x, z) = column(&YARD, row, n);
@@ -595,7 +630,7 @@ mod tests {
         assert_eq!(next_spot(&YARD, &chests, Family::Ore, look), at(-1, 0), "a row nobody uses");
         // As at a pit once, where bones, seeds and books had a row each and there was none left for stone.
         let small = ["bone", "wheat_seeds", "enchanted_book", "stick", "redstone"];
-        let full: Vec<Chest> = rows().zip(small.iter().cycle()).skip(1).map(|(row, item)| chest(row, 0, item, 1)).chain([chest(0, 0, "cobblestone", 27)]).collect();
+        let full: Vec<Chest> = rows(&YARD).into_iter().zip(small.iter().cycle()).skip(1).map(|(row, item)| chest(row, 0, item, 1)).chain([chest(0, 0, "cobblestone", 27)]).collect();
         let look = |row: i32, n: i32| {
             let (x, z) = column(&YARD, row, n);
             let p = pos(x, 64, z);
@@ -635,7 +670,7 @@ mod tests {
     fn all_chests_are_near_enough_to_be_remembered_and_outside() {
         let area = Cuboid::new(pos(-20, 60, 5), pos(30, 10, 50));
         for yard in places(area) {
-            for (row, n) in rows().flat_map(|row| (0..LONG).map(move |n| (row, n))) {
+            for (row, n) in rows(&yard).into_iter().flat_map(|row| (0..LONG).map(move |n| (row, n))) {
                 let (x, z) = column(&yard, row, n);
                 assert!(!area.grown(2).contains(pos(x, 62, z)));
                 assert!(away(pos(x, UNEVEN, z), yard.pos()) <= crate::bot::stores::AROUND_SITE);

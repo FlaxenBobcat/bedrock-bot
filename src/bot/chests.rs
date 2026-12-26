@@ -92,7 +92,8 @@ impl Bot {
 
     /// Walks up to a chest and opens it. Returns what requests call its slots.
     pub(super) async fn open_chest(self: &Rc<Self>, chest: Pos) -> Outcome<u8> {
-        if !self.travel(Goal::beside(chest), 12).await {
+        let there = self.aisle_at(chest).unwrap_or_else(|| Goal::beside(chest));
+        if !self.travel(there, 12).await {
             return GiveUp::because("I can't get to the chest. Clear the way, or show me another one");
         }
         self.look_inside(chest).await
