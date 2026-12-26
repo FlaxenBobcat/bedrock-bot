@@ -264,6 +264,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Eats, and swaps worn armour | Yes | |
 | Keeps a supply of food | Yes | |
 | Gathers any food it can find when told to | Yes | |
+| Cooks food in a smoker, and makes one when it has the wood | Yes | |
 | Gets out of lava, fire, water and sand | Yes | |
 | Breaks a long fall with water | Yes | |
 | Survives the night without armour | Yes | |

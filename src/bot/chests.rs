@@ -375,7 +375,7 @@ impl Bot {
         if kept == 0.0 {
             keep.push(self.bag.meal().map(|b| b.slot));
         }
-        keep.extend(["crafting_table", "furnace", "shears", "bow", "arrow"].iter().map(|n| self.bag.has(n)));
+        keep.extend(["crafting_table", "furnace", "smoker", "shears", "bow", "arrow"].iter().map(|n| self.bag.has(n)));
         keep.push(self.bag.find(is_log).or_else(|| self.bag.find(is_planks)));
         keep.push(self.bag.find(is_coal));
         let items = self.bag.items();

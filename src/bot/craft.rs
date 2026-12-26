@@ -3,9 +3,11 @@
 use std::rc::Rc;
 
 use super::Bot;
-use super::bag::{BAG_SIZE, Slot, open_place, spaced};
+use super::bag::{BAG_SIZE, SMOKER_INGREDIENT, Slot, open_place, spaced};
 use super::hands::{REACH, is_axe};
-use super::planner::{Act, Blocked, Test, Token, Way, filled, fits, furnaces_for, is_coal, is_log, is_planks, token_of, tool_level};
+use super::planner::{
+    Act, Blocked, Test, Token, Way, filled, fits, furnaces_for, is_coal, is_for_smoker, is_log, is_planks, smokers_for, token_of, tool_level,
+};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
 use super::work::{GiveUp, Outcome};
@@ -17,8 +19,57 @@ use crate::proto::packets::{Item, Recipe, screen};
 use crate::proto::send::{Change, Place, container};
 use crate::proto::{Pos, pos};
 
-/// Ticks to smelt one item.
-const SMELT_TICKS: i64 = 200;
+/// How far off a smoker is still worth the walk, and how far off home is to use the one there.
+const SMOKER_WALK: f64 = 24.0;
+const SMOKER_AT_HOME: f64 = 48.0;
+
+/// What to cook or smelt in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Oven {
+    Furnace,
+    Smoker,
+}
+
+impl Oven {
+    fn name(self) -> Token {
+        match self {
+            Oven::Furnace => "furnace",
+            Oven::Smoker => "smoker",
+        }
+    }
+
+    /// Ticks for one item.
+    fn ticks(self) -> i64 {
+        match self {
+            Oven::Furnace => 200,
+            Oven::Smoker => 100,
+        }
+    }
+
+    fn screen(self) -> i32 {
+        match self {
+            Oven::Furnace => screen::FURNACE,
+            Oven::Smoker => screen::SMOKER,
+        }
+    }
+
+    fn ingredient(self) -> u8 {
+        match self {
+            Oven::Furnace => container::FURNACE_INGREDIENT,
+            Oven::Smoker => SMOKER_INGREDIENT,
+        }
+    }
+}
+
+/// "a smoker and 2 furnaces".
+fn worded(smokers: usize, furnaces: usize) -> String {
+    let some = |n: usize, name: &str| match n {
+        0 => None,
+        1 => Some(format!("a {name}")),
+        _ => Some(format!("{n} {name}s")),
+    };
+    [some(smokers, "smoker"), some(furnaces, "furnace")].into_iter().flatten().collect::<Vec<_>>().join(" and ")
+}
 
 pub fn stack_size(name: &str) -> u16 {
     data().item(name).map(|i| i.stack).or_else(|| data().block(name).map(|b| b.stack)).unwrap_or(64)
@@ -31,7 +82,7 @@ fn blocks_in(ingredients: &[(Token, i32)], times: i32, carried: &[&str]) -> u32 
     u32::try_from(each * times).unwrap_or(0)
 }
 
-/// A furnace at work.
+/// What goes into one furnace or smoker.
 struct Load {
     kind: &'static str,
     count: i32,
@@ -40,24 +91,40 @@ struct Load {
 /// The same, once it's burning.
 struct Running {
     at: Pos,
+    oven: Oven,
     load: Load,
     ready: i64,
     /// We've put it down ourselves just now.
     is_ours: bool,
 }
 
-/// Shares out what there is of each kind among so many furnaces, so that the last one is done as early as can be.
-fn share_out(kinds: &[Load], furnaces: usize) -> Vec<Load> {
-    let mut parts = vec![1; kinds.len()];
-    for _ in kinds.len()..furnaces {
-        let slowest = (0..kinds.len()).max_by_key(|&i| (kinds[i].count + parts[i] - 1) / parts[i]);
-        if let Some(i) = slowest.filter(|&i| kinds[i].count > parts[i]) {
-            parts[i] += 1;
+/// Shares out what there is of each kind among so many smokers and furnaces, so that the last one is done as early as can
+/// be. A smoker does two shares in the time a furnace does one, and takes only food.
+fn share_out(kinds: &[Load], smokers: usize, furnaces: usize) -> Vec<(Oven, Load)> {
+    let mut given = vec![(0, 0); kinds.len()];
+    let shares = |g: (i32, i32)| 2 * g.0 + g.1;
+    for oven in std::iter::repeat_n(Oven::Smoker, smokers).chain(std::iter::repeat_n(Oven::Furnace, furnaces)) {
+        let will_do = |i: &usize| (oven == Oven::Furnace || is_for_smoker(kinds[*i].kind)) && kinds[*i].count > shares(given[*i]);
+        let slowest = (0..kinds.len()).filter(will_do).max_by_key(|&i| match shares(given[i]) {
+            0 => (true, kinds[i].count),
+            n => (false, (kinds[i].count + n - 1) / n),
+        });
+        match (slowest, oven) {
+            (Some(i), Oven::Smoker) => given[i].0 += 1,
+            (Some(i), Oven::Furnace) => given[i].1 += 1,
+            (None, _) => {}
         }
     }
-    let split = |(load, n): (&Load, i32)| (0..n).map(move |i| Load { kind: load.kind, count: (load.count - i + n - 1) / n }).collect::<Vec<_>>();
-    let mut loads: Vec<Load> = kinds.iter().zip(parts).flat_map(split).collect();
-    loads.sort_by_key(|l| -l.count);
+    let mut loads = Vec::new();
+    for (load, &g) in kinds.iter().zip(&given) {
+        let n = shares(g);
+        let share = |i: i32| (load.count - i + n - 1) / n;
+        let most = i32::from(stack_size(load.kind));
+        let of = |count: i32| Load { kind: load.kind, count: count.min(most) };
+        loads.extend((0..g.0).map(|i| (Oven::Smoker, of(share(2 * i) + share(2 * i + 1)))));
+        loads.extend((2 * g.0..n).map(|i| (Oven::Furnace, of(share(i)))));
+    }
+    loads.sort_by_key(|(oven, l)| -i64::from(l.count) * oven.ticks());
     loads
 }
 
@@ -225,7 +292,7 @@ impl Bot {
 
     // ---- Smelting ----
 
-    /// Smelts things in as many furnaces as make the quickest job of it, of those we have.
+    /// Smelts things in as many furnaces as make the quickest job of it, of those we have. Food goes in a smoker first.
     pub async fn smelt(self: &Rc<Self>, inputs: &[(Token, i32)]) -> Outcome {
         let mut loads: Vec<Load> = Vec::new();
         for &(input, count) in inputs {
@@ -244,18 +311,22 @@ impl Bot {
         if loads.is_empty() {
             return GiveUp::because(format!("I have no {names} to smelt. Give me some"));
         }
-        let mut standing = self.near_furnaces();
-        let have = self.count("furnace") + standing.len() as i32;
-        if have == 0 {
+        let (mut furnaces, mut smokers) = (self.near_furnaces(), self.near_smokers());
+        let total: i32 = loads.iter().map(|l| l.count).sum();
+        let food: i32 = loads.iter().filter(|l| is_for_smoker(l.kind)).map(|l| l.count).sum();
+        let to_smoke = smokers_for(food, self.count("smoker") + smokers.len() as i32);
+        let have = self.count("furnace") + furnaces.len() as i32;
+        if have + to_smoke == 0 {
             return GiveUp::because("I have no furnace. Give me one, or 8 cobblestone");
         }
-        let total: i32 = loads.iter().map(|l| l.count).sum();
-        let furnaces = have.min(furnaces_for(total).max(loads.len() as i32)) as usize;
-        loads.truncate(furnaces);
-        let loads = share_out(&loads, furnaces);
-        self.now(format!("Smelting {total} {names} in {} furnace{}", loads.len(), if loads.len() > 1 { "s" } else { "" }));
+        let to_burn = have.min(furnaces_for(food, total - food, to_smoke).max(loads.len() as i32 - to_smoke));
+        let loads = share_out(&loads, to_smoke as usize, to_burn as usize);
+        let used = |oven| loads.iter().filter(|l| l.0 == oven).count();
+        let verb = if food == total { "Cooking" } else { "Smelting" };
+        self.now(format!("{verb} {total} {names} in {}", worded(used(Oven::Smoker), used(Oven::Furnace))));
         let mut running: Vec<Running> = Vec::new();
-        for mut load in loads {
+        let mut trouble = Ok(());
+        for (oven, mut load) in loads {
             let Some(fuel) = self.fuel_for(load.kind, load.count) else {
                 if running.is_empty() {
                     return GiveUp::because("I have nothing to burn. Give me coal or wood");
@@ -263,31 +334,39 @@ impl Bot {
                 break;
             };
             load.count = load.count.min((f64::from(fuel.count) * fuel.each) as i32);
-            let used = self.open_empty_furnace(&mut standing).await;
+            let standing = if oven == Oven::Smoker { &mut smokers } else { &mut furnaces };
+            let used = self.open_empty(oven, standing).await;
             let at = match used {
                 Some(p) => p,
-                None if self.count("furnace") == 0 && !running.is_empty() => break,
+                // The others may still do, and what's left over is for the next round.
+                None if self.count(oven.name()) == 0 && !running.is_empty() => continue,
+                None if self.count(oven.name()) == 0 && oven == Oven::Smoker => {
+                    trouble = GiveUp::because("the smoker is in use");
+                    continue;
+                }
                 None => {
-                    let p = self.place("furnace").await?;
+                    let p = self.place(oven.name()).await?;
                     self.life.own.borrow_mut().insert(p);
-                    self.open(p, screen::FURNACE).await?;
+                    self.open(p, oven.screen()).await?;
                     p
                 }
             };
-            self.put_in_furnace(load.kind, load.count, container::FURNACE_INGREDIENT, 0).await?;
+            self.put_in_furnace(load.kind, load.count, oven.ingredient(), 0).await?;
             self.put_in_furnace(fuel.name, fuel.count, container::FURNACE_FUEL, 1).await?;
             self.close_screen();
             turn(Step::default()).await;
-            let ready = self.tick.get() + i64::from(load.count) * SMELT_TICKS + 4;
-            running.push(Running { at, load, ready, is_ours: used.is_none() });
+            let ready = self.tick.get() + i64::from(load.count) * oven.ticks() + 4;
+            running.push(Running { at, oven, load, ready, is_ours: used.is_none() });
         }
-        let mut trouble = Ok(());
-        for Running { at: p, load, ready, is_ours } in running {
-            if !self.block_name(p).contains("furnace") {
+        if !running.is_empty() {
+            trouble = Ok(());
+        }
+        for Running { at: p, oven, load, ready, is_ours } in running {
+            if !self.block_name(p).contains(oven.name()) {
                 continue;
             }
             let patient = self.work.watch.patiently();
-            until((i64::from(load.count) * SMELT_TICKS) as u32 + 100, || self.tick.get() >= ready).await;
+            until((i64::from(load.count) * oven.ticks()) as u32 + 100, || self.tick.get() >= ready).await;
             drop(patient);
             // Within reach isn't enough: the other furnaces, or what we built on the way, may hide this one.
             if self.distance_to(p) > REACH || self.view(p).is_err() {
@@ -295,7 +374,7 @@ impl Bot {
                 self.travel(goal, 2).await;
             }
             // One that can't be got at mustn't lose us what's in the others.
-            let emptied = self.empty_furnace(p, load.count).await;
+            let emptied = self.empty_furnace(p, oven, load.count).await;
             // By hand it takes a quarter of a minute and breaks for good. Left standing we may use it again.
             // One of ours that won't open gets broken all the same, as it then drops what it holds.
             if is_ours && (self.pick_level() > 0 || emptied.is_err()) && self.dig(p).await && emptied.is_err() {
@@ -305,7 +384,7 @@ impl Bot {
             trouble = trouble.and(emptied);
         }
         wait(4).await;
-        self.collect(&|n| n == "furnace", 7.0).await;
+        self.collect(&|n| matches!(n, "furnace" | "smoker"), 7.0).await;
         self.refresh_bag();
         trouble
     }
@@ -316,12 +395,20 @@ impl Bot {
         near.into_iter().filter(|&(p, away)| away <= 12.0 && self.may_go(p)).map(|f| f.0).collect()
     }
 
+    /// Smokers that aren't burning: close by, or at home when that isn't far. Nearest first.
+    pub fn near_smokers(&self) -> Vec<Pos> {
+        let near = self.world.borrow().find(|k| k.name == "smoker", self.position.get(), 12);
+        let is_at_home = |p: Pos| self.home().is_some_and(|home| apart(p, home) <= 12.0);
+        let is_close = |p: Pos, away: f64| away <= SMOKER_WALK || away <= SMOKER_AT_HOME && is_at_home(p);
+        near.into_iter().filter(|&(p, away)| is_close(p, away) && self.may_go(p)).map(|f| f.0).collect()
+    }
+
     /// Opens the next of these that has nothing in it.
-    async fn open_empty_furnace(self: &Rc<Self>, standing: &mut Vec<Pos>) -> Option<Pos> {
+    async fn open_empty(self: &Rc<Self>, oven: Oven, standing: &mut Vec<Pos>) -> Option<Pos> {
         while !standing.is_empty() {
             let p = standing.remove(0);
             let is_there = self.distance_to(p) <= REACH || self.travel(Goal::beside(p), 1).await;
-            if is_there && self.open(p, screen::FURNACE).await.is_ok() {
+            if is_there && self.open(p, oven.screen()).await.is_ok() {
                 until(10, || !self.bag.container().is_empty()).await;
                 if self.bag.container().iter().all(Item::is_empty) {
                     return Some(p);
@@ -367,14 +454,14 @@ impl Bot {
     }
 
     /// Takes what a furnace has made.
-    async fn empty_furnace(self: &Rc<Self>, p: Pos, count: i32) -> Outcome {
+    async fn empty_furnace(self: &Rc<Self>, p: Pos, oven: Oven, count: i32) -> Outcome {
         let mut got = 0;
         let made = || self.bag.container().get(2).cloned().unwrap_or_default();
         for round in 0..6 {
             if got >= count {
                 break;
             }
-            self.open(p, screen::FURNACE).await?;
+            self.open(p, oven.screen()).await?;
             until(if round > 0 { 40 } else { 60 }, || i32::from(made().count) >= count - got).await;
             let item = made();
             if !item.is_empty() {
@@ -565,14 +652,31 @@ mod tests {
         assert_eq!(blocks_in(&[("planks", 6), ("iron_ingot", 1)], 1, &carried), 0, "planks aren't built with");
     }
 
+    fn shares(kinds: &[(&'static str, i32)], smokers: usize, furnaces: usize) -> Vec<(Oven, &'static str, i32)> {
+        let kinds: Vec<Load> = kinds.iter().map(|&(kind, count)| Load { kind, count }).collect();
+        share_out(&kinds, smokers, furnaces).iter().map(|(oven, l)| (*oven, l.kind, l.count)).collect()
+    }
+
     #[test]
     fn furnaces_share_the_work_evenly() {
-        let shares = |kinds: &[(&'static str, i32)], furnaces| {
-            let kinds: Vec<Load> = kinds.iter().map(|&(kind, count)| Load { kind, count }).collect();
-            share_out(&kinds, furnaces).iter().map(|l| (l.kind, l.count)).collect::<Vec<_>>()
-        };
-        assert_eq!(shares(&[("raw_iron", 29)], 6).iter().map(|l| l.1).collect::<Vec<_>>(), [5, 5, 5, 5, 5, 4]);
-        assert_eq!(shares(&[("beef", 6), ("chicken", 2)], 3), [("beef", 3), ("beef", 3), ("chicken", 2)]);
-        assert_eq!(shares(&[("raw_iron", 2)], 4), [("raw_iron", 1), ("raw_iron", 1)]);
+        const F: Oven = Oven::Furnace;
+        assert_eq!(shares(&[("raw_iron", 29)], 0, 6).iter().map(|l| l.2).collect::<Vec<_>>(), [5, 5, 5, 5, 5, 4]);
+        assert_eq!(shares(&[("beef", 6), ("chicken", 2)], 0, 3), [(F, "beef", 3), (F, "beef", 3), (F, "chicken", 2)]);
+        assert_eq!(shares(&[("raw_iron", 2)], 0, 4), [(F, "raw_iron", 1), (F, "raw_iron", 1)]);
+    }
+
+    #[test]
+    fn a_smoker_takes_twice_the_food_and_no_ore() {
+        use Oven::{Furnace, Smoker};
+        assert_eq!(shares(&[("beef", 32)], 1, 2), [(Smoker, "beef", 16), (Furnace, "beef", 8), (Furnace, "beef", 8)]);
+        assert_eq!(shares(&[("raw_iron", 14), ("beef", 8)], 1, 2), [(Furnace, "raw_iron", 7), (Furnace, "raw_iron", 7), (Smoker, "beef", 8)]);
+        assert_eq!(shares(&[("raw_iron", 14)], 1, 0), []);
+        assert_eq!(shares(&[("chicken", 2), ("beef", 6)], 1, 0), [(Smoker, "beef", 6)], "one kind at a time");
+        assert_eq!(shares(&[("beef", 100)], 1, 0), [(Smoker, "beef", 64)], "no more than fits");
+    }
+
+    #[test]
+    fn it_says_what_it_cooks_in() {
+        assert_eq!((worded(1, 0), worded(1, 2), worded(0, 1)), ("a smoker".into(), "a smoker and 2 furnaces".into(), "a furnace".into()));
     }
 }
