@@ -1008,6 +1008,10 @@ impl Bot {
             };
             let saves: Vec<f64> = cells.iter().filter_map(saved).collect();
             if saves.iter().sum::<f64>() >= WORTH_IT {
+                if self.take_tool_at_site(stone).await {
+                    self.now(&*status);
+                    continue;
+                }
                 let count = if kind == "pickaxe" { (saves.len() / STONE_LASTS).clamp(1, MOST_SPARE) } else { 1 };
                 self.try_for(if saves.len() > WOOD_LASTS { stone } else { wooden }, count as i32).await;
                 if !has_one() {

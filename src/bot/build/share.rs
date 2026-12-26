@@ -94,7 +94,7 @@ impl Site {
     fn is_open(&self, job: Job, now: Instant) -> bool {
         let left = self.pieces.iter().filter(|p| !p.done).map(|p| p.left).sum();
         let at_it = self.helpers.iter().filter(|h| h.1 == job).count();
-        at_it < supply::hands_for(self.builders.len(), left) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
+        at_it < supply::hands_for(job, self.builders.len(), left) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
     }
 
     /// The first piece on some ground that isn't done.
