@@ -115,6 +115,8 @@ enum Left {
     },
     /// Somebody has built something on that ground.
     Taken,
+    /// It's as deep as it may be until the others are too.
+    Ahead,
     /// Our strip of it is done, or we can't get to it, and there's other ground to work on.
     ToOthers,
 }
@@ -205,6 +207,17 @@ fn layer(p: Pos) -> i32 {
 /// digs a hole of their own, and then everyone has to climb and bridge their way across the holes.
 fn top_layer(cells: &[Pos], will_do: impl Fn(Pos) -> bool) -> Option<i32> {
     cells.iter().fold(None, |top, &p| if top.is_none_or(|top| layer(p) > top) && will_do(p) { Some(layer(p)) } else { top })
+}
+
+/// The highest layer with more than a few blocks that will do, how many blocks there are in it, and the deepest layer of all.
+/// A few that are left over higher up don't hold anybody up.
+fn open_layer(cells: &[Pos], will_do: impl Fn(Pos) -> bool) -> (Option<(i32, usize)>, Option<i32>) {
+    const A_FEW: usize = 40;
+    let mut layers: BTreeMap<i32, Vec<Pos>> = BTreeMap::new();
+    cells.iter().for_each(|&p| layers.entry(layer(p)).or_default().push(p));
+    let is_open = |cells: &[Pos]| cells.len() > A_FEW && cells.iter().filter(|&&p| will_do(p)).take(A_FEW + 1).count() > A_FEW;
+    let top = layers.iter().rev().find(|(_, cells)| is_open(cells)).map(|(&layer, cells)| (layer, cells.len()));
+    (top, layers.keys().next().copied())
 }
 
 /// Cuts a list down to the first so many, by some order. The rest is for later rounds.
@@ -314,10 +327,11 @@ impl Bot {
         let (mut aside, mut stuck, mut got_further) = (Vec::new(), None, false);
         while !share.is_all_done() {
             let Some(i) = share.choose(&aside) else {
-                match stuck.take() {
+                // While there's ground that waits for the others, we don't give up: it may be ours to dig in a moment.
+                match stuck.take_if(|_| !share.is_any_ahead()) {
                     Some(piece) if !got_further => return GiveUp::because(self.what_is_left(&making, piece)),
                     Some(_) => {}
-                    // The others are at the last of it.
+                    // The others are at the last of it, or of a layer.
                     None => {
                         self.now(format!("Waiting for the others to finish {name}"));
                         let _patient = self.work.watch.patiently();
@@ -339,6 +353,8 @@ impl Bot {
                     share.note_taken(piece.tile);
                     got_further = true;
                 }
+                // It isn't chosen again before it may go on.
+                Left::Ahead => {}
                 Left::ToOthers => aside.push(piece.tile),
                 Left::Stuck { better } => {
                     if pieces.len() == 1 {
@@ -393,6 +409,7 @@ impl Bot {
                 return Ok(Left::Nothing);
             }
             if let Err(why) = self.go_to_site(area).await {
+                share.note_no_way(piece.tile);
                 if !share.is_work_beside(piece.tile) {
                     return Err(why);
                 }
@@ -412,8 +429,22 @@ impl Bot {
                 }
                 return Ok(Left::Nothing);
             }
+            // Nobody goes deeper than the layer that's open here or right beside.
+            let (top, lowest) = open_layer(&todo.dig, |p| self.trouble_with(p) == Trouble::None && !self.is_skipped(p));
+            let (floor, is_ahead) = share.note_dig(piece.tile, top, lowest);
+            if is_ahead {
+                if self.tidy(site, plan).await {
+                    continue;
+                }
+                return Ok(Left::Ahead);
+            }
+            let all = todo.dig.len();
+            todo.dig.retain(|&p| floor.is_none_or(|floor| layer(p) >= floor));
+            let is_layered = todo.dig.len() < all;
             let (part, strips) = share.team(piece.tile);
-            if strips > 1 {
+            // Whoever is done with their strip of a layer helps with the rest of it, as there's more to come below.
+            let lends_a_hand = is_layered && !todo.dig.iter().any(|&p| share::strip(p, area, strips) == part);
+            if strips > 1 && !lends_a_hand {
                 let whole = if making.tiles == 1 { site.area() } else { area };
                 let is_ours = |p: Pos| share::strip(p, whole, strips) == part;
                 let has_work = todo.dig.iter().any(|&p| is_ours(p)) || todo.place.iter().any(|c| is_ours(c.0));
@@ -493,7 +524,7 @@ impl Bot {
             if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
                 in_the_way.retain(|&p| !self.is_skipped(p));
             }
-            let is_more = in_the_way.len() > MOST_TO_DIG;
+            let is_more = is_layered || in_the_way.len() > MOST_TO_DIG;
             keep_first(&mut in_the_way, MOST_TO_DIG, |&p| (self.trouble_with(p), Reverse(p.y)));
             self.work.needed.replace(self.next_batch(&todo.place, area, making));
             let (mut no_tool, mut picks_up) = (FxHashSet::default(), true);
@@ -1580,6 +1611,16 @@ mod tests {
         assert_eq!(layer(pos(0, 8, 0)), layer(pos(0, 6, 0)));
         assert_ne!(layer(pos(0, 0, 0)), layer(pos(0, -1, 0)));
         assert_eq!(top_layer(&cells, |_| false), None);
+    }
+
+    #[test]
+    fn a_few_left_over_blocks_dont_hold_up_a_layer() {
+        let slab = |y: i32, n: i32| (0..n).map(move |x| pos(x, y, 0));
+        let cells: Vec<Pos> = slab(9, 5).chain(slab(6, 100)).chain(slab(0, 100)).collect();
+        assert_eq!(open_layer(&cells, |_| true), (Some((2, 100)), Some(0)));
+        assert_eq!(open_layer(&cells, |p| p.y < 6), (Some((0, 100)), Some(0)), "nor what can't be got at");
+        assert_eq!(open_layer(&cells, |_| false), (None, Some(0)));
+        assert_eq!(open_layer(&[], |_| true), (None, None));
     }
 
     #[test]
