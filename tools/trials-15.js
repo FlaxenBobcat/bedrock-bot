@@ -106,6 +106,14 @@ module.exports = {
     order: ['store'],
     check: async (c) => { const n = await stored(c, 'diamond'); return { ok: n === 3, note: `${n} diamonds in the chest` } }
   },
+  incomposter: {
+    about: 'It drops into a composter, and climbs out again',
+    seconds: 30, kit: {}, settings: {},
+    prepare: (c) => c.put(0, 0, 0, 'composter'),
+    ready: async (c) => { await c.run(`tp ${c.bot.name} ${c.at(0, 2, 0).join(' ')}`); await sleep(2000) },
+    order: async (c) => { await c.order('goto', ...c.at(8, 0, 0)) },
+    check: async (c) => { const p = await c.bot.state(); const far = Math.abs(p.position.x - c.at(8, 0, 0)[0]); return { ok: far < 2, note: `${far} blocks to go` } }
+  },
   goaliron: {
     about: 'A bot on ordinary land with a home chest, nothing in its bag and no orders gets full iron by itself',
     land: true, long: true, most: 1, seconds: 1800, settings: { autoFood: true, autoChores: true }, world: { time: 0 },

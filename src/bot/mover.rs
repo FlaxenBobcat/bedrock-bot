@@ -21,6 +21,8 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// How near a route point's centre counts as there.
 const REACHED: f64 = 0.3;
+/// The longest a jump out of a tub takes, in ticks.
+const HOP: u32 = 20;
 /// How long to think in one tick, while walking and while standing. Other bots share the thread, so not for long.
 const WHILE_WALKING: Duration = Duration::from_micros(1500);
 const WHILE_STANDING: Duration = Duration::from_micros(2500);
@@ -560,6 +562,16 @@ impl Mover {
                 return self.lost(&bot, Why::WorldChanged);
             }
 
+            // Routes go over a composter as if it had a lid.
+            if ground && !wet && bot.is_in_a_tub() {
+                idle += 10;
+                if idle > 45 {
+                    return self.lost(&bot, Why::Other("can't get out of here"));
+                }
+                self.hop_out(&bot, n.at).await;
+                continue;
+            }
+
             // Drifted, or the straight way is no longer level: aim for an earlier step.
             if since & 3 == 2
                 && n.kind == Move::Walk
@@ -646,6 +658,18 @@ impl Mover {
             }
             let f = bot.footing();
             turn(self.towards(&bot, &n, from, f)).await;
+        }
+    }
+
+    /// Jumps over the rim of a tub, towards a place.
+    async fn hop_out(&self, bot: &Bot, to: Pos) {
+        let (me, to) = (bot.position.get(), middle(to));
+        let push = if flat(me, to) > 0.5 { (to.x - me.x, to.z - me.z) } else { (1.0, 0.0) };
+        for tick in 0..HOP {
+            turn(Step { push: Some(push), jump: tick == 0, ..Default::default() }).await;
+            if tick > 0 && bot.on_ground() {
+                return;
+            }
         }
     }
 
@@ -1070,6 +1094,14 @@ fn describe(route: Option<&Route>) -> String {
 }
 
 impl Bot {
+    /// Whether we're inside a hollow block, with a rim too high to walk over.
+    fn is_in_a_tub(&self) -> bool {
+        let p = self.position.get();
+        let feet = p.y - EYE;
+        let at = pos(p.x.floor() as i32, feet.floor() as i32, p.z.floor() as i32);
+        feet - feet.floor() < 0.9 && matches!(self.block_name(at), "composter" | "cauldron" | "hopper")
+    }
+
     /// The block our feet are in, for finding a way. Soul sand and paths are a little lower than a block, and on stairs
     /// the feet are inside the stairs' own block.
     pub fn footing(&self) -> Pos {
