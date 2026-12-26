@@ -501,7 +501,7 @@ impl Bot {
             }
             self.fetch_materials(&todo.place, area, making, site).await;
             self.go_to_site(area).await?;
-            let next = self.next_to_place(&todo.place);
+            let next = self.next_to_place(&todo.place, making);
             let began = self.tick.get();
             self.place_cells(&next, &making.without).await;
             self.note_temps(site, plan);
@@ -522,13 +522,19 @@ impl Bot {
 
     /// The lowest of these cells that we hold something for, as many as one round deals with. Of those at one height, the
     /// ones with something to click now come first: the others may have to wait for them.
-    fn next_to_place(&self, cells: &[(Pos, u16)]) -> Vec<(Pos, u16)> {
+    fn next_to_place(&self, cells: &[(Pos, u16)], making: &Making<'_>) -> Vec<(Pos, u16)> {
         let held: FxHashSet<&str> = self.bag.slot_names().into_iter().collect();
-        let (can, lacking): (Vec<(Pos, u16)>, Vec<_>) = cells.iter().copied().partition(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0)));
-        // Put on top of a cell that we've nothing for yet, a block would shut that in: a floor under a wall can't be seen
-        // from anywhere any more.
-        let lacking: FxHashSet<Pos> = lacking.into_iter().map(|c| c.0).collect();
-        let mut next: Vec<(Pos, u16)> = can.iter().copied().filter(|c| !lacking.contains(&pos(c.0.x, c.0.y - 1, c.0.z))).collect();
+        let can: Vec<(Pos, u16)> = cells.iter().copied().filter(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0))).collect();
+        // Put on top of a cell that isn't dug out yet, or that we've nothing for, a block would shut that in: a floor under a
+        // wall can't be seen from anywhere any more.
+        let shuts_in = |c: &(Pos, u16)| {
+            let below = pos(c.0.x, c.0.y - 1, c.0.z);
+            let cell = pos(below.x - making.origin.x, below.y - making.origin.y, below.z - making.origin.z);
+            let missing = making.plan.at(cell).filter(|&w| kind_of(w).bulk && self.state_at(below).is_some_and(|s| !todo::is_done(w, s)));
+            let is_open = self.kind(below).is_some_and(|k| k.replaceable);
+            missing.and_then(todo::needs).is_some_and(|n| !making.without.contains(n.0) && !(is_open && held.contains(n.0)))
+        };
+        let mut next: Vec<(Pos, u16)> = can.iter().copied().filter(|c| !shuts_in(c)).collect();
         if next.is_empty() {
             next = can;
         }
@@ -1150,7 +1156,11 @@ impl Bot {
                     }
                     pending.push((p, wanted));
                 }
-                Put::Failed => self.log(format!("I couldn't put {} at {}, {}, {}", spaced(kind_of(wanted).name), p.x, p.y, p.z)),
+                Put::Failed => {
+                    self.log(format!("I couldn't put {} at {}, {}, {}", spaced(kind_of(wanted).name), p.x, p.y, p.z));
+                    // Whatever goes on top of it would only make it harder to get at.
+                    pending.retain(|c| c.0 != pos(p.x, p.y + 1, p.z));
+                }
             }
         }
     }

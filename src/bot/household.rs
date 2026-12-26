@@ -2,7 +2,7 @@
 //! a bunkhouse with a bed for each of them, and a row of chests. Who lives where is in a file that the bots of one
 //! program share, for each server.
 
-use std::cell::Ref;
+use std::cell::{Cell, Ref};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use super::chests::{is_chest, read_home};
 use super::hands::PLACE_SLOT;
 use super::life::Watched;
 use super::script::{Step, turn, until, wait};
-use super::travel::apart;
+use super::travel::{apart, ground_at};
 use super::walk::middle;
 use super::work::{GiveUp, Outcome};
 use crate::game::physics::EYE;
@@ -41,6 +41,8 @@ const NEARBY: f64 = 500.0;
 const TRIES: usize = 12;
 /// One spot this close to another that wouldn't do won't either.
 const SAME_SPOT: f64 = 40.0;
+/// About as high as the sea.
+const SEA: i32 = 62;
 /// Ticks for the others to say that they're coming along too, so that we're shared out before anyone sets off.
 const GATHERING: u32 = 100;
 /// So many build the house first, and the others begin with the bunkhouse.
@@ -306,13 +308,39 @@ impl Drop for Founder {
     }
 }
 
-/// Near a spot, however high the ground is there.
-fn towards(spot: [i32; 2], within: f64) -> Goal {
-    let off = move |p: Pos| far([p.x, p.z], spot);
-    Goal { reached: Rc::new(move |p| off(p) <= within), guess: Rc::new(move |p| (off(p) - within).max(0.0) * STEP) }
-}
-
 impl Bot {
+    /// Goes to within so many blocks of a spot, on the ground there, however high that is. One that turns out to be in the
+    /// water isn't worth the swim.
+    async fn go_near(self: &Rc<Self>, spot: [i32; 2], within: f64, tries: u32) -> bool {
+        let bot = self.clone();
+        let off = move |p: Pos| far([p.x, p.z], spot);
+        // Until we've seen the ground there, one could also get above it by climbing.
+        let is_low = |bot: &Bot, p: Pos| ground_at(&bot.world.borrow(), p.x, p.z).is_some_and(|y| (p.y - y).abs() <= 3);
+        // Looked at once a tick, as the planner asks this for thousands of places.
+        let wet = Cell::new((-1, false));
+        let is_wet = move |bot: &Bot| {
+            let tick = bot.tick.get();
+            if wet.get().0 != tick {
+                wet.set((tick, bot.is_under_water(spot)));
+            }
+            wet.get().1
+        };
+        let reached = move |p: Pos| off(p) <= within && is_low(&bot, p) || is_wet(&bot);
+        let goal = Goal { reached: Rc::new(reached), guess: Rc::new(move |p| (off(p) - within).max(0.0) * STEP) };
+        if !self.travel(goal, tries).await || self.is_under_water(spot) {
+            return false;
+        }
+        // The land around it may still be on its way to us.
+        let is_seen = |x: i32, z: i32| self.kind(pos(spot[0] + x, self.feet().y, spot[1] + z)).is_some();
+        until(200, || [(-24, -24), (-24, 24), (24, -24), (24, 24)].iter().all(|c| is_seen(c.0, c.1))).await;
+        true
+    }
+
+    /// Whether we can see that there's water at a spot.
+    fn is_under_water(&self, spot: [i32; 2]) -> bool {
+        self.kind(pos(spot[0], SEA, spot[1])).is_some() && ground_at(&self.world.borrow(), spot[0], spot[1]).is_none()
+    }
+
     fn ground_spot(&self) -> [i32; 2] {
         let f = self.feet();
         [f.x, f.z]
@@ -451,16 +479,14 @@ impl Bot {
             self.set_home(chest);
         }
         let bed = home.members.get(number).and_then(|m| self.bed_cells(&home, m.bed));
-        if let Some([foot, head, stand]) = bed
-            && let Err(why) = self.lay_bed(foot, head, stand).await
-        {
-            self.log(format!("No bed for me yet: {why}"));
-        }
+        self.see_to_bed(bed).await;
         if let Some(origin) = home.stores.map(place_of)
             && let Err(why) = self.raise(Shape::Stores(self.pairs_wanted(origin)), origin).await
         {
             self.log(format!("The chests aren't all there: {why}"));
         }
+        // What was in the way of it may be gone by now.
+        self.see_to_bed(bed).await;
         if let Some(why) = trouble.filter(|_| self.home_in_sight().is_none()) {
             return Err(why);
         }
@@ -488,8 +514,8 @@ impl Bot {
             }
             self.now("Waiting for the others to find a place for our home");
             let _patient = self.work.watch.patiently();
-            if let Some(aim) = home.aim.filter(|&a| far(a, self.ground_spot()) > 24.0) {
-                self.travel(towards(aim, 16.0), 1).await;
+            if let Some(aim) = home.aim.filter(|&a| far(a, self.ground_spot()) > 24.0 && !self.is_under_water(a)) {
+                self.go_near(aim, 16.0, 1).await;
             }
             wait(40).await;
         }
@@ -499,7 +525,7 @@ impl Bot {
         let id = home.id;
         if let Some(chest) = home.chest.map(place_of) {
             // A home that's there already gets what it lacks.
-            self.travel(towards([chest.x, chest.z], 6.0), 6).await;
+            self.go_near([chest.x, chest.z], 6.0, 6).await;
             let floor = vec3(f64::from(chest.x) + 0.5, f64::from(chest.y) + EYE, f64::from(chest.z) + 0.5);
             let bunks = self.site_for(Shape::Bunkhouse, floor, 90.0).await;
             let stores = self.site_for(Shape::Stores(PAIRS), floor, -90.0).await;
@@ -522,10 +548,9 @@ impl Bot {
                 break;
             };
             self.now(format!("Looking at {}, {} for our home", spot[0], spot[1]));
-            self.travel(towards(spot, 6.0), 6).await;
             bad.push(spot);
-            if far(self.ground_spot(), spot) > 24.0 {
-                self.log(format!("I can't get to {}, {}", spot[0], spot[1]));
+            if !self.go_near(spot, 6.0, 6).await {
+                self.log(format!("I can't get to {}, {}, or it's in the water", spot[0], spot[1]));
                 continue;
             }
             match self.plan_home().await {
@@ -593,9 +618,17 @@ impl Bot {
         (there + more).clamp(PAIRS, MOST_PAIRS)
     }
 
+    async fn see_to_bed(self: &Rc<Self>, cells: Option<[Pos; 3]>) {
+        if let Some([foot, head, stand]) = cells
+            && let Err(why) = self.lay_bed(foot, head, stand).await
+        {
+            self.log(format!("No bed for me yet: {why}"));
+        }
+    }
+
     /// Makes a bed and lays it down in its place, if there's none.
     async fn lay_bed(self: &Rc<Self>, foot: Pos, head: Pos, stand: Pos) -> Outcome {
-        if !self.travel(Goal::near(stand, 6.0, 3), 6).await {
+        if apart(self.feet(), stand) > 6.0 && !self.travel(Goal::near(stand, 6.0, 3), 6).await {
             return GiveUp::because("I can't get to the place for my bed");
         }
         if self.block_name(foot) == "bed" {

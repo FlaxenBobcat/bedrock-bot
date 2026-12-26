@@ -113,7 +113,11 @@ impl Bot {
             let carried: Vec<&str> = self.belongings().iter().map(|b| b.0).collect();
             let _kept = self.keep_blocks(blocks_in(&ingredients, times, &carried));
             let table = self.bring_up("crafting_table").await?;
-            self.open(table, screen::WORKBENCH).await?;
+            if let Err(why) = self.open(table, screen::WORKBENCH).await {
+                // The next try takes another one.
+                self.skip(table, 2400);
+                return Err(why);
+            }
         }
         while times > 0 {
             let made = self.craft_batch(recipe, times).await;
@@ -205,13 +209,14 @@ impl Bot {
 
     /// Finds a block that we use, or puts down our own if there isn't one in reach. It's left standing until we move on.
     async fn bring_up(self: &Rc<Self>, name: Token) -> Outcome<Pos> {
-        if let Some(p) = self.block_in_reach(name) {
+        if let Some(p) = self.block_in_reach(name).filter(|&p| self.view(p).is_ok()) {
             return Ok(p);
         }
         if let Some((t, away)) = self.near_table()
             && (self.count(name) == 0 || away < 6.0)
         {
-            if self.travel(Goal::beside(t), 2).await {
+            // Not only beside it: that may be on the other side of a wall.
+            if self.travel(self.in_view(t), 2).await {
                 return Ok(t);
             }
             self.skip(t, 2400);
