@@ -187,6 +187,58 @@ module.exports = {
       return { ok: got.every(n => n >= 4), note: `${got.join(', ')} logs`, score: Math.round(walked) + 1 }
     }
   },
+  alongside: {
+    about: 'It follows a player who chops a tree: it joins in, but at another tree, stays near, and stops after them',
+    pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, settings: { listenTo: Array.from({ length: 60 }, (_, i) => `Walker${i + 1}`) }, kit: { stone_axe: 1 }, seconds: 110, long: true, higher: false,
+    prepare: async (c) => { for (const [x, z] of [[8, 0], [12, 8], [12, -8], [33, 0]]) { await c.fill([x, 0, z], [x, 5, z], 'oak_log'); await c.fill([x - 1, 6, z - 1], [x + 1, 6, z + 1], 'oak_leaves ["persistent_bit"=true]') } },
+    ready: async (c) => { await c.give({ stone_axe: 1 }, c.bots[1]); await sleep(1000) },
+    order: async (c) => {
+      const [bot, person] = c.bots
+      await bot.order('follow', person.name)
+      await sleep(5000) // it says hello first
+      await person.order('mine', 'wood', '6')
+      for (let i = 0; i < 180 && !/Done helping/.test(bot.log); i++) await sleep(500)
+      c.far = (await c.blocks([33, 0, 0], [33, 5, 0])).oak_log || 0
+    },
+    check: async (c) => { const [a, b] = [await c.count(LOGS), await c.count(LOGS, c.bots[1])]; return { ok: a >= 6 && b >= 6 && c.far === 6 && /Done helping/.test(c.bot.log), note: `bot ${a}, player ${b} logs, ${c.far} of 6 left on the tree farther off` } }
+  },
+  alongsideore: {
+    about: 'The same with iron ore: it joins in at the other vein',
+    pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, settings: { listenTo: Array.from({ length: 60 }, (_, i) => `Walker${i + 1}`) }, kit: { stone_pickaxe: 1 }, seconds: 110, long: true, higher: false,
+    prepare: async (c) => { for (const [x, z] of [[8, 0], [12, 8]]) await c.fill([x, 0, z], [x + 1, 1, z + 1], 'iron_ore') },
+    ready: async (c) => { await c.give({ stone_pickaxe: 1 }, c.bots[1]); await sleep(1000) },
+    order: async (c) => {
+      const [bot, person] = c.bots
+      await bot.order('follow', person.name)
+      await sleep(5000)
+      await person.order('mine', 'iron', '4')
+      for (let i = 0; i < 180 && !/Done helping/.test(bot.log); i++) await sleep(500)
+    },
+    check: async (c) => { const [a, b] = [await c.count('raw_iron'), await c.count('raw_iron', c.bots[1])]; return { ok: a >= 4 && b >= 4, note: `bot ${a}, player ${b} raw iron` } }
+  },
+  greet: {
+    about: 'A player it listens to turns up: it walks over and waves once, and crouches and jumps along with them',
+    pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, settings: { listenTo: Array.from({ length: 60 }, (_, i) => `Walker${i + 1}`) }, seconds: 110, long: true, higher: false,
+    order: async (c) => {
+      const [bot, person] = c.bots
+      await c.run(`tp ${person.name} ${c.at(200, 0, 0).join(' ')}`)
+      await sleep(64000) // long enough to be greeted again: they've met on joining
+      const said = bot.log.length
+      await c.see('forget', bot.name)
+      await c.run(`tp ${person.name} ${c.at(14, 0, 0).join(' ')}`)
+      for (let i = 0; i < 40 && !/Greeting Walker/.test(bot.log.slice(said)); i++) await sleep(250)
+      await sleep(9000)
+      const before = await c.tally(bot)
+      await person.order('move', 'crouch')
+      await sleep(5000)
+      await person.order('move', 'jump')
+      await sleep(5000)
+      const [after, theirs] = [await c.tally(bot), await c.tally(person)]
+      const [a, b] = [await c.player(bot), await c.player(person)]
+      c.seen = { crouched: after.crouched - before.crouched, jumped: after.jumped - before.jumped, emotes: after.emotes, apart: Math.round(Math.hypot(...[0, 2].map(k => Object.values(a.at)[k] - Object.values(b.at)[k]))), theirs: [theirs.crouched, theirs.jumped, theirs.emotes.length] }
+    },
+    check: async (c) => { const s = c.seen; return { ok: s.crouched >= 20 && s.jumped === 1 && s.emotes.length === 1 && s.apart <= 5, note: JSON.stringify(s) } }
+  },
   selfgear: {
     about: 'Nothing to do, and iron in the bag: after two minutes it makes itself a full set of iron gear and comes back',
     pad: { half: 34, floor: 'grass_block' }, settings: { autoGear: true }, seconds: 230, long: true, higher: false,

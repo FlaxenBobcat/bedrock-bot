@@ -700,6 +700,7 @@ impl Bot {
                 let me = self.position.get();
                 self.high_ground(&[vec3(me.x, me.y - crate::game::physics::EYE, me.z)], one.unwrap_or(2.0) as i32, 12.0)
             }
+            "crouch" | "jump" => self.show_off(what == "jump"),
             "down" => place().is_some_and(|p| self.jump_down(p, 2)),
             "reach" => place().is_some_and(|p| self.reach(p, n.get(3).zip(n.get(4)).map(|(&x, &z)| vec3(x, p.y.into(), z)))),
             _ => false,

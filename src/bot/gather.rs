@@ -209,7 +209,7 @@ pub struct Quarry {
 /// A block we've found.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Found {
-    at: Pos,
+    pub(super) at: Pos,
     pub away: f64,
 }
 
@@ -252,7 +252,7 @@ fn looks_man_made(k: &Kind) -> bool {
         && !k.natural
         && name_is!(
             k.name,
-            r"planks$|_stairs|_slab|door|glass|fence|bricks$|^bed$|^torch$|chest|barrel|carpet|ladder|lantern|crafting_table|furnace|composter|hay_block|_wool$|^campfire|_sign|bookshelf"
+            r"planks$|_stairs|_slab|door|glass|fence|bricks$|^bed$|^torch$|chest|barrel|carpet|ladder|lantern|crafting_table|furnace|smoker|composter|hay_block|_wool$|^campfire|_sign|bookshelf"
         )
 }
 
@@ -536,6 +536,7 @@ impl Bot {
             pick: self.pick_level(),
             table: self.near_table().is_some(),
             furnaces: self.near_furnaces().len() as i32,
+            smokers: self.near_smokers().len() as i32,
             blocked: blocked.clone(),
         }
     }

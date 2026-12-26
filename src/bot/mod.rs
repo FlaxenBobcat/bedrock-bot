@@ -5,6 +5,7 @@
 
 mod aid;
 pub mod area;
+mod alongside;
 mod backoff;
 pub mod bag;
 mod beds;
@@ -32,6 +33,7 @@ pub mod fish;
 mod food;
 pub mod gather;
 mod gaze;
+mod greet;
 pub mod handover;
 pub mod hands;
 mod harvest;
@@ -336,6 +338,7 @@ impl Bot {
         self.watch_rides(&event);
         self.watch_raid(&event);
         self.watch_players(&event);
+        self.watch_digging(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
             Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
@@ -583,6 +586,8 @@ impl Bot {
         self.survey_land();
         self.offer_help();
         self.warn_players();
+        self.work_alongside();
+        self.note_company();
         let (step, urgent) = self.choose_step();
         let mut step = step.unwrap_or_default();
         let drive = self.ride_along(&step);
@@ -627,7 +632,8 @@ impl Bot {
         if let Some(step) = self.move_step().or_else(|| self.work_step()) {
             return Some(step);
         }
-        if self.course.following().is_some() { self.follow_step() } else { self.walk_step() }
+        let step = if self.course.following().is_some() { self.follow_step() } else { self.walk_step() };
+        if step.is_none() && !self.mover.is_going() { self.mind_manners() } else { step }
     }
 
     /// Tells the server what we do this tick. Newer servers work out movement themselves, and a player that sends none of

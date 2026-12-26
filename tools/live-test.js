@@ -19,6 +19,7 @@ const { values: opt } = parseArgs({
     seed: { type: 'string', default: '1' },
     food: { type: 'string' }, // only watch how much food an idle bot lays in, for this many seconds
     gather: { type: 'boolean', default: false }, // only tell a bot to gather food, whatever it finds
+    smoker: { type: 'boolean', default: false }, // only cook food in a smoker, its own and one that stands there
     pens: { type: 'boolean', default: false }, // only look after a pen of animals
     villagers: { type: 'boolean', default: false }, // only trade with villagers
     tame: { type: 'boolean', default: false }, // only tame animals
@@ -46,7 +47,7 @@ const { values: opt } = parseArgs({
   }
 })
 
-const RUN_LIMIT = (opt.repair ? 200000 : 0) + (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.repair || opt.warn || opt.guard ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether || opt.raid ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees || opt.wither ? 600000 : 0) + (opt.dragon ? 1200000 : 0)
+const RUN_LIMIT = (opt.repair ? 200000 : 0) + (opt.light || opt.enchant || opt.brew || opt.rides || opt.aid || opt.repair || opt.warn || opt.guard ? 180000 : 0) + (opt.duels ? 240000 + 500000 * opt.rounds : 240000) + (Number(opt.food) || 0) * 1000 + (opt.pens || opt.nether || opt.raid ? 360000 : 0) + (opt.gather ? 900000 : 0) + (opt.smoker ? 240000 : 0) + (opt.build || opt.tame || opt.chores || opt.trees || opt.wither ? 600000 : 0) + (opt.dragon ? 1200000 : 0)
 const NAMES = ['TestBotWalk', 'TestBotMine', 'TestBotFood', 'TestBotDie'] // names the bot knows as its own kind
 const RETRY = [10, 1, 10, 1] // seconds before rejoining: 10 is the usual, those with 1 go through the gate
 const results = []
@@ -208,6 +209,49 @@ async function gathering (server, bot) {
     if (food.length < 2) throw new Error(`only ${food.join(', ') || 'nothing'} (${said})`)
     if (raw.length) throw new Error(`left ${raw.map(i => i.id).join(', ')} raw`)
     return `${food.join(', ')} in ${Math.round((Date.now() - began) / 1000)} s. ${said}`
+  })
+}
+
+// Food goes in a smoker: one the bot makes, and one that's standing a short walk away. Ore still goes in a furnace.
+async function smoking (server, bot) {
+  const give = (items) => { for (const [item, n] of Object.entries(items)) server.tell(`give ${bot.name} ${item} ${n}`) }
+  // Has it get these, and gives the time that took and what it said about cooking.
+  const cook = async (wanted, count, seconds) => {
+    const [from, began] = [bot.log.length, Date.now()]
+    await bot.order('get', wanted, String(count))
+    await until(`${count} ${wanted}`, seconds, async () => await bot.has(new RegExp(`^${wanted}$`)) >= count)
+    await until('it being done', 40, async () => !(await bot.state()).job)
+    return { took: Math.round((Date.now() - began) / 1000), log: bot.log.slice(from) }
+  }
+  await check('makes a smoker and cooks in it', async () => {
+    give({ stone_pickaxe: 1, crafting_table: 1, cobblestone: 16, oak_log: 6, coal: 8, beef: 12 })
+    await until('its things', 10, () => bot.has(/^beef$/))
+    const { took, log } = await cook('cooked_beef', 12, 150)
+    if (!/in a smoker/.test(log)) throw new Error('it never said it used a smoker')
+    await until('the smoker back in its bag', 20, () => bot.has(/^smoker$/))
+    await server.ask(`testfor @a[name=${bot.name},hasitem={item=cooked_beef,quantity=12..}]`, /Found/)
+    return `12 steaks in ${took} s, everything included`
+  })
+  await check('walks to a smoker that stands there', async () => {
+    const at = await server.where(bot.name)
+    const [x, y, z] = [Math.floor(at.x) + 16, Math.floor(at.y), Math.floor(at.z)]
+    server.tell(`clear ${bot.name}`)
+    server.tell(`fill ${x - 2} ${y} ${z - 2} ${x + 2} ${y + 3} ${z + 2} air`)
+    server.tell(`fill ${x - 2} ${y - 1} ${z - 2} ${x + 2} ${y - 1} ${z + 2} stone`)
+    server.tell(`setblock ${x} ${y} ${z} smoker`)
+    give({ stone_pickaxe: 1, furnace: 1, coal: 8, chicken: 8 })
+    await until('its things', 10, () => bot.has(/^chicken$/))
+    const { took, log } = await cook('cooked_chicken', 8, 120)
+    if (!/in a smoker/.test(log)) throw new Error('it never said it used a smoker')
+    await server.ask(`testforblock ${x} ${y} ${z} smoker`, /Successfully found/)
+    return `8 chickens in ${took} s`
+  })
+  await check('smelts iron in its furnace, beside the smoker', async () => {
+    give({ raw_iron: 3 })
+    await until('its iron', 10, () => bot.has(/^raw_iron$/))
+    const { took, log } = await cook('iron_ingot', 3, 120)
+    if (!/in a furnace/.test(log)) throw new Error('it never said it used a furnace')
+    return `3 ingots in ${took} s`
   })
 }
 
@@ -1844,7 +1888,7 @@ async function main () {
   const door = gate(base + 6, base)
   const bots = opt.duels
     ? Array.from({ length: opt.pairs * 2 }, (_, i) => startBot(opt.bot, `TestBot${(i >> 1) + 1}${'AB'[i % 2]}`, logs, base, 19200 + (base - 19150) * 10 + i, { reconnectSeconds: 10 }))
-    : (opt.food || opt.gather || opt.light || opt.chests || opt.pens || opt.build || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid || opt.guard || opt.raid || opt.wither || opt.dragon ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores || opt.repair, joinSeconds: 15 }))
+    : (opt.food || opt.gather || opt.smoker || opt.light || opt.chests || opt.pens || opt.build || opt.villagers || opt.nether || opt.enchant || opt.tame || opt.brew || opt.chores || opt.trees || opt.rides ? NAMES.slice(0, 1) : opt.aid || opt.guard || opt.raid || opt.wither || opt.dragon ? NAMES.slice(0, 2) : NAMES).map((name, i) => startBot(opt.bot, name, logs, RETRY[i] === 10 ? base : base + 6, base + 2 + i, { reconnectSeconds: RETRY[i], listenTo: ['TestPlayer'], autoFood: !!opt.food || opt.pens, autoChores: opt.chores || opt.repair, joinSeconds: 15 }))
   const joined = await check('connects and spawns', async () => {
     await until('all bots spawning', opt.duels ? 180 : 45, () => {
       const lost = bots.find(b => b.exit !== undefined)
@@ -1857,6 +1901,7 @@ async function main () {
 
   if (joined && opt.food) await stocking(server, bots[0])
   else if (joined && opt.gather) await gathering(server, bots[0])
+  else if (joined && opt.smoker) await smoking(server, bots[0])
   else if (joined && opt.light) await lighting(server, bots[0])
   else if (joined && opt.chests) await storing(server, bots[0], logs, base)
   else if (joined && opt.build) await cellar(server, bots[0], logs)

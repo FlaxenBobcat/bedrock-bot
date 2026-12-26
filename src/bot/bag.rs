@@ -147,6 +147,9 @@ pub(super) fn food_points(name: &str) -> f64 {
     }
 }
 
+/// Where the food goes in a smoker's screen. The rest of it is numbered like a furnace's.
+pub(super) const SMOKER_INGREDIENT: u8 = 46;
+
 /// Whether it's worth far more cooked. We eat it only when we're starving.
 pub(super) fn is_raw(name: &str) -> bool {
     matches!(name, "beef" | "porkchop" | "rabbit" | "mutton" | "cod" | "salmon" | "potato")
@@ -955,6 +958,7 @@ impl Bag {
                     | container::BARREL
                     | container::FURNACE_FUEL
                     | container::FURNACE_INGREDIENT
+                    | SMOKER_INGREDIENT
                     | container::FURNACE_OUTPUT
                     | container::ENCHANTING_INPUT
                     | container::ENCHANTING_LAPIS

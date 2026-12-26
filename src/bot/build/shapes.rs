@@ -240,7 +240,7 @@ fn tower(turn: u8, wide: i32, high: i32, solid: u16) -> Blueprint {
 }
 
 /// A house 7 wide and 6 deep with its floor in the ground: a door, windows, torches inside and out. `furnished`: a bed, a
-/// crafting table, two furnaces and a chest too. The row in front of it is for the torches by the door.
+/// crafting table, a furnace, a smoker and a chest too. The row in front of it is for the torches by the door.
 fn house(turn: u8, walls: u16, planks: u16, glazed: bool, furnished: bool) -> Blueprint {
     const WIDE: i32 = 7;
     const DEEP: i32 = 7;
@@ -274,7 +274,7 @@ fn house(turn: u8, walls: u16, planks: u16, glazed: bool, furnished: bool) -> Bl
         f.set(1, 1, 5, chest);
         f.set(2, 1, 5, state("crafting_table", &[]));
         f.set(3, 1, 5, furnace);
-        f.set(4, 1, 5, furnace);
+        f.set(4, 1, 5, state("smoker", &[("minecraft:cardinal_direction", towards_door)]));
         let lies = f.heading(FORWARD).to_string();
         // Away from the walls at its feet: it can only be laid down from behind, looking the way it goes.
         for (z, head) in [(3, "0"), (4, "1")] {
@@ -449,8 +449,8 @@ mod tests {
             let made = make(Shape::Base, turn, "cobblestone", "oak_planks", true);
             let count = |name: &str| made.plan.cells().filter(|c| kind_of(c.1).name == name).count();
             assert_eq!(
-                (count("chest"), count("furnace"), count("crafting_table"), count("bed"), count("torch"), count("wooden_door")),
-                (1, 2, 1, 2, 4, 2)
+                (count("chest"), count("furnace"), count("smoker"), count("crafting_table"), count("bed"), count("torch"), count("wooden_door")),
+                (1, 1, 1, 1, 2, 4, 2)
             );
             assert_eq!(count("glass"), 5);
         }

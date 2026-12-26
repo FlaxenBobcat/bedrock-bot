@@ -276,7 +276,7 @@ const KNOWN: &str = "get come give bring grab fetch follow stop wait stay here h
     things items good job nice well done great work bot bye goodbye see hello never mind cancel wood log logs planks plank stick \
     sticks stone cobble cobblestone iron gold copper coal diamond diamonds emerald redstone lapis dirt sand gravel glass wool food \
     meat steak beef pork chicken mutton bread apple apples carrot carrots potato potatoes wheat seeds beetroot pickaxe pick axe \
-    shovel sword hoe bow arrow arrows shield torch torches furnace table crafting boat door bucket string cod salmon leather \
+    shovel sword hoe bow arrow arrows shield torch torches furnace smoker table crafting boat door bucket string cod salmon leather \
     feather flint obsidian ladder fence sign ingot ingots ore helmet chestplate leggings boots oak birch spruce jungle acacia cherry \
     mangrove wooden tool weapon cow cows pig pigs sheep chickens spider spiders status health position coords location busy happened \
     wrong give over was not now one two three four five six seven eight nine ten eleven twelve twenty hungry starving lead guide \
@@ -1012,7 +1012,7 @@ fn amount_at(words: &[String]) -> Option<(Amount, &[String])> {
 
 /// How many to bring when nobody said.
 fn usual(token: &str) -> i32 {
-    const SINGLE: [&str; 17] = [
+    const SINGLE: [&str; 18] = [
         "_pickaxe",
         "_axe",
         "_sword",
@@ -1025,6 +1025,7 @@ fn usual(token: &str) -> i32 {
         "bed",
         "chest",
         "furnace",
+        "smoker",
         "crafting_table",
         "boat",
         "door",
