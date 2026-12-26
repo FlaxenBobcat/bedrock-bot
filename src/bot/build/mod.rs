@@ -45,6 +45,8 @@ use parts::Part;
 
 /// Rounds in which nothing gets better before we stop.
 const STALLS: u32 = 3;
+/// So many blocks at most can be shut in where nobody sees them, and still count as built.
+const MOST_SHUT_IN: usize = 8;
 /// Rounds of 5 seconds that we wait for the others while nothing of what's left gets done.
 const MOST_WAITS: u32 = 6;
 /// How often we try to leave a finished building and close it behind us.
@@ -394,7 +396,7 @@ impl Bot {
             // When several build, a wall sometimes goes up over a bit of floor that isn't right yet. Nobody can get at it then,
             // and nobody can see it either.
             let mut wrong = todo.dig.len() + todo.place.len() + todo.unknown;
-            if todo.unknown == 0 && todo.dig.iter().copied().chain(todo.place.iter().map(|c| c.0)).all(|p| self.is_out_of_sight(plan, origin, p)) {
+            if todo.unknown == 0 && wrong <= MOST_SHUT_IN && self.are_out_of_sight(plan, origin, &todo) {
                 wrong = 0;
             }
             share.note_left(number, wrong);
@@ -521,12 +523,13 @@ impl Bot {
         }
     }
 
-    /// Whether a solid block of the plan has nothing but solid blocks round it, with those of the plan as they should be.
-    fn is_out_of_sight(&self, plan: &Blueprint, origin: Pos, p: Pos) -> bool {
+    /// Whether all that's left are solid blocks of the plan with nothing but solid blocks round them.
+    fn are_out_of_sight(&self, plan: &Blueprint, origin: Pos, left: &todo::Todo) -> bool {
+        let left: FxHashSet<Pos> = left.dig.iter().copied().chain(left.place.iter().map(|c| c.0)).collect();
         let planned = |p: Pos| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z));
         let is_solid = |state: u16| kind_of(state).bulk && !kind_of(state).name.contains("glass");
-        planned(p).is_some_and(is_solid)
-            && (0..6).map(|side| beyond(p, side)).all(|b| self.state_at(b).is_some_and(|s| is_solid(s) && planned(b).is_none_or(|w| todo::is_done(w, s))))
+        let is_covered = |p: Pos| left.contains(&p) || self.state_at(p).is_some_and(is_solid);
+        left.iter().all(|&p| planned(p).is_some_and(is_solid) && (0..6).all(|side| is_covered(beyond(p, side))))
     }
 
     fn has_pickaxe(&self) -> bool {
