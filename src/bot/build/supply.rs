@@ -18,6 +18,8 @@ const ENOUGH_FOR: u64 = 45;
 const FAILED_FOR: u64 = 180;
 /// Chests made in one go: that's sixteen logs.
 const AT_ONCE: usize = 8;
+/// Free slots to begin a job with.
+const ROOM: usize = 20;
 /// Trips before a bot goes back to building, so that nobody is stuck with it.
 const TRIPS: usize = 12;
 /// Spare tools to have in the chests: one for every so many builders, within limits, and made so many at a time.
@@ -65,7 +67,13 @@ impl Bot {
         for job in self.jobs_for_us(making) {
             let Some(shift) = share.take_on(job) else { continue };
             did_any = true;
-            let went_well = match (self.yard_of(site).await, job) {
+            let yard = self.yard_of(site).await;
+            // What we've dug would leave no room for wood, food or tools, and get thrown away.
+            if let Some(yard) = yard.filter(|_| self.bag.free_slots() < ROOM) {
+                self.go_to_yard(&yard).await;
+                self.fill_chests(&yard).await;
+            }
+            let went_well = match (yard, job) {
                 (None, _) => false,
                 (Some(yard), Job::Chests) => self.supply_chests(&yard, share).await,
                 (Some(yard), Job::Food) => self.supply_food(&yard, share).await,
