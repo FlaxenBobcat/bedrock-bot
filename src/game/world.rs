@@ -554,6 +554,25 @@ mod tests {
     }
 
     #[test]
+    fn a_section_that_is_still_to_come_is_not_air() {
+        let (mut map, mut out) = (World::new(0, true), Outbox::default());
+        // Five sections, from y -64 up to y 16.
+        map.on_chunk(0, 0, 0, Some(5), &[], &mut out).unwrap();
+        assert!(map.kind(3, 4, 5).is_none(), "nobody knows yet");
+    }
+
+    #[test]
+    fn sections_that_did_not_come_are_asked_for_again() {
+        let (mut map, mut out) = (World::new(0, true), Outbox::default());
+        map.on_chunk(0, 0, 0, Some(5), &[], &mut out).unwrap();
+        let one = out.waiting.len();
+        // It can't yet.
+        map.on_sections(&[SectionReply { at: pos(0, 0, 0), result: 3, payload: None }]).unwrap();
+        (1..100).for_each(|n| map.check(1000 + n * 100, &mut out));
+        assert!(out.waiting.len() > one, "asks again");
+    }
+
+    #[test]
     fn what_is_gone_from_a_section_is_not_counted_as_near() {
         let mut map = rock();
         let holds = |map: &World, name: &str| map.nearest_of_each(|_| Some(1.0)).iter().any(|(k, _)| k.name == name);
