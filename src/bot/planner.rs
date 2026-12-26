@@ -517,6 +517,14 @@ pub fn first_source(token: &str) -> Option<&'static str> {
     WILD.sources.get(token)?.first().map(|s| s.block)
 }
 
+/// What a block gives in the wild, and the level of the pickaxe it takes.
+pub fn source_of(block: &str) -> Option<(Token, u8)> {
+    let all = WILD.sources.iter().flat_map(|(&token, list)| list.iter().map(move |s| (token, s)));
+    // Coal goes for fuel too: what it's called comes first.
+    let is_name = |token: &str| crate::game::data::data().item(token).is_some();
+    all.filter(|(_, s)| s.block == block).max_by_key(|&(token, _)| (token == "log" || is_name(token), token)).map(|(token, s)| (token, s.pick))
+}
+
 /// What an ingredient of a recipe asks for, if it's something we handle.
 pub fn token_of(want: &Want) -> Option<Token> {
     match want {

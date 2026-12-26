@@ -209,7 +209,7 @@ pub struct Quarry {
 /// A block we've found.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Found {
-    at: Pos,
+    pub(super) at: Pos,
     pub away: f64,
 }
 
