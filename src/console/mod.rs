@@ -38,6 +38,7 @@ use self::member::{Finished, Member, Result as Ending, Running, State};
 use self::preview::Previews;
 use self::schedule::Schedule;
 use crate::bot::build::plans;
+use crate::bot::household::LARGEST;
 use crate::bot::life::{Journal, Line, MOST_LISTENED, Settings, change_listened, is_usual_name, listened_to, player_trouble};
 use crate::bot::report::{Place, Thing};
 use crate::bot::run::Order;
@@ -1235,6 +1236,7 @@ impl Console {
             "ready": is_ready, "version": GAME_VERSION,
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
             "autoChores": or("autoChores", Settings::default().auto_chores.into()),
+            "homeSize": or("homeSize", LARGEST.into()), "largestHome": LARGEST,
             "warnPlayers": or("warnPlayers", Settings::default().warn_players.into()),
             "maxBots": most, "highestMaxBots": HIGHEST_MOST_BOTS,
         })
@@ -1280,6 +1282,17 @@ impl Console {
         settings.insert("maxBots".into(), json!(most as usize));
         self.save_settings(&settings)?;
         Ok(json!({ "done": 1 }))
+    }
+
+    /// How many bots a home is for that they share.
+    fn set_home_size(&self, size: f64) -> Reply {
+        if size.fract() != 0.0 || !(1.0..=LARGEST as f64).contains(&size) {
+            return refuse(400, format!("It has to be a whole number from 1 to {LARGEST}."));
+        }
+        let mut settings = self.settings()?;
+        settings.insert("homeSize".into(), json!(size as usize));
+        self.save_settings(&settings)?;
+        Ok(json!({ "done": 1, "restart": !self.running().is_empty() }))
     }
 
     fn change_settings(self: &Rc<Self>, server: Server) -> Reply {

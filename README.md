@@ -90,6 +90,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
 | `stock [item]` | Says what's in the chests at home, or how much of one thing and where |
 | `bring <item> [count] [player]` | Takes something out of the chests at home and hands it over |
+| `settle` | Settles in a home with the other bots: joins one nearby that has room, or helps build one. `settle with <bot>` moves in with that bot, `settle leave` moves out, and `settle list` says who lives where. |
 | `store` | Puts away what it doesn't need, in the chests at home |
 | `chests` | Looks in all the chests at home again |
 | `villagers` | Goes round the villagers nearby and remembers what each of them buys and sells |
@@ -116,6 +117,18 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `duel [bot]` | Practice fight with you, or with another bot. Add `death` to fight to the death. |
 | `status`, `pos`, `help` | Says how it is, where it is, or what it can do |
 | `say <text>` | Says something in chat |
+
+### Shared homes
+
+Tell the bots to `settle`, or tick them in the console and choose **Settle in a home**. They share homes of up to 10, so a big group doesn't put up a house each. Bots that start together are split evenly: 15 make two homes, of 8 and 7. A home takes four more than it's for. With a fifth, the five newest move out and start another.
+
+One of them picks the place, 100 to 250 blocks from where the first bot started and at least 150 from the next home. Then they build it together:
+
+- A house with a crafting table, two furnaces, the home chest and a bed.
+- A bunkhouse with room for 14 more beds. Each bot makes its own bed and sleeps in it.
+- A floor with eight chests, which get sorted by kind. Say `settle` again when they're nearly full, and the bots add two more.
+
+Bots with a shared home don't gather anything within 75 blocks of another group's home. To put bots together yourself, choose **All in one bot's home** in the console, or say `settle with <bot>`. If that bot already has a home chest, they use its home and add what's missing.
 
 ### Chests at home
 
@@ -298,6 +311,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Collects an item and stores it in its chest | Yes | |
 | Remembers what's in the chests at home | Yes | |
 | Puts its loot away by itself | Yes | |
+| Shares a home with other bots, each with its own bed | Yes | |
 | Crafts and builds with what's in the chests before going out for more | Yes | |
 | Away from home, drops junk and gear it has better of | Yes | |
 | Brings you things from the chests | Yes | |
@@ -360,6 +374,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoFood` | `false` to stop it stocking up on food ahead of time |
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `autoChores` | `false` to stop it doing chores around home when it has nothing to do. The console has this under **Settings**. |
+| `homeSize` | How many bots share a home, `10` unless you set it and 10 at most. The console has this under **Settings**. |
 | `warnPlayers` | `false` to stop it warning the players it listens to or follows about danger they don't see. The console has this under **Settings**. |
 | `replantTrees` | `false` to stop it planting trees again where it has cut them |
 | `plansFolder` | Where the building plans are |

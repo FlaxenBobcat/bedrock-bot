@@ -223,7 +223,7 @@ impl Bot {
 
     /// The houses we've put up ourselves. What lives around them isn't anybody's.
     pub fn houses(&self) -> Vec<Cuboid> {
-        self.buildings_here(|b| matches!(b.plan.split('|').next(), Some("base" | "house")))
+        self.buildings_here(|b| matches!(b.plan.split('|').next(), Some("base" | "house" | "bunkhouse")))
     }
 
     fn buildings_here(&self, is_it: impl Fn(&Building) -> bool) -> Vec<Cuboid> {

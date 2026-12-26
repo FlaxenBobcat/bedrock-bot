@@ -113,6 +113,7 @@ impl Console {
             "chores" => self.set_choice("autoChores", order.on),
             "warn" => self.set_choice("warnPlayers", order.on),
             "most" => self.set_most_bots(order.most),
+            "home-size" => self.set_home_size(order.most),
             "schedule" => match order.rules {
                 Some(rules) if order.id > 0 => self.set_schedule(order.id, rules),
                 Some(rules) => self.add_schedule(&bots()?, &order.job, rules),

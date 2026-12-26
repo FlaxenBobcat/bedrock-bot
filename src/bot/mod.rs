@@ -36,6 +36,7 @@ pub mod handover;
 pub mod hands;
 mod harvest;
 pub mod helping;
+pub mod household;
 mod housekeeping;
 pub mod life;
 mod light;

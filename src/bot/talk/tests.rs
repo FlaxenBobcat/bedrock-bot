@@ -192,6 +192,8 @@ const SENTENCES: &[(&str, &str)] = &[
     ("how much iron do you have", "?bag"),
     ("what do you have", "?bag"),
     ("put your loot away", "store"),
+    ("settle down", "settle"),
+    ("find a home please", "settle"),
     ("put your stuff in the chests please", "store"),
     ("check the chests", "chests"),
     ("check the chests and come back", "chests; come @me"),

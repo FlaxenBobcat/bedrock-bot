@@ -46,8 +46,12 @@ impl Bot {
 
     /// The bed to go to: one that stands here, or else the one in our bag.
     fn bed_nearby(&self) -> Option<Pos> {
-        let near = self.world.borrow().find(|k| k.name == "bed", self.position.get(), 2);
-        near.into_iter().find(|&(_, far)| far <= NEAR).map(|f| f.0)
+        // Our own in a home we share comes first, and those of the others there are theirs.
+        if let Some(own) = self.own_bed().filter(|&p| apart(self.feet(), p) <= NEAR) {
+            return Some(own);
+        }
+        let near = self.world.borrow().find(|k| k.name == "bed", self.position.get(), 32);
+        near.into_iter().find(|&(p, far)| far <= NEAR && !self.is_anothers_bed(p)).map(|f| f.0)
     }
 
     /// Our own house, if it's close enough to go back to for the night: the one with our chest in it.

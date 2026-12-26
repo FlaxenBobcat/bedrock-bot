@@ -173,6 +173,7 @@ $('all').onchange = () => { picked = new Set($('all').checked ? state.bots.map(b
 const TYPES = [
   { id: 'farm', name: 'Farm', fields: ['item', 'count', 'then', 'split', 'endless'] },
   { id: 'food', name: 'Gather food', fields: [], hint: 'Gets whatever food is quickest to reach, such as animals and ripe crops, and cooks it. It stops with about 20 steaks’ worth more than it had, or when it can’t find any more.' },
+  { id: 'settle', name: 'Settle in a home', fields: ['whose'], hint: 'They build a home together 100 to 250 blocks from here: a house with furnaces, a bunkhouse with a bed for each of them, and chests. Bots without a home join one nearby that has room.' },
   { id: 'protect', name: 'Protect', fields: ['player'], hint: 'Stays with them and fights off mobs until you stop it. Makes iron gear first if it has none.' },
   { id: 'guard', name: 'Guard a place', fields: ['radius', 'xyz'], hint: 'Walks around it and fights off mobs, and players who attack first, until you stop it. Leave the place empty to guard its home chest, or click a spot on the map. Makes iron gear first if it has none.' },
   { id: 'follow', name: 'Follow', fields: ['player'], hint: 'Keeps following until you stop it.' },
@@ -233,6 +234,7 @@ function showFields () {
   }
   if (t.id === 'give' && $('what').value === 'gear') { on.delete('item'); on.delete('count') }
   if (t.id === 'chest' && $('near').value === 'player') on.add('player')
+  if (t.id === 'settle' && $('whose').value) on.add('player')
   if (on.has('player') && $('player').value === '') on.add('other')
   for (const f of document.querySelectorAll('[data-for]')) f.hidden = !on.has(f.dataset.for)
   $('count').max = t.id === 'brew' ? 12 : t.id === 'give' || t.id === 'bring' ? 2304 : 640
@@ -254,7 +256,7 @@ function showFields () {
   $('wake').hidden = !who.some(b => b.status === 'off')
 }
 
-for (const id of ['then', 'what', 'near', 'player', 'split', 'endless']) $(id).addEventListener('change', showFields)
+for (const id of ['then', 'what', 'near', 'whose', 'player', 'split', 'endless']) $(id).addEventListener('change', showFields)
 
 // Real players first, then the bots. Keeps whoever was chosen.
 function showPeople () {
@@ -742,13 +744,15 @@ function showButtons () {
 async function openSetup () {
   $('setup-form').hidden = state.fixed
   if (state.outside) put($('setup-same'), 'Use the server’s address on your network, not 127.0.0.1, even if it runs on the same machine as the bots.')
-  $('chat').hidden = $('mining').hidden = $('limit').hidden = !state.ready // there's nowhere to keep these yet
+  $('chat').hidden = $('mining').hidden = $('homes').hidden = $('limit').hidden = !state.ready // there's nowhere to keep these yet
   const s = await (await fetch('/api/settings')).json()
   $('setup-host').value = s.host
   $('setup-port').value = s.port
   $('ore-in-sight').checked = s.onlyOreInSight
   $('chores').checked = s.autoChores
   $('warn').checked = s.warnPlayers
+  $('home-size').value = s.homeSize
+  $('home-size').max = s.largestHome
   $('most-bots').value = s.maxBots
   $('most-bots').max = s.highestMaxBots
   put($('setup-version'), s.version)
@@ -774,6 +778,11 @@ for (const [id, what] of [['ore-in-sight', 'ore'], ['chores', 'chores'], ['warn'
     if (r.error) { box.checked = !on; return toast(r.error, true) }
     toast(r.restart ? 'Saved. Bots that are already playing change when you start them again.' : 'Saved.')
   }
+}
+$('home').onsubmit = async (e) => {
+  e.preventDefault()
+  const size = Number($('home-size').value)
+  await order('home-size', { most: size }, 'Saved. Bots that are already playing change when you start them again.')
 }
 $('most').onsubmit = async (e) => {
   e.preventDefault()

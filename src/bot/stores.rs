@@ -89,7 +89,7 @@ impl Chest {
         self.items.iter().filter(|(name, _)| fits(token, name)).map(|(_, pile)| pile.count).sum()
     }
 
-    fn free_slots(&self) -> usize {
+    pub(super) fn free_slots(&self) -> usize {
         self.size.saturating_sub(self.items.values().map(|p| p.slots).sum())
     }
 
