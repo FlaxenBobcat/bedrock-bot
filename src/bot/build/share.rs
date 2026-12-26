@@ -242,9 +242,9 @@ impl Share {
         self.with(|site| site.builders.len())
     }
 
-    /// Whether some job beside the building is open.
-    pub fn is_job_open(&self) -> bool {
-        self.with(|site| Job::ALL.iter().any(|&job| site.is_open(job, Instant::now())))
+    /// Whether one of these jobs beside the building is open.
+    pub fn is_job_open(&self, jobs: &[Job]) -> bool {
+        self.with(|site| jobs.iter().any(|&job| site.is_open(job, Instant::now())))
     }
 
     /// Takes a job if it's open. Until the result is dropped, nobody counts on us to build.

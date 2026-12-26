@@ -42,16 +42,18 @@ pub fn hands_for(builders: usize, left: usize) -> usize {
 }
 
 impl Bot {
+    /// The jobs we'd take: the settings may be against them.
+    pub(super) fn jobs_for_us(&self, making: &Making<'_>) -> Vec<Job> {
+        let settings = &self.life.settings;
+        let is_on = |job: &Job| if *job == Job::Chests { settings.auto_store } else { settings.auto_food };
+        if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
+    }
+
     /// Does whatever job is open at the site we're building. Returns whether we did any.
     pub(super) async fn help_out(self: &Rc<Self>, making: &Making<'_>, site: &Building, share: &share::Share) -> bool {
-        let settings = &self.life.settings;
-        if making.name == "base" {
-            return false;
-        }
         let mut did_any = false;
-        for job in Job::ALL {
-            let is_on = if job == Job::Chests { settings.auto_store } else { settings.auto_food };
-            let Some(shift) = share.take_on(job).filter(|_| is_on) else { continue };
+        for job in self.jobs_for_us(making) {
+            let Some(shift) = share.take_on(job) else { continue };
             did_any = true;
             let went_well = match (self.yard_of(site).await, job) {
                 (None, _) => false,
@@ -89,6 +91,7 @@ impl Bot {
             for family in self.rows_short_of_chests(yard).into_iter().take(self.count("chest").max(0) as usize) {
                 placed += usize::from(self.put_chest_ahead(yard, family).await);
             }
+            self.log(format!("Put down {placed} empty chests by the site"));
             if placed == 0 {
                 return false;
             }
