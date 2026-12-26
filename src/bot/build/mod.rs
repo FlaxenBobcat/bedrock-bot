@@ -391,7 +391,12 @@ impl Bot {
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
-            let wrong = todo.dig.len() + todo.place.len() + todo.unknown;
+            // When several build, a wall sometimes goes up over a bit of floor that isn't right yet. Nobody can get at it then,
+            // and nobody can see it either.
+            let mut wrong = todo.dig.len() + todo.place.len() + todo.unknown;
+            if todo.unknown == 0 && todo.dig.iter().copied().chain(todo.place.iter().map(|c| c.0)).all(|p| self.is_out_of_sight(plan, origin, p)) {
+                wrong = 0;
+            }
             share.note_left(number, wrong);
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
@@ -514,6 +519,14 @@ impl Bot {
                 self.move_in(plan, origin);
             }
         }
+    }
+
+    /// Whether a solid block of the plan has nothing but solid blocks round it, with those of the plan as they should be.
+    fn is_out_of_sight(&self, plan: &Blueprint, origin: Pos, p: Pos) -> bool {
+        let planned = |p: Pos| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z));
+        let is_solid = |state: u16| kind_of(state).bulk && !kind_of(state).name.contains("glass");
+        planned(p).is_some_and(is_solid)
+            && (0..6).map(|side| beyond(p, side)).all(|b| self.state_at(b).is_some_and(|s| is_solid(s) && planned(b).is_none_or(|w| todo::is_done(w, s))))
     }
 
     fn has_pickaxe(&self) -> bool {

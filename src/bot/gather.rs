@@ -905,7 +905,8 @@ impl Bot {
         self.make_room(&wanted).await?;
         let had = self.count(job.token);
         let is_dry = !is_beside_water(&self.world.borrow(), first.at); // digging under water takes long
-        let vein: Rc<[Pos]> = vein.iter().map(|f| f.at).collect();
+        // Only what we'd dig once there: from dry land that's no block beside water.
+        let vein: Rc<[Pos]> = vein.iter().map(|f| f.at).filter(|&p| !is_dry || !is_beside_water(&self.world.borrow(), p)).collect();
         let _claim = self.claim(&vein, self.block_name(first.at));
         // From dry land, if that will do: afloat, digging takes five times as long, or twenty-five.
         let goal = goal_at(vein.clone(), reach);
@@ -991,7 +992,10 @@ impl Bot {
             bare.extend(crop(k.name).map(|c| (p, c.seed)));
         }
         if broke == 0 {
-            vein.iter().for_each(|&p| self.skip(p, 600));
+            self.log(format!("Got to the {} at {}, {}, {}, but dug nothing", spaced(self.block_name(vein[0])), vein[0].x, vein[0].y, vein[0].z));
+            // Once may be a mob in the way. Going back to it again and again is what makes us give up on ore altogether.
+            let is_again = self.work.gather.trouble.borrow().get(job.token).is_some_and(|&n| n > 0);
+            vein.iter().for_each(|&p| self.skip(p, if is_again { 12000 } else { 600 }));
             return self.wasted(job.token);
         }
         self.light_up(&[]).await; // a vein may have opened into a dark corner
