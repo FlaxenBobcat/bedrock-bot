@@ -13,14 +13,13 @@ use crate::bot::food::{FULL, meals_in};
 const FEWEST: usize = 4;
 /// With less than this left to dig or build it isn't worth it either.
 const BIG: usize = 3000;
-/// One bot for each job, and one more for every so many builders.
-const PER_BOT: usize = 25;
-const MOST: usize = 5;
 /// Seconds until somebody looks again whether there's enough, and after it came to nothing.
 const ENOUGH_FOR: u64 = 45;
 const FAILED_FOR: u64 = 180;
 /// Chests made in one go: that's sixteen logs.
 const AT_ONCE: usize = 8;
+/// Free slots to begin a job with.
+const ROOM: usize = 20;
 /// Trips before a bot goes back to building, so that nobody is stuck with it.
 const TRIPS: usize = 12;
 /// Spare tools to have in the chests: one for every so many builders, within limits, and made so many at a time.
@@ -42,11 +41,16 @@ impl Job {
     pub const ALL: [Job; 3] = [Job::Chests, Job::Food, Job::Tools];
 }
 
-/// How many bots a job is for, on a site with so many builders and so many blocks to go.
+/// How many bots a job is for, with so many builders and so many blocks to go: one, and one more for every few builders.
 pub fn hands_for(job: Job, builders: usize, left: usize) -> usize {
-    // Tools are quickly made.
-    let per_bot = if job == Job::Tools { 2 * PER_BOT } else { PER_BOT };
-    if builders < FEWEST || left < BIG { 0 } else { (1 + builders / per_bot).min(MOST) }
+    let (per_bot, most) = match job {
+        Job::Chests => (25, 5),
+        // With 86 at one pit, four of them couldn't keep up.
+        Job::Food => (12, 10),
+        // Tools are quickly made.
+        Job::Tools => (50, 5),
+    };
+    if builders < FEWEST || left < BIG { 0 } else { (1 + builders / per_bot).min(most) }
 }
 
 impl Bot {
@@ -63,7 +67,13 @@ impl Bot {
         for job in self.jobs_for_us(making) {
             let Some(shift) = share.take_on(job) else { continue };
             did_any = true;
-            let went_well = match (self.yard_of(site).await, job) {
+            let yard = self.yard_of(site).await;
+            // What we've dug would leave no room for wood, food or tools, and get thrown away.
+            if let Some(yard) = yard.filter(|_| self.bag.free_slots() < ROOM) {
+                self.go_to_yard(&yard).await;
+                self.fill_chests(&yard).await;
+            }
+            let went_well = match (yard, job) {
                 (None, _) => false,
                 (Some(yard), Job::Chests) => self.supply_chests(&yard, share).await,
                 (Some(yard), Job::Food) => self.supply_food(&yard, share).await,
@@ -77,9 +87,9 @@ impl Bot {
     /// Keeps a few empty chests ready in every row. Returns false if we can't.
     async fn supply_chests(self: &Rc<Self>, yard: &Yard, share: &share::Share) -> bool {
         let mut has_begun = false;
-        for _ in 0..TRIPS {
+        for trip in 0..TRIPS {
             self.go_to_yard(yard).await;
-            let lacking = self.rows_short_of_chests(yard);
+            let lacking = self.rows_short_of_chests(yard, share.builders());
             if lacking.is_empty() || share.is_all_done() {
                 return true;
             }
@@ -89,7 +99,8 @@ impl Bot {
                 self.fill_chests(yard).await;
             }
             self.now("Making chests for those who build");
-            let wanted = lacking.len().min(AT_ONCE);
+            // The first few quickly, as somebody may be waiting.
+            let wanted = lacking.len().min(if trip == 0 { AT_ONCE / 2 } else { AT_ONCE });
             if self.count("chest") < wanted as i32 {
                 self.try_for("chest", wanted as i32).await;
                 self.pack_up().await;
@@ -97,7 +108,7 @@ impl Bot {
             }
             let mut placed = 0;
             // The others have filled some more by now, so we look again.
-            for family in self.rows_short_of_chests(yard).into_iter().take(self.count("chest").max(0) as usize) {
+            for family in self.rows_short_of_chests(yard, share.builders()).into_iter().take(self.count("chest").max(0) as usize) {
                 placed += usize::from(self.put_chest_ahead(yard, family).await.is_some());
             }
             self.log(format!("Put down {placed} empty chests by the site"));
@@ -166,6 +177,7 @@ mod tests {
         assert_eq!(hands_for(Job::Food, 5, 10_000), 1);
         assert_eq!(hands_for(Job::Chests, 95, 700_000), 4);
         assert_eq!(hands_for(Job::Tools, 95, 700_000), 2);
-        assert_eq!(hands_for(Job::Food, 400, 700_000), 5);
+        assert_eq!(hands_for(Job::Food, 86, 700_000), 8);
+        assert_eq!(hands_for(Job::Chests, 400, 700_000), 5);
     }
 }
