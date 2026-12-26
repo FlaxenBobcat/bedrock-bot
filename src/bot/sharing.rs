@@ -14,8 +14,8 @@ use super::food::meal_points;
 use super::handover::{Wanted, listed};
 use super::planner::tool_level;
 use super::script::within;
-use super::walk::distance;
-use crate::proto::Vec3;
+use super::walk::{distance, flat, middle};
+use crate::proto::{Pos, Vec3};
 
 /// Ticks between two looks around.
 const OFTEN: i64 = 40;
@@ -56,6 +56,8 @@ struct Note {
     has: Belongings,
     /// It works on goals of its own, and has no orders.
     is_on_its_own: bool,
+    /// It's at work on a building.
+    builds: bool,
     /// Somebody is bringing it something, or it's left alone, until then.
     seen_to: Option<Instant>,
 }
@@ -135,10 +137,11 @@ impl Bot {
         let home = self.life.households.all().home_of(&who.1).map(|h| h.id);
         let (dimension, has) = (self.world.borrow().dimension, self.belongings_to_note());
         let is_on_its_own = self.life.on_its_own.get() && !self.life.stays_put.get() && self.has_no_orders();
+        let builds = self.work.opens.borrow().is_some();
         let mut all = notes();
         let all = all.get_or_insert_default();
         let seen_to = all.get(&who).and_then(|n| n.seen_to);
-        all.insert(who, Note { written: Instant::now(), dimension, at: self.position.get(), home, has, is_on_its_own, seen_to });
+        all.insert(who, Note { written: Instant::now(), dimension, at: self.position.get(), home, has, is_on_its_own, builds, seen_to });
     }
 
     /// Whether a bot is there, works on goals of its own and has no orders.
@@ -151,6 +154,13 @@ impl Bot {
     pub(super) fn has_food_beside_us(&self) -> bool {
         let (server, me) = (self.life.settings.server(), self.life.player());
         let is_near = |n: &Note| n.written.elapsed() < STALE && distance(n.at, self.position.get()) <= HOUSEMATE && n.has.meals > OURS;
+        notes().as_ref().is_some_and(|all| all.iter().any(|((on, name), n)| *on == server && **name != *me && is_near(n)))
+    }
+
+    /// Whether other bots are building within so many blocks of a place.
+    pub(super) fn has_builders_near(&self, p: Pos, range: f64) -> bool {
+        let (server, me, dimension) = (self.life.settings.server(), self.life.player(), self.world.borrow().dimension);
+        let is_near = |n: &Note| n.builds && n.dimension == dimension && n.written.elapsed() < GONE && flat(n.at, middle(p)) <= range;
         notes().as_ref().is_some_and(|all| all.iter().any(|((on, name), n)| *on == server && **name != *me && is_near(n)))
     }
 
