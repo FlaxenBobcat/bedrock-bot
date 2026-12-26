@@ -16,11 +16,11 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 51] = [
+pub const FROM_PANEL: [&str; 52] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
     "breed", "light", "ride", "tame", "pets", "enchant", "repair", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
-    "food", "raid", "boss", "settle",
+    "food", "raid", "boss", "settle", "fill",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -226,6 +226,7 @@ impl Bot {
             "stock" => self.order_stock(args),
             "chests" => self.order_chests(),
             "store" => self.order_store(),
+            "fill" => self.order_fill(args),
             "settle" => self.order_settle(args),
             "trades" => self.order_trades(args),
             "villagers" => self.order_villagers(),
@@ -315,6 +316,7 @@ impl Bot {
             "stock [item]",
             "bring <item> [count] [player]",
             "store",
+            "fill <item> <how many>",
             "settle [with <bot>]",
             "settle leave|list",
             "trades [item]",
@@ -384,6 +386,11 @@ impl Bot {
             asked.push(token);
         }
         (count > 0 || !is_number).then_some(Wanted { token, count, label })
+    }
+
+    /// The same, for the chests.
+    pub(super) fn wanted_for_chests(&self, args: &[&str]) -> Option<(Token, i32)> {
+        self.wanted(args, 0).map(|w| (w.token, w.count))
     }
 
     // ---- Where to be ----

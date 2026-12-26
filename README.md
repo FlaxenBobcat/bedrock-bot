@@ -90,6 +90,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `home [x y z]` | Sets the home chest: the one nearest you, or nearest that spot |
 | `stock [item]` | Says what's in the chests at home, or how much of one thing and where |
 | `bring <item> [count] [player]` | Takes something out of the chests at home and hands it over |
+| `fill <item> <count>` | Gets an item until the chests at home hold that many, together with others who got the same order |
 | `settle` | Settles in a home with the other bots: joins one nearby that has room, or helps build one. `settle with <bot>` moves in with that bot, `settle leave` moves out, and `settle list` says who lives where. |
 | `store` | Puts away what it doesn't need, in the chests at home |
 | `chests` | Looks in all the chests at home again |
@@ -131,6 +132,8 @@ One of them picks the place, 100 to 250 blocks from where the first bot started 
 Bots with a shared home don't gather anything within 75 blocks of another group's home. To put bots together yourself, choose **All in one bot's home** in the console, or say `settle with <bot>`. If that bot already has a home chest, they use its home and add what's missing.
 
 Bots with nothing to do also look after each other. One with better armour, a better sword or a better pickaxe than it needs brings it to a bot nearby that has worse, and shares its food with one that has next to none. Those from its own home come first, and the one with the least armour before the others. It keeps what it wears, enough to eat, and anything it's holding for a player. This is part of `autoChores`, and works between bots run from the same console.
+
+**Filling the chests together.** Say `fill iron_ingot 128` to several bots with the same home, or choose **Fill the chests** in the console. Each goes for a part of what's missing, until there are that many in the chests.
 
 ### Chests at home
 
@@ -352,6 +355,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
 | Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
+| Fills the chests together with other bots | Yes | |
 | Runs jobs on a schedule | Yes | |
 
 ## Run it from the code

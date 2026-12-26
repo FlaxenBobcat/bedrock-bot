@@ -69,6 +69,7 @@ mod seek;
 pub mod senses;
 pub mod sentry;
 mod sharing;
+mod stock;
 pub mod stores;
 pub mod survey;
 pub mod survive;

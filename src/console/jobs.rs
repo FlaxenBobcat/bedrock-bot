@@ -309,6 +309,10 @@ impl Wish {
                     once(format!("Build a portal near {x}, {y}, {z}"), vec![Step::Order { name: "portal".into(), args }])
                 }
             },
+            "fill" => {
+                let ((id, label), count) = (self.item(items)?, whole(&self.count, "The amount", 1, 2304)?);
+                once(format!("Fill the chests up to {count} {label}"), vec![Step::order("fill", &[id, &count.to_string()])])
+            }
             "store" => once("Put things away in the chests at home".into(), vec![Step::order("store", &[])]),
             "bring" => {
                 let (to, (id, label), count) = (self.player()?, self.item(items)?, whole(&self.count, "The amount", 1, 2304)?);
@@ -520,6 +524,7 @@ mod tests {
         assert_eq!(steps(json!({ "type": "settle" })), [Step::order("settle", &[])]);
         assert_eq!(steps(json!({ "type": "settle", "player": "Rex" })), [Step::order("settle", &["with", "Rex"])]);
         assert_eq!(steps(json!({ "type": "food" })), [Step::order("food", &[])]);
+        assert_eq!(steps(json!({ "type": "fill", "item": "iron_ingot", "count": 128 })), [Step::order("fill", &["iron_ingot", "128"])]);
         assert_eq!(steps(json!({ "type": "store" })), [Step::order("store", &[])]);
         assert_eq!(steps(json!({ "type": "bring", "item": "torch", "count": 5, "player": "Alex" })), [Step::order("bring", &["torch", "5", "Alex"])]);
         assert_eq!(steps(json!({ "type": "sell", "item": "wheat", "count": 40 })), [Step::order("sell", &["wheat", "40"])]);
