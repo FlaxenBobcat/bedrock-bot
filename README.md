@@ -322,6 +322,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Helping players** | | |
 | Guards a player from mobs | Yes | |
 | Hands you items | Yes | |
+| Stops when you hit it, and leaves that tree, ore or mob alone | Yes | |
 | Brings back your things after you die | Yes | |
 | Offers food, a totem or a spare tool | Yes | |
 | Buys from villagers and sells to them, at the best price it knows | Yes | |

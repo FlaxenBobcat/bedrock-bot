@@ -187,6 +187,24 @@ module.exports = {
       return { ok: got.every(n => n >= 4), note: `${got.join(', ')} logs`, score: Math.round(walked) + 1 }
     }
   },
+  backoff: {
+    about: 'A player hits the bot while it chops: it stops, leaves that tree standing and gets its logs from the other one',
+    pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, kit: { stone_axe: 1 }, seconds: 80, long: true, higher: false,
+    prepare: async (c) => { for (const x of [5, 20]) await c.fill([x, 0, 0], [x, 7, 0], 'oak_log') },
+    ready: async (c) => { await c.run(`tp ${c.bots[1].name} ${c.at(3, 0, 3).join(' ')}`) },
+    order: async (c) => {
+      await c.order('mine', 'wood', '7')
+      for (let i = 0; i < 60 && await c.count(LOGS) < 1; i++) await sleep(250)
+      await c.bots[1].order('duel', c.bot.name)
+      for (let i = 0; i < 60 && !/hit me: backing off/.test(c.bot.log); i++) await sleep(100)
+      await c.bots[1].order('stop')
+      if (!/hit me: backing off/.test(c.bot.log)) throw new Error('it never noticed')
+      c.had = await c.count(LOGS)
+      c.left = (await c.blocks([5, 0, 0], [5, 7, 0])).oak_log || 0
+    },
+    check: async (c) => { const n = await c.count(LOGS); return { ok: n >= 7, note: `${c.had} logs when it was hit, ${n} at the end` } },
+    after: async (c) => { const left = (await c.blocks([5, 0, 0], [5, 7, 0])).oak_log || 0; if (left < c.left) throw new Error(`it went on with that tree: ${left} logs left of ${c.left}`) }
+  },
   cobble: { about: '32 cobblestone with a stone pickaxe', land: true, kit: TOOLS, order: ['mine', 'cobble', '32'], seconds: 180, check: has(/^cobble(stone|d_deepslate)$/, 32) },
   ironpick: { about: 'An iron pickaxe from nothing', land: true, order: ['get', 'iron_pickaxe'], seconds: 600, check: has('iron_pickaxe') },
   irongear: {

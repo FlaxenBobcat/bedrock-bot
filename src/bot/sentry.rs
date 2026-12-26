@@ -561,6 +561,10 @@ impl Bot {
     pub(super) fn watch_players(&self, event: &Event) {
         let (memory, tick) = (&self.work.sentry, self.tick.get());
         if memory.post().is_none() {
+            // Off guard, only what's done to us matters: see `backoff`.
+            if matches!(event, Event::EntityEvent { id, event: HURT_EVENT, .. } if *id == self.me.get()) && self.is_player_by() {
+                memory.hurts.borrow_mut().push((self.life.player().to_string(), tick));
+            }
             return;
         }
         match event {
@@ -603,11 +607,13 @@ impl Bot {
     }
 
     /// Works out who is attacking us, and takes them on.
-    pub(super) fn mind_raiders(&self) {
+    pub(super) fn mind_raiders(self: &Rc<Self>) {
         let (memory, tick) = (&self.work.sentry, self.tick.get());
+        if memory.post().is_some() || self.is_player_by() || !memory.hurts.borrow().is_empty() {
+            self.note_sightings(tick);
+            self.judge(tick);
+        }
         let Some(post) = memory.post() else { return };
-        self.note_sightings(tick);
-        self.judge(tick);
         let mut about: Vec<String> = Vec::new();
         {
             let players = self.players.borrow();
@@ -637,13 +643,22 @@ impl Bot {
     }
 
     /// Looks into who did it, once we've heard of all that happened at that moment.
-    fn judge(&self, tick: i64) {
+    fn judge(self: &Rc<Self>, tick: i64) {
         let memory = &self.work.sentry;
         let due: Vec<(String, i64)> = memory.hurts.borrow_mut().extract_if(.., |h| tick - h.1 >= MOMENT).collect();
         for (victim, when) in due {
             let Some(by) = self.who_hurt(&victim, when) else { continue };
             let is_agreed = self.survival.duel().is_some_and(|d| d.post.is_none() && d.is_against(&by))
                 || memory.truces.borrow().get(&by).is_some_and(|&until| tick < until);
+            // On guard, whoever we don't listen to is an attacker.
+            let is_me = *victim == *self.life.player();
+            let is_heard = memory.post().is_none() || self.life.listeners.include(&by);
+            if is_me && is_heard && !is_agreed && !self.life.friends.include(&by) {
+                self.back_off(&by);
+            }
+            if memory.post().is_none() {
+                continue;
+            }
             let blows = {
                 let mut blows = memory.blows.borrow_mut();
                 blows.retain(|b| tick - b.tick <= SPREE + GRUDGE);
