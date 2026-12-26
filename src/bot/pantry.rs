@@ -21,6 +21,8 @@ const OFTEN: i64 = 200;
 const NOTHING: i64 = 1200;
 /// The same for taking things to the chests, in case nothing went in.
 const NO_ROOM: i64 = 1200;
+/// How much stays with us of what the errand is for: two stacks. A bag full of cobblestone has no room for a pickaxe.
+const KEPT: i32 = 128;
 
 /// The chest to eat from: the nearest with a share in it, or else the one with the most.
 fn chest_to_eat_from(chests: Vec<Chest>, far: impl Fn(&Chest) -> f64) -> Option<Chest> {
@@ -50,7 +52,7 @@ impl Bot {
         next.set(self.tick.get() + NO_ROOM);
         let before = self.work.needed.borrow().clone();
         let names = self.bag.slot_names();
-        let ours = names.iter().filter(|n| !n.is_empty() && wanted.iter().any(|w| fits(w, n))).map(|&n| (n, i32::MAX));
+        let ours = names.iter().filter(|n| !n.is_empty() && wanted.iter().any(|w| fits(w, n))).map(|&n| (n, KEPT));
         self.work.needed.borrow_mut().extend(ours);
         Box::pin(self.fill_chests(&yard)).await;
         self.work.needed.replace(before);
