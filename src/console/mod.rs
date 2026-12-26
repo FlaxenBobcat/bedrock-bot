@@ -38,7 +38,7 @@ use self::member::{Finished, Member, Result as Ending, Running, State};
 use self::preview::Previews;
 use self::schedule::Schedule;
 use crate::bot::build::plans;
-use crate::bot::household::LARGEST;
+use crate::bot::household::{Households, LARGEST};
 use crate::bot::life::{Journal, Line, MOST_LISTENED, Settings, change_listened, is_usual_name, listened_to, player_trouble};
 use crate::bot::report::{Place, Thing};
 use crate::bot::run::Order;
@@ -1032,6 +1032,13 @@ impl Console {
     }
 
     /// What the page asks about the land, such as "squares/0" or "ground/0/10/-5/20/9".
+    /// The homes that bots share on this server.
+    fn shared_homes(&self) -> Reply {
+        let homes = Households::new(self.paths.bots.join("households.json"), self.server()?);
+        let homes: Vec<Value> = homes.all().homes.iter().map(|h| h.shown()).collect();
+        Ok(json!({ "homes": homes }))
+    }
+
     async fn land(&self, path: &str) -> Reply {
         let (what, rest) = path.split_once('/').unwrap_or((path, ""));
         let numbers: Option<Vec<i32>> = rest.split('/').map(|n| n.parse().ok()).collect();
