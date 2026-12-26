@@ -111,6 +111,7 @@ impl Console {
             "listen" => self.set_listener(&order.name, order.on),
             "ore" => self.set_choice("onlyOreInSight", order.on),
             "chores" => self.set_choice("autoChores", order.on),
+            "own-gear" => self.set_choice("autoGear", order.on),
             "warn" => self.set_choice("warnPlayers", order.on),
             "most" => self.set_most_bots(order.most),
             "home-size" => self.set_home_size(order.most),

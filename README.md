@@ -297,6 +297,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Gets and crafts items from nothing | Yes | |
 | Makes a full set of iron gear | Yes | |
 | Makes a full set of diamond gear | Yes | |
+| Works its way up to diamond gear by itself when idle | Yes | |
 | Fishes | Yes | |
 | Fills buckets and makes obsidian | Yes | |
 | Lights the tunnels it works in | Yes | |
@@ -375,6 +376,7 @@ Settings are in `config.json`, in the folder you start the program from. The con
 | `autoStore` | `false` to stop it looking in chests and putting things away when it has nothing to do |
 | `autoChores` | `false` to stop it doing chores around home when it has nothing to do. The console has this under **Settings**. |
 | `homeSize` | How many bots share a home, `10` unless you set it and 10 at most. The console has this under **Settings**. |
+| `autoGear` | `false` to stop it working on its own gear when it has nothing to do. The console has this under **Settings**. |
 | `warnPlayers` | `false` to stop it warning the players it listens to or follows about danger they don't see. The console has this under **Settings**. |
 | `replantTrees` | `false` to stop it planting trees again where it has cut them |
 | `plansFolder` | Where the building plans are |

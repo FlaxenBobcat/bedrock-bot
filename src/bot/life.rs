@@ -70,6 +70,8 @@ pub struct Settings {
     pub auto_chores: bool,
     /// How many bots a home is for that they share. A few more squeeze in before some of them start another one.
     pub home_size: usize,
+    /// Whether to work on our own gear when there's nothing to do.
+    pub auto_gear: bool,
     /// Whether to tell players in the game's chat about danger they don't see.
     pub warn_players: bool,
     /// Whether to plant trees again where we've cut them.
@@ -109,6 +111,7 @@ impl Default for Settings {
             auto_store: true,
             auto_chores: true,
             home_size: super::household::LARGEST,
+            auto_gear: true,
             warn_players: true,
             replant_trees: true,
             only_ore_in_sight: true,
@@ -506,6 +509,7 @@ mod tests {
         assert_eq!(read(r#"{ "panelPort": 8431 }"#).panel_port, Some(8431));
         assert_eq!(read("{}").panel_port, Some(8420));
         assert!(read("{}").warn_players && !read(r#"{ "warnPlayers": false }"#).warn_players);
+        assert!(read("{}").auto_gear && !read(r#"{ "autoGear": false }"#).auto_gear);
         assert!(read("{}").auto_chores && !read(r#"{ "autoChores": false }"#).auto_chores);
         assert!(read("{}").only_ore_in_sight && !read(r#"{ "onlyOreInSight": false }"#).only_ore_in_sight);
     }

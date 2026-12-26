@@ -524,7 +524,14 @@ impl Bot {
     /// ones with something to click now come first: the others may have to wait for them.
     fn next_to_place(&self, cells: &[(Pos, u16)]) -> Vec<(Pos, u16)> {
         let held: FxHashSet<&str> = self.bag.slot_names().into_iter().collect();
-        let mut next: Vec<(Pos, u16)> = cells.iter().copied().filter(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0))).collect();
+        let (can, lacking): (Vec<(Pos, u16)>, Vec<_>) = cells.iter().copied().partition(|c| todo::needs(c.1).is_some_and(|n| held.contains(n.0)));
+        // Put on top of a cell that we've nothing for yet, a block would shut that in: a floor under a wall can't be seen
+        // from anywhere any more.
+        let lacking: FxHashSet<Pos> = lacking.into_iter().map(|c| c.0).collect();
+        let mut next: Vec<(Pos, u16)> = can.iter().copied().filter(|c| !lacking.contains(&pos(c.0.x, c.0.y - 1, c.0.z))).collect();
+        if next.is_empty() {
+            next = can;
+        }
         keep_first(&mut next, 3 * MOST_TO_PLACE, |c| c.0.y);
         let mut rated: Vec<(bool, (Pos, u16))> = next.into_iter().map(|c| (!self.has_support(c.0, c.1), c)).collect();
         keep_first(&mut rated, MOST_TO_PLACE, |r| (r.1.0.y, r.0));

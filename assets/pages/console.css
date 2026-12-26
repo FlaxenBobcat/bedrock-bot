@@ -167,7 +167,7 @@ a { color: var(--accent); }
 #chat-note { margin-top: 4px; }
 #mining .tick, #idle .tick { margin-top: 8px; }
 #chat .tick { margin-top: 12px; }
-#ore-note, #chores-note, #warn-note { margin: 4px 0 0 26px; }
+#ore-note, #chores-note, #own-gear-note, #warn-note { margin: 4px 0 0 26px; }
 #most-note, #home-note { margin-top: 6px; }
 #listen, #most, #home { margin-top: 10px; display: flex; gap: 8px; }
 #most input, #home input { width: 110px; }

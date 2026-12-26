@@ -75,6 +75,7 @@ mod tame;
 pub mod trade;
 pub mod travel;
 mod trees;
+mod upgrade;
 pub mod walk;
 mod walls;
 mod warn;

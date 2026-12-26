@@ -1237,6 +1237,7 @@ impl Console {
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
             "autoChores": or("autoChores", Settings::default().auto_chores.into()),
             "homeSize": or("homeSize", LARGEST.into()), "largestHome": LARGEST,
+            "autoGear": or("autoGear", Settings::default().auto_gear.into()),
             "warnPlayers": or("warnPlayers", Settings::default().warn_players.into()),
             "maxBots": most, "highestMaxBots": HIGHEST_MOST_BOTS,
         })
