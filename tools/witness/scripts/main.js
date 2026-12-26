@@ -160,7 +160,7 @@ const answers = {
     for (const at of cells(a, b)) {
       const block = attempt(() => d.getBlock(at))
       const box = attempt(() => block?.getComponent('minecraft:inventory')?.container)
-      if (box) found.push({ id: short(block.typeId), at: [at.x, at.y, at.z], items: Array.from({ length: box.size }, (_, i) => thing(box.getItem(i))).filter(Boolean) })
+      if (box) found.push({ id: short(block.typeId), at: [at.x, at.y, at.z], size: box.size, items: Array.from({ length: box.size }, (_, i) => thing(box.getItem(i))).filter(Boolean) })
     }
     return found
   },

@@ -74,12 +74,12 @@ impl Bot {
         did_any
     }
 
-    /// Keeps a few empty chests ready in every row. Returns false if we can't.
+    /// Keeps a few empty chests ready in every wall of them. Returns false if we can't.
     async fn supply_chests(self: &Rc<Self>, yard: &Yard, share: &share::Share) -> bool {
         let mut has_begun = false;
         for _ in 0..TRIPS {
             self.go_to_yard(yard).await;
-            let lacking = self.rows_short_of_chests(yard);
+            let lacking = self.walls_short_of_chests(yard);
             if lacking.is_empty() || share.is_all_done() {
                 return true;
             }
@@ -97,7 +97,7 @@ impl Bot {
             }
             let mut placed = 0;
             // The others have filled some more by now, so we look again.
-            for family in self.rows_short_of_chests(yard).into_iter().take(self.count("chest").max(0) as usize) {
+            for family in self.walls_short_of_chests(yard).into_iter().take(self.count("chest").max(0) as usize) {
                 placed += usize::from(self.put_chest_ahead(yard, family).await.is_some());
             }
             self.log(format!("Put down {placed} empty chests by the site"));
