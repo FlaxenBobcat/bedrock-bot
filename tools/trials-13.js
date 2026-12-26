@@ -18,7 +18,7 @@ async function look (c, home) {
     return (await c.see('count', [x, y, z], [x + 9, y + 4, z + 9])).counts
   }
   const [house, bunks, stores] = [await at(home.house), await at(home.bunks), await at(home.stores)]
-  const n = { who: home.members.length, bed: (house.bed || 0) / 2, bunks: (bunks.bed || 0) / 2, furnaces: house.furnace || 0, chests: stores.chest || 0 }
+  const n = { who: home.members.length, bed: (house.bed || 0) / 2, bunks: (bunks.bed || 0) / 2, furnaces: (house.furnace || 0) + (house.smoker || 0), chests: stores.chest || 0 }
   return { ok: home.laid_out && n.bed === 1 && n.bunks === n.who - 1 && n.furnaces === 2 && n.chests >= 8, note: JSON.stringify(n) }
 }
 
@@ -34,7 +34,7 @@ const kit = { oak_log: 48, cobblestone: 128, white_wool: 6, coal: 8, stone_axe: 
 
 module.exports = {
   hometrio: {
-    about: 'Three bots with the materials share one home: a house, a bed each, two furnaces and eight chests',
+    about: 'Three bots with the materials share one home: a house, a bed each, a furnace, a smoker and eight chests',
     team: 3, together: true, long: true, most: 1, seconds: 300, kit, order, check: settled([3])
   },
   homefifteen: {

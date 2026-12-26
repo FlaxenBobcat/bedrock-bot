@@ -124,7 +124,7 @@ Tell the bots to `settle`, or tick them in the console and choose **Settle in a 
 
 One of them picks the place, 100 to 250 blocks from where the first bot started and at least 150 from the next home. Then they build it together:
 
-- A house with a crafting table, two furnaces, the home chest and a bed.
+- A house with a crafting table, a furnace, a smoker, the home chest and a bed.
 - A bunkhouse with room for 14 more beds. Each bot makes its own bed and sleeps in it.
 - A floor with eight chests, which get sorted by kind. Say `settle` again when they're nearly full, and the bots add two more.
 
