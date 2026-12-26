@@ -13,6 +13,8 @@ use crate::proto::{Pos, pos};
 
 /// Openings narrower than this don't let the outside in.
 const GAP: usize = 4;
+/// So much land beside what stands on the ground is cleared too, to get at it.
+const ROOM: i32 = 3;
 
 /// A layer of the plan with room for the cube on every side of it.
 struct Grid {
@@ -162,15 +164,37 @@ pub fn in_the_ground(plan: &Blueprint, ground: i32) -> Blueprint {
     let hidden: Vec<Pos> = low.filter(is_hidden).collect();
     hidden.into_iter().for_each(|p| new.unset(p));
     // From the topmost layer of the ground up: that may be a garden with nothing but a tree on it.
-    let mut ends: Option<(Pos, Pos)> = None;
     let layers = |from: i32| (from..plan.size.y).flat_map(|y| (0..plan.size.z).flat_map(move |z| (0..plan.size.x).map(move |x| pos(x, y, z))));
-    for p in layers(ground - 1).filter(|&p| plan.at(p).is_some_and(is_there)) {
-        let (a, b) = ends.unwrap_or((p, p));
-        ends = Some((pos(a.x.min(p.x), 0, a.z.min(p.z)), pos(b.x.max(p.x), 0, b.z.max(p.z))));
-    }
-    let is_over = |p: Pos| ends.is_some_and(|(a, b)| (a.x..=b.x).contains(&p.x) && (a.z..=b.z).contains(&p.z));
-    layers(ground).filter(|&p| !is_over(p)).for_each(|p| new.unset(p));
+    let stands = layers(ground - 1).filter(|&p| plan.at(p).is_some_and(is_there));
+    let is_over = with_room(plan.size, stands);
+    layers(ground).filter(|&p| !is_over[(p.z * plan.size.x + p.x) as usize]).for_each(|p| new.unset(p));
     new
+}
+
+/// The columns of a plan with something standing in them, with `ROOM` around them and whatever they enclose, such as a
+/// courtyard. The land beside that stays as it is.
+fn with_room(size: Pos, stands: impl Iterator<Item = Pos>) -> Vec<bool> {
+    let at = |x: i32, z: i32| (z * size.x + x) as usize;
+    let is_in = |x: i32, z: i32| (0..size.x).contains(&x) && (0..size.z).contains(&z);
+    let mut has = vec![false; (size.x * size.z) as usize];
+    stands.for_each(|p| has[at(p.x, p.z)] = true);
+    let mut near = has.clone();
+    for (z, x) in (0..size.z).flat_map(|z| (0..size.x).map(move |x| (z, x))).filter(|&(z, x)| has[at(x, z)]) {
+        for (dz, dx) in (-ROOM..=ROOM).flat_map(|dz| (-ROOM..=ROOM).map(move |dx| (dz, dx))).filter(|&(dz, dx)| is_in(x + dx, z + dz)) {
+            near[at(x + dx, z + dz)] = true;
+        }
+    }
+    // What can be got to from the edges of the plan is outside.
+    let mut over = vec![true; near.len()];
+    let edges = (0..size.z).flat_map(|z| (0..size.x).map(move |x| (x, z))).filter(|&(x, z)| x == 0 || z == 0 || x == size.x - 1 || z == size.z - 1);
+    let mut from: Vec<(i32, i32)> = edges.collect();
+    while let Some((x, z)) = from.pop() {
+        if is_in(x, z) && over[at(x, z)] && !near[at(x, z)] {
+            over[at(x, z)] = false;
+            from.extend([(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]);
+        }
+    }
+    over
 }
 
 #[cfg(test)]
@@ -242,6 +266,27 @@ mod tests {
         let new = in_the_ground(&plan, 31);
         assert!(is_dug(&new, pos(30, 36, 15)), "over the garden");
         assert!(!is_dug(&new, pos(3, 36, 3)), "beside it");
+    }
+
+    #[test]
+    fn land_beside_a_round_garden_is_left_alone() {
+        let mut plan = empty(pos(40, 20, 40));
+        let is_garden = |x: i32, z: i32| (x - 20).pow(2) + (z - 20).pow(2) <= 18 * 18;
+        for (x, z) in (0..40).flat_map(|x| (0..40).map(move |z| (x, z))).filter(|&(x, z)| is_garden(x, z)) {
+            plan.set(pos(x, 9, z), named("grass_block"));
+        }
+        let new = in_the_ground(&plan, 10);
+        assert!([pos(20, 12, 20), pos(2, 12, 20), pos(0, 15, 20)].iter().all(|&p| is_dug(&new, p)));
+        assert!(![pos(0, 12, 0), pos(3, 10, 3), pos(39, 19, 39)].iter().any(|&p| is_dug(&new, p)), "the corners");
+    }
+
+    #[test]
+    fn a_courtyard_is_cleared() {
+        let mut plan = empty(pos(40, 10, 40));
+        put(&mut plan, pos(5, 1, 5), pos(30, 4, 30), "stone");
+        put(&mut plan, pos(6, 1, 6), pos(28, 4, 28), "air");
+        let new = in_the_ground(&plan, 1);
+        assert!(is_dug(&new, pos(20, 2, 20)) && is_dug(&new, pos(3, 2, 20)) && !is_dug(&new, pos(1, 2, 20)));
     }
 
     #[test]
