@@ -213,6 +213,12 @@ fn is_theirs(at: Vec3, me: Vec3, others: &[Vec3]) -> bool {
     others.iter().any(|&other| distance(other, at) < ours)
 }
 
+/// Whether whoever was nearer to a drop isn't coming for it: their bag may be full, or they're only passing by. `age`: the
+/// ticks it has lain there.
+fn is_left_lying(age: i64) -> bool {
+    age > 200
+}
+
 /// The highest layer with a block that will do. A dig goes down a layer at a time: whoever takes what's in reach below
 /// digs a hole of their own, and then everyone has to climb and bridge their way across the holes.
 fn top_layer(cells: &[Pos], will_do: impl Fn(Pos) -> bool) -> Option<i32> {
@@ -1082,12 +1088,12 @@ impl Bot {
         cells.iter().all(|&p| is_theirs(middle(p), me, &others))
     }
 
-    /// Picks up what lies about, except what another bot is nearer to.
+    /// Picks up what lies about, except what another bot is nearer to and may still come for.
     async fn collect_ours(self: &Rc<Self>, range: f64) {
         let is_ours = |id: u64, _: &'static str| {
-            let at = self.entities.borrow().get(&id).map(|e| e.pos);
+            let drop = self.entities.borrow().get(&id).map(|e| (e.pos, self.tick.get() - e.born));
             let me = self.position.get();
-            at.is_some_and(|at| distance(at, me) <= range + EYE && !is_theirs(at, me, &self.fellows()))
+            drop.is_some_and(|(at, age)| distance(at, me) <= range + EYE && (is_left_lying(age) || !is_theirs(at, me, &self.fellows())))
         };
         self.collect_where(&is_ours, range).await;
     }
@@ -1695,6 +1701,12 @@ mod tests {
         assert_eq!(layer(pos(0, 8, 0)), layer(pos(0, 6, 0)));
         assert_ne!(layer(pos(0, 0, 0)), layer(pos(0, -1, 0)));
         assert_eq!(top_layer(&cells, |_| false), None);
+    }
+
+    #[test]
+    fn a_drop_nobody_comes_for_is_anyones() {
+        assert!(!is_left_lying(20), "whoever is nearer gets a chance first");
+        assert!(is_left_lying(400));
     }
 
     #[test]

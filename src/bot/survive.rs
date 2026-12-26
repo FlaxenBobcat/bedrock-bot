@@ -49,6 +49,31 @@ const FIRST_LOOK: i64 = 280;
 /// Ticks it takes to swim one block, on the safe side, and what's to be left when we come up.
 const SWIM_TICKS: i64 = 10;
 const LAST_BREATH: i64 = 40;
+/// How much of the water we look through for a way up.
+const WATERS: usize = 12_000;
+/// How long the server's word on our air counts, and the air left at which we take it that our map lacks the water.
+const AIR_NEWS: i64 = 40;
+const AIR_ALARM: i64 = 200;
+
+/// What the server last said about our air: how many ticks are left, when it said so, and whether we're running out.
+#[derive(Clone, Copy, Debug)]
+struct Air {
+    left: i64,
+    at: i64,
+    is_falling: bool,
+}
+
+impl Air {
+    /// Once we're out of air the count goes a little below zero and back to zero, over and over, with a hit each time.
+    fn next(self, left: i64, at: i64) -> Self {
+        Air { left, at, is_falling: left < self.left || left <= 0 }
+    }
+
+    /// Whether we're under water, going by this.
+    fn is_running_out(self, tick: i64) -> bool {
+        self.is_falling && tick - self.at <= AIR_NEWS
+    }
+}
 
 /// The server puts us back about once a second while something is in our way. After so many times in a row on the same spot
 /// we try to get off it, each way for so many ticks, and after so many we join again.
@@ -135,6 +160,10 @@ pub struct Survival {
     /// Ticks we can still stay under water, and whether we're on our way up for air.
     breath: Cell<i64>,
     is_gasping: Cell<bool>,
+    air: Cell<Air>,
+    /// When we last found that our map lacks the water we're in, and when we last found no way out of it.
+    misled: Cell<i64>,
+    trapped: Cell<i64>,
     /// Things we couldn't get to, and when to try again.
     skip: RefCell<FxHashMap<u64, i64>>,
 }
@@ -158,6 +187,9 @@ impl Default for Survival {
             trip: RefCell::default(),
             breath: Cell::new(BREATH),
             is_gasping: Cell::default(),
+            air: Cell::new(Air { left: BREATH, at: LONG_AGO, is_falling: false }),
+            misled: Cell::new(LONG_AGO),
+            trapped: Cell::new(LONG_AGO),
             skip: RefCell::default(),
         }
     }
@@ -344,10 +376,35 @@ impl Bot {
 
     // ---- Breathing ----
 
+    /// The server's own count of our air. It's the one that decides when we drown.
+    pub(super) fn note_air(&self, left: i64) {
+        let air = &self.survival.air;
+        air.set(air.get().next(left, self.tick.get()));
+    }
+
     /// Keeps count of our breath, whatever else we're doing.
     fn count_breath(&self) {
-        let breath = &self.survival.breath;
-        breath.set(if self.is_water(self.head()) { breath.get() - 1 } else { (breath.get() + 4).min(BREATH) });
+        let (breath, air) = (&self.survival.breath, self.survival.air.get());
+        let is_running_out = air.is_running_out(self.tick.get());
+        let left = if is_running_out || self.is_water(self.head()) { breath.get() - 1 } else { (breath.get() + 4).min(BREATH) };
+        breath.set(if is_running_out { left.min(air.left.max(0)) } else { left });
+    }
+
+    /// Our air is running out, and there's no water on our map: it's behind, as after a teleport or when water has just run
+    /// in. Has another look at it, and swims up meanwhile.
+    fn surface_blind(&self) -> Option<Step> {
+        let (survival, tick) = (&self.survival, self.tick.get());
+        let air = survival.air.get();
+        if !air.is_running_out(tick) || air.left > AIR_ALARM {
+            return None;
+        }
+        if tick - survival.misled.get() > AIR_NEWS {
+            self.log(format!("Running out of air ({} ticks left) with no water on my map: swimming up", air.left));
+            survival.misled.set(tick);
+            let head = self.head();
+            [head, pos(head.x, head.y - 1, head.z), pos(head.x, head.y + 16, head.z)].into_iter().for_each(|p| self.doubt_map(p));
+        }
+        Some(Step { jump: true, ..Default::default() })
     }
 
     /// Up for air, in time to get there. None: there's no need, or no way.
@@ -355,6 +412,9 @@ impl Bot {
         let survival = &self.survival;
         let (me, head) = (self.position.get(), self.head());
         if !self.is_water(head) {
+            if let Some(step) = self.surface_blind() {
+                return Some(step);
+            }
             survival.is_gasping.set(survival.is_gasping.get() && survival.breath.get() < BREATH && self.in_water());
             return survival.is_gasping.get().then(Step::default);
         }
@@ -364,7 +424,13 @@ impl Bot {
         }
         let Some((far, next)) = self.way_to_air(head) else {
             survival.is_gasping.set(false);
-            return self.break_lid();
+            let step = self.break_lid();
+            let tick = self.tick.get();
+            if step.is_none() && left <= BREATH / 2 && tick - survival.trapped.get() > BREATH {
+                survival.trapped.set(tick);
+                self.log(format!("Under water at {}, {}, {} with no way to air", head.x, head.y, head.z));
+            }
+            return step;
         };
         if !survival.is_gasping.get() {
             if left > far * SWIM_TICKS + LAST_BREATH {
@@ -396,7 +462,7 @@ impl Bot {
                 if !is_water(p) {
                     return Some((far + 1, first));
                 }
-                if seen.len() < 3000 {
+                if seen.len() < WATERS {
                     queue.push_back((p, far + 1, first));
                 }
             }
@@ -610,6 +676,17 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_servers_word_on_our_air_tells_that_were_under_water() {
+        let dry = Air { left: BREATH, at: LONG_AGO, is_falling: false };
+        assert!(!dry.is_running_out(0), "never heard");
+        let under = dry.next(299, 100).next(250, 149);
+        assert!(under.is_running_out(150));
+        assert!(!under.is_running_out(149 + AIR_NEWS + 1), "old news");
+        assert!(!under.next(254, 150).is_running_out(150), "we're up");
+        assert!(under.next(-20, 420).next(0, 421).is_running_out(422), "drowning, it starts over from zero");
+    }
 
     #[test]
     fn a_slow_server_gets_longer_for_a_meal() {
