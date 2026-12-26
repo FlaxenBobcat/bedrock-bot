@@ -175,7 +175,7 @@ fn way_through(from: Pos, fits: impl Fn(Pos) -> bool, has_room: impl Fn(Pos) -> 
 impl Bot {
     /// What getting away from harm asks for in this tick, if anything.
     pub(super) fn escape(self: &Rc<Self>) -> Option<Step> {
-        self.come_loose().or_else(|| self.squeeze_out()).or_else(|| self.go_on_escaping()).or_else(|| self.leave_harm()).or_else(|| self.soften_fall()).or_else(|| self.put_out())
+        self.come_loose().or_else(|| self.squeeze_out()).or_else(|| self.go_on_escaping()).or_else(|| self.leave_harm()).or_else(|| self.hold_back_lava()).or_else(|| self.soften_fall()).or_else(|| self.put_out())
     }
 
     fn feet_height(&self) -> f64 {
@@ -403,6 +403,45 @@ impl Bot {
         self.click_beside(beyond(p, side ^ 1), side);
         self.world.borrow_mut().placed(p, tick);
         self.life.own.borrow_mut().insert(p);
+    }
+
+    /// At a dig lava comes running from anywhere, and whoever stands there digging doesn't look round for it. Fills it in
+    /// once it's right beside or over us, before it's where we are.
+    fn hold_back_lava(&self) -> Option<Step> {
+        let (escapes, tick) = (&self.survival.escapes, self.tick.get());
+        if self.work.opens.borrow().is_none() || !self.on_ground() || tick - escapes.laid.get() < 5 {
+            return None;
+        }
+        let (p, side) = self.lava_to_fill(self.cell(0.1))?;
+        let slot = self.bag.find(is_filler)?;
+        let look = self.face(middle(p));
+        escapes.laid.set(tick);
+        if !self.bring_to_hand(slot, PLACE_SLOT, || "a block to keep the lava out".into()) {
+            return Some(Step::look(look));
+        }
+        self.log(format!("Keeping out the lava at {}, {}, {}", p.x, p.y, p.z));
+        self.click_beside(beyond(p, side ^ 1), side);
+        self.life.own.borrow_mut().insert(p);
+        Some(Step::look(look))
+    }
+
+    /// Lava beside our feet or head, or over it, that can be filled from a neighbour, and the side of that to put a block on.
+    fn lava_to_fill(&self, feet: Pos) -> Option<(Pos, u8)> {
+        let me = self.position.get();
+        let world = self.world.borrow();
+        let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().flat_map(|(x, z)| [1, 0].map(|up| pos(feet.x + x, feet.y + up, feet.z + z)));
+        beside.chain([pos(feet.x, feet.y + 2, feet.z)]).filter(|&p| world.at(p).is_some_and(|k| k.lava)).find_map(|p| {
+            // The server takes no block where a body is.
+            let off = (f64::from(p.x) + 0.5 - me.x).abs().max((f64::from(p.z) + 0.5 - me.z).abs());
+            if p.y < feet.y + 2 && off < 0.5 + HALF_WIDTH {
+                return None;
+            }
+            let holds = |side: u8| {
+                let on = beyond(p, side ^ 1);
+                world.at(on).is_some_and(|k| k.bulk && k.full) && !self.opens_at(on)
+            };
+            [1, 4, 5, 2, 3, 0].into_iter().find(|&side| holds(side)).map(|side| (p, side))
+        })
     }
 
     /// The next cell to fill for something to stand on beside us, and the side of its neighbour to put it on.

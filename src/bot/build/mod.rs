@@ -1093,6 +1093,7 @@ impl Bot {
                 until(ANSWER, || !is_lava()).await;
             }
             if is_lava() {
+                self.log(format!("I can't fill in the lava at {}, {}, {}", at.x, at.y, at.z));
                 return false;
             }
         }
