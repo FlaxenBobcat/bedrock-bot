@@ -1,6 +1,8 @@
-// Trials of bots that share out the work of one home. Run them with --file tools/trials-15.js; see docs/trials.md.
+// Trials of bots that share out the work of one home, and of bots that work on goals of their own. Run them with
+// --file tools/trials-15.js; see docs/trials.md.
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+const KINDS = { head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots' }
 
 const stored = async (c, id) => (await c.chests([-1, 0, -7], [1, 0, -5])).flatMap(b => b.items).filter(t => t.id === id).reduce((n, t) => n + t.n, 0)
 const live = async (c) => {
@@ -25,5 +27,11 @@ const iron = (team) => ({
 
 module.exports = {
   ironone: iron(1),
-  ironfive: iron(5)
+  ironfive: iron(5),
+  goaliron: {
+    about: 'A bot on ordinary land with a home chest, nothing in its bag and no orders gets full iron by itself',
+    land: true, long: true, most: 1, seconds: 1800, settings: { autoFood: true, autoChores: true }, world: { time: 0 },
+    order: async (c) => { await c.order('goals', 'on') },
+    check: async (c) => { const w = (await c.player()).worn; const n = Object.entries(KINDS).filter(([s, k]) => w[s]?.id === `iron_${k}`).length; return { ok: n === 4, note: `${n} of 4 worn` } }
+  }
 }

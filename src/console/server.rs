@@ -102,7 +102,7 @@ impl Console {
             "skip" => self.skip_jobs(&bots()?).await,
             "clear" => self.clear_queues(&bots()?).await,
             "unqueue" => self.unqueue(&bots()?, order.id).await,
-            "skill" => self.set_skill(&bots()?, order.on).await,
+            "skill" | "goals" => self.turn(&bots()?, what, order.on).await,
             "start" => self.start(order.name.trim(), order.anyway).await.map(|()| json!({ "done": 1 })),
             "leave" => self.leave(&bots()?).await,
             "remove" => self.remove(&bots()?).await,

@@ -541,6 +541,8 @@ impl Bot {
         let before = self.need();
         let Some(mut trip) = before.with_nothing_to_do(is_free) else { return };
         let can_wait = !before.is_starving() && self.is_night();
+        // On our own, tools and a home come before a long walk, as long as we aren't hungry.
+        trip.far &= !(self.life.on_its_own.get() && before.hunger > HUNGRY);
         // Animals are hard to find in the dark, and archers aren't.
         trip.far &= !can_wait && t >= self.work.gather.next.wander.get();
         if can_wait && self.is_poorly_equipped() || !self.is_worth_it(trip) {

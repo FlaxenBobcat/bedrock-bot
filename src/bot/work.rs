@@ -144,6 +144,7 @@ pub struct Work {
     pub(super) chores: super::chores::Chores,
     pub(super) sentry: super::sentry::Memory,
     pub(super) upgrade: super::upgrade::Memory,
+    pub(super) goals: super::goals::Memory,
     pub(super) greet: super::greet::Memory,
     pub(super) alongside: super::alongside::Memory,
     pub(super) backoff: super::backoff::Memory,
@@ -166,6 +167,11 @@ impl Bot {
 
     pub fn job_label(&self) -> Option<Rc<str>> {
         self.work.job.borrow().as_ref().map(|j| j.again.label.clone())
+    }
+
+    /// Whether somebody told us to do the job we're on.
+    pub(super) fn is_on_an_order(&self) -> bool {
+        self.work.job.borrow().as_ref().is_some_and(|j| j.again.order.is_some())
     }
 
     /// How long the job has been going on.
@@ -239,7 +245,7 @@ impl Bot {
         again
     }
 
-    fn end_job(&self) {
+    pub(super) fn end_job(&self) {
         self.work.watch.reset();
         // The script tidies up after itself when it goes, so it has to be out of its cell by then.
         let job = self.work.job.take();
@@ -342,10 +348,13 @@ impl Bot {
             self.look_after_needs();
         }
         if !self.is_working() && !self.is_riding() {
-            self.do_chores();
-        }
-        if !self.is_working() && !self.is_riding() {
-            self.improve_gear();
+            // On our own, the goals say when it's time for what.
+            if !self.pursue_goals() {
+                self.do_chores();
+                if !self.is_working() && !self.life.on_its_own.get() {
+                    self.improve_gear();
+                }
+            }
         }
         if self.is_working()
             && let Some(step) = self.watch_job()

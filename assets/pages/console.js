@@ -83,6 +83,7 @@ function nextText (b) {
 
 function jobText (b) {
   const j = b.current
+  if (!j && b.goal) return `Own goal: ${b.goal}`
   if (!j) return b.otherwise ? `Busy ${b.otherwise} (not ordered here)` : ''
   return `Job: ${j.label}${j.steps > 1 ? ` (part ${j.step + 1} of ${j.steps})` : ''}${j.note ? `. ${j.note}` : ''}`
 }
@@ -174,6 +175,7 @@ const TYPES = [
   { id: 'farm', name: 'Farm', fields: ['item', 'count', 'then', 'split', 'endless'] },
   { id: 'food', name: 'Gather food', fields: [], hint: 'Gets whatever food is quickest to reach, such as animals and ripe crops, and cooks it. It stops with about 20 steaks’ worth more than it had, or when it can’t find any more.' },
   { id: 'settle', name: 'Settle in a home', fields: ['whose'], hint: 'They build a home together 100 to 250 blocks from here: a house with furnaces, a bunkhouse with a bed for each of them, and chests. Bots without a home join one nearby that has room.' },
+  { id: 'goals', name: 'Work on their own', fields: [], hint: 'From then on, a bot without orders works on its own goals: a shared home with a bed, stone tools, iron gear, food for the chests, and then diamond gear. Your orders always come first. To stop it, open the bot and choose “Wait for orders”.' },
   { id: 'protect', name: 'Protect', fields: ['player'], hint: 'Stays with them and fights off mobs until you stop it. Makes iron gear first if it has none.' },
   { id: 'guard', name: 'Guard a place', fields: ['radius', 'xyz'], hint: 'Walks around it and fights off mobs, and players who attack first, until you stop it. Leave the place empty to guard its home chest, or click a spot on the map. Makes iron gear first if it has none.' },
   { id: 'follow', name: 'Follow', fields: ['player'], hint: 'Keeps following until you stop it.' },
@@ -610,6 +612,10 @@ async function showOpened () {
   $('open-stop').hidden = !(b.current || b.otherwise)
   $('open-leave').hidden = !up || b.status === 'leaving'
   $('open-start').hidden = up
+  $('open-goals').hidden = !here || b.onItsOwn === null
+  put($('open-goals'), b.onItsOwn ? 'Wait for orders' : 'Work on its own')
+  $('open-goals').title = 'On its own, a bot without orders works on a home, tools, iron and diamond gear and food'
+  $('open-goals').onclick = () => order('goals', { bots: [name], on: !b.onItsOwn }, b.onItsOwn ? `${name} now waits for orders.` : `${name} now works on its own goals when it has no orders.`)
   $('open-skill').hidden = !here || b.skilled === null
   put($('open-skill'), b.skilled ? 'Fight plainly' : 'Fight skilfully')
   $('open-skill').title = 'Skilful fighting uses critical hits and footwork'

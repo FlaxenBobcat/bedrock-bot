@@ -15,7 +15,7 @@ use super::build::shapes::Shape;
 use super::chests::{is_chest, read_home};
 use super::hands::PLACE_SLOT;
 use super::life::Watched;
-use super::script::{Step, turn, until, wait};
+use super::script::{Step, turn, until, wait, within};
 use super::travel::{apart, ground_at};
 use super::walk::middle;
 use super::work::{GiveUp, Outcome};
@@ -45,6 +45,8 @@ const SAME_SPOT: f64 = 40.0;
 const SEA: i32 = 62;
 /// Ticks for the others to say that they're coming along too, so that we're shared out before anyone sets off.
 const GATHERING: u32 = 100;
+/// The longest to look for what a bed takes, in ticks.
+const BED_TIME: u32 = 6000;
 /// So many build the house first, and the others begin with the bunkhouse.
 const AT_THE_HOUSE: usize = 3;
 /// Double chests in the row, to begin with and at most. With fewer free slots than this in all of them, there's one more.
@@ -453,6 +455,24 @@ impl Bot {
 
     // ---- The job ----
 
+    /// Whether we have a home, and a bed of our own there unless it's too far off to see.
+    pub(super) fn has_place_at_home(&self) -> bool {
+        let Some(home) = self.household().filter(|h| h.laid_out) else { return false };
+        let me = self.life.player();
+        let bed = home.members.iter().find(|m| *m.name == *me).and_then(|m| self.bed_cells(&home, m.bed));
+        bed.is_none_or(|c| self.kind(c[0]).is_none_or(|k| k.name == "bed"))
+    }
+
+    /// Settles in a home without being told to.
+    pub(super) async fn settle_in(self: &Rc<Self>) -> Outcome {
+        if self.household().is_none() {
+            let (me, at) = (self.life.player(), self.ground_spot());
+            let (size, own) = (self.life.settings.home_size.clamp(1, LARGEST), self.home_in_sight());
+            self.change_homes(|all| all.join(&me, at, size, own.map(|c| [c.x, c.y, c.z])))?;
+        }
+        self.settle().await
+    }
+
     async fn settle(self: &Rc<Self>) -> Outcome {
         let home = self.settled_home().await?;
         let me = self.life.player();
@@ -464,6 +484,10 @@ impl Bot {
         let mut trouble = None;
         for (shape, origin) in buildings {
             let Some(origin) = origin.map(place_of) else { continue };
+            // For one bot the bed in the house will do. The others help build, or do it when they move in.
+            if shape == Shape::Bunkhouse && home.house.is_some() && self.household().is_some_and(|h| h.members.iter().all(|m| m.bed == 0)) {
+                continue;
+            }
             if let Err(why) = self.raise(shape, origin).await {
                 self.log(format!("The {} isn't finished: {why}", shape.key()));
                 trouble = Some(why);
@@ -635,7 +659,15 @@ impl Bot {
             return Ok(());
         }
         if self.count("bed") == 0 {
-            self.obtain("bed", 1).await?;
+            // Without sheep nearby it takes a dozen pieces of string, and that can wait for a better day.
+            match within(BED_TIME, self.obtain("bed", 1)).await {
+                Some(result) => result?,
+                None => {
+                    self.mover.stop();
+                    self.close_screen();
+                    return GiveUp::because("it takes too long to find wool or string");
+                }
+            }
         }
         for _ in 0..3 {
             if !self.travel(Goal::near(stand, 0.5, 0), 6).await {

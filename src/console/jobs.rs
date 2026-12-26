@@ -204,6 +204,7 @@ impl Wish {
             }
             "settle" if self.player.is_empty() => once("Settle in a shared home".into(), vec![Step::order("settle", &[])]),
             "settle" => once(format!("Live with {}", self.player()?), vec![Step::order("settle", &["with", self.player()?])]),
+            "goals" => once("Work on its own goals".into(), vec![Step::order("goals", &["on"])]),
             "food" => once("Gather food".into(), vec![Step::order("food", &[])]),
             "protect" => endless(format!("Protect {}", self.player()?), Step::order("guard", &[self.player()?])),
             "guard" => {

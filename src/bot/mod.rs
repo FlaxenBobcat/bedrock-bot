@@ -33,6 +33,7 @@ pub mod fish;
 mod food;
 pub mod gather;
 mod gaze;
+pub mod goals;
 mod greet;
 pub mod handover;
 pub mod hands;

@@ -875,11 +875,11 @@ impl Console {
         .await
     }
 
-    async fn set_skill(&self, bots: &[Rc<Member>], on: bool) -> Reply {
+    async fn turn(&self, bots: &[Rc<Member>], what: &str, on: bool) -> Reply {
         self.each(bots, async |member| {
             let handle = member.state.borrow().handle();
             let answer = match handle {
-                Some(handle) => handle.command("skill", vec![if on { "on" } else { "off" }.into()]).await,
+                Some(handle) => handle.command(what, vec![if on { "on" } else { "off" }.into()]).await,
                 None => Err(format!("{} isn't in the game.", member.name)),
             };
             answer.map(|_| ()).or_else(|why| refuse(409, why))
