@@ -34,5 +34,19 @@ module.exports = {
     seconds: 120, prepare: async (c) => { await home(c, { cobblestone: 40 }); await c.fill([4, 0, 0], [6, 1, 2], 'stone') }, kit: { stone_pickaxe: 1 }, ready: settle, order: ['get', 'cobblestone', '8'],
     check: async (c) => { const n = await c.count('cobblestone'); return { ok: n >= 8, note: `${n}` } },
     after: async (c) => { const l = await left(c); if (l.cobblestone !== 40) throw new Error(`left in the chest: ${JSON.stringify(l)}`) }
+  },
+  fullbag: {
+    about: 'An iron set from ingots in the bag, in a narrow tunnel with a full bag and more stone lying at its feet',
+    seconds: 40, kit: {}, settings: { autoStore: false, autoChores: false },
+    ready: async (c) => {
+      const junk = ['andesite', 'granite', 'diorite', 'dirt', 'gravel', 'tuff']
+      await c.fill([-6, 0, -6], [6, 4, 6], 'stone')
+      await c.fill([-1, 0, 0], [1, 1, 0], 'air')
+      await c.run(`tp ${c.bot.name} ${c.at(0, 0, 0).join(' ')}`, `clear ${c.bot.name}`, `give ${c.bot.name} iron_ingot 24`)
+      await c.run(...['crafting_table', 'iron_pickaxe', 'iron_sword', 'iron_axe', 'iron_shovel', 'shield'].map(t => `give ${c.bot.name} ${t} 1`))
+      await c.run(...Array.from({ length: 34 }, (_, i) => `give ${c.bot.name} ${junk[i % junk.length]} 64`))
+    },
+    order: ['gear', 'iron'],
+    check: async (c) => { const w = (await c.player()).worn; const n = Object.entries(KINDS).filter(([s, k]) => w[s]?.id === `iron_${k}`).length; return { ok: n === 4, note: `${n} of 4 worn` } }
   }
 }

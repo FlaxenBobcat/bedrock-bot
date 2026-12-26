@@ -23,6 +23,8 @@ use crate::proto::{Pos, pos};
 /// How far off a smoker is still worth the walk, and how far off home is to use the one there.
 const SMOKER_WALK: f64 = 24.0;
 const SMOKER_AT_HOME: f64 = 48.0;
+/// What a request calls the place where a player holds something with the mouse.
+const CURSOR: u8 = 59;
 
 /// What to cook or smelt in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -221,7 +223,10 @@ impl Bot {
             let same = |(slot, i): (usize, &Item)| i.id == out.id && i32::from(i.count) + total <= most && squares.taken[slot] == 0;
             items.iter().enumerate().position(same).or_else(|| items.iter().position(Item::is_empty))
         };
-        let Some(to) = to else { return 0 };
+        // With things lying about us, a slot we've made free is full again in no time. So we swap it for something we can
+        // do without, in one go.
+        let wanted: Vec<Token> = filled(recipe).filter_map(|i| token_of(&i.want)).collect();
+        let Some((to, is_free)) = to.map(|slot| (slot, true)).or_else(|| Some((self.junk_slot(&wanted)?, false))) else { return 0 };
         let mut changes = vec![Change::Craft { recipe: recipe.network_id, times: batch as u8, squares: squares.items }];
         changes.extend(
             squares
@@ -236,7 +241,8 @@ impl Bot {
         if recipe.output.len() > 1 {
             changes.push(Change::Result { which: 0 });
         }
-        changes.push(Change::Put { count: total as u8, from, to: open_place(&self.bag, to) });
+        let hand = |stack_id: i32| Place { kind: CURSOR, slot: 0, stack_id };
+        changes.push(Change::Put { count: total as u8, from, to: if is_free { open_place(&self.bag, to) } else { hand(0) } });
         // What the recipe leaves over, such as the buckets the milk for a cake came in, each to an empty slot.
         let mut empty = (0..BAG_SIZE).filter(|&slot| slot != to && self.bag.items()[slot].is_empty());
         for (which, left) in recipe.output.iter().enumerate().skip(1) {
@@ -246,8 +252,18 @@ impl Bot {
             changes.push(Change::Put { count: (i32::from(left.count) * batch) as u8, from, to: open_place(&self.bag, to) });
         }
         let what = if total > 1 { format!("crafted {name} x{total}") } else { format!("crafted {name}") };
-        let is_made = self.ask(changes, what, Some(made)).await;
-        if is_made && recipe.output.len() > 1 {
+        let is_made = self.ask(changes, what, Some(made.clone())).await;
+        if is_made && !is_free {
+            let junk = open_place(&self.bag, to);
+            let (count, name) = (self.bag.items()[to].count as u8, self.bag.name_in(Slot::Bag(to)));
+            if self.ask(vec![Change::Swap { from: hand(from.stack_id), to: junk }], format!("put it in place of {name}"), None).await {
+                // The answer says how many are there now, but not of what.
+                let there = self.bag.items()[to].clone();
+                self.bag.set(Slot::Bag(to), Item { stack_id: there.stack_id, count: there.count, ..made });
+            }
+            self.ask(vec![Change::Drop { count, from: hand(junk.stack_id) }], format!("dropped {name}"), None).await;
+        }
+        if is_made && (recipe.output.len() > 1 || !is_free) {
             self.refresh_bag(); // the answer doesn't say which slot holds what
         }
         if is_made { batch } else { 0 }

@@ -328,7 +328,7 @@ impl Bag {
         }
     }
 
-    fn set(&self, slot: Slot, item: Item) {
+    pub(super) fn set(&self, slot: Slot, item: Item) {
         match slot {
             Slot::Bag(i) => self.items.borrow_mut()[i] = item,
             Slot::Armour(i) => self.armour.borrow_mut()[i] = item,
