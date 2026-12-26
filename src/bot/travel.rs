@@ -102,7 +102,10 @@ impl Bot {
     }
 
     pub(super) async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, choose: impl Fn(&mut Trip)) -> bool {
-        for _ in 0..tries {
+        let mut left = tries;
+        let mut has_pickaxe = self.pick_level() > 0;
+        while left > 0 {
+            left -= 1;
             let mut trip = Trip::new(goal.clone());
             trip.impatient = true;
             trip.options.place_penalty = 20.0;
@@ -112,14 +115,22 @@ impl Bot {
             if self.work.pens.is_gentle() || self.work.sentry.is_gentle() {
                 (trip.options.dig, trip.build) = (false, false);
             }
-            let is_gentle = !trip.build;
+            let (is_gentle, dig) = (!trip.build, trip.options.dig);
             self.mover.stop();
             self.mover.go(self, trip);
-            while self.mover.is_going() {
+            let may_dig = !is_gentle && dig;
+            while self.mover.is_going() && !(may_dig && has_pickaxe && self.pick_level() == 0) {
                 turn(self.mover.step(self).unwrap_or_default()).await;
             }
             if self.mover.state() == State::Arrived {
                 return true;
+            }
+            // The rest of the way through rock takes many times as long with bare hands.
+            if self.mover.is_going() {
+                self.mover.stop();
+                has_pickaxe = matches!(Box::pin(self.make_from_bag("stone_pickaxe")).await, Ok(true));
+                left += 1;
+                continue;
             }
             // In a tree there may be no way on until we're down.
             if is_gentle || !self.climb_down().await {
