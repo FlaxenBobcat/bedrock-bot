@@ -244,7 +244,11 @@ impl Bot {
             return Ok((walls.into(), floors.into()));
         }
         let wood = wood_held(|name| self.count(name)).map_or_else(|| self.wood_here(), str::to_string);
-        let (walls, floors) = shape.usual_materials();
+        let (walls, mut floors) = shape.usual_materials();
+        // On our own it's to stand soon: there's rock everywhere, and trees can be a long walk apart.
+        if self.goal().is_some() && walls == Some("cobblestone") {
+            floors = walls;
+        }
         // Asking for a material gives the walls that. Floors and roofs too, if they're of the same as usual.
         let floors = shapes::block_of(asked.filter(|_| walls == floors).or(floors), &wood)?;
         Ok((shapes::block_of(asked.or(walls), &wood)?.into(), floors.into()))

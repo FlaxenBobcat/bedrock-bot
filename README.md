@@ -126,15 +126,18 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 
 A bot normally waits for orders. In the console, press the dots on its row and then **Work on its own**, or say `goals on`, and without orders it works down this list. It takes the first thing that isn't true yet, and looks again each time, so a tool that breaks or a bed that's gone comes up again by itself.
 
-1. It's home for the night, unless it has armour.
+1. It's home for the night, unless it has armour or can go mining for iron.
 2. It has food with it, if there's some in the chests at home.
 3. It has stone tools and a sword.
-4. It lives in a shared home and has a bed there.
-5. Its loot is in the chests.
-6. It has iron tools and armour.
-7. There's food in the chests for everyone who lives there.
-8. The chores are done, and the chests have logs, cobblestone, torches, coal and iron.
-9. It has diamond tools and armour.
+4. It has a house, with a chest and furnaces.
+5. It has iron tools and armour.
+6. Its loot is in the chests.
+7. It has a bed in its shared home, with the bunkhouse and the big chests built.
+8. There's food in the chests for everyone who lives there.
+9. The chores are done, and the chests have logs, cobblestone, torches, coal and iron.
+10. It has diamond tools and armour.
+
+It goes for speed. It cuts the wood it needs before it sets off to build, builds the house of stone and goes on mining through the night, even if that gets it killed now and then. In a group, one bot in four builds the house while the others go for iron.
 
 Your orders come first. It starts on its own goals again two minutes after your last one is done, and not at all after `stop`. When a goal comes to nothing, it goes on to the next and tries again after five minutes. Ask "what are you doing?" or "why?" and it tells you which goal it's on. The console shows it too.
 

@@ -14,6 +14,8 @@ use super::work::Outcome;
 const EACH: f64 = 64.0;
 /// And at least this much.
 const LARDER: f64 = 160.0;
+/// From so many in a home on, the food for them comes before the iron gear of the one who sees to it.
+const MANY: usize = 5;
 /// The most that's gathered before it goes in the chests.
 const AT_ONCE: f64 = 120.0;
 /// With less than this in the bag it's time to get some, up to `FULL`, if there's as much as that in the chests.
@@ -41,6 +43,12 @@ impl Bot {
     /// Living alone, it's no more pressing than anything else.
     pub(super) fn cooks_for_others(&self) -> bool {
         self.is_cook() && self.household().is_some_and(|h| h.members.len() > 1)
+    }
+
+    /// Whether the food for the others can't wait for our own iron gear: there are many of them, or a player wants a cook.
+    /// A few find enough on the way.
+    pub(super) fn cooks_for_many(&self) -> bool {
+        self.is_cook() && self.household().is_some_and(|h| h.members.len() >= MANY || h.cook.is_some())
     }
 
     /// Somebody else sees to the food.

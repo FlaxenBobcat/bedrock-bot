@@ -421,8 +421,9 @@ impl Bot {
             let range = if is_same { range + 4.0 } else { range };
             // On the way through a portal, only what's close: going after the others keeps us in the Nether for good.
             let range = if self.survival.passage.get() == Passage::No { range } else { range.min(CLOSE_RANGE) };
-            // Some can't be got at, and walking up and down in front of them takes all night.
-            if tick < e.dull && mob.far > REACH + 0.5 && !is_same && ward.is_none() {
+            // Some can't be got at, and walking up and down in front of them takes all night. That goes for one just out of
+            // reach too, as behind a ledge.
+            if tick < e.dull && mob.far > REACH && !is_same && ward.is_none() {
                 continue;
             }
             // Guarding someone: whatever comes near them is our business too.

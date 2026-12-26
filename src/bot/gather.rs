@@ -1287,7 +1287,10 @@ impl Bot {
     /// Takes our crafting table along before leaving.
     pub async fn pack_up(self: &Rc<Self>) {
         let Some(p) = self.work.table.take() else { return };
-        if self.distance_to(p) > REACH || self.block_name(p) != "crafting_table" {
+        if self.block_name(p) != "crafting_table" {
+            return;
+        }
+        if self.distance_to(p) > REACH && (self.distance_to(p) > 12.0 || !self.pop_over(Goal::in_reach_of(p, REACH - 0.6), 1).await) {
             return;
         }
         self.dig(p).await;

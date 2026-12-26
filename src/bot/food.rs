@@ -448,7 +448,11 @@ impl Bot {
         result
     }
 
-    async fn lay_in(self: &Rc<Self>, trip: Trip) -> Outcome {
+    async fn lay_in(self: &Rc<Self>, mut trip: Trip) -> Outcome {
+        // With a home or iron gear still to get, a few meals will do: a bot once stood fishing for five minutes.
+        if !trip.asked && self.has_no_time_yet() {
+            trip.points = trip.points.min(LOW);
+        }
         let began = self.tick.get();
         let memory = &self.work.gather;
         // An order can last into the night, so then we look after ourselves as in any other job.
@@ -499,7 +503,8 @@ impl Bot {
                         jobs.extend(self.plants(short).into_iter().map(|w| w.0));
                         range = f64::INFINITY;
                         // On our own there's more to do than fill the bag: once we've eaten, the rest can wait.
-                        let is_fed = || !trip.asked && self.life.on_its_own.get() && self.hunger.get() > HUNGRY && self.health.get() > HURT;
+                        let is_full = || self.hunger.get() > HUNGRY && self.health.get() > HURT || self.hunger.get() >= HEALS_FROM;
+                        let is_fed = || !trip.asked && self.life.on_its_own.get() && is_full();
                         let Some(result) = unless(is_fed, self.search(&jobs)).await else {
                             self.mover.stop();
                             return Ok(());
