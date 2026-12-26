@@ -68,6 +68,7 @@ pub mod script;
 mod seek;
 pub mod senses;
 pub mod sentry;
+mod sharing;
 pub mod stores;
 pub mod survey;
 pub mod survive;
@@ -585,6 +586,7 @@ impl Bot {
         self.mind_agenda();
         self.survey_land();
         self.offer_help();
+        self.note_belongings();
         self.warn_players();
         self.work_alongside();
         self.note_company();

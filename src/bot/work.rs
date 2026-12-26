@@ -337,7 +337,8 @@ impl Bot {
 
     /// The job's step for this tick. None: there's no job.
     pub fn work_step(self: &Rc<Self>) -> Option<Step> {
-        if !self.is_working() && !self.is_riding() {
+        // Before worse gear is thrown away or put in a chest: somebody may be glad of it.
+        if !self.is_working() && !self.is_riding() && !self.share_with_bots() {
             self.look_after_needs();
         }
         if !self.is_working() && !self.is_riding() {

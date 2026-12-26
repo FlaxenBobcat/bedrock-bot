@@ -130,6 +130,8 @@ One of them picks the place, 100 to 250 blocks from where the first bot started 
 
 Bots with a shared home don't gather anything within 75 blocks of another group's home. To put bots together yourself, choose **All in one bot's home** in the console, or say `settle with <bot>`. If that bot already has a home chest, they use its home and add what's missing.
 
+Bots with nothing to do also look after each other. One with better armour, a better sword or a better pickaxe than it needs brings it to a bot nearby that has worse, and shares its food with one that has next to none. Those from its own home come first, and the one with the least armour before the others. It keeps what it wears, enough to eat, and anything it's holding for a player. This is part of `autoChores`, and works between bots run from the same console.
+
 ### Chests at home
 
 Once a bot has a home chest, it keeps track of every chest and barrel within 16 blocks of it. When it's nearby with nothing to do, it looks in the ones it hasn't seen in the last hour. After two minutes with nothing to do, or sooner if its bag is filling up, it puts its loot away: with more of the same, with similar things, or in an empty chest.
@@ -346,6 +348,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Offers food, a totem or a spare tool | Yes | |
 | Buys from villagers and sells to them, at the best price it knows | Yes | |
 | Warns you about danger you haven't seen, such as a creeper behind you | Yes | |
+| Gives other bots armour, a sword, a pickaxe or food it can spare | Yes | |
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
 | Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
