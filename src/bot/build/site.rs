@@ -45,6 +45,12 @@ pub fn looks_built(k: &Kind) -> bool {
     k.built || matches!(k.name, "cobblestone" | "mossy_cobblestone")
 }
 
+/// What a big dig comes across without anybody having built there: a dungeon, a vein, where lava met water, and the
+/// torches that bots leave in caves.
+pub fn is_found_in_rock(name: &str) -> bool {
+    matches!(name, "cobblestone" | "mossy_cobblestone" | "torch" | "wall_torch" | "raw_iron_block" | "raw_copper_block")
+}
+
 /// The first block in a box that looks built, unless it's one we may take away.
 pub fn built_in(world: &World, area: Cuboid, ours: impl Fn(Pos) -> bool) -> Option<(Pos, &'static str)> {
     area.cells().find_map(|p| world.at(p).filter(|k| looks_built(k) && !ours(p)).map(|k| (p, k.name)))
@@ -338,6 +344,18 @@ mod tests {
         assert!(!Cuboid::new(second, pos(5, 4, 5)).grown(1).overlaps(&other));
         assert_eq!(built_in(&w, Cuboid::new(pos(-2, 63, 3), pos(5, 4, 5)), |_| false), Some((pos(0, 64, 5), "oak_planks")));
         assert_eq!(built_in(&w, Cuboid::new(pos(-2, 63, 3), pos(5, 4, 5)), |p| p == pos(0, 64, 5)), None);
+    }
+
+    #[test]
+    fn a_dungeon_is_no_house() {
+        let mut w = meadow();
+        let area = Cuboid::new(pos(-2, 60, 3), pos(5, 8, 5));
+        let look = |w: &World| built_in(w, area, |p| w.at(p).is_some_and(|k| is_found_in_rock(k.name)));
+        w.set_named(pos(0, 61, 5), "mossy_cobblestone");
+        w.set_named(pos(1, 61, 5), "raw_iron_block");
+        assert_eq!(look(&w), None);
+        w.set_named(pos(0, 64, 5), "oak_planks");
+        assert_eq!(look(&w), Some((pos(0, 64, 5), "oak_planks")));
     }
 
     #[test]
