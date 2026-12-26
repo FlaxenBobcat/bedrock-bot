@@ -37,7 +37,7 @@ use crate::game::cuboid::Cuboid;
 use crate::game::data::data;
 use crate::game::kind::{Kind, is_filler, kind_of};
 use crate::game::physics::EYE;
-use crate::path::router::{Goal, Opens};
+use crate::path::router::{Goal, Opens, Place};
 use crate::proto::send::UseOn;
 use crate::proto::{Pos, Vec3, pos, vec3};
 use aim::{Aim, Click};
@@ -953,13 +953,15 @@ impl Bot {
     fn next_to_dig(&self, cells: &[Pos]) -> usize {
         let me = self.position.get();
         let is_afloat = self.digs_slowly();
+        // What somebody stands on comes last: without it they'd fall, in a pit a long way.
+        let held = self.under_others();
         let in_reach = |p: Pos| {
-            let is_close = !is_afloat && self.distance_to(p) <= REACH - 0.4;
+            let is_close = !is_afloat && !held.contains(&p) && self.distance_to(p) <= REACH - 0.4;
             is_close && self.trouble_with(p) == Trouble::None && self.keeps_footing(self.feet(), p) && self.view(p).is_ok()
         };
         let best = |only_reachable: bool| {
             let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
-            let key = |i: usize| ((trouble(i), Reverse(cells[i].y)), distance(me, middle(cells[i])));
+            let key = |i: usize| ((held.contains(&cells[i]), trouble(i), Reverse(cells[i].y)), distance(me, middle(cells[i])));
             (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).min_by(|&a, &b| {
                 let (a, b) = (key(a), key(b));
                 a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
@@ -1070,6 +1072,35 @@ impl Bot {
         p != pos(feet.x, feet.y - 1, feet.z) || self.is_solid(pos(p.x, p.y - 1, p.z))
     }
 
+    /// Fills the lava that touches a block, before that block goes and it runs out over us. Returns whether there's none left.
+    async fn shut_out_lava(self: &Rc<Self>, p: Pos) -> bool {
+        const TRIES: u32 = 3;
+        const ANSWER: u32 = 10;
+        // A click on grass and the like would put the block right there.
+        if self.kind(p).is_none_or(|k| k.replaceable) {
+            return true;
+        }
+        for side in 0..6 {
+            let at = beyond(p, side);
+            let is_lava = || self.kind(at).is_some_and(|k| k.lava);
+            for _ in 0..TRIES {
+                if !is_lava() {
+                    break;
+                }
+                if !self.hold_filler().await {
+                    return false;
+                }
+                self.put_down(Place { on: p, at, side });
+                until(ANSWER, || !is_lava()).await;
+            }
+            if is_lava() {
+                self.log(format!("I can't fill in the lava at {}, {}, {}", at.x, at.y, at.z));
+                return false;
+            }
+        }
+        true
+    }
+
     /// Takes away one block of the site. `also`: blocks that are to go as well, if they're in front of it.
     async fn dig_cell(self: &Rc<Self>, p: Pos, also: &FxHashSet<Pos>) -> bool {
         if self.block_name(p) == "air" {
@@ -1096,9 +1127,9 @@ impl Bot {
             }
         }
         for _ in 0..4 {
-            let Err(before) = self.view(p) else { return self.dig_one(p).await };
+            let Err(before) = self.view(p) else { return self.shut_out_lava(p).await && self.dig_one(p).await };
             let Some(&first) = before.iter().find(|&&b| also.contains(&b) || self.work.gather.may_dig_at(b) && self.may_dig(b)) else { return false };
-            if !self.dig_one(first).await {
+            if !self.shut_out_lava(first).await || !self.dig_one(first).await {
                 return false;
             }
         }

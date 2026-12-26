@@ -193,6 +193,8 @@ pub struct Bot {
     corrections: Cell<u32>,
     /// Where the server last put us, when, and how often in a row that was the same place.
     held_up: Cell<(Vec3, i64, u32)>,
+    /// We've said goodbye, to join again.
+    is_rejoining: Cell<bool>,
     was_sprinting: Cell<bool>,
     was_sneaking: Cell<bool>,
     resume_at: Cell<Option<i64>>,
@@ -244,6 +246,7 @@ impl Bot {
             moved: RefCell::default(),
             corrections: Cell::default(),
             held_up: Cell::default(),
+            is_rejoining: Cell::default(),
             was_sprinting: Cell::default(),
             was_sneaking: Cell::default(),
             resume_at: Cell::default(),
