@@ -802,7 +802,7 @@ impl Bot {
             found = self
                 .known_ore()
                 .into_iter()
-                .filter(|&(p, name)| blocks.contains(&name) && self.may_go(p))
+                .filter(|&(p, name)| blocks.contains(&name) && self.may_go(p) && self.may_gather(p) && !self.is_in_building(p))
                 .map(|(at, _)| Found { at, away: self.distance_to(at) })
                 .collect();
             found.sort_by(|a, b| a.away.total_cmp(&b.away));
