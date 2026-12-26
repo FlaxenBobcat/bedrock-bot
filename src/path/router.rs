@@ -284,8 +284,10 @@ fn heat(w: &World, p: Pos) -> f64 {
 /// A fall from this high costs half our health, and what we'd rather walk than go along the edge of one.
 const HIGH: i32 = 12;
 const ON_THE_EDGE: f64 = 5.0;
-/// The same for a jump over one. Falling short would be the end.
-const OVER_A_DROP: f64 = 60.0;
+/// The same for a jump, by how far down it is under it. About one jump in twenty falls short, and then we have to climb
+/// back up, or worse: a death costs minutes. So where there are blocks for it we'd rather lay a bridge.
+const JUMP_TOLLS: [(i32, f64); 3] = [(3, 0.0), (7, 30.0), (HIGH, 80.0)];
+const DEADLY_JUMP: f64 = 300.0;
 
 /// Whether whoever goes over the edge into this column, from these feet, falls a long way.
 fn is_drop(w: &World, x: i32, y: i32, z: i32) -> bool {
@@ -303,10 +305,15 @@ pub fn is_risky(w: &World, p: Pos) -> bool {
     heat(w, p) + height(w, p) > 0.0
 }
 
-/// Whether a jump goes over a long fall.
-fn jumps_over_drop(w: &World, from: Pos, to: Pos) -> bool {
+/// What it's worth not to make a jump, for the fall under it.
+fn jump_toll(w: &World, from: Pos, to: Pos) -> f64 {
     let n = (to.x - from.x).abs().max((to.z - from.z).abs());
-    (1..n).any(|i| is_drop(w, from.x + (to.x - from.x) * i / n, from.y, from.z + (to.z - from.z) * i / n))
+    let fall = |i: i32| {
+        let (x, z) = (from.x + (to.x - from.x) * i / n, from.z + (to.z - from.z) * i / n);
+        (0..=HIGH).find(|d| w.kind(x, from.y - 1 - d, z).is_none_or(|k| !k.open || k.low > 0.0)).unwrap_or(HIGH + 1)
+    };
+    let deepest = (1..n).map(fall).max().unwrap_or(0);
+    JUMP_TOLLS.into_iter().find(|&(most, _)| deepest <= most).map_or(DEADLY_JUMP, |(_, toll)| toll)
 }
 
 /// Whether there's lava or fire under a jump. Falling short of the other side would be the end.
@@ -861,8 +868,8 @@ impl Search {
                 if kind == Move::Gap && jumps_over_fire(world, from.at, at) {
                     return;
                 }
-                if kind == Move::Gap && jumps_over_drop(world, from.at, at) {
-                    cost += OVER_A_DROP;
+                if kind == Move::Gap {
+                    cost += jump_toll(world, from.at, at);
                 }
                 cost += *hot.entry(at).or_insert_with(|| heat(world, at) + height(world, at));
             }
@@ -1103,6 +1110,20 @@ mod tests {
         let mut search = Search::new(pos(8, 61, 0), goal, Options { wary: true, ..Default::default() }, Rc::new(|_| NEVER));
         let Turn::Done(Some(route)) = search.run(&world, &Own::default(), Duration::from_secs(1)) else { panic!("there's a way") };
         assert!(route.steps.iter().filter(|s| (3..14).contains(&s.at.z)).all(|s| s.at.x < 8));
+    }
+
+    #[test]
+    fn a_wary_route_bridges_a_deep_gap_and_jumps_a_shallow_one() {
+        let cross = |bottom: i32, blocks: u16| {
+            let world = rock(&[("air", [10, bottom, 0], [11, 60, 31])]);
+            let options = Options { wary: true, blocks, ..Default::default() };
+            let steps = route(&world, pos(8, 61, 8), options, |p| p == pos(13, 61, 8));
+            (steps.iter().any(|s| s.kind == Move::Gap), steps.iter().any(|s| s.kind == Move::Bridge))
+        };
+        assert_eq!(cross(58, 20), (true, false), "a short fall");
+        assert_eq!(cross(54, 20), (false, true), "a fall that hurts");
+        assert_eq!(cross(41, 20), (false, true), "a deadly fall");
+        assert_eq!(cross(41, 0), (true, false), "no blocks to lay");
     }
 
     #[test]
