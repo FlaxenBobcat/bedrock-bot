@@ -58,10 +58,60 @@ impl Goal {
     }
 }
 
+/// Tries in a row that got us no nearer until we give up on a long way.
+const IN_VAIN: u32 = 5;
+/// So many blocks nearer counts as getting on.
+const NEARER: f64 = 8.0;
+
+/// Counts the stops on a long way that weren't any nearer to its end than the ones before.
+struct Vain {
+    nearest: f64,
+    stops: u32,
+}
+
+impl Vain {
+    fn new(far: f64) -> Vain {
+        Vain { nearest: far, stops: 0 }
+    }
+
+    /// We've stopped so far away. Returns how many stops in a row were in vain.
+    fn stopped_at(&mut self, far: f64) -> u32 {
+        if far <= self.nearest - NEARER {
+            (self.nearest, self.stops) = (far, 0);
+        } else {
+            self.stops += 1;
+        }
+        self.stops
+    }
+}
+
 impl Bot {
     /// Goes to wherever the goal accepts. Returns whether it got there.
     pub async fn travel(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
         self.travel_with(goal, tries, |_| ()).await
+    }
+
+    /// Goes a long way. What stops us on it is mostly gone or behind us a little later, so we only give up after a few tries
+    /// in a row that got us no nearer. Returns whether we got there.
+    pub async fn travel_far(self: &Rc<Self>, goal: Goal, to: Pos) -> bool {
+        let mut vain = Vain::new(apart(self.feet(), to));
+        loop {
+            if self.travel(goal.clone(), 8).await {
+                return true;
+            }
+            match vain.stopped_at(apart(self.feet(), to)) {
+                0 => {}
+                n if n >= IN_VAIN => return false,
+                n => {
+                    self.log(format!("There's no way on from here. Trying again another way ({n})"));
+                    wait(40 * n).await;
+                    // Out of a cave or a pit the way on is often over the top.
+                    if !self.is_in_nether() {
+                        self.go_up().await;
+                    }
+                }
+            }
+        }
     }
 
     /// The same for a small errand: it isn't worth thinking about for long.
@@ -313,22 +363,27 @@ impl Bot {
         if self.is_in_nether() {
             return GiveUp::because("the Nether has a roof of bedrock and no surface. Tell me to go back to the Overworld");
         }
-        let tops: std::cell::RefCell<FxHashMap<(i32, i32), Option<i32>>> = Default::default();
-        let bot = self.clone();
-        // The height of the ground in a column. None: it's under water.
-        let top = Rc::new(move |x: i32, z: i32| *tops.borrow_mut().entry((x, z)).or_insert_with(|| ground_at(&bot.world.borrow(), x, z)));
         self.now("Digging a way up to the surface");
-        let (there, above) = (top.clone(), top);
-        let goal = Goal {
-            reached: Rc::new(move |p| there(p.x, p.z).is_some_and(|y| p.y > y)),
-            guess: Rc::new(move |p| f64::from((above(p.x, p.z).unwrap_or(90) + 1 - p.y).max(0)) * STEP * 1.5),
-        };
-        if !self.travel(goal, 3).await {
+        if !self.go_up().await {
             return GiveUp::because("I could not find a safe way up from here. Dig me a way, or ask again");
         }
         let f = self.feet();
         self.say(format!("The way up is open: it comes out at {}, {}, {}.", f.x, f.y, f.z));
         Ok(())
+    }
+
+    /// Up to open sky, digging a staircase if need be. Returns whether we got there.
+    async fn go_up(self: &Rc<Self>) -> bool {
+        let tops: std::cell::RefCell<FxHashMap<(i32, i32), Option<i32>>> = Default::default();
+        let bot = self.clone();
+        // The height of the ground in a column. None: it's under water.
+        let top = Rc::new(move |x: i32, z: i32| *tops.borrow_mut().entry((x, z)).or_insert_with(|| ground_at(&bot.world.borrow(), x, z)));
+        let (there, above) = (top.clone(), top);
+        let goal = Goal {
+            reached: Rc::new(move |p| there(p.x, p.z).is_some_and(|y| p.y > y)),
+            guess: Rc::new(move |p| f64::from((above(p.x, p.z).unwrap_or(90) + 1 - p.y).max(0)) * STEP * 1.5),
+        };
+        self.travel(goal, 3).await
     }
 
     /// Keeps away from someone for a while, so that we don't pick up what's theirs.
@@ -356,4 +411,18 @@ pub(super) fn ground_at(world: &World, x: i32, z: i32) -> Option<i32> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_stops_that_get_us_no_nearer_are_in_vain() {
+        let mut vain = Vain::new(400.0);
+        assert_eq!([395.0, 393.0].map(|far| vain.stopped_at(far)), [1, 2]);
+        assert_eq!(vain.stopped_at(300.0), 0, "that got us on");
+        assert_eq!([299.0, 320.0, 293.0].map(|far| vain.stopped_at(far)), [1, 2, 3]);
+        assert_eq!(vain.stopped_at(290.0), 0, "a little at a time counts too");
+    }
 }
