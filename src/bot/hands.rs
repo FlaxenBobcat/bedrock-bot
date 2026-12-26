@@ -620,6 +620,16 @@ impl Bot {
     /// Makes room by throwing away the biggest pile of something common. Never what we're after, nor anything that took
     /// work to get.
     pub async fn drop_junk(&self, wanted: &[Token]) -> Outcome {
+        let Some(slot) = self.junk_slot(wanted) else {
+            return if self.bag.free_slots() > 0 { Ok(()) } else { Err(GiveUp::Full) };
+        };
+        let count = self.bag.items()[slot].count;
+        self.throw_away(slot, count, self.bag.name_in(Slot::Bag(slot))).await;
+        Ok(())
+    }
+
+    /// The slot with what we can best do without.
+    pub(super) fn junk_slot(&self, wanted: &[Token]) -> Option<usize> {
         let names = self.bag.slot_names();
         let is_wanted = |n: &str| wanted.iter().any(|w| fits(w, n));
         // What we build with stays, but not more of it than that takes.
@@ -644,12 +654,7 @@ impl Bot {
         let second_stone = || {
             if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).skip(1).find(|&i| !is_needed(i)) }
         };
-        let Some(slot) = biggest(is_junk).or_else(worse).or_else(|| biggest(lesser)).or_else(second_stone) else {
-            return if self.bag.free_slots() > 0 { Ok(()) } else { Err(GiveUp::Full) };
-        };
-        let count = self.bag.items()[slot].count;
-        self.throw_away(slot, count, names[slot]).await;
-        Ok(())
+        biggest(is_junk).or_else(worse).or_else(|| biggest(lesser)).or_else(second_stone)
     }
 
     /// Throws something out of the bag where there's the most room, and leaves it lying: with a full bag we'd otherwise
