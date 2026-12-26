@@ -25,10 +25,11 @@ pub const FILLING_UP: usize = 6;
 /// Rows to each side of the one in the middle, and chests in a row. There's a block between any two, to walk through and
 /// so that they don't join. All of them are close enough to the first to be on our list of chests. A row only gets longer
 /// as it fills up, and a dig of 700,000 blocks takes 400 chests.
-const ROWS: i32 = 5;
+const ROWS: i32 = 10;
 const LONG: i32 = 40;
-/// How far along the rows a place has to be any good for them to begin with.
+/// How far along the rows a place has to be any good for them to begin with, and how many rows of it.
 const NEAR: i32 = 7;
+const NEAR_ROWS: usize = 11;
 const APART: i32 = 2;
 /// How far from the building the first ones are.
 const OFF: i32 = 4;
@@ -52,6 +53,7 @@ const MOST_READY: usize = 12;
 const WAITS: u32 = 400;
 /// Ticks before we try again after that came to nothing.
 const LATER: i64 = 1200;
+const NO_TRIPS: i64 = 3600;
 
 /// What a spot for a chest has.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,17 +116,29 @@ fn chest_for<'a>(name: &str, chests: &'a [Chest], from: Pos) -> Option<&'a Chest
     with_room.min_by(|a, b| rank(a).cmp(&rank(b)).then(away(a.pos(), from).total_cmp(&away(b.pos(), from))))
 }
 
-/// Where the next chest for a kind of thing goes: on in the row it has, or else in a row nobody uses.
+/// What a dig gives by the thousand. Everything else takes a chest or two.
+fn is_plenty(family: Family) -> bool {
+    matches!(family, Family::Stone | Family::Earth)
+}
+
+/// Where the next chest for a kind of thing goes: on in the row it has, or else in a row nobody uses. Things there are few
+/// of share a row. With no row left, it goes on behind whatever is in one.
 fn next_spot(yard: &Yard, chests: &[Chest], family: Family, look: impl Fn(i32, i32) -> Option<Spot>) -> Option<Spot> {
     let kind_of_row = |row: i32| {
         let of_row = chests.iter().filter(|c| row_of(yard, c.pos()) == Some(row));
         of_row.min_by_key(|c| apart_from(yard, c.pos())).map(Chest::family)
     };
     let kinds: Vec<(i32, Option<Option<Family>>)> = rows().map(|row| (row, kind_of_row(row))).collect();
-    let its_own = kinds.iter().filter(|k| k.1 == Some(Some(family)));
-    // A row with nothing in it yet is as good as new.
-    let unused = kinds.iter().filter(|k| matches!(k.1, None | Some(None)));
-    its_own.chain(unused).find_map(|&(row, _)| {
+    let rank = |kind: Option<Option<Family>>| match kind.flatten() {
+        Some(kind) if kind == family => 0,
+        Some(kind) if !is_plenty(kind) && !is_plenty(family) => 1,
+        // A row with nothing in it yet is as good as new.
+        None => 2,
+        Some(_) => 3,
+    };
+    let mut kinds = kinds;
+    kinds.sort_by_key(|k| rank(k.1));
+    kinds.into_iter().find_map(|(row, _)| {
         (0..LONG).find_map(|n| {
             let found = look(row, n)?;
             // One we know and that has something in it is full, or it would have been chosen.
@@ -140,20 +154,23 @@ fn short_of(yard: &Yard, chests: &[Chest], builders: usize, look: impl Fn(i32, i
     let is_used = |p: Pos| chests.iter().any(|c| c.covers(p) && !c.items.is_empty());
     let empty_in = |row: i32| (0..LONG).filter(|&n| matches!(look(row, n), Some(Spot::Chest(p)) if !is_used(p))).count();
     let used: Vec<(i32, Family)> = chests.iter().filter_map(|c| Some((row_of(yard, c.pos())?, c.family()?))).collect();
-    // Those in rows that nobody uses yet will do for anything.
-    let mut spare: usize = rows().filter(|r| !used.iter().any(|u| u.0 == *r)).map(empty_in).sum();
+    let mut empty: BTreeMap<i32, usize> = rows().map(|row| (row, empty_in(row))).collect();
+    let mut take = |row: i32, left: &mut usize| {
+        let there = empty.entry(row).or_default();
+        let taken = (*there).min(*left);
+        *there -= taken;
+        *left -= taken;
+    };
     let kinds: BTreeSet<Family> = [Family::Stone, Family::Earth].into_iter().chain(used.iter().map(|u| u.1)).collect();
-    let short = kinds.into_iter().map(|family| {
-        let its_rows: BTreeSet<i32> = used.iter().filter(|u| u.1 == family).map(|u| u.0).collect();
-        let is_plenty = matches!(family, Family::Stone | Family::Earth);
-        let wanted = if is_plenty { (READY + builders / BUILDERS_PER_READY).min(MOST_READY) } else { 1 };
-        let mut left = wanted.saturating_sub(its_rows.into_iter().map(empty_in).sum());
-        let from_spare = left.min(spare);
-        spare -= from_spare;
-        left -= from_spare;
-        (family, left)
-    });
-    let short: Vec<(Family, usize)> = short.collect();
+    let wanted = |family: Family| if is_plenty(family) { (READY + builders / BUILDERS_PER_READY).min(MOST_READY) } else { 1 };
+    let mut short: Vec<(Family, usize)> = kinds.into_iter().map(|family| (family, wanted(family))).collect();
+    // Each its own first. What's left over will do for anything.
+    for (family, left) in &mut short {
+        used.iter().filter(|u| u.1 == *family).for_each(|u| take(u.0, left));
+    }
+    for (_, left) in &mut short {
+        rows().for_each(|row| take(row, left));
+    }
     (0..MOST_READY).flat_map(|turn| short.iter().filter(move |s| s.1 > turn).map(|s| s.0)).collect()
 }
 
@@ -220,7 +237,8 @@ impl Bot {
     /// Makes room in the bag: into the chests by the site, or by throwing away rock and earth if that can't be. Returns
     /// whether what we dig is still worth picking up.
     pub(super) async fn make_space(self: &Rc<Self>, making: &mut Making<'_>, site: &Building) -> bool {
-        if self.put_by(making, site, None).await && self.bag.free_slots() > FILLING_UP {
+        self.put_by(making, site, None).await;
+        if self.bag.free_slots() > FILLING_UP {
             return true;
         }
         while self.bag.free_slots() <= FILLING_UP {
@@ -257,8 +275,9 @@ impl Bot {
                 false
             }
         };
-        if !is_done {
-            making.no_chests_until = self.tick.get() + LATER;
+        // A trip that left the bag as good as full isn't worth making again soon.
+        if !is_done && self.bag.free_slots() <= 2 * FILLING_UP {
+            making.no_chests_until = self.tick.get() + NO_TRIPS;
         }
         is_done
     }
@@ -519,7 +538,7 @@ impl Bot {
             let ground = ground_at(&self.world.borrow(), yard.at[0], yard.at[2]);
             let Some(ground) = ground else { continue };
             yard.at[1] = ground + 1;
-            let spots: Vec<Spot> = rows().flat_map(|row| (0..NEAR).map(move |n| (row, n))).filter_map(|(row, n)| self.look_at_spot(&yard, row, n)).collect();
+            let spots: Vec<Spot> = rows().take(NEAR_ROWS).flat_map(|row| (0..NEAR).map(move |n| (row, n))).filter_map(|(row, n)| self.look_at_spot(&yard, row, n)).collect();
             // A chest that's there already is somebody's.
             if spots.len() < ENOUGH || spots.iter().any(|s| matches!(s, Spot::Chest(_))) {
                 continue;
@@ -574,6 +593,17 @@ mod tests {
         };
         assert_eq!(next_spot(&YARD, &chests, Family::Stone, look), at(0, 1), "on in its own row");
         assert_eq!(next_spot(&YARD, &chests, Family::Ore, look), at(-1, 0), "a row nobody uses");
+        // As at a pit once, where bones, seeds and books had a row each and there was none left for stone.
+        let small = ["bone", "wheat_seeds", "enchanted_book", "stick", "redstone"];
+        let full: Vec<Chest> = rows().zip(small.iter().cycle()).skip(1).map(|(row, item)| chest(row, 0, item, 1)).chain([chest(0, 0, "cobblestone", 27)]).collect();
+        let look = |row: i32, n: i32| {
+            let (x, z) = column(&YARD, row, n);
+            let p = pos(x, 64, z);
+            let is_chest = full.iter().any(|c| c.covers(p));
+            (row != 0 || is_chest).then_some(if is_chest { Spot::Chest(p) } else { Spot::Free(p) })
+        };
+        assert_eq!(next_spot(&YARD, &full, Family::Stone, look), at(1, 1), "behind the bones");
+        assert_eq!(next_spot(&YARD, &full[..3], Family::Ore, look), at(1, 1), "the small kinds share a row");
     }
 
     #[test]
