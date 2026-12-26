@@ -315,7 +315,10 @@ fn veins(found: &[Found], gap: i32) -> Vec<Vec<Found>> {
 fn goal_at(vein: Rc<[Pos]>, reach: bool) -> Goal {
     let targets = vein.clone();
     let is_near = move |f: Pos, p: &Pos| {
-        if reach {
+        // We never dig the block we stand on, so on top of it is no place to go.
+        if (f.x, f.y - 1, f.z) == (p.x, p.y, p.z) {
+            false
+        } else if reach {
             let (dx, dy, dz) = (f64::from(p.x - f.x), f64::from(p.y - f.y) + 0.5 - EYE, f64::from(p.z - f.z));
             (dx * dx + dy * dy + dz * dz).sqrt() <= REACH - 0.4
         } else {
@@ -802,7 +805,7 @@ impl Bot {
             found = self
                 .known_ore()
                 .into_iter()
-                .filter(|&(p, name)| blocks.contains(&name) && self.may_go(p) && self.may_gather(p) && !self.is_in_building(p))
+                .filter(|&(p, name)| blocks.contains(&name) && self.may_take_ore(p))
                 .map(|(at, _)| Found { at, away: self.distance_to(at) })
                 .collect();
             found.sort_by(|a, b| a.away.total_cmp(&b.away));

@@ -147,7 +147,12 @@ impl Bot {
     }
 
     fn knows_of(&self, wanted: &[&str]) -> bool {
-        self.known_ore().iter().any(|&(p, name)| wanted.contains(&name) && self.may_go(p))
+        self.known_ore().iter().any(|&(p, name)| wanted.contains(&name) && self.may_take_ore(p))
+    }
+
+    /// Whether we'd set off for it. Ore that's part of a building, or on the land of another home, stays.
+    pub(super) fn may_take_ore(&self, p: Pos) -> bool {
+        self.may_go(p) && self.may_gather(p) && !self.is_in_building(p)
     }
 
     /// Looks further for ore that nobody could know the whereabouts of: in the caves within view, and then in a mine.
