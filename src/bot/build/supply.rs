@@ -12,12 +12,14 @@ use crate::bot::food::{FULL, meals_in};
 /// Fewer bots than this do it all themselves.
 const FEWEST: usize = 4;
 /// With less than this left to dig or build it isn't worth it either.
-const BIG: usize = 3000;
+pub const BIG: usize = 3000;
 /// Seconds until somebody looks again whether there's enough, and after it came to nothing.
 const ENOUGH_FOR: u64 = 45;
 const FAILED_FOR: u64 = 180;
 /// Chests made in one go: that's sixteen logs.
 const AT_ONCE: usize = 8;
+/// With this much hunger left, a builder looks for food itself, whoever else does.
+const FAINT: f64 = 2.0;
 /// Searches for food, each of up to some hundred blocks, before we come back with nothing.
 const SEARCHES: usize = 3;
 /// Free slots to begin a job with.
@@ -61,6 +63,12 @@ impl Bot {
         let settings = &self.life.settings;
         let is_on = |job: &Job| if *job == Job::Food { settings.auto_food } else { settings.auto_store };
         if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
+    }
+
+    /// Whether we stay at work hungry, because others at the site see to the food. Digging is as fast without any, and if
+    /// everybody went hunting, nobody would dig.
+    pub(in crate::bot) fn waits_for_food(&self) -> bool {
+        self.life.settings.auto_food && self.hunger.get() > FAINT && share::has_food_brought(&self.life.settings.username)
     }
 
     /// Does whatever job is open at the site we're building. Returns whether we did any.

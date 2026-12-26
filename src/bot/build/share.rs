@@ -94,10 +94,14 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
 }
 
 impl Site {
+    /// How much work there is in all.
+    fn left(&self) -> usize {
+        self.pieces.iter().filter(|p| !p.done).map(|p| p.left).sum()
+    }
+
     fn is_open(&self, job: Job, now: Instant) -> bool {
-        let left = self.pieces.iter().filter(|p| !p.done).map(|p| p.left).sum();
         let at_it = self.helpers.iter().filter(|h| h.1 == job).count();
-        at_it < supply::hands_for(job, self.builders.len(), left) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
+        at_it < supply::hands_for(job, self.builders.len(), self.left()) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
     }
 
     /// The first piece on some ground that isn't done.
@@ -322,6 +326,13 @@ pub fn has_chests_made(name: &str) -> bool {
     all.iter().find(is_ours).is_some_and(|s| s.helpers.iter().any(|h| h.1 == Job::Chests) && !s.helpers.iter().any(|h| h.0 == name))
 }
 
+/// Whether others see to the food at the big site where this bot builds.
+pub fn has_food_brought(name: &str) -> bool {
+    let all = at_work();
+    let site = all.iter().find(|s| s.builders.iter().any(|b| b.0 == name));
+    site.is_some_and(|s| supply::hands_for(Job::Food, s.builders.len(), s.left()) > 0 && !s.helpers.iter().any(|h| h.0 == name && h.1 == Job::Food))
+}
+
 impl Drop for Share {
     fn drop(&mut self) {
         let mut all = at_work();
@@ -372,6 +383,18 @@ mod tests {
         assert_eq!((one.team(0), two.team(0), elsewhere.team(0)), ((0, 2), (1, 2), (0, 1)));
         drop(one);
         assert_eq!(two.team(0), (0, 1));
+    }
+
+    #[test]
+    fn at_a_big_site_others_bring_the_food() {
+        let names = ["a", "b", "c", "d"].map(|n| format!("eats {n}"));
+        let mut team: Vec<Share> = names[..3].iter().map(|n| join("eating".into(), n, &pieces(1), &[supply::BIG; 2])).collect();
+        assert!(!has_food_brought(&names[0]), "three see to themselves");
+        team.push(join("eating".into(), &names[3], &pieces(1), &[]));
+        assert!(has_food_brought(&names[0]) && !has_food_brought("eats e"));
+        let shift = team[0].take_on(Job::Food).unwrap();
+        assert!(!has_food_brought(&names[0]) && has_food_brought(&names[1]));
+        drop(shift);
     }
 
     #[test]
