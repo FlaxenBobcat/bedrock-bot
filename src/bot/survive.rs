@@ -26,8 +26,10 @@ use crate::path::router::Route;
 use crate::proto::send::{UseOn, goodbye};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
-/// Eating takes 32 ticks. This leaves a margin.
+/// Eating takes 32 ticks of the server's. This leaves a margin.
 const EAT_TICKS: i64 = 40;
+/// A crowded server falls behind, and then a meal takes longer by our own clock. We never chew for more than this.
+const LONG_MEAL: i64 = 320;
 /// A meal that's begun goes on with a mob this far off.
 pub(super) const MEAL_ROOM: f64 = 5.0;
 const PICKUP_RANGE: f64 = 8.0;
@@ -60,6 +62,8 @@ pub(super) struct Meal {
     pub name: String,
     pub is_drink: bool,
     pub began: i64,
+    /// How many ticks we give it.
+    lasts: i64,
     /// How hungry we were, and how many of it there were in which slot.
     hunger: f64,
     count: u16,
@@ -70,8 +74,13 @@ pub(super) struct Meal {
 
 impl Meal {
     pub fn until(&self) -> i64 {
-        self.began + EAT_TICKS
+        self.began + self.lasts
     }
+}
+
+/// How long to give the next meal after one that was over in `took` ticks, or that came to nothing in `given`: twice as long.
+fn next_patience(given: i64, took: Option<i64>) -> i64 {
+    took.map_or(given * 2, |t| t * 5 / 4).clamp(EAT_TICKS, LONG_MEAL)
 }
 
 /// What a short trip of our own is for.
@@ -118,6 +127,8 @@ pub struct Survival {
     pub(super) passage: Cell<Passage>,
     /// Ticks to wait for before eating again, and before eating again to be healed.
     next_meal: Cell<i64>,
+    /// How many ticks we give a meal, going by the last ones.
+    patience: Cell<i64>,
     pub(super) next_rescue: Cell<i64>,
     resistance_until: Cell<i64>,
     trip: RefCell<Option<Trip>>,
@@ -141,6 +152,7 @@ impl Default for Survival {
             throwing: Cell::default(),
             passage: Cell::default(),
             next_meal: Cell::default(),
+            patience: Cell::new(EAT_TICKS),
             next_rescue: Cell::default(),
             resistance_until: Cell::new(LONG_AGO),
             trip: RefCell::default(),
@@ -445,7 +457,7 @@ impl Bot {
             if self.hold_food(food) {
                 let count = self.bag.held_item().count;
                 self.log(format!("Eating {} (health {}, hunger {})", food.name, health.ceil(), hunger.ceil()));
-                survival.eating.replace(Some(Meal { name: food.name.into(), is_drink: false, began: tick, hunger, count, slot: food.slot, urgent }));
+                survival.eating.replace(Some(Meal { name: food.name.into(), is_drink: false, began: tick, lasts: survival.patience.get(), hunger, count, slot: food.slot, urgent }));
                 self.use_held(UseOn::Air);
                 return Some(Step { using: true, ..Default::default() });
             }
@@ -458,6 +470,7 @@ impl Bot {
         if !is_done && tick < meal.until() {
             return Some(Step::default()); // stands still and chews
         }
+        survival.patience.set(next_patience(meal.lasts, is_done.then_some(tick - meal.began)));
         if is_done {
             self.log(format!("Ate {} (hunger now {})", meal.name, hunger.ceil()));
             self.used(meal.name.clone());
@@ -484,7 +497,7 @@ impl Bot {
         let item = self.bag.item(Slot::Bag(slot));
         let name = format!("{} {}", self.bag.name_of(&item), item.meta);
         let began = self.tick.get();
-        self.survival.eating.replace(Some(Meal { name, is_drink: true, began, hunger: 99.0, count: item.count, slot, urgent: true }));
+        self.survival.eating.replace(Some(Meal { name, is_drink: true, began, lasts: self.survival.patience.get(), hunger: 99.0, count: item.count, slot, urgent: true }));
         self.use_held(UseOn::Air);
     }
 
@@ -591,5 +604,19 @@ impl Bot {
     /// Whether we have nothing to fight with.
     pub(super) fn is_unarmed(&self) -> bool {
         self.bag.best(weapon_score).is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_server_gets_longer_for_a_meal() {
+        assert_eq!(next_patience(EAT_TICKS, Some(32)), EAT_TICKS, "all's well");
+        assert_eq!(next_patience(EAT_TICKS, None), 80, "at 12 ticks a second a meal takes 53 of ours");
+        assert_eq!(next_patience(80, Some(53)), 66, "and the next one isn't given up too soon");
+        assert_eq!(next_patience(LONG_MEAL, None), LONG_MEAL);
+        assert_eq!(next_patience(LONG_MEAL, Some(32)), EAT_TICKS, "and back again");
     }
 }
