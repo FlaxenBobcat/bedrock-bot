@@ -187,6 +187,20 @@ module.exports = {
       return { ok: got.every(n => n >= 4), note: `${got.join(', ')} logs`, score: Math.round(walked) + 1 }
     }
   },
+  selfgear: {
+    about: 'Nothing to do, and iron in the bag: after two minutes it makes itself a full set of iron gear and comes back',
+    pad: { half: 34, floor: 'grass_block' }, settings: { autoGear: true }, seconds: 230, long: true, higher: false,
+    kit: { stone_pickaxe: 1, stone_axe: 1, stone_shovel: 1, stone_sword: 1, crafting_table: 1, furnace: 1, iron_ingot: 40, oak_log: 16, stick: 16, coal: 8, bread: 16, cobblestone: 32 },
+    check: async (c) => {
+      const worn = await Promise.all(['iron_pickaxe', 'iron_sword', 'iron_axe', 'iron_shovel'].map(i => c.count(i)))
+      return { ok: worn.every(n => n > 0) && /Made a full set of iron gear/.test(c.bot.log), note: `${worn} tools` }
+    }
+  },
+  selfgearland: {
+    about: 'Nothing to do, and nothing in the bag: within a quarter of an hour it has made itself iron things',
+    land: true, settings: { autoGear: true }, seconds: 900, long: true, higher: false, kit: { bread: 16 },
+    check: async (c) => { const n = await c.count(/^iron_(pickaxe|sword|axe|shovel|helmet|chestplate|leggings|boots)$/); return { ok: /Made a full set of iron gear/.test(c.bot.log), note: `${n} iron things in the bag` } }
+  },
   declutter: {
     about: 'A bag that fills up, no chest and nothing to do: junk and worse gear go, all else stays, also the dirt it was told to get',
     pad: { half: 20, floor: 'dirt' }, seconds: 60, long: true, higher: false,

@@ -1235,6 +1235,7 @@ impl Console {
             "ready": is_ready, "version": GAME_VERSION,
             "onlyOreInSight": or("onlyOreInSight", Settings::default().only_ore_in_sight.into()),
             "autoChores": or("autoChores", Settings::default().auto_chores.into()),
+            "autoGear": or("autoGear", Settings::default().auto_gear.into()),
             "warnPlayers": or("warnPlayers", Settings::default().warn_players.into()),
             "maxBots": most, "highestMaxBots": HIGHEST_MOST_BOTS,
         })

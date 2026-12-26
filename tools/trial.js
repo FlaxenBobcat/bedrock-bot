@@ -294,7 +294,7 @@ async function runWorld (build, extra, trials, round, logs, keep) {
     l.bots = []
     if (l.trial.together) {
       const names = Array.from({ length: l.team }, () => `TestBot${++made}`)
-      l.bots = await startCrowd(build.program, names, home, world.port, ports[made - 1], { autoFood: false, autoChores: false, listenTo: ['TestPlayer'], ...l.trial.settings }, l.trial.plans)
+      l.bots = await startCrowd(build.program, names, home, world.port, ports[made - 1], { autoFood: false, autoChores: false, autoGear: false, listenTo: ['TestPlayer'], ...l.trial.settings }, l.trial.plans)
       for (const b of l.bots) {
         bots.push(b)
         await b.join()
@@ -306,7 +306,7 @@ async function runWorld (build, extra, trials, round, logs, keep) {
     for (let i = 0; i < l.team; i++) {
       // Bots take each other for friends by their names, so one that plays a person needs another kind of name.
       const name = `${l.trial.person && i === l.team - 1 ? 'Walker' : 'TestBot'}${++made}`
-      const b = startBot(build.program, name, home, world.port, ports[made - 1], { autoFood: false, autoChores: false, reconnectSeconds: 0, joinSeconds: 120, listenTo: ['TestPlayer'], ...l.trial.settings })
+      const b = startBot(build.program, name, home, world.port, ports[made - 1], { autoFood: false, autoChores: false, autoGear: false, reconnectSeconds: 0, joinSeconds: 120, listenTo: ['TestPlayer'], ...l.trial.settings })
       bots.push(b); l.bots.push(b)
       joined.push(until(`${name} joining`, 150, () => { if (b.exit !== undefined) throw new Error(`${name} ended: ${b.log.slice(-300)}`); return b.spawns() > 0 }))
       joined.at(-1).catch(() => {})

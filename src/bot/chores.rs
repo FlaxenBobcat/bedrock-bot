@@ -84,10 +84,17 @@ impl Chores {
     pub(super) fn is_careful(&self) -> bool {
         self.home.get().is_some()
     }
+
+    /// Takes nothing from around that place until this is dropped.
+    #[must_use = "it's over when this goes"]
+    pub(super) fn keep_off(&self, place: Pos) -> Away<'_> {
+        self.home.set(Some(place));
+        Away(&self.home)
+    }
 }
 
 /// Nothing is taken from around home until this is dropped.
-struct Away<'a>(&'a Cell<Option<Pos>>);
+pub(super) struct Away<'a>(&'a Cell<Option<Pos>>);
 
 impl Drop for Away<'_> {
     fn drop(&mut self) {
@@ -298,8 +305,7 @@ impl Bot {
     async fn restock(self: &Rc<Self>, home: Pos, token: Token, count: i32) -> Outcome<bool> {
         let before = self.count(token);
         let result = {
-            self.work.chores.home.set(Some(home));
-            let _away = Away(&self.work.chores.home);
+            let _away = self.work.chores.keep_off(home);
             self.now(format!("Looking for {} away from home", spaced(token)));
             self.travel(Goal::off(home, GROUNDS + 8.0), 2).await;
             let result = within(LONGEST, self.obtain(token, before + count)).await;

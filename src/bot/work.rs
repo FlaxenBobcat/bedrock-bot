@@ -143,6 +143,7 @@ pub struct Work {
     pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,
     pub(super) sentry: super::sentry::Memory,
+    pub(super) upgrade: super::upgrade::Memory,
     pub(super) backoff: super::backoff::Memory,
     pub(super) repairs: super::repair::Memory,
     pub(super) stumps: super::trees::Stumps,
@@ -339,6 +340,9 @@ impl Bot {
         }
         if !self.is_working() && !self.is_riding() {
             self.do_chores();
+        }
+        if !self.is_working() && !self.is_riding() {
+            self.improve_gear();
         }
         if self.is_working()
             && let Some(step) = self.watch_job()
