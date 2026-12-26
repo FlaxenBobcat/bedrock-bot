@@ -195,6 +195,18 @@ fn will_do(have: i32, needed: i32, is_exact: bool) -> bool {
     have >= needed || have > 0 && !is_exact
 }
 
+/// Which layer of a dig a block is in. As high as we can dig a whole face of while standing on its floor.
+fn layer(p: Pos) -> i32 {
+    const LAYER: i32 = 3;
+    p.y.div_euclid(LAYER)
+}
+
+/// The highest layer with a block that will do. A dig goes down a layer at a time: whoever takes what's in reach below
+/// digs a hole of their own, and then everyone has to climb and bridge their way across the holes.
+fn top_layer(cells: &[Pos], will_do: impl Fn(Pos) -> bool) -> Option<i32> {
+    cells.iter().fold(None, |top, &p| if top.is_none_or(|top| layer(p) > top) && will_do(p) { Some(layer(p)) } else { top })
+}
+
 /// Cuts a list down to the first so many, by some order. The rest is for later rounds.
 fn keep_first<T, K: Ord>(list: &mut Vec<T>, most: usize, order: impl Fn(&T) -> K) {
     if list.len() > most {
@@ -954,13 +966,16 @@ impl Bot {
         let is_afloat = self.digs_slowly();
         // What somebody stands on comes last: without it they'd fall, in a pit a long way.
         let held = self.under_others();
+        let top = top_layer(cells, |p| !held.contains(&p) && self.trouble_with(p) == Trouble::None);
         let in_reach = |p: Pos| {
-            let is_close = !is_afloat && !held.contains(&p) && self.distance_to(p) <= REACH - 0.4;
+            let is_close = !is_afloat && !held.contains(&p) && top.is_none_or(|top| layer(p) >= top) && self.distance_to(p) <= REACH - 0.4;
             is_close && self.trouble_with(p) == Trouble::None && self.keeps_footing(self.feet(), p) && self.view(p).is_ok()
         };
         let best = |only_reachable: bool| {
             let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
-            let key = |i: usize| ((held.contains(&cells[i]), trouble(i), Reverse(cells[i].y)), distance(me, middle(cells[i])));
+            // Of what's in reach the highest, and otherwise the nearest of the layer.
+            let height = |p: Pos| if only_reachable { p.y } else { layer(p) };
+            let key = |i: usize| ((held.contains(&cells[i]), trouble(i), Reverse(height(cells[i]))), distance(me, middle(cells[i])));
             (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).min_by(|&a, &b| {
                 let (a, b) = (key(a), key(b));
                 a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
@@ -1554,6 +1569,16 @@ mod tests {
         let many: Vec<(&str, u32)> = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].into_iter().map(|n| (n, 1)).collect();
         assert!(list(many).ends_with(", 1 h, 2 more kinds"));
         assert_eq!(list([]), "nothing");
+    }
+
+    #[test]
+    fn a_dig_goes_down_a_layer_at_a_time() {
+        let cells = [pos(0, 4, 0), pos(1, 8, 0), pos(2, 6, 0), pos(3, 9, 0)];
+        assert_eq!(top_layer(&cells, |_| true), Some(3));
+        assert_eq!(top_layer(&cells, |p| p.y < 9), Some(2), "the top one can't be got at yet");
+        assert_eq!(layer(pos(0, 8, 0)), layer(pos(0, 6, 0)));
+        assert_ne!(layer(pos(0, 0, 0)), layer(pos(0, -1, 0)));
+        assert_eq!(top_layer(&cells, |_| false), None);
     }
 
     #[test]
