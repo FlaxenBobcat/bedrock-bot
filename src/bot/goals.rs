@@ -37,16 +37,29 @@ pub enum Goal {
     Home,
     Meals,
     StoneTools,
-    SharedHome,
+    House,
     Unload,
     IronGear,
+    SharedHome,
     Larder,
     Stock,
     DiamondGear,
 }
 
-/// In the order that they matter.
-const LIST: [Goal; 9] = [Goal::Home, Goal::Meals, Goal::StoneTools, Goal::SharedHome, Goal::Unload, Goal::IronGear, Goal::Larder, Goal::Stock, Goal::DiamondGear];
+/// In the order that they matter. Beds and more chests come after iron gear: they take a lot of wood and stone, all of which
+/// goes faster with iron tools, and a bot in armour needn't stay in at night.
+const LIST: [Goal; 10] = [
+    Goal::Home,
+    Goal::Meals,
+    Goal::StoneTools,
+    Goal::House,
+    Goal::Unload,
+    Goal::IronGear,
+    Goal::SharedHome,
+    Goal::Larder,
+    Goal::Stock,
+    Goal::DiamondGear,
+];
 
 impl Goal {
     fn told(self) -> &'static str {
@@ -54,6 +67,7 @@ impl Goal {
             Goal::Home => "being home for the night",
             Goal::Meals => "getting something to eat at home",
             Goal::StoneTools => "stone tools and a sword",
+            Goal::House => "a house to begin with",
             Goal::SharedHome => "a home with a bed of its own",
             Goal::Unload => "putting things away at home",
             Goal::IronGear => "iron gear",
@@ -146,10 +160,10 @@ impl Bot {
         }
     }
 
-    /// The list as it is for us: the one who looks after the food for others does that first, and they don't at all.
+    /// The list as it is for us: the one who looks after the food for many others does that before its own gear, and they don't at all.
     fn goals_to_reach(&self) -> Vec<Goal> {
         let mut list = LIST.to_vec();
-        if self.cooks_for_others() {
+        if self.cooks_for_many() {
             list.retain(|&g| g != Goal::Larder);
             let first = list.iter().position(|&g| g == Goal::IronGear).unwrap_or(0);
             list.insert(first, Goal::Larder);
@@ -166,9 +180,10 @@ impl Bot {
         let has_home = self.home().is_some_and(|h| matches!(self.block_name(h), "" | "unknown") || is_chest(self.block_name(h)));
         match goal {
             // At night one walks about only with armour on.
-            Goal::Home => !self.is_night() || !self.is_poorly_equipped() || !has_home || !is_far(),
+            Goal::Home => !self.is_night() || !self.is_poorly_equipped() || !has_home || !is_far() || self.works_at_night(),
             Goal::Meals => !has_home || !self.should_eat_at_home(),
             Goal::StoneTools => has("stone", &["pickaxe", "axe", "sword"]),
+            Goal::House => has_home,
             Goal::SharedHome => has_home && self.has_place_at_home(),
             Goal::Unload => !has_home || self.loot(None).len() < LOADED,
             Goal::IronGear => self.gear_missing("iron", "iron").is_empty(),
@@ -176,6 +191,17 @@ impl Bot {
             Goal::Stock => !has_home || !self.has_chores(),
             Goal::DiamondGear => self.gear_missing("diamond", "diamond").is_empty(),
         }
+    }
+
+    /// Whether we're on our own and still working towards a home and iron gear: what's only nice to have can wait until then.
+    pub(super) fn has_no_time_yet(&self) -> bool {
+        self.life.on_its_own.get() && [Goal::House, Goal::IronGear].into_iter().any(|g| !self.is_reached(g))
+    }
+
+    /// Whether to go on through the night without armour: on our own, with the tools to mine iron, and no iron gear yet.
+    pub(super) fn works_at_night(&self) -> bool {
+        let is_resting = self.work.goals.rests.borrow().get(&Goal::IronGear).is_some_and(|&until| until > self.tick.get());
+        self.life.on_its_own.get() && !is_resting && self.is_poorly_equipped() && self.is_reached(Goal::StoneTools) && !self.is_reached(Goal::IronGear)
     }
 
     /// On its own and with nothing to do, starts on the next goal. Called every tick that there's no job. Returns whether
@@ -199,12 +225,14 @@ impl Bot {
         if !is_idle || !is_fit || self.world.borrow().dimension != 0 {
             return true;
         }
-        let Some(goal) = first_open(&self.goals_to_reach(), &memory.rests.borrow(), tick, |g| self.is_reached(g)) else {
+        // Down in the rock the night makes no difference, and waiting for the day takes longer than dying does.
+        let list = if self.works_at_night() && self.is_night() { vec![Goal::IronGear] } else { self.goals_to_reach() };
+        let Some(goal) = first_open(&list, &memory.rests.borrow(), tick, |g| self.is_reached(g)) else {
             // Everything's done: there's always something to do about home.
             return false;
         };
         // Without armour the night is for sleeping, or for sitting it out.
-        if goal != Goal::Home && self.is_night() && self.is_poorly_equipped() {
+        if !matches!(goal, Goal::Home | Goal::IronGear) && self.is_night() && self.is_poorly_equipped() {
             return true;
         }
         let label = format!("working on {}", goal.told());
@@ -233,7 +261,7 @@ impl Bot {
 
     /// Whether we've come to look after the food, with nothing to eat at home, while we're on something that can wait.
     fn is_needed_at_the_stove(&self, goal: Goal) -> bool {
-        let can_wait = matches!(goal, Goal::IronGear | Goal::Stock | Goal::DiamondGear);
+        let can_wait = matches!(goal, Goal::Stock | Goal::DiamondGear) || goal == Goal::IronGear && self.cooks_for_many();
         can_wait && self.cooks_for_others() && !self.has_meals_at_home() && {
             let rests = self.work.goals.rests.borrow();
             rests.get(&Goal::Larder).is_none_or(|&until| until <= self.tick.get())
@@ -245,7 +273,8 @@ impl Bot {
             Goal::Home => return self.go_to_chests().await,
             Goal::Meals => return self.eat_at_home().await,
             Goal::Larder => return self.fill_larder().await,
-            Goal::SharedHome => return self.settle_in().await,
+            Goal::House => return self.settle_in(true).await,
+            Goal::SharedHome => return self.settle_in(false).await,
             Goal::Stock => return self.help_at_home().await,
             Goal::Unload => {
                 self.go_to_chests().await?;
@@ -277,7 +306,7 @@ mod tests {
         let none = BTreeMap::new();
         let true_ones = |all: &'static [Goal]| move |g: Goal| all.contains(&g);
         assert_eq!(first_open(&LIST, &none, 0, true_ones(&[Goal::Home, Goal::Meals])), Some(Goal::StoneTools));
-        assert_eq!(first_open(&LIST, &none, 0, true_ones(&[Goal::Home, Goal::Meals, Goal::StoneTools, Goal::Unload])), Some(Goal::SharedHome));
+        assert_eq!(first_open(&LIST, &none, 0, true_ones(&[Goal::Home, Goal::Meals, Goal::StoneTools, Goal::Unload])), Some(Goal::House));
         // One that was reached before and isn't any more has its turn again.
         assert_eq!(first_open(&LIST, &none, 0, |g| g != Goal::StoneTools), Some(Goal::StoneTools));
         assert_eq!(first_open(&LIST, &none, 0, |_| true), None);
@@ -287,7 +316,7 @@ mod tests {
     fn what_came_to_nothing_waits() {
         let rests = BTreeMap::from([(Goal::StoneTools, 100)]);
         let is_true = |g| matches!(g, Goal::Home | Goal::Meals);
-        assert_eq!(first_open(&LIST, &rests, 50, is_true), Some(Goal::SharedHome));
+        assert_eq!(first_open(&LIST, &rests, 50, is_true), Some(Goal::House));
         assert_eq!(first_open(&LIST, &rests, 100, is_true), Some(Goal::StoneTools));
     }
 

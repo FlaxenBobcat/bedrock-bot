@@ -49,6 +49,14 @@ const GATHERING: u32 = 100;
 const BED_TIME: u32 = 6000;
 /// So many build the house first, and the others begin with the bunkhouse.
 const AT_THE_HOUSE: usize = 3;
+/// On our own account, one builds the house for so many.
+const EACH_BUILDS_FOR: usize = 4;
+/// The logs that a house takes with all that's in it, and the least that one of us brings along.
+const HOUSE_LOGS: i32 = 32;
+const FEWEST_LOGS: i32 = 12;
+/// Trees this near are worth felling before we set off, for no longer than so many ticks.
+const TREES_NEARBY: f64 = 32.0;
+const WOOD_TIME: u32 = 2400;
 /// Double chests in the row, to begin with and at most. With fewer free slots than this in all of them, there's one more.
 const PAIRS: i32 = 4;
 const MOST_PAIRS: i32 = 6;
@@ -313,6 +321,11 @@ impl Drop for Founder {
     }
 }
 
+/// How many of so many build the house, when nobody told them to.
+fn builders_of(members: usize) -> usize {
+    members.div_ceil(EACH_BUILDS_FOR).clamp(1, AT_THE_HOUSE)
+}
+
 impl Bot {
     /// Goes to within so many blocks of a spot, on the ground there, however high that is. One that turns out to be in the
     /// water isn't worth the swim.
@@ -466,17 +479,35 @@ impl Bot {
         bed.is_none_or(|c| self.kind(c[0]).is_none_or(|k| k.name == "bed"))
     }
 
-    /// Settles in a home without being told to.
-    pub(super) async fn settle_in(self: &Rc<Self>) -> Outcome {
+    /// Settles in a home without being told to. `is_house_only`: a few of us build the house, the rest is for later.
+    pub(super) async fn settle_in(self: &Rc<Self>, is_house_only: bool) -> Outcome {
         if self.household().is_none() {
             let (me, at) = (self.life.player(), self.ground_spot());
             let (size, own) = (self.life.settings.home_size.clamp(1, LARGEST), self.home_in_sight());
             self.change_homes(|all| all.join(&me, at, size, own.map(|c| [c.x, c.y, c.z])))?;
         }
-        self.settle().await
+        if is_house_only { self.begin_home().await } else { self.settle().await }
+    }
+
+    /// The house of a new home, with its chest, table and furnaces. It's small, so more than a few of us would mostly wait for
+    /// each other: the others go on with their own goals, and move in when it stands.
+    async fn begin_home(self: &Rc<Self>) -> Outcome {
+        wait(GATHERING).await;
+        let Some(home) = self.household() else { return GiveUp::because("I have no home with the others any more") };
+        let (me, members) = (self.life.player(), &home.members);
+        let is_builder = members.iter().take(builders_of(members.len())).any(|m| *m.name == *me);
+        let stands = home.house.map(place_of).is_some_and(|h| self.chest_in(h).is_some_and(|c| self.block_name(c) == "chest"));
+        if !is_builder && !stands && home.chest.is_none() {
+            return GiveUp::because("the others are building our house");
+        }
+        let home = self.settled_home().await?;
+        let Some(origin) = home.house.map(place_of) else { return self.settle().await };
+        self.raise(Shape::Base, origin).await?;
+        self.move_into(&home, origin)
     }
 
     async fn settle(self: &Rc<Self>) -> Outcome {
+        wait(GATHERING).await;
         let home = self.settled_home().await?;
         let me = self.life.player();
         let number = home.members.iter().position(|m| *m.name == *me).unwrap_or(0);
@@ -525,11 +556,16 @@ impl Bot {
 
     /// Our home, once it's settled where everything goes. One of us finds the place, and the others come along.
     async fn settled_home(self: &Rc<Self>) -> Outcome<Household> {
-        wait(GATHERING).await;
+        let mut has_wood = false;
         loop {
             let Some(home) = self.household() else { return GiveUp::because("I have no home with the others any more") };
             if home.laid_out {
                 return Ok(home);
+            }
+            if !has_wood && home.chest.is_none() {
+                has_wood = true;
+                self.bring_wood(&home).await;
+                continue;
             }
             if let Some(_founder) = Founder::take(self.life.settings.server(), home.id) {
                 // The one before us may have been done just now.
@@ -546,6 +582,27 @@ impl Bot {
             }
             wait(40).await;
         }
+    }
+
+    /// Fells our share of the wood for a new home while there are trees about: where it's to stand there may be none, and
+    /// going back for it takes minutes.
+    async fn bring_wood(self: &Rc<Self>, home: &Household) {
+        let builders = if self.goal().is_some() { builders_of(home.members.len()) } else { home.members.len().max(1) };
+        let share = (HOUSE_LOGS / builders as i32).max(FEWEST_LOGS);
+        let me = self.position.get();
+        let is_wood = |name: &str| name.ends_with("_log") && !name.starts_with("stripped_");
+        let nearest = self.world.borrow().find(|k| is_wood(k.name), me, 1).first().copied();
+        let Some((tree, away)) = nearest else { return };
+        // All of one kind, as the walls are.
+        let kind = self.block_name(tree);
+        let short = share - self.count(kind) - self.count("planks") / 4;
+        if away > TREES_NEARBY || short <= 0 || self.is_night() && self.is_poorly_equipped() {
+            return;
+        }
+        let _ = within(WOOD_TIME, self.obtain(kind, self.count(kind) + short)).await;
+        self.mover.stop();
+        self.close_screen();
+        self.pack_up().await;
     }
 
     async fn find_place(self: &Rc<Self>, home: &Household) -> Outcome {

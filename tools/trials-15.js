@@ -55,6 +55,22 @@ const homecook = {
   }
 }
 
+const fromNothing = (team) => ({
+  about: `${team > 1 ? `${team} bots` : 'A bot'} on ordinary land with nothing and no orders: full iron and a home with a bed for each. The score is the seconds until then`,
+  land: true, long: true, most: 1, seconds: 3600, team, together: true, settings: { autoFood: true, autoChores: true }, world: { time: 0, rules: { domobspawning: true, dodaylightcycle: true } },
+  order: async (c) => { c.from = Date.now(); c.when = {}; await Promise.all(c.bots.map(b => b.order('goals', 'on'))) },
+  check: async (c) => {
+    const reached = (what) => { c.when[what] ||= Math.round((Date.now() - c.from) / 1000) }
+    for (const b of c.bots) {
+      const w = (await c.player(b)).worn
+      if (Object.entries(KINDS).every(([s, k]) => /^(iron|diamond)_/.test(w[s]?.id || '') && w[s].id.endsWith(k))) reached(`iron ${b.name}`)
+      if (b.log.includes('Reached a goal of mine: a home with a bed')) reached(`home ${b.name}`)
+    }
+    const n = Object.keys(c.when).length
+    return { ok: n === 2 * team, note: JSON.stringify(c.when), score: Math.max(0, ...Object.values(c.when)) }
+  }
+})
+
 module.exports = {
   ironone: iron(1),
   ironfive: iron(5),
@@ -114,10 +130,7 @@ module.exports = {
     order: async (c) => { await c.order('goto', ...c.at(8, 0, 0)) },
     check: async (c) => { const p = await c.bot.state(); const far = Math.abs(p.position.x - c.at(8, 0, 0)[0]); return { ok: far < 2, note: `${far} blocks to go` } }
   },
-  goaliron: {
-    about: 'A bot on ordinary land with a home chest, nothing in its bag and no orders gets full iron by itself',
-    land: true, long: true, most: 1, seconds: 1800, settings: { autoFood: true, autoChores: true }, world: { time: 0 },
-    order: async (c) => { await c.order('goals', 'on') },
-    check: async (c) => { const w = (await c.player()).worn; const n = Object.entries(KINDS).filter(([s, k]) => w[s]?.id === `iron_${k}`).length; return { ok: n === 4, note: `${n} of 4 worn` } }
-  }
+  // One bot, and three together: how long from nothing to a home with a bed and full iron for each of them.
+  goaliron: fromNothing(1),
+  goalthree: fromNothing(3)
 }
