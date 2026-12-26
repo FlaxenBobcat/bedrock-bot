@@ -146,10 +146,10 @@ impl Bot {
         }
     }
 
-    /// The list as it is for us: the one who looks after the food at home does that first, and the others don't at all.
+    /// The list as it is for us: the one who looks after the food for others does that first, and they don't at all.
     fn goals_to_reach(&self) -> Vec<Goal> {
         let mut list = LIST.to_vec();
-        if self.is_cook() {
+        if self.cooks_for_others() {
             list.retain(|&g| g != Goal::Larder);
             let first = list.iter().position(|&g| g == Goal::IronGear).unwrap_or(0);
             list.insert(first, Goal::Larder);
@@ -234,7 +234,7 @@ impl Bot {
     /// Whether we've come to look after the food, with nothing to eat at home, while we're on something that can wait.
     fn is_needed_at_the_stove(&self, goal: Goal) -> bool {
         let can_wait = matches!(goal, Goal::IronGear | Goal::Stock | Goal::DiamondGear);
-        can_wait && self.is_cook() && !self.has_meals_at_home() && {
+        can_wait && self.cooks_for_others() && !self.has_meals_at_home() && {
             let rests = self.work.goals.rests.borrow();
             rests.get(&Goal::Larder).is_none_or(|&until| until <= self.tick.get())
         }

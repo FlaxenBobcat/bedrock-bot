@@ -38,6 +38,11 @@ impl Bot {
         self.cook_at_home().is_some_and(|name| *name == *self.life.player())
     }
 
+    /// Living alone, it's no more pressing than anything else.
+    pub(super) fn cooks_for_others(&self) -> bool {
+        self.is_cook() && self.household().is_some_and(|h| h.members.len() > 1)
+    }
+
     /// Somebody else sees to the food.
     pub(super) fn has_cook(&self) -> bool {
         self.cook_at_home().is_some_and(|name| *name != *self.life.player())
