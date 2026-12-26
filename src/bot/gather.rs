@@ -8,16 +8,18 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
-use super::bag::{food_points, is_put_by, spaced, weapon_score};
+use super::bag::{food_points, is_put_by, lasting, spaced, weapon_score};
 use super::claims::{TAKEN, is_shared_out};
+use super::craft::stack_size;
 use super::entities::{Entity, LONG_AGO};
 use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
 use super::hands::{PLACE_SLOT, REACH, side_facing};
 use super::light::is_underground;
 use super::mine::{Shaft, is_buried};
-use super::planner::{self, Act, Blocked, CROPS, Means, PlanStep, Sight, Token, Way, crop, fits, is_animal, tries_for};
+use super::planner::{self, Act, Blocked, CROPS, Means, PlanStep, Sight, Token, Way, crop, fits, is_animal, is_log, is_planks, tries_for};
 use super::script::{Step, turn, until, wait};
+use super::stores::away;
 use super::travel::apart;
 use super::walk::{distance, flat, middle};
 use super::work::{GiveUp, Outcome};
@@ -166,6 +168,22 @@ impl Drop for Errand<'_> {
     fn drop(&mut self) {
         self.sparing.set(self.before);
     }
+}
+
+/// What we take from the chests at home when we make something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Parts {
+    /// Only what it's made of.
+    Ingredients,
+    /// The thing itself too, if it's no tool or armour.
+    Anything,
+    /// Tools and armour as well.
+    Gear,
+}
+
+/// Things that wear out.
+fn is_gear(name: &str) -> bool {
+    stack_size(name) == 1 && !name.ends_with("bucket") && !name.ends_with("bed")
 }
 
 /// How far the nearest of each kind of block is, roughly.
@@ -505,9 +523,13 @@ impl Bot {
 
     pub fn plan_for(&self, targets: &[(Token, i32)], blocked: &Blocked) -> Result<Vec<PlanStep>, String> {
         let planner = self.planner().ok_or("I have not learned the recipes yet")?;
+        planner.plan(targets, &self.means(blocked))
+    }
+
+    fn means(&self, blocked: &Blocked) -> Means {
         let sight = self.sight();
         let water = sight.blocks.get("water").copied().filter(|&d| d <= 64.0);
-        let means = Means {
+        Means {
             have: self.belongings_in_use(),
             sight,
             water,
@@ -515,8 +537,63 @@ impl Bot {
             table: self.near_table().is_some(),
             furnaces: self.near_furnaces().len() as i32,
             blocked: blocked.clone(),
+        }
+    }
+
+    /// What the chests at home have for these targets, if it's worth going there for it. `use_for`: what comes out of them.
+    pub(super) fn parts_at_home(&self, targets: &[(Token, i32)], use_for: Parts) -> Vec<(&'static str, i32)> {
+        /// So far we go for what's quickly dug anywhere, for the rest, and in the middle of something else.
+        const COMMON: f64 = 48.0;
+        const FAR: f64 = 200.0;
+        const ERRAND: f64 = 32.0;
+        let memory = &self.work.gather;
+        // Working for the chests, we'd only carry things round in a circle.
+        let is_for_chests = memory.farming.get() || self.work.chores.is_careful() || memory.field.get().is_some();
+        let Some(home) = self.home() else { return Vec::new() };
+        let trip = away(self.feet(), home);
+        if !self.life.settings.auto_store || is_for_chests || self.is_home_elsewhere() || trip > if memory.is_sparing() { ERRAND } else { FAR } {
+            return Vec::new();
+        }
+        let Some(planner) = self.planner() else { return Vec::new() };
+        let is_for_us = |name: &'static str| {
+            let is_quickly_dug = is_common(name) || is_log(name) || is_planks(name);
+            (trip <= COMMON || !is_quickly_dug)
+                // Tools may be worn, and only the server knows how much.
+                && (use_for == Parts::Gear || !is_gear(name))
+                && (use_for != Parts::Ingredients || !targets.iter().any(|t| fits(t.0, name)))
         };
-        planner.plan(targets, &means)
+        let mut stock: Vec<(&'static str, i32)> = Vec::new();
+        for chest in self.chests_at_home().iter().filter(|c| self.is_open_to_us(c)) {
+            for (name, pile) in &chest.items {
+                let name = lasting(name);
+                match stock.iter_mut().find(|s| s.0 == name) {
+                    Some(s) => s.1 += pile.count,
+                    None if is_for_us(name) => stock.push((name, pile.count)),
+                    None => {}
+                }
+            }
+        }
+        if stock.is_empty() { stock } else { planner.from_stock(targets, &self.means(&Blocked::default()), stock) }
+    }
+
+    /// Gets those out of the chests. It's no matter if that fails: then we get everything from scratch.
+    pub(super) async fn fetch_parts(self: &Rc<Self>, targets: &[(Token, i32)], use_for: Parts) {
+        let mut parts = self.parts_at_home(targets, use_for);
+        if parts.is_empty() {
+            return;
+        }
+        let list: Vec<String> = parts.iter().map(|(name, n)| format!("{n} {}", spaced(name))).collect();
+        self.log(format!("The chests at home have {}", list.join(", ")));
+        if let Err(why) = self.go_to_chests().await {
+            return self.log(format!("Not from the chests: {why}"));
+        }
+        if self.bag.free_slots() <= parts.len() {
+            self.put_away(None).await;
+            parts = self.parts_at_home(targets, use_for);
+        }
+        for (name, n) in parts {
+            self.take_from_stock(name, n).await;
+        }
     }
 
     /// The same. With a furnace needed anyway, what raw food we have goes in as well.
@@ -533,7 +610,17 @@ impl Bot {
     pub fn explain(&self, token: Token, count: i32) -> Result<String, String> {
         match self.plan_for(&[(token, self.count(token) + count)], &Blocked::default()) {
             Ok(steps) => Ok(planner::describe(&steps)),
-            Err(why) => Err(format!("I can't get {}: {why}.", spaced(token))),
+            Err(why) => {
+                // Perhaps with what's in the chests.
+                let targets = [(token, self.count(token) + count)];
+                let parts = self.parts_at_home(&targets, Parts::Ingredients);
+                let mut means = self.means(&Blocked::default());
+                means.have.extend(&parts);
+                match self.planner().filter(|_| !parts.is_empty()).and_then(|p| p.plan(&targets, &means).ok()) {
+                    Some(steps) => Ok(format!("take what the chests have; {}", planner::describe(&steps))),
+                    None => Err(format!("I can't get {}: {why}.", spaced(token))),
+                }
+            }
         }
     }
 
@@ -563,6 +650,9 @@ impl Bot {
         if is_first {
             memory.ordered.replace(targets.iter().map(|t| t.0).collect());
         }
+        // A building and our own errands can do with the very thing. Who is told to get some wants more than there is.
+        let is_ours = memory.is_sparing() || memory.dressing.get() || !self.work.needed.borrow().is_empty();
+        self.fetch_parts(&targets, if memory.dressing.get() { Parts::Gear } else if is_ours { Parts::Anything } else { Parts::Ingredients }).await;
         let mut blocked = Blocked::default();
         let mut last = None;
         let (mut stalls, mut failures) = (0, 0);

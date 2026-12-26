@@ -220,7 +220,7 @@ impl Bot {
     }
 
     /// Whether we could go to it now.
-    fn is_open_to_us(&self, chest: &Chest) -> bool {
+    pub(super) fn is_open_to_us(&self, chest: &Chest) -> bool {
         chest.dimension == self.world.borrow().dimension && self.may_go(chest.pos()) && !chest.blocks().all(|p| self.is_shut(p))
     }
 
