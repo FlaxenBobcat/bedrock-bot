@@ -61,6 +61,9 @@ pub struct Report {
     pub guarding: Option<String>,
     pub duel: Option<String>,
     pub skilled: bool,
+    /// Whether it works on goals of its own, and the one it's on.
+    pub on_its_own: bool,
+    pub goal: Option<&'static str>,
     pub roster: Vec<String>,
     pub position: Option<Place>,
     /// 0 the overworld, 1 the Nether, 2 the End.
@@ -178,6 +181,8 @@ impl Bot {
             guarding: plans.ward,
             duel: self.duel_with(),
             skilled: self.is_skilled.get(),
+            on_its_own: self.life.on_its_own.get(),
+            goal: self.goal(),
             roster: names,
             position: Some(feet_of(me).into()),
             dimension: self.world.borrow().dimension,

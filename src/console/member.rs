@@ -298,6 +298,9 @@ pub struct Brief {
     position: Option<Place>,
     dimension: Option<i32>,
     skilled: Option<bool>,
+    /// Whether it works on goals of its own, and the one it's on.
+    on_its_own: Option<bool>,
+    goal: Option<&'static str>,
     warnings: Vec<Warning>,
     current: Option<JobBrief>,
     queue: Vec<JobBrief>,
@@ -352,6 +355,8 @@ impl Member {
             position: here.and_then(|r| r.position),
             dimension: here.map(|r| r.dimension),
             skilled: here.map(|r| r.skilled),
+            on_its_own: here.map(|r| r.on_its_own),
+            goal: here.and_then(|r| r.goal),
             warnings: here.map(|r| warnings(r, r.stuck || stands_still)).unwrap_or_default(),
             current: s.current.as_ref().map(job),
             queue: s.due.iter().chain(&s.queue).map(job).collect(),

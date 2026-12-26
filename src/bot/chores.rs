@@ -55,6 +55,8 @@ const FRUITLESS: Duration = Duration::from_secs(1800);
 
 /// What the chests should never be short of: with fewer than so many, we get so many more.
 const BASICS: [(Token, i32, i32); 3] = [("log", 32, 32), ("cobblestone", 64, 64), ("torch", 16, 32)];
+/// And for those who work on goals of their own.
+const FOR_GEAR: [(Token, i32, i32); 2] = [("coal", 16, 32), ("iron_ingot", 32, 32)];
 /// With so many torches there are, we go looking for dark spots.
 const SOME_TORCHES: i32 = 4;
 
@@ -66,6 +68,17 @@ enum Chore {
     Light,
     /// What to get, and how many.
     Restock(Token, i32),
+}
+
+impl Chore {
+    fn told(self) -> String {
+        match self {
+            Chore::Repair => "repairing its gear".to_owned(),
+            Chore::Harvest => "harvesting the crops at home".to_owned(),
+            Chore::Light => "looking for dark spots at home".to_owned(),
+            Chore::Restock(token, _) => format!("getting more {} for the chests", spaced(token)),
+        }
+    }
 }
 
 /// What a bot remembers about its chores.
@@ -201,32 +214,12 @@ impl Bot {
         }
         let place = Place { server: self.life.settings.server(), dimension: self.world.borrow().dimension, home };
         let Some(chore) = self.next_chore(&place) else { return };
-        let label = match chore {
-            Chore::Repair => "repairing its gear".to_owned(),
-            Chore::Harvest => "harvesting the crops at home".to_owned(),
-            Chore::Light => "looking for dark spots at home".to_owned(),
-            Chore::Restock(token, _) => format!("getting more {} for the chests", spaced(token)),
-        };
+        let label = chore.told();
         let from = self.feet();
         self.start_job(label, true, move |bot| {
             let place = place.clone();
             async move {
-                let Some(claim) = Claim::take(place, chore) else { return Ok(()) };
-                let result = match chore {
-                    Chore::Repair => bot.repair_unasked().await,
-                    Chore::Harvest => bot.harvest_home(home).await,
-                    Chore::Light => bot.light_home(&claim.place).await,
-                    Chore::Restock(token, count) => bot.restock(home, token, count).await,
-                };
-                claim.rest.set(match result {
-                    // The next bot has gear of its own to see to.
-                    _ if chore == Chore::Repair => Duration::ZERO,
-                    Ok(true) => DONE,
-                    _ => FRUITLESS,
-                });
-                if let Err(why) = result {
-                    bot.log(format!("That chore will have to wait: {why}"));
-                }
+                bot.do_chore(place, chore).await;
                 // Back to where we were left.
                 if apart(bot.feet(), from) > 4.0 {
                     bot.tread(Goal::near(from, 2.0, 3)).await;
@@ -235,6 +228,47 @@ impl Bot {
                 Ok(())
             }
         });
+    }
+
+    async fn do_chore(self: &Rc<Self>, place: Place, chore: Chore) {
+        let home = place.home;
+        let Some(claim) = Claim::take(place, chore) else { return };
+        let result = match chore {
+            Chore::Repair => self.repair_unasked().await,
+            Chore::Harvest => self.harvest_home(home).await,
+            Chore::Light => self.light_home(&claim.place).await,
+            Chore::Restock(token, count) => self.restock(home, token, count).await,
+        };
+        claim.rest.set(match result {
+            // The next bot has gear of its own to see to.
+            _ if chore == Chore::Repair => Duration::ZERO,
+            Ok(true) => DONE,
+            _ => FRUITLESS,
+        });
+        if let Err(why) = result {
+            self.log(format!("That chore will have to wait: {why}"));
+        }
+    }
+
+    /// The chore that's next at home, for a bot that works on goals of its own, wherever it is now.
+    fn chore_at_home(&self) -> Option<(Place, Chore)> {
+        let home = self.home().filter(|_| self.life.settings.auto_chores)?;
+        let place = Place { server: self.life.settings.server(), dimension: self.world.borrow().dimension, home };
+        self.next_chore(&place).map(|chore| (place, chore))
+    }
+
+    pub(super) fn has_chores(&self) -> bool {
+        self.chore_at_home().is_some()
+    }
+
+    /// Goes home and does the next chore there.
+    pub(super) async fn help_at_home(self: &Rc<Self>) -> Outcome {
+        self.go_to_chests().await?;
+        if let Some((place, chore)) = self.chore_at_home() {
+            self.now(chore.told());
+            self.do_chore(place, chore).await;
+        }
+        Ok(())
     }
 
     fn next_chore(&self, place: &Place) -> Option<Chore> {
@@ -254,7 +288,9 @@ impl Bot {
             let chore = Chore::Restock(token, more);
             (in_chests(token) < low && best_for(name, &chests, place.home).is_some() && is_open(place, chore)).then_some(chore)
         };
-        BASICS.iter().find_map(is_wanted)
+        // One that's on its own gets what everyone's gear is made of as well.
+        let metals = if self.life.on_its_own.get() { &FOR_GEAR[..] } else { &[] };
+        BASICS.iter().chain(metals).find_map(is_wanted)
     }
 
     fn fields_of(home: Pos) -> Cuboid {

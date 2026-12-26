@@ -406,6 +406,8 @@ pub struct Life {
     pub home: Cell<Option<Pos>>,
     /// Orders came from the panel: that's where the answers go too, rather than into the game's chat.
     pub quiet: Cell<bool>,
+    /// Whether we work on goals of our own when there are no orders.
+    pub on_its_own: Cell<bool>,
     /// The last order was to stop, so we do no chores until the next one.
     pub stays_put: Cell<bool>,
     pub last_reply: RefCell<String>,
@@ -443,6 +445,7 @@ impl Life {
             own: RefCell::default(),
             walls: Walls::default(),
             quiet: Cell::default(),
+            on_its_own: Cell::new(super::goals::is_on(&settings.folder)),
             stays_put: Cell::default(),
             asked: RefCell::default(),
             last_reply: RefCell::default(),

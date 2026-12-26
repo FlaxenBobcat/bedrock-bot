@@ -1126,13 +1126,15 @@ impl Bot {
                 .retain(|&(p, w)| !self.state_at(p).is_some_and(|s| todo::is_done(w, s)) && todo::needs(w).is_some_and(|n| !without.contains(n.0)));
             let have = |w: u16| todo::needs(w).is_some_and(|n| self.count(n.0) > 0);
             let me = self.position.get();
-            let ready = pending.iter().enumerate().filter(|(_, c)| have(c.1) && self.has_support(c.0, c.1));
+            // On top of one that has to wait, a block would shut that in.
+            let is_open = |c: &(Pos, u16)| !pending.iter().any(|b| b.0 == pos(c.0.x, c.0.y - 1, c.0.z) && kind_of(b.1).bulk);
+            let ready = pending.iter().enumerate().filter(|(_, c)| have(c.1) && self.has_support(c.0, c.1) && is_open(c));
             let next = ready.min_by(|a, b| {
                 let (a, b) = (a.1, b.1);
                 todo::rank(a.0, a.1).cmp(&todo::rank(b.0, b.1)).then(distance(me, middle(a.0)).total_cmp(&distance(me, middle(b.0))))
             });
             let Some((i, _)) = next else {
-                let lowest = pending.iter().filter(|c| have(c.1)).min_by_key(|c| todo::rank(c.0, c.1)).copied();
+                let lowest = pending.iter().filter(|c| have(c.1) && is_open(c)).min_by_key(|c| todo::rank(c.0, c.1)).copied();
                 props += 1;
                 if let Some((p, wanted)) = lowest.filter(|_| props <= MOST_PROPS)
                     && self.prop_up(p, wanted).await

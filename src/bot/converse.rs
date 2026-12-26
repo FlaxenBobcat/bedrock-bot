@@ -372,6 +372,7 @@ impl Bot {
     fn doing(&self) -> String {
         let task = self.describe_task();
         let now = match self.job_label().filter(|_| !self.is_dead.get()) {
+            Some(job) if self.goal().is_some() => format!("I'm {job}, one of my own goals. {task}."),
             Some(job) => format!("Job: {job}. {task}."),
             None => format!("{task}."),
         };
@@ -382,6 +383,9 @@ impl Bot {
     }
 
     fn why_stopped(&self) -> String {
+        if let Some(goal) = self.why_this_goal() {
+            return goal;
+        }
         if self.is_working() || !self.course.is_idle() || self.course.following().is_some() {
             return format!("I haven't stopped. {}", self.doing());
         }
