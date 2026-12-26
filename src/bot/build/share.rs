@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::parts::Part;
+use super::supply::{self, Job};
 use crate::game::cuboid::Cuboid;
 use crate::proto::Pos;
 
@@ -18,6 +19,9 @@ struct Site {
     digs: Vec<Dig>,
     /// Ground where something of somebody's stands.
     taken: Vec<usize>,
+    /// Who does something else for the others just now, and until when nobody needs to look into a job.
+    helpers: Vec<(String, Job)>,
+    rests: Vec<(Job, Instant)>,
 }
 
 struct Piece {
@@ -81,12 +85,18 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
     } else {
         let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, ground: p.clear, left: left.get(i).copied().unwrap_or(1), done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), taken: Vec::new() });
+        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), taken: Vec::new(), helpers: Vec::new(), rests: Vec::new() });
     }
     share
 }
 
 impl Site {
+    fn is_open(&self, job: Job, now: Instant) -> bool {
+        let left = self.pieces.iter().filter(|p| !p.done).map(|p| p.left).sum();
+        let at_it = self.helpers.iter().filter(|h| h.1 == job).count();
+        at_it < supply::hands_for(self.builders.len(), left) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
+    }
+
     /// The first piece on some ground that isn't done.
     fn next_on(&self, tile: usize) -> Option<usize> {
         self.pieces.iter().position(|p| p.tile == tile && !p.done)
@@ -228,6 +238,27 @@ impl Share {
         self.with(|site| site.pieces[piece].done)
     }
 
+    pub fn builders(&self) -> usize {
+        self.with(|site| site.builders.len())
+    }
+
+    /// Whether some job beside the building is open.
+    pub fn is_job_open(&self) -> bool {
+        self.with(|site| Job::ALL.iter().any(|&job| site.is_open(job, Instant::now())))
+    }
+
+    /// Takes a job if it's open. Until the result is dropped, nobody counts on us to build.
+    pub fn take_on(&self, job: Job) -> Option<Shift> {
+        self.with(|site| {
+            if !site.is_open(job, Instant::now()) || site.helpers.iter().any(|h| h.0 == self.name) {
+                return None;
+            }
+            site.helpers.push((self.name.clone(), job));
+            let tile = site.builders.iter_mut().find(|b| b.0 == self.name).and_then(|b| b.1.take());
+            Some(Shift { what: self.what.clone(), name: self.name.clone(), job, tile })
+        })
+    }
+
     pub fn is_all_done(&self) -> bool {
         self.with(|site| site.pieces.iter().all(|p| p.done))
     }
@@ -241,6 +272,43 @@ impl Share {
     pub fn taken(&self) -> Vec<usize> {
         self.with(|site| site.taken.clone())
     }
+}
+
+/// One of us at a job for the others.
+pub struct Shift {
+    what: String,
+    name: String,
+    job: Job,
+    /// The ground we were on.
+    tile: Option<usize>,
+}
+
+impl Shift {
+    /// Ends it, with nobody needed for the job in the next so many seconds.
+    pub fn rest(self, seconds: u64) {
+        if let Some(site) = at_work().iter_mut().find(|s| s.what == self.what) {
+            site.rests.retain(|r| r.0 != self.job);
+            site.rests.push((self.job, Instant::now() + Duration::from_secs(seconds)));
+        }
+    }
+}
+
+impl Drop for Shift {
+    fn drop(&mut self) {
+        if let Some(site) = at_work().iter_mut().find(|s| s.what == self.what) {
+            site.helpers.retain(|h| h.0 != self.name);
+            if let Some(me) = site.builders.iter_mut().find(|b| b.0 == self.name) {
+                me.1 = self.tile;
+            }
+        }
+    }
+}
+
+/// Whether others see to the chests at the site where this bot builds, so that it needn't make any.
+pub fn has_chests_made(name: &str) -> bool {
+    let all = at_work();
+    let is_ours = |s: &&Site| s.builders.iter().any(|b| b.0 == name);
+    all.iter().find(is_ours).is_some_and(|s| s.helpers.iter().any(|h| h.1 == Job::Chests) && !s.helpers.iter().any(|h| h.0 == name))
 }
 
 impl Drop for Share {
