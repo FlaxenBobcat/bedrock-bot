@@ -209,7 +209,7 @@ impl Bot {
     }
 
     /// Makes something if that only takes crafting. Returns whether it did.
-    async fn make_from_bag(self: &Rc<Self>, thing: Token) -> Outcome<bool> {
+    pub(super) async fn make_from_bag(self: &Rc<Self>, thing: Token) -> Outcome<bool> {
         let Ok(plan) = self.plan_for(&[(thing, self.count(thing) + 1)], &Blocked::default()) else { return Ok(false) };
         if !plan.iter().all(|s| matches!(s.act, Act::Craft(_))) {
             return Ok(false);

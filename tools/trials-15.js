@@ -89,6 +89,23 @@ module.exports = {
       return { ok, note: `food ${p.food}, sword, pickaxe, cobblestone ${has.join()}, wears ${p.worn.chest?.id}, deaths ${t.deaths.length}` }
     }
   },
+  pickworn: {
+    about: 'On the way home out of solid rock its pickaxe breaks, and it makes another from what it has with it',
+    seconds: 240, kit: { golden_pickaxe: 1, cobblestone: 8, oak_log: 2, diamond: 3 }, settings: {},
+    prepare: (c) => c.chest(0, 0, -6),
+    ready: async (c) => {
+      await live(c)
+      await sleep(5000)
+      await c.run(`tp ${c.bot.name} ${c.at(0, 18, 34).join(' ')}`)
+      await sleep(2000)
+      for (let y = 0; y < 16; y += 4) for (const x of [-20, 0]) await c.fill([x, y, 14], [x + 20, y + 3, 54], 'stone')
+      await c.fill([0, 0, 34], [0, 1, 34], 'air')
+      await c.run(`tp ${c.bot.name} ${c.at(0, 0, 34).join(' ')}`)
+      await sleep(2000)
+    },
+    order: ['store'],
+    check: async (c) => { const n = await stored(c, 'diamond'); return { ok: n === 3, note: `${n} diamonds in the chest` } }
+  },
   goaliron: {
     about: 'A bot on ordinary land with a home chest, nothing in its bag and no orders gets full iron by itself',
     land: true, long: true, most: 1, seconds: 1800, settings: { autoFood: true, autoChores: true }, world: { time: 0 },
