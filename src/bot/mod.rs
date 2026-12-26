@@ -360,7 +360,7 @@ impl Bot {
             Event::Time(time) => self.work.time.set(Some((time, self.tick.get()))),
             Event::Clocks(clocks) => self.on_clocks(&clocks),
             Event::LevelChunk { x, z, dimension, count, highest, payload, .. } if dimension == self.world.borrow().dimension => {
-                let read = self.world.borrow_mut().on_chunk(x, z, count, highest, payload, &mut self.out.borrow_mut());
+                let read = self.world.borrow_mut().on_chunk(x, z, count, highest, payload, self.tick.get(), &mut self.out.borrow_mut());
                 if let Err(e) = read {
                     self.log(format!("Chunk {x}, {z}: {e}"));
                 }

@@ -5,6 +5,7 @@
 //! they come in subchunk packets.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
@@ -30,6 +31,11 @@ const DOUBT_TICKS: i64 = 200;
 /// Checks what we've done to the map after so long. The server has dealt with it after a few ticks.
 const CHECK_TICKS: i64 = 30;
 const SETTLE_TICKS: i64 = 10;
+
+/// Asks again for sections that a busy server hasn't sent after so many ticks, so many times. After that they're taken to
+/// be air.
+const LATE_TICKS: i64 = 100;
+const MOST_ASKED: u32 = 6;
 
 /// Somewhere our map differed from the server's.
 #[derive(Debug, PartialEq)]
@@ -194,6 +200,10 @@ pub struct Stats {
 pub struct World {
     places: FxHashMap<(i32, i32), u32>,
     columns: Vec<Column>,
+    /// For each column, a bit for each section that we've asked for and haven't got. Until then nobody knows what's there.
+    awaited: Vec<u32>,
+    /// The columns with sections to wait for, when we last asked for them, and how many times.
+    late: VecDeque<(i32, i32, i64, u32)>,
     /// The columns looked at last. Finding them in `places` every time would be slow.
     near: Near,
     /// The sections we've asked for again, and when.
@@ -215,6 +225,12 @@ impl Default for Near {
     }
 }
 
+/// The bit of a section, by its height, among those we're waiting for.
+fn bit_of(y: i32) -> Option<u32> {
+    let i = y - (MIN_Y >> 4);
+    (0..SECTIONS as i32).contains(&i).then(|| 1 << i)
+}
+
 fn section_of(p: Pos) -> Pos {
     pos(p.x >> 4, p.y >> 4, p.z >> 4)
 }
@@ -231,7 +247,7 @@ impl World {
 
     // ---- What the server sends ----
 
-    pub fn on_chunk(&mut self, x: i32, z: i32, count: u32, highest: Option<i32>, payload: &[u8], out: &mut Outbox) -> Read<()> {
+    pub fn on_chunk(&mut self, x: i32, z: i32, count: u32, highest: Option<i32>, payload: &[u8], tick: i64, out: &mut Outbox) -> Read<()> {
         let column = self.make_column(x, z);
         self.stats.chunks += 1;
         // Newer servers send a count of 0 and the highest section.
@@ -242,6 +258,8 @@ impl World {
             let first = if self.dimension == 0 { MIN_Y >> 4 } else { 0 };
             if total > 0 {
                 self.stats.requested += total as u32;
+                self.awaited[column] = (first..first + total).filter_map(bit_of).fold(0, |all, bit| all | bit);
+                self.late.push_back((x, z, tick, 1));
                 out.push(send::subchunk_request(self.dimension, pos(x, 0, z), first..first + total));
             }
             return Ok(());
@@ -263,6 +281,11 @@ impl World {
         for e in entries {
             let asked = self.doubts.get(&e.at).copied();
             let is_doubted = asked.is_some();
+            if matches!(e.result, SECTION_FOUND | SECTION_OF_AIR)
+                && let (Some(column), Some(bit)) = (self.place(e.at.x, e.at.z), bit_of(e.at.y))
+            {
+                self.awaited[column] &= !bit;
+            }
             let section = match (e.result, e.payload) {
                 (SECTION_FOUND, Some(payload)) => shared(payload, self.hashed)?,
                 (SECTION_OF_AIR, _) if is_doubted => Arc::new(Section::One(air())),
@@ -339,6 +362,25 @@ impl World {
             self.unsure.retain(|u| section_of(u.0) != section || tick - u.1 < SETTLE_TICKS);
             self.ask_again(section, tick, out);
         }
+        self.ask_for_late(tick, out);
+    }
+
+    /// A busy server sends some sections late, or says that it can't yet.
+    fn ask_for_late(&mut self, tick: i64, out: &mut Outbox) {
+        while let Some(&(x, z, _, times)) = self.late.front().filter(|l| tick - l.2 >= LATE_TICKS) {
+            self.late.pop_front();
+            let Some(column) = self.place(x, z) else { continue };
+            let missing: Vec<i32> = (0..SECTIONS as i32).map(|i| i + (MIN_Y >> 4)).filter(|&y| bit_of(y).is_some_and(|b| self.awaited[column] & b != 0)).collect();
+            if missing.is_empty() {
+                continue;
+            }
+            if times >= MOST_ASKED {
+                self.awaited[column] = 0;
+                continue;
+            }
+            out.push(send::subchunk_request(self.dimension, pos(x, 0, z), missing.into_iter()));
+            self.late.push_back((x, z, tick, times + 1));
+        }
     }
 
     // ---- Changing it ----
@@ -351,11 +393,13 @@ impl World {
             Entry::Occupied(e) => {
                 let i = *e.get() as usize;
                 self.columns[i] = Column::default();
+                self.awaited[i] = 0;
                 i
             }
             Entry::Vacant(e) => {
                 e.insert(self.columns.len() as u32);
                 self.columns.push(Column::default());
+                self.awaited.push(0);
                 self.columns.len() - 1
             }
         }
@@ -367,21 +411,32 @@ impl World {
         known.sort_by_key(|&((cx, cz), _)| i64::from(cx - x).pow(2) + i64::from(cz - z).pow(2));
         known.truncate(KEPT);
         let mut old = std::mem::take(&mut self.columns);
+        let awaited = std::mem::take(&mut self.awaited);
         for (place, i) in known {
             self.places.insert(place, self.columns.len() as u32);
             self.columns.push(std::mem::take(&mut old[i as usize]));
+            self.awaited.push(awaited[i as usize]);
         }
         self.near = Near::default();
     }
 
     pub fn set(&mut self, at: Pos, state: u16) {
         let Some(column) = self.place(at.x >> 4, at.z >> 4) else { return };
+        // It comes with the rest of its section.
+        if self.is_awaited(column, at.y >> 4) {
+            return;
+        }
         let Some(section) = usize::try_from((at.y - MIN_Y) >> 4).ok().and_then(|i| self.columns[column].get_mut(i)) else { return };
         let section = section.get_or_insert_with(|| Arc::new(Section::One(air())));
         let i = cell(at.x, at.y, at.z);
         if section.get(i) != state {
             Arc::make_mut(section).set(i, state);
         }
+    }
+
+    /// Whether a section, by its height, is still to come.
+    fn is_awaited(&self, column: usize, y: i32) -> bool {
+        self.awaited[column] & bit_of(y).unwrap_or(0) != 0
     }
 
     pub fn set_air(&mut self, at: Pos) {
@@ -417,8 +472,11 @@ impl World {
         if !(MIN_Y..MAX_Y).contains(&y) {
             return None;
         }
-        let column = &self.columns[self.place(x >> 4, z >> 4)?];
-        Some(column[((y - MIN_Y) >> 4) as usize].as_ref().map_or_else(air, |s| s.get(cell(x, y, z))))
+        let column = self.place(x >> 4, z >> 4)?;
+        match &self.columns[column][((y - MIN_Y) >> 4) as usize] {
+            Some(s) => Some(s.get(cell(x, y, z))),
+            None => (!self.is_awaited(column, y >> 4)).then(air),
+        }
     }
 
     pub fn kind(&self, x: i32, y: i32, z: i32) -> Option<&'static Kind> {
@@ -551,6 +609,30 @@ mod tests {
         assert_eq!(map.kind(3, 4, 5).unwrap().name, "stone");
         map.doubt(pos(0, 0, 0), 2000, &mut out);
         assert_eq!(out.waiting.len(), 9 * one, "in a corner it can be any of eight sections");
+    }
+
+    #[test]
+    fn a_section_that_is_still_to_come_is_not_air() {
+        let (mut map, mut out) = (World::new(0, true), Outbox::default());
+        // Five sections, from y -64 up to y 16.
+        map.on_chunk(0, 0, 0, Some(5), &[], 1000, &mut out).unwrap();
+        let one = out.waiting.len();
+        assert!(map.kind(3, 4, 5).is_none(), "nobody knows yet");
+        assert_eq!(map.kind(3, 20, 5).unwrap().name, "air", "the server said there's nothing up there");
+        map.set_air(pos(3, 4, 5));
+        assert!(map.kind(3, 4, 5).is_none(), "and one block doesn't tell about the others");
+        // It can't yet.
+        map.on_sections(&[SectionReply { at: pos(0, 0, 0), result: 3, payload: None }]).unwrap();
+        assert!(map.kind(3, 4, 5).is_none());
+        map.check(1000 + LATE_TICKS - 1, &mut out);
+        assert_eq!(out.waiting.len(), one);
+        map.check(1000 + LATE_TICKS, &mut out);
+        assert!(out.waiting.len() > one, "asks again");
+        send_stone(&mut map);
+        assert_eq!(map.kind(3, 4, 5).unwrap().name, "stone");
+        assert!(map.kind(3, -4, 5).is_none(), "the one below is still to come");
+        (2..20).for_each(|n| map.check(1000 + n * LATE_TICKS, &mut out));
+        assert_eq!(map.kind(3, -4, 5).unwrap().name, "air", "it gives up at some point");
     }
 
     #[test]
