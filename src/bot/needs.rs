@@ -36,8 +36,6 @@ fn can_sword_wait(axe_uses: i32, day_time: i64, foes: usize) -> bool {
 pub struct Next {
     dark: Cell<i64>,
     arm: Cell<i64>,
-    /// For the iron pickaxe ahead of the rest of the gear.
-    pub(super) pickaxe: Cell<i64>,
     tool: Cell<i64>,
     pub(super) blocks: Cell<i64>,
     pub(super) feed: Cell<i64>,

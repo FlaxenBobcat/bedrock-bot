@@ -186,7 +186,12 @@ impl Bot {
             Goal::House => has_home,
             Goal::SharedHome => has_home && self.has_place_at_home(),
             Goal::Unload => !has_home || self.loot(None).len() < LOADED,
-            Goal::IronGear => self.gear_missing("iron", "iron").is_empty(),
+            Goal::IronGear => {
+                let missing = self.gear_missing("iron", "iron");
+                // Tools wear out while we finish our home, and stone ones do for that. Iron ones come after it.
+                let can_wait = |token: &str| ["pickaxe", "axe", "shovel"].iter().any(|t| token.rsplit('_').next() == Some(t));
+                missing.is_empty() || missing.iter().all(|m| can_wait(m.0)) && has("stone", &["pickaxe"]) && !self.is_reached(Goal::SharedHome)
+            }
             Goal::Larder => !has_home || self.is_larder_full(),
             Goal::Stock => !has_home || !self.has_chores(),
             Goal::DiamondGear => self.gear_missing("diamond", "diamond").is_empty(),

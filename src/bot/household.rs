@@ -544,7 +544,10 @@ impl Bot {
             self.set_home(chest);
         }
         let bed = home.members.get(number).and_then(|m| self.bed_cells(&home, m.bed));
-        self.see_to_bed(bed).await;
+        // On our own, looking far and wide for wool or string comes last.
+        if self.goal().is_none() || self.is_bed_at_hand() {
+            self.see_to_bed(bed).await;
+        }
         if let Some(origin) = home.stores.map(place_of)
             && let Err(why) = self.raise(Shape::Stores(self.pairs_wanted(origin)), origin).await
         {
@@ -704,6 +707,11 @@ impl Bot {
         let free: usize = known.iter().map(super::stores::Chest::free_slots).sum();
         let more = i32::from(there >= PAIRS && !known.is_empty() && free < NEARLY_FULL);
         (there + more).clamp(PAIRS, MOST_PAIRS)
+    }
+
+    /// Whether we have a bed or what it takes, or see enough sheep for it.
+    fn is_bed_at_hand(&self) -> bool {
+        self.count("bed") > 0 || self.count("wool") >= 3 || self.count("string") >= 12 || self.prey(Some(&["sheep"]), true).len() >= 3
     }
 
     async fn see_to_bed(self: &Rc<Self>, cells: Option<[Pos; 3]>) {

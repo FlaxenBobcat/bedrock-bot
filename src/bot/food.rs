@@ -448,7 +448,11 @@ impl Bot {
         result
     }
 
-    async fn lay_in(self: &Rc<Self>, trip: Trip) -> Outcome {
+    async fn lay_in(self: &Rc<Self>, mut trip: Trip) -> Outcome {
+        // With a home or iron gear still to get, a few meals will do: a bot once stood fishing for five minutes.
+        if !trip.asked && self.has_no_time_yet() {
+            trip.points = trip.points.min(LOW);
+        }
         let began = self.tick.get();
         let memory = &self.work.gather;
         // An order can last into the night, so then we look after ourselves as in any other job.
