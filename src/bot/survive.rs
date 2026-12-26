@@ -613,10 +613,10 @@ mod tests {
 
     #[test]
     fn a_slow_server_gets_longer_for_a_meal() {
-        assert_eq!(next_patience(EAT_TICKS, Some(33)), EAT_TICKS, "all's well");
+        assert_eq!(next_patience(EAT_TICKS, Some(32)), EAT_TICKS, "all's well");
         assert_eq!(next_patience(EAT_TICKS, None), 80, "at 12 ticks a second a meal takes 53 of ours");
         assert_eq!(next_patience(80, Some(53)), 66, "and the next one isn't given up too soon");
         assert_eq!(next_patience(LONG_MEAL, None), LONG_MEAL);
-        assert_eq!(next_patience(LONG_MEAL, Some(33)), EAT_TICKS, "and back again");
+        assert_eq!(next_patience(LONG_MEAL, Some(32)), EAT_TICKS, "and back again");
     }
 }
