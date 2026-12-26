@@ -315,7 +315,10 @@ fn veins(found: &[Found], gap: i32) -> Vec<Vec<Found>> {
 fn goal_at(vein: Rc<[Pos]>, reach: bool) -> Goal {
     let targets = vein.clone();
     let is_near = move |f: Pos, p: &Pos| {
-        if reach {
+        // We never dig the block we stand on, so on top of it is no place to go.
+        if (f.x, f.y - 1, f.z) == (p.x, p.y, p.z) {
+            false
+        } else if reach {
             let (dx, dy, dz) = (f64::from(p.x - f.x), f64::from(p.y - f.y) + 0.5 - EYE, f64::from(p.z - f.z));
             (dx * dx + dy * dy + dz * dz).sqrt() <= REACH - 0.4
         } else {
@@ -802,7 +805,7 @@ impl Bot {
             found = self
                 .known_ore()
                 .into_iter()
-                .filter(|&(p, name)| blocks.contains(&name) && self.may_go(p))
+                .filter(|&(p, name)| blocks.contains(&name) && self.may_take_ore(p))
                 .map(|(at, _)| Found { at, away: self.distance_to(at) })
                 .collect();
             found.sort_by(|a, b| a.away.total_cmp(&b.away));
@@ -905,7 +908,8 @@ impl Bot {
         self.make_room(&wanted).await?;
         let had = self.count(job.token);
         let is_dry = !is_beside_water(&self.world.borrow(), first.at); // digging under water takes long
-        let vein: Rc<[Pos]> = vein.iter().map(|f| f.at).collect();
+        // Only what we'd dig once there: from dry land that's no block beside water.
+        let vein: Rc<[Pos]> = vein.iter().map(|f| f.at).filter(|&p| !is_dry || !is_beside_water(&self.world.borrow(), p)).collect();
         let _claim = self.claim(&vein, self.block_name(first.at));
         // From dry land, if that will do: afloat, digging takes five times as long, or twenty-five.
         let goal = goal_at(vein.clone(), reach);
@@ -955,7 +959,8 @@ impl Bot {
                         && (!taken.contains(&p) || vein.contains(&p))
                         && self.may_gather(p)
                         && !self.is_in_building(p)
-                        && !(is_dry && is_beside_water(&world, p))
+                        // (Water may have run in as we dug our way here. We've come for these all the same.)
+                        && (vein.contains(&p) || !(is_dry && is_beside_water(&world, p)))
                         && (!is_fair || !is_buried(k.name) || self.is_known(p))
                 });
                 // What's in view first: to get at the others we have to dig our way through.
@@ -991,7 +996,10 @@ impl Bot {
             bare.extend(crop(k.name).map(|c| (p, c.seed)));
         }
         if broke == 0 {
-            vein.iter().for_each(|&p| self.skip(p, 600));
+            self.log(format!("Got to the {} at {}, {}, {}, but dug nothing", spaced(self.block_name(vein[0])), vein[0].x, vein[0].y, vein[0].z));
+            // Once may be a mob in the way. Going back to it again and again is what makes us give up on ore altogether.
+            let is_again = self.work.gather.trouble.borrow().get(job.token).is_some_and(|&n| n > 0);
+            vein.iter().for_each(|&p| self.skip(p, if is_again { 12000 } else { 600 }));
             return self.wasted(job.token);
         }
         self.light_up(&[]).await; // a vein may have opened into a dark corner
