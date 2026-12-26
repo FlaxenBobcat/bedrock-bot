@@ -37,6 +37,10 @@ const DIVING: f64 = 120.0;
 /// A crop is ripe at this stage, and a bush has berries from this one.
 const RIPE: i64 = 7;
 const BERRIES: i64 = 2;
+/// With so much iron still to be mined, an iron pickaxe from the first of it saves more time than it takes to make.
+const WORTH_UPGRADING: i32 = 8;
+/// Ticks before another try, when that came to nothing.
+const UPGRADE_AGAIN: i64 = 1200;
 /// After so many trips for something that came to nothing, we give up on it.
 const MOST_WASTED: u32 = 8;
 
@@ -714,6 +718,19 @@ impl Bot {
         way.needs.iter().all(|&(want, n)| self.count(want) >= n) && (way.size <= 2 || self.near_table().is_some() || self.count("crafting_table") > 0)
     }
 
+    /// Whether to stop and make the iron pickaxe from the first iron, with a lot more still to be mined. It digs half as fast
+    /// again as one of stone, and lasts twice as long.
+    fn is_iron_pickaxe_worth_it(&self, plan: &[PlanStep]) -> bool {
+        let is_wanted = plan.iter().any(|s| s.token == "iron_pickaxe");
+        let to_mine: i32 = plan.iter().filter(|s| s.token == "raw_iron" && matches!(s.act, Act::Gather { .. })).map(|s| s.count).sum();
+        if !is_wanted || to_mine < WORTH_UPGRADING || self.pick_level() != 2 || self.tick.get() < self.work.gather.next.pickaxe.get() {
+            return false;
+        }
+        // Only with all of it in the bag.
+        let made = self.plan_for(&[("iron_pickaxe", 1)], &Blocked::default());
+        self.count("raw_iron") >= 3 && made.is_ok_and(|p| p.iter().all(|s| matches!(s.act, Act::Craft(_) | Act::Smelt(_))))
+    }
+
     /// Does the next useful part of a plan.
     async fn advance(self: &Rc<Self>, plan: &[PlanStep]) -> Outcome {
         // A better pickaxe as soon as it can be made: it speeds up the rest.
@@ -721,6 +738,12 @@ impl Bot {
             Act::Craft(way) if s.token.ends_with("_pickaxe") => Some((s, way)),
             _ => None,
         });
+        if self.is_iron_pickaxe_worth_it(plan) {
+            self.work.gather.next.pickaxe.set(self.tick.get() + UPGRADE_AGAIN);
+            self.try_for("iron_pickaxe", 1).await;
+            self.pack_up().await;
+            return Ok(());
+        }
         let next = upgrade.filter(|(_, way)| self.holds_for(way)).map_or(&plan[0], |u| u.0);
         match &next.act {
             Act::Craft(way) => return self.craft_step(next.token, next.count, way).await,
@@ -1287,7 +1310,10 @@ impl Bot {
     /// Takes our crafting table along before leaving.
     pub async fn pack_up(self: &Rc<Self>) {
         let Some(p) = self.work.table.take() else { return };
-        if self.distance_to(p) > REACH || self.block_name(p) != "crafting_table" {
+        if self.block_name(p) != "crafting_table" {
+            return;
+        }
+        if self.distance_to(p) > REACH && (self.distance_to(p) > 12.0 || !self.pop_over(Goal::in_reach_of(p, REACH - 0.6), 1).await) {
             return;
         }
         self.dig(p).await;

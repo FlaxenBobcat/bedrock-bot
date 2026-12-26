@@ -36,6 +36,8 @@ fn can_sword_wait(axe_uses: i32, day_time: i64, foes: usize) -> bool {
 pub struct Next {
     dark: Cell<i64>,
     arm: Cell<i64>,
+    /// For the iron pickaxe ahead of the rest of the gear.
+    pub(super) pickaxe: Cell<i64>,
     tool: Cell<i64>,
     pub(super) blocks: Cell<i64>,
     pub(super) feed: Cell<i64>,
@@ -119,7 +121,9 @@ impl Bot {
         }
         // What's left to do at the table or the furnace is as safe as a hole.
         let goes_out = plan.iter().any(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. } | Act::Fish | Act::Fill(_) | Act::Obsidian));
-        if self.before_dark().await? || goes_out && self.carry_blocks().await || goes_out && self.shelter(false).await? || self.feed().await {
+        // With all of it in the bag, we finish first: a bot once walked off hungry with the iron for its armour, half dead.
+        let feeds = goes_out || !self.life.on_its_own.get();
+        if self.before_dark().await? || goes_out && self.carry_blocks().await || goes_out && self.shelter(false).await? || feeds && self.feed().await {
             return Ok(true);
         }
         let ours = self.pick_level();
@@ -333,7 +337,7 @@ impl Bot {
     pub(super) fn roost(self: &Rc<Self>) -> bool {
         let next = &self.work.gather.next.roost;
         let is_time = self.world.borrow().dimension == 0 && UP_HIGH.contains(&self.day_time()) && self.tick.get() >= next.get();
-        if !is_time || !self.life.settings.survival || !self.is_free() || self.life.stays_put.get() || !self.is_poorly_equipped() {
+        if !is_time || !self.life.settings.survival || !self.is_free() || self.life.stays_put.get() || !self.is_poorly_equipped() || self.works_at_night() {
             return false;
         }
         next.set(self.tick.get() + 200);

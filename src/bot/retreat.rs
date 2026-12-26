@@ -338,7 +338,9 @@ impl Bot {
             let (health, hunger) = (self.health.get(), self.hunger.get());
             // Anything will do now: raw, or rotten. Without it we may sit here all night and be no better for it.
             let food = self.bag.food(hunger, health, |_| false).or_else(|| self.bag.last_resort());
-            if !is_waiting_worth_it(hunger >= 18.0 || food.is_some(), tick - busy, tick - began, self.is_night()) {
+            // With goals of our own to get to, a night behind walls costs more than dying does.
+            let may_sit_it_out = self.is_night() && !self.life.on_its_own.get();
+            if !is_waiting_worth_it(hunger >= 18.0 || food.is_some(), tick - busy, tick - began, may_sit_it_out) {
                 break;
             }
             let meal = if self.survival.is_eating() || hunger < 18.0 && food.is_some() && self.may_eat() { self.eat(food, false) } else { None };

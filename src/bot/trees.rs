@@ -270,7 +270,7 @@ impl Bot {
 
     /// With nothing to do: plants trees again where we've cut them. Returns whether it goes.
     pub(super) fn tend_trees(self: &Rc<Self>) -> bool {
-        if self.work.stumps.0.borrow().is_empty() || !self.is_free() || self.idle_ticks() < SETTLED {
+        if self.work.stumps.0.borrow().is_empty() || self.has_no_time_yet() || !self.is_free() || self.idle_ticks() < SETTLED {
             return false;
         }
         if self.is_night() && self.is_poorly_equipped() || self.next_stump().is_none() {

@@ -684,6 +684,7 @@ impl Bot {
         let (wide, high) = ((area.max.x - area.min.x + 1).max(area.max.z - area.min.z + 1), area.max.y - area.min.y + 1);
         let range = f64::from(wide) / 2.0 + 12.0;
         if apart(self.feet(), centre) > range || !self.is_mapped(area) {
+            self.pack_up().await; // the plan may need the table, and it's a long way back for the wood
             self.now(format!("Going to the building site at {}, {}, {}", centre.x, area.min.y, centre.z));
             self.travel(Goal::near(centre, range - 4.0, high + 16), 8).await;
             until(100, || self.is_mapped(area)).await;

@@ -58,7 +58,9 @@ impl Bot {
 
     /// Our own house, if it's close enough to go back to for the night: the one with our chest in it.
     fn home_to_sleep(&self) -> Option<Pos> {
-        self.home().filter(|&chest| self.is_in_building(chest) && apart(self.feet(), chest) <= HOMEWARD)
+        // Without a bed there it's only for sitting the night out, which our own goals see to when there's nothing better.
+        let is_of_use = !self.life.on_its_own.get() || self.own_bed().is_some();
+        self.home().filter(|&chest| is_of_use && self.is_in_building(chest) && apart(self.feet(), chest) <= HOMEWARD)
     }
 
     /// Whether it's time for bed, and there is one.
@@ -111,8 +113,10 @@ impl Bot {
             return true;
         }
         self.sleep.next.set(self.tick.get() + LATER);
+        // With the others up, there's no point in lying there while we could be mining.
+        let stay = if self.works_at_night() { NAP } else { ALL_NIGHT };
         self.start_job("sleeping", true, move |bot| async move {
-            let night = bot.go_to_bed(ALL_NIGHT).await;
+            let night = bot.go_to_bed(stay).await;
             if let Err(why) = &night {
                 bot.log(format!("No sleep: {why}"));
             }
