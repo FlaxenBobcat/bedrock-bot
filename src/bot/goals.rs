@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::Bot;
 use super::chests::is_chest;
-use super::script::within;
+use super::script::{unless, within};
 use super::work::Outcome;
 
 /// Ticks with nothing to do before we start after an order, and between one goal and the next.
@@ -35,25 +35,29 @@ const AT_HOME: f64 = 16.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Goal {
     Home,
+    Meals,
     StoneTools,
     SharedHome,
     Unload,
     IronGear,
+    Larder,
     Stock,
     DiamondGear,
 }
 
 /// In the order that they matter.
-const LIST: [Goal; 7] = [Goal::Home, Goal::StoneTools, Goal::SharedHome, Goal::Unload, Goal::IronGear, Goal::Stock, Goal::DiamondGear];
+const LIST: [Goal; 9] = [Goal::Home, Goal::Meals, Goal::StoneTools, Goal::SharedHome, Goal::Unload, Goal::IronGear, Goal::Larder, Goal::Stock, Goal::DiamondGear];
 
 impl Goal {
     fn told(self) -> &'static str {
         match self {
             Goal::Home => "being home for the night",
+            Goal::Meals => "getting something to eat at home",
             Goal::StoneTools => "stone tools and a sword",
             Goal::SharedHome => "a home with a bed of its own",
             Goal::Unload => "putting things away at home",
             Goal::IronGear => "iron gear",
+            Goal::Larder => "food for the chests",
             Goal::Stock => "chores and supplies at home",
             Goal::DiamondGear => "diamond gear",
         }
@@ -134,12 +138,25 @@ impl Bot {
         if !self.life.on_its_own.get() {
             return "I wait for orders. Say \"goals on\" and I'll work on goals of my own when I have none.".into();
         }
-        let open: Vec<&str> = LIST.into_iter().filter(|&g| !self.is_reached(g)).map(Goal::told).collect();
+        let open: Vec<&str> = self.goals_to_reach().into_iter().filter(|&g| !self.is_reached(g)).map(Goal::told).collect();
         match (self.goal(), open.is_empty()) {
             (Some(goal), _) => format!("I'm working on {goal}. Not done yet: {}.", open.join(", ")),
             (None, true) => "I've reached all of my goals for now.".into(),
             (None, false) => format!("Next on my own list: {}.", open.join(", ")),
         }
+    }
+
+    /// The list as it is for us: the one who looks after the food at home does that first, and the others don't at all.
+    fn goals_to_reach(&self) -> Vec<Goal> {
+        let mut list = LIST.to_vec();
+        if self.is_cook() {
+            list.retain(|&g| g != Goal::Larder);
+            let first = list.iter().position(|&g| g == Goal::IronGear).unwrap_or(0);
+            list.insert(first, Goal::Larder);
+        } else if self.has_cook() {
+            list.retain(|&g| g != Goal::Larder);
+        }
+        list
     }
 
     /// Whether a goal is true now, as far as we can see. What's too far off to see is taken to be as we left it.
@@ -150,10 +167,12 @@ impl Bot {
         match goal {
             // At night one walks about only with armour on.
             Goal::Home => !self.is_night() || !self.is_poorly_equipped() || !has_home || !is_far(),
+            Goal::Meals => !has_home || !self.should_eat_at_home(),
             Goal::StoneTools => has("stone", &["pickaxe", "axe", "sword"]),
             Goal::SharedHome => has_home && self.has_place_at_home(),
             Goal::Unload => !has_home || self.loot(None).len() < LOADED,
             Goal::IronGear => self.gear_missing("iron", "iron").is_empty(),
+            Goal::Larder => !has_home || self.is_larder_full(),
             Goal::Stock => !has_home || !self.has_chores(),
             Goal::DiamondGear => self.gear_missing("diamond", "diamond").is_empty(),
         }
@@ -170,6 +189,9 @@ impl Bot {
             return true;
         }
         memory.next.set(tick + OFTEN);
+        if self.start_fresh() {
+            return true;
+        }
         // After an order whoever gave it may have another one.
         let goes_on = memory.last.get().is_none_or(|(_, then)| then == self.life.order());
         let is_idle = self.is_free() && self.duel_with().is_none() && self.idle_ticks() >= if goes_on { BETWEEN } else { LEFT_ALONE };
@@ -177,7 +199,7 @@ impl Bot {
         if !is_idle || !is_fit || self.world.borrow().dimension != 0 {
             return true;
         }
-        let Some(goal) = first_open(&LIST, &memory.rests.borrow(), tick, |g| self.is_reached(g)) else {
+        let Some(goal) = first_open(&self.goals_to_reach(), &memory.rests.borrow(), tick, |g| self.is_reached(g)) else {
             // Everything's done: there's always something to do about home.
             return false;
         };
@@ -188,7 +210,8 @@ impl Bot {
         let label = format!("working on {}", goal.told());
         memory.current.replace(Some((goal, label.clone())));
         self.start_job(label, true, move |bot| async move {
-            let result = within(LONGEST, bot.work_on_goal(goal)).await;
+            let is_over = || bot.tick.get() % OFTEN == 0 && (bot.is_past_help() || bot.is_needed_at_the_stove(goal));
+            let result = within(LONGEST, unless(is_over, bot.work_on_goal(goal))).await.flatten();
             bot.mover.stop();
             bot.close_screen();
             bot.pack_up().await;
@@ -208,9 +231,20 @@ impl Bot {
         true
     }
 
+    /// Whether we've come to look after the food, with nothing to eat at home, while we're on something that can wait.
+    fn is_needed_at_the_stove(&self, goal: Goal) -> bool {
+        let can_wait = matches!(goal, Goal::IronGear | Goal::Stock | Goal::DiamondGear);
+        can_wait && self.is_cook() && !self.has_meals_at_home() && {
+            let rests = self.work.goals.rests.borrow();
+            rests.get(&Goal::Larder).is_none_or(|&until| until <= self.tick.get())
+        }
+    }
+
     async fn work_on_goal(self: &Rc<Self>, goal: Goal) -> Outcome {
         match goal {
             Goal::Home => return self.go_to_chests().await,
+            Goal::Meals => return self.eat_at_home().await,
+            Goal::Larder => return self.fill_larder().await,
             Goal::SharedHome => return self.settle_in().await,
             Goal::Stock => return self.help_at_home().await,
             Goal::Unload => {
@@ -242,8 +276,8 @@ mod tests {
     fn works_on_the_first_that_is_not_true() {
         let none = BTreeMap::new();
         let true_ones = |all: &'static [Goal]| move |g: Goal| all.contains(&g);
-        assert_eq!(first_open(&LIST, &none, 0, true_ones(&[Goal::Home])), Some(Goal::StoneTools));
-        assert_eq!(first_open(&LIST, &none, 0, true_ones(&[Goal::Home, Goal::StoneTools, Goal::Unload])), Some(Goal::SharedHome));
+        assert_eq!(first_open(&LIST, &none, 0, true_ones(&[Goal::Home, Goal::Meals])), Some(Goal::StoneTools));
+        assert_eq!(first_open(&LIST, &none, 0, true_ones(&[Goal::Home, Goal::Meals, Goal::StoneTools, Goal::Unload])), Some(Goal::SharedHome));
         // One that was reached before and isn't any more has its turn again.
         assert_eq!(first_open(&LIST, &none, 0, |g| g != Goal::StoneTools), Some(Goal::StoneTools));
         assert_eq!(first_open(&LIST, &none, 0, |_| true), None);
@@ -252,7 +286,7 @@ mod tests {
     #[test]
     fn what_came_to_nothing_waits() {
         let rests = BTreeMap::from([(Goal::StoneTools, 100)]);
-        let is_true = |g| g == Goal::Home;
+        let is_true = |g| matches!(g, Goal::Home | Goal::Meals);
         assert_eq!(first_open(&LIST, &rests, 50, is_true), Some(Goal::SharedHome));
         assert_eq!(first_open(&LIST, &rests, 100, is_true), Some(Goal::StoneTools));
     }

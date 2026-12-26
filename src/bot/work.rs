@@ -145,6 +145,7 @@ pub struct Work {
     pub(super) sentry: super::sentry::Memory,
     pub(super) upgrade: super::upgrade::Memory,
     pub(super) goals: super::goals::Memory,
+    pub(super) fresh: super::fresh::Memory,
     pub(super) greet: super::greet::Memory,
     pub(super) alongside: super::alongside::Memory,
     pub(super) backoff: super::backoff::Memory,
@@ -172,6 +173,11 @@ impl Bot {
     /// Whether somebody told us to do the job we're on.
     pub(super) fn is_on_an_order(&self) -> bool {
         self.work.job.borrow().as_ref().is_some_and(|j| j.again.order.is_some())
+    }
+
+    /// Whether what we do is up to us. On a job of our own we may well be on our way somewhere.
+    pub(super) fn has_no_orders(&self) -> bool {
+        if self.is_working() { !self.is_on_an_order() } else { self.is_free() }
     }
 
     /// How long the job has been going on.

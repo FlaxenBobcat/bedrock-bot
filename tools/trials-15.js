@@ -1,6 +1,9 @@
 // Trials of bots that share out the work of one home, and of bots that work on goals of their own. Run them with
 // --file tools/trials-15.js; see docs/trials.md.
 
+const fs = require('fs')
+const path = require('path')
+
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 const KINDS = { head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots' }
 
@@ -25,9 +28,67 @@ const iron = (team) => ({
   check: async (c) => { const n = await stored(c, 'iron_ingot'); return { ok: n >= 128, note: `${n} in the chest`, score: Math.round((Date.now() - c.from) / 1000) } }
 })
 
+const homecook = {
+  about: 'Three bots on their own with a home chest: the one in charge of food fills it with cooked meat, and the other two hardly hunt',
+  team: 3, together: true, seconds: 240, kit: { oak_log: 16, stone_axe: 1, stone_pickaxe: 1, stone_sword: 1, coal: 16, furnace: 1 }, settings: { autoFood: true },
+  prepare: async (c) => { await c.chest(0, 0, -6); for (let i = 0; i < 16; i++) await c.summon('cow', 20 + i % 4, 0, 10 + (i >> 2)) },
+  ready: async (c) => {
+    await live(c)
+    for (const b of c.bots.slice(1)) await c.see('forget', b.name)
+    await c.bots[0].order('settle', 'with', c.bots[0].name)
+    await sleep(2000)
+    await Promise.all(c.bots.slice(1).map(b => b.order('settle', 'with', c.bots[0].name)))
+    await sleep(3000)
+    await Promise.all(c.bots.map(b => b.order('stop')))
+    // This home is finished as it is.
+    const file = path.join(c.bot.home, 'bots', 'households.json')
+    const all = JSON.parse(fs.readFileSync(file, 'utf8'))
+    for (const h of Object.values(all)[0].homes) Object.assign(h, { laid_out: true, house: null, bunks: null, stores: null })
+    fs.writeFileSync(file, JSON.stringify(all))
+    await sleep(3000)
+  },
+  order: async (c) => { await c.bots[1].order('cook', 'on'); await Promise.all(c.bots.map(b => b.order('goals', 'on'))) },
+  check: async (c) => {
+    const n = await stored(c, 'cooked_beef')
+    const kills = await Promise.all(c.bots.map(async b => { const t = await c.tally(b); return (t.killed || {}).cow || 0 }))
+    return { ok: n > 0 && kills[1] > kills[0] + kills[2], note: `${n} steaks in the chest, cows killed ${kills.join()}` }
+  }
+}
+
 module.exports = {
   ironone: iron(1),
   ironfive: iron(5),
+  homecook,
+  // The first in charge has other things to do after a few seconds, and the one who has lived there longest takes over.
+  nextcook: {
+    ...homecook,
+    about: 'The same, but the one in charge of food stops, and another takes over',
+    order: async (c) => { await homecook.order(c); await sleep(5000); await c.bots[1].order('stop'); await c.bots[1].order('goals', 'off') },
+    check: async (c) => {
+      const n = await stored(c, 'cooked_beef')
+      return { ok: n > 0, note: `${n} steaks in the chest` }
+    }
+  },
+  startfresh: {
+    about: 'Starving next to its bed, with nothing to eat anywhere: it puts its things away, dies, and has them all again afterwards',
+    seconds: 240, kit: { iron_sword: 1, iron_pickaxe: 1, cobblestone: 32 }, wear: { chest: 'iron_chestplate' }, settings: {},
+    prepare: async (c) => { await c.chest(0, 0, -6); await c.put(5, 0, -6, 'bed'); await c.put(-5, 0, -6, 'air') },
+    ready: async (c) => {
+      await live(c)
+      await c.run('time set 13000'); await sleep(1000); await c.order('sleep'); await sleep(9000)
+      await c.run('time set 1000', 'difficulty normal', `effect ${c.bot.name} hunger 60 255 true`)
+      for (let i = 0; i < 60 && (await c.player()).food > 0; i++) await sleep(500)
+      await c.run(`effect ${c.bot.name} clear`)
+    },
+    order: ['goals', 'on'],
+    check: async (c) => {
+      const p = await c.player()
+      const has = await Promise.all(['iron_sword', 'iron_pickaxe', 'cobblestone'].map(i => c.count(i)))
+      const t = await c.tally()
+      const ok = p.food >= 15 && has[0] === 1 && has[1] === 1 && has[2] >= 32 && p.worn.chest?.id === 'iron_chestplate' && t.deaths.length > 0
+      return { ok, note: `food ${p.food}, sword, pickaxe, cobblestone ${has.join()}, wears ${p.worn.chest?.id}, deaths ${t.deaths.length}` }
+    }
+  },
   goaliron: {
     about: 'A bot on ordinary land with a home chest, nothing in its bag and no orders gets full iron by itself',
     land: true, long: true, most: 1, seconds: 1800, settings: { autoFood: true, autoChores: true }, world: { time: 0 },

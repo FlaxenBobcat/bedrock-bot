@@ -383,7 +383,7 @@ impl Bot {
     }
 
     /// Takes something we wear into the bag, so that it can be thrown. Gives the slot it's in then.
-    async fn unwear(&self, is_it: impl Fn(&'static str) -> bool) -> Option<usize> {
+    pub(super) async fn unwear(&self, is_it: impl Fn(&'static str) -> bool) -> Option<usize> {
         let worn = (0..4).map(Slot::Armour).chain([Slot::Offhand]).find(|&s| !self.bag.name_in(s).is_empty() && is_it(self.bag.name_in(s)))?;
         let (free, name) = (self.bag.free_slot()?, self.bag.name_in(worn));
         if !self.move_item(worn, Slot::Bag(free), format!("took off {name}")) {

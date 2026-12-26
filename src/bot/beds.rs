@@ -35,6 +35,8 @@ pub struct Sleep {
     /// Whether the server says that we're lying in a bed.
     pub(super) is_asleep: Cell<bool>,
     next: Cell<i64>,
+    /// The bed we last lay in, where we come back after we've died.
+    pub(super) last: Cell<Option<Pos>>,
     /// Where we've put down our own bed, till we take it along again.
     ours: Cell<Option<Pos>>,
 }
@@ -178,6 +180,7 @@ impl Bot {
         if !until(20, || self.sleep.is_asleep.get()).await {
             return GiveUp::because("I can't sleep now. Get the monsters away and ask again");
         }
+        self.sleep.last.set(Some(bed));
         self.now("Sleeping");
         let _patient = self.work.watch.patiently();
         let end = self.tick.get() + stay;

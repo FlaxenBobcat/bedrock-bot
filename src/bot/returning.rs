@@ -54,6 +54,10 @@ impl Owed {
         things.retain(|t| t.2 > 0);
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.things.borrow().is_empty()
+    }
+
     /// Whether this is someone else's: we don't wear it.
     pub fn holds(&self, name: &str) -> bool {
         self.things.borrow().iter().any(|t| t.1 == name)
@@ -142,7 +146,7 @@ impl Bot {
     }
 
     /// How many of each thing is in the bag.
-    fn totals(&self) -> Vec<(&'static str, i32)> {
+    pub(super) fn totals(&self) -> Vec<(&'static str, i32)> {
         let mut all: Vec<(&'static str, i32)> = Vec::new();
         for (name, item) in self.bag.slot_names().into_iter().zip(self.bag.items().iter()) {
             match all.iter_mut().find(|a| a.0 == name) {

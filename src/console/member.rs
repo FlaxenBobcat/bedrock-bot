@@ -300,6 +300,8 @@ pub struct Brief {
     skilled: Option<bool>,
     /// Whether it works on goals of its own, and the one it's on.
     on_its_own: Option<bool>,
+    /// Whether it looks after the food at home.
+    cook: Option<bool>,
     goal: Option<&'static str>,
     warnings: Vec<Warning>,
     current: Option<JobBrief>,
@@ -356,6 +358,7 @@ impl Member {
             dimension: here.map(|r| r.dimension),
             skilled: here.map(|r| r.skilled),
             on_its_own: here.map(|r| r.on_its_own),
+            cook: here.and_then(|r| r.cook),
             goal: here.and_then(|r| r.goal),
             warnings: here.map(|r| warnings(r, r.stuck || stands_still)).unwrap_or_default(),
             current: s.current.as_ref().map(job),

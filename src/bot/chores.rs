@@ -250,6 +250,15 @@ impl Bot {
         }
     }
 
+    /// Harvests what's ripe at home, if there's any and nobody else is on it.
+    pub(super) async fn harvest_unasked(self: &Rc<Self>) {
+        let Some(home) = self.home() else { return };
+        let place = Place { server: self.life.settings.server(), dimension: self.world.borrow().dimension, home };
+        if is_open(&place, Chore::Harvest) && self.ripe_at(home) >= WORTH_IT {
+            self.do_chore(place, Chore::Harvest).await;
+        }
+    }
+
     /// The chore that's next at home, for a bot that works on goals of its own, wherever it is now.
     fn chore_at_home(&self) -> Option<(Place, Chore)> {
         let home = self.home().filter(|_| self.life.settings.auto_chores)?;

@@ -92,6 +92,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 | `bring <item> [count] [player]` | Takes something out of the chests at home and hands it over |
 | `goals on`, `goals off` | Works on its own goals when it has no orders, or waits for orders. `goals` says what's still on its list. |
 | `fill <item> <count>` | Gets an item until the chests at home hold that many, together with others who got the same order |
+| `cook on`, `cook off` | Looks after the food for its shared home, or leaves that to whoever has lived there longest. `cook` says who does it now. |
 | `settle` | Settles in a home with the other bots: joins one nearby that has room, or helps build one. `settle with <bot>` moves in with that bot, `settle leave` moves out, and `settle list` says who lives where. |
 | `store` | Puts away what it doesn't need, in the chests at home |
 | `chests` | Looks in all the chests at home again |
@@ -125,12 +126,14 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 A bot normally waits for orders. Open it in the console and press **Work on its own**, or say `goals on`, and without orders it works down this list. It takes the first thing that isn't true yet, and looks again each time, so a tool that breaks or a bed that's gone comes up again by itself.
 
 1. It's home for the night, unless it has armour.
-2. It has stone tools and a sword.
-3. It lives in a shared home and has a bed there.
-4. Its loot is in the chests.
-5. It has iron tools and armour.
-6. The chores are done, and the chests have logs, cobblestone, torches, coal and iron.
-7. It has diamond tools and armour.
+2. It has food with it, if there's some in the chests at home.
+3. It has stone tools and a sword.
+4. It lives in a shared home and has a bed there.
+5. Its loot is in the chests.
+6. It has iron tools and armour.
+7. There's food in the chests for everyone who lives there.
+8. The chores are done, and the chests have logs, cobblestone, torches, coal and iron.
+9. It has diamond tools and armour.
 
 Your orders come first. It starts on its own goals again two minutes after your last one is done, and not at all after `stop`. When a goal comes to nothing, it goes on to the next and tries again after five minutes. Ask "what are you doing?" or "why?" and it tells you which goal it's on. The console shows it too.
 
@@ -148,7 +151,11 @@ Bots with a shared home don't gather anything within 75 blocks of another group'
 
 Bots with nothing to do also look after each other. One with better armour, a better sword or a better pickaxe than it needs brings it to a bot nearby that has worse, and shares its food with one that has next to none. Those from its own home come first, and the one with the least armour before the others. It keeps what it wears, enough to eat, and anything it's holding for a player. This is part of `autoChores`, and works between bots run from the same console.
 
+**One bot for the food.** Of the bots in a home that have goals turned on, one looks after the food for all: it harvests, hunts, cooks and fills the chests. The others eat from those and don't go looking while there's some left. It's the one that has lived there longest, unless you say `cook on` to another, or press **Look after the food** on its page in the console. When it leaves or gets an order, the next one takes over.
+
 **Filling the chests together.** Say `fill iron_ingot 128` to several bots with the same home, or choose **Fill the chests** in the console. Each goes for a part of what's missing, until there are that many in the chests.
+
+**Starting fresh.** A bot with goals turned on that's starving, with nothing to eat in its bag, the chests or a bot nearby, lets itself fall to its death close to the bed it last slept in, and comes back with a full stomach. Everything it has goes in the chests first, and it fetches it afterwards. It costs its experience levels. It never does this during an order, when mobs are close, or while it holds something for a player.
 
 ### Chests at home
 
@@ -370,8 +377,10 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Working alone** | | |
 | Works through a queue of jobs | Yes | |
 | Finds its own jobs when idle: food, sleep, gear and chores around home | Yes | |
-| Works on its own goals: home, tools, iron gear, supplies and diamond gear | Yes | |
+| Works on its own goals: home, tools, iron gear, food, supplies and diamond gear | Yes | |
 | Fills the chests together with other bots | Yes | |
+| Has one bot look after the food for a shared home | Yes | |
+| Starts fresh from its bed when it's starving | Yes | |
 | Runs jobs on a schedule | Yes | |
 
 ## Run it from the code
