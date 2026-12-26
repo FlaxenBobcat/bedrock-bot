@@ -18,6 +18,8 @@ const ENOUGH_FOR: u64 = 45;
 const FAILED_FOR: u64 = 180;
 /// Chests made in one go: that's sixteen logs.
 const AT_ONCE: usize = 8;
+/// Searches for food, each of up to some hundred blocks, before we come back with nothing.
+const SEARCHES: usize = 3;
 /// Free slots to begin a job with.
 const ROOM: usize = 20;
 /// Trips before a bot goes back to building, so that nobody is stuck with it.
@@ -128,7 +130,13 @@ impl Bot {
             }
             self.log("My job for now: food for those who build");
             let had = self.food_in_bag();
-            if self.gather_food(had + FULL).await.is_err() && self.food_in_bag() <= had {
+            // Having walked far for nothing, we look on from there: the next one to go would only see the same land again.
+            for _ in 0..SEARCHES {
+                if self.gather_food(had + FULL).await.is_ok() || self.food_in_bag() > had || share.is_all_done() {
+                    break;
+                }
+            }
+            if self.food_in_bag() <= had {
                 return false;
             }
             if !self.bring_to_builders().await {

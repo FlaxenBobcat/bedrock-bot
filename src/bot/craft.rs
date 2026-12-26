@@ -190,17 +190,21 @@ impl Bot {
                 return Err(why);
             }
         }
-        let mut has_failed = false;
+        let (mut has_failed, mut has_made) = (false, false);
         while times > 0 {
             let made = self.craft_batch(recipe, times).await;
             if made == 0 && !std::mem::replace(&mut has_failed, true) {
                 wait(10).await; // something picked up that very moment makes the server refuse
                 continue;
             }
+            if made == 0 && has_made {
+                break; // what's missing for the rest takes a new plan
+            }
             if made == 0 {
                 self.close_screen();
                 return GiveUp::because(format!("crafting {} didn't work. Ask me again", spaced(way.token)));
             }
+            has_made = true;
             times -= made;
         }
         self.close_screen();
