@@ -106,6 +106,14 @@ impl Bot {
         wall_of(&yard, chest).map(|_| yard.front_of(chest))
     }
 
+    /// The chest in a wall that one joins into a double one. They're put down from one end on, so it's always the same two.
+    pub(in crate::bot) fn mate_in_wall(&self, chest: Pos) -> Option<Pos> {
+        let yard = self.yard_near().filter(|y| y.walls)?;
+        let wall = wall_of(&yard, chest)?;
+        let n = (0..IN_WALL).find(|&n| place_in(&yard, wall, n) == chest)?;
+        Some(place_in(&yard, wall, n ^ 1))
+    }
+
     /// Nothing but chests is to stand there.
     pub(in crate::bot) fn is_among_chests(&self, p: Pos) -> bool {
         self.yard_near().is_some_and(|y| y.is_among_walls(p))
@@ -250,6 +258,8 @@ mod tests {
                 for n in 0..IN_WALL {
                     let p = place_in(&yard, wall, n);
                     assert_eq!(wall_of(&yard, p), Some(wall));
+                    let (mate, apart) = (place_in(&yard, wall, n ^ 1), |a: Pos, b: Pos| (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs());
+                    assert_eq!(apart(p, mate), 1);
                     let front = yard.front_of(p);
                     let stands: Vec<Pos> = all_ground(&yard).filter(|&f| (front.reached)(f)).collect();
                     assert!(stands.len() >= 4 && stands.iter().all(|f| !chests.contains(f)), "{p:?}: {stands:?}");

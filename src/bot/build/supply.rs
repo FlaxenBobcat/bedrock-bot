@@ -58,10 +58,15 @@ pub fn hands_for(job: Job, builders: usize, left: usize) -> usize {
 }
 
 impl Bot {
-    /// The jobs we'd take: the settings may be against them.
-    pub(super) fn jobs_for_us(&self, making: &Making<'_>) -> Vec<Job> {
+    /// The jobs we'd take: the settings may be against them, and chests are for somebody who has some while there are any.
+    pub(super) fn jobs_for_us(&self, making: &Making<'_>, share: &share::Share) -> Vec<Job> {
+        self.note_spares(share);
         let settings = &self.life.settings;
-        let is_on = |job: &Job| if *job == Job::Food { settings.auto_food } else { settings.auto_store };
+        let is_on = |job: &Job| match job {
+            Job::Food => settings.auto_food,
+            Job::Chests => settings.auto_store && (self.count("chest") > 0 || !share.has_chests_to_hand()),
+            Job::Tools => settings.auto_store,
+        };
         if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
     }
 
@@ -71,10 +76,17 @@ impl Bot {
         self.life.settings.auto_food && self.hunger.get() > FAINT && share::has_food_brought(&self.life.settings.username)
     }
 
+    /// Tells the others at a site what we have that saves them work.
+    fn note_spares(&self, share: &share::Share) {
+        let names = self.bag.slot_names();
+        let picks = names.iter().filter(|n| n.ends_with("_pickaxe") && !matches!(**n, "stone_pickaxe" | "wooden_pickaxe" | "golden_pickaxe"));
+        share.note_bag([self.count("chest"), picks.count() as i32]);
+    }
+
     /// Does whatever job is open at the site we're building. Returns whether we did any.
     pub(super) async fn help_out(self: &Rc<Self>, making: &Making<'_>, site: &Building, share: &share::Share) -> bool {
         let mut did_any = false;
-        for job in self.jobs_for_us(making) {
+        for job in self.jobs_for_us(making, share) {
             let Some(shift) = share.take_on(job) else { continue };
             did_any = true;
             let yard = self.yard_of(site).await;
@@ -111,7 +123,10 @@ impl Bot {
             self.now("Making chests for those who build");
             // The first few quickly, as somebody may be waiting.
             let wanted = lacking.len().min(if trip == 0 { AT_ONCE / 2 } else { AT_ONCE });
-            if self.count("chest") < wanted as i32 {
+            if self.count("chest") == 0 && share.has_chests_to_hand() {
+                return true; // whoever has some puts them down
+            }
+            if self.count("chest") < wanted as i32 && !share.has_chests_to_hand() {
                 self.try_for("chest", wanted as i32).await;
                 self.pack_up().await;
                 self.go_to_yard(yard).await;

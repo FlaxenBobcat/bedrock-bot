@@ -13,7 +13,7 @@ use super::chests::is_chest;
 use super::handover::Wanted;
 use super::orders::NO_HOME;
 use super::planner::{Token, fits};
-use super::stores::{AROUND_HOME, AROUND_SITE, Chest, away, best_for, is_whole, now, stock_text};
+use super::stores::{DOUBLE, AROUND_HOME, AROUND_SITE, Chest, away, best_for, is_whole, now, stock_text};
 use super::travel::apart;
 use super::walk::middle;
 use super::work::{GiveUp, Outcome};
@@ -138,7 +138,9 @@ impl Bot {
             if !is_ours || !is_chest(name) || !is_whole(contents.len()) {
                 return;
             }
-            Chest::new(p, self.world.borrow().dimension, name, &contents, |i| self.bag.name_of(i))
+            let chest = Chest::new(p, self.world.borrow().dimension, name, &contents, |i| self.bag.name_of(i));
+            let mate = self.mate_in_wall(p).filter(|_| contents.len() >= DOUBLE);
+            Chest { other: mate.map(|m| [m.x, m.y, m.z]), ..chest }
         };
         if let Err(why) = self.life.stores.put(&self.life.settings.server(), chest, &self.row_of(p)) {
             self.log(why);

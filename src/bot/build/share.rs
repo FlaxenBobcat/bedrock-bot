@@ -21,6 +21,8 @@ struct Site {
     taken: Vec<usize>,
     /// Who does something else for the others just now, and until when nobody needs to look into a job.
     helpers: Vec<(String, Job)>,
+    /// How many chests and good pickaxes each of us carries.
+    bags: Vec<(String, [i32; 2])>,
     rests: Vec<(Job, Instant)>,
 }
 
@@ -88,7 +90,7 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
     } else {
         let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, ground: p.clear, left: left.get(i).copied().unwrap_or(1), done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), taken: Vec::new(), helpers: Vec::new(), rests: Vec::new() });
+        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
     share
 }
@@ -99,7 +101,15 @@ impl Site {
         self.pieces.iter().filter(|p| !p.done).map(|p| p.left).sum()
     }
 
+    fn carried(&self, which: usize) -> i32 {
+        self.bags.iter().map(|b| b.1[which]).sum()
+    }
+
     fn is_open(&self, job: Job, now: Instant) -> bool {
+        // With spares in everybody's bag there's no need for stone ones.
+        if job == Job::Tools && self.carried(1) >= 2 * self.builders.len() as i32 {
+            return false;
+        }
         let at_it = self.helpers.iter().filter(|h| h.1 == job).count();
         at_it < supply::hands_for(job, self.builders.len(), self.left()) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
     }
@@ -257,6 +267,19 @@ impl Share {
         self.with(|site| site.builders.len())
     }
 
+    /// How many chests and good pickaxes we carry, for the others to know.
+    pub fn note_bag(&self, has: [i32; 2]) {
+        self.with(|site| {
+            site.bags.retain(|b| b.0 != self.name);
+            site.bags.push((self.name.clone(), has));
+        });
+    }
+
+    /// Whether there are chests in the bags for a while yet, so that nobody has to fetch wood for more.
+    pub fn has_chests_to_hand(&self) -> bool {
+        self.with(|site| site.carried(0) >= site.builders.len() as i32)
+    }
+
     /// Whether one of these jobs beside the building is open.
     pub fn is_job_open(&self, jobs: &[Job]) -> bool {
         self.with(|site| jobs.iter().any(|&job| site.is_open(job, Instant::now())))
@@ -339,6 +362,7 @@ impl Drop for Share {
         let Some(i) = all.iter().position(|s| s.what == self.what) else { return };
         if let Some(me) = all[i].builders.iter().position(|b| b.0 == self.name) {
             all[i].builders.remove(me);
+            all[i].bags.retain(|b| b.0 != self.name);
         }
         if all[i].builders.is_empty() {
             all.remove(i);

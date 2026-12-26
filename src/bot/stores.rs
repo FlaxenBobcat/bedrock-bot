@@ -24,7 +24,7 @@ pub const AROUND_HOME: f64 = 16.0;
 pub const AROUND_SITE: f64 = 84.0;
 /// Slots in a chest by itself, and in two that are joined.
 const SINGLE: usize = 27;
-const DOUBLE: usize = 54;
+pub(super) const DOUBLE: usize = 54;
 
 /// So many of an item, in so many slots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -228,6 +228,13 @@ fn pairs_in(row: &[Pos], is_double: impl Fn(Pos) -> Option<bool>) -> Vec<(Pos, P
 /// Puts a chest on the list in place of what was known of it. `row`: the chests beside it that it may be joined to.
 fn put(all: &mut Vec<Chest>, new: Chest, row: &[Pos]) {
     let (dimension, here) = (new.dimension, new.pos());
+    if let Some(mate) = new.other {
+        // It's known for sure which two belong together.
+        let mate = pos(mate[0], mate[1], mate[2]);
+        all.retain(|c| c.dimension != dimension || !c.covers(here) && !c.covers(mate));
+        all.push(new);
+        return;
+    }
     all.retain(|c| c.dimension != dimension || !c.covers(here));
     all.push(new);
     let pairs = pairs_in(row, |p| all.iter().find(|c| c.dimension == dimension && c.covers(p)).map(|c| c.size >= DOUBLE));
