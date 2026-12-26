@@ -11,6 +11,7 @@ use super::bag::{food_points, is_raw, spaced};
 use super::fish::Tally;
 use super::gather::{Choice, Quarry};
 use super::planner::{Act, PlanStep, Token, fits};
+use super::script::unless;
 use super::stores::{Chest, away, now};
 use super::travel::apart;
 use super::walk::{flat, middle};
@@ -497,7 +498,12 @@ impl Bot {
                         let mut jobs = vec![Self::hunt_for(GAME.map(|g| g.0).to_vec(), short)];
                         jobs.extend(self.plants(short).into_iter().map(|w| w.0));
                         range = f64::INFINITY;
-                        let result = self.search(&jobs).await;
+                        // On our own there's more to do than fill the bag: once we've eaten, the rest can wait.
+                        let is_fed = || !trip.asked && self.life.on_its_own.get() && self.hunger.get() > HUNGRY && self.health.get() > HURT;
+                        let Some(result) = unless(is_fed, self.search(&jobs)).await else {
+                            self.mover.stop();
+                            return Ok(());
+                        };
                         if trip.asked && result.is_err() {
                             searched = result;
                             continue;
