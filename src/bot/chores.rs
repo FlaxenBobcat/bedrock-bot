@@ -302,7 +302,7 @@ impl Bot {
     }
 
     /// Gets something from away from home and puts it in the chests. Returns whether it did.
-    async fn restock(self: &Rc<Self>, home: Pos, token: Token, count: i32) -> Outcome<bool> {
+    pub(super) async fn restock(self: &Rc<Self>, home: Pos, token: Token, count: i32) -> Outcome<bool> {
         let before = self.count(token);
         let result = {
             let _away = self.work.chores.keep_off(home);
