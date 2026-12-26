@@ -33,6 +33,9 @@ pub struct Entity {
     pub mind: Mind,
 }
 
+/// Where the ticks of air someone has left are in what the server says about them.
+const AIR: u32 = 7;
+
 /// By the ids the server gives them for now. Those only go up, so this is also the order they showed up in.
 pub type Entities = BTreeMap<u64, Entity>;
 
@@ -150,6 +153,11 @@ impl Bot {
                 }
             }
             Event::SetEntityData { id, metadata } => {
+                if *id == self.me.get()
+                    && let Some(air) = detail(metadata, AIR)
+                {
+                    self.note_air(air);
+                }
                 if let Some(e) = self.entities.borrow_mut().get_mut(id) {
                     e.mind.read(metadata, tick);
                 }
