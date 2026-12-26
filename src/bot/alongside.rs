@@ -13,6 +13,7 @@ use super::talk::Doubt;
 use super::walk::{distance, feet_of, flat, heading};
 use super::work::Outcome;
 use crate::game::cuboid::Cuboid;
+use crate::game::data::data;
 use crate::path::router::Goal;
 use crate::proto::packets::Event;
 use crate::proto::{Pos, pos};
@@ -70,11 +71,12 @@ fn is_at_it(dug: &[Dug], by: &str, tick: i64) -> Option<Dug> {
     (is_ore || theirs().filter(|d| d.block == last.block).count() >= LOGS).then(|| last.clone())
 }
 
-/// The names of the same thing in stone and in deepslate.
+/// The names of the same thing in stone and in deepslate. Redstone ore glows once it's touched.
 fn both(block: &'static str) -> Vec<&'static str> {
-    let other = block.strip_prefix("deepslate_").map_or_else(|| format!("deepslate_{block}"), str::to_owned);
-    let other = crate::game::data::data().item(&other).map(|i| -> &'static str { &i.name });
-    [block].into_iter().chain(other).collect()
+    let plain = block.strip_prefix("lit_").unwrap_or(block);
+    let plain = plain.strip_prefix("deepslate_").unwrap_or(plain);
+    let all = [plain.to_owned(), format!("deepslate_{plain}")];
+    all.iter().filter_map(|name| Some(data().blocks.iter().find(|b| b.name == *name)?.name.as_str())).collect()
 }
 
 impl Bot {
@@ -158,7 +160,8 @@ impl Bot {
     fn leave_theirs(&self, by: &str, block: &'static str) -> Option<Claim> {
         let last = self.work.alongside.dug.borrow().iter().rfind(|d| d.by == by && d.block == block).map(|d| d.at)?;
         let theirs = Cuboid { min: pos(last.x - THEIRS, last.y - HIGH, last.z - THEIRS), max: pos(last.x + THEIRS, last.y + HIGH, last.z + THEIRS) };
-        let blocks: Vec<Pos> = theirs.cells().filter(|&p| self.block_name(p) == block).collect();
+        let same = both(block);
+        let blocks: Vec<Pos> = theirs.cells().filter(|&p| same.contains(&self.block_name(p))).collect();
         Some(self.claim_for(by, blocks))
     }
 
@@ -166,7 +169,7 @@ impl Bot {
     async fn help_dig(self: &Rc<Self>, by: &str, block: &'static str, token: Token, pick: u8) -> Outcome {
         loop {
             let last = self.work.alongside.dug.borrow().iter().rfind(|d| d.by == by).map(|d| (d.tick, d.block));
-            let is_going_on = last.is_some_and(|(tick, now)| self.tick.get() - tick <= DONE && now == block);
+            let is_going_on = last.is_some_and(|(tick, now)| self.tick.get() - tick <= DONE && both(now) == both(block));
             let Some(p) = self.player_in_view(by).filter(|_| is_going_on) else { return Ok(()) };
             if self.work.backoff.is_told_off(self.tick.get(), NOT_WANTED) || self.bag.free_slots() == 0 || self.pick_level() < pick {
                 return Ok(());
@@ -214,12 +217,14 @@ mod tests {
 
     #[test]
     fn knows_what_to_get_from_what_they_dig() {
-        assert_eq!(source_of("oak_log").map(|s| s.0), Some("log"));
+        assert_eq!(source_of("oak_log").map(|s| s.0), Some("oak_log"));
         assert_eq!(source_of("deepslate_diamond_ore"), Some(("diamond", 3)));
         assert_eq!(source_of("iron_ore"), Some(("raw_iron", 2)));
         assert_eq!(source_of("coal_ore").map(|s| s.1), Some(1));
         assert_eq!(both("iron_ore"), ["iron_ore", "deepslate_iron_ore"]);
-        assert_eq!(both("deepslate_iron_ore"), ["deepslate_iron_ore", "iron_ore"]);
+        assert_eq!(both("deepslate_iron_ore"), both("iron_ore"));
+        assert_eq!(both("lit_redstone_ore"), ["redstone_ore", "deepslate_redstone_ore"]);
+        assert!(source_of("lit_redstone_ore").is_some());
         assert_eq!(both("oak_log"), ["oak_log"]);
     }
 }

@@ -202,6 +202,20 @@ module.exports = {
     },
     check: async (c) => { const [a, b] = [await c.count(LOGS), await c.count(LOGS, c.bots[1])]; return { ok: a >= 6 && b >= 6 && c.far === 6 && /Done helping/.test(c.bot.log), note: `bot ${a}, player ${b} logs, ${c.far} of 6 left on the tree farther off` } }
   },
+  alongsideore: {
+    about: 'The same with iron ore: it joins in at the other vein',
+    pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, settings: { listenTo: Array.from({ length: 60 }, (_, i) => `Walker${i + 1}`) }, kit: { stone_pickaxe: 1 }, seconds: 110, long: true, higher: false,
+    prepare: async (c) => { for (const [x, z] of [[8, 0], [12, 8]]) await c.fill([x, 0, z], [x + 1, 1, z + 1], 'iron_ore') },
+    ready: async (c) => { await c.give({ stone_pickaxe: 1 }, c.bots[1]); await sleep(1000) },
+    order: async (c) => {
+      const [bot, person] = c.bots
+      await bot.order('follow', person.name)
+      await sleep(5000)
+      await person.order('mine', 'iron', '4')
+      for (let i = 0; i < 180 && !/Done helping/.test(bot.log); i++) await sleep(500)
+    },
+    check: async (c) => { const [a, b] = [await c.count('raw_iron'), await c.count('raw_iron', c.bots[1])]; return { ok: a >= 4 && b >= 4, note: `bot ${a}, player ${b} raw iron` } }
+  },
   greet: {
     about: 'A player it listens to turns up: it walks over and waves once, and crouches and jumps along with them',
     pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, settings: { listenTo: Array.from({ length: 60 }, (_, i) => `Walker${i + 1}`) }, seconds: 110, long: true, higher: false,
