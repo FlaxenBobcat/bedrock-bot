@@ -2175,7 +2175,7 @@ pub fn is_exact(name: &str, args: &[&str], ears: &Ears) -> bool {
         "say" | "move" | "area" => true,
         "enchant" | "brew" => !args.is_empty(),
         "repair" => true,
-        "skill" | "goals" => matches!(args, [] | ["on" | "off"]),
+        "skill" | "goals" | "cook" => matches!(args, [] | ["on" | "off"]),
         "guard" if super::sentry::is_place(args) => super::sentry::is_order(args),
         "come" | "follow" | "guard" | "deposit" => match args {
             [] => true,

@@ -616,6 +616,10 @@ async function showOpened () {
   put($('open-goals'), b.onItsOwn ? 'Wait for orders' : 'Work on its own')
   $('open-goals').title = 'On its own, a bot without orders works on a home, tools, iron and diamond gear and food'
   $('open-goals').onclick = () => order('goals', { bots: [name], on: !b.onItsOwn }, b.onItsOwn ? `${name} now waits for orders.` : `${name} now works on its own goals when it has no orders.`)
+  $('open-cook').hidden = !here || !b.onItsOwn || b.cook !== false
+  put($('open-cook'), 'Look after the food')
+  $('open-cook').title = 'One bot of each shared home hunts, harvests and cooks for all of them'
+  $('open-cook').onclick = () => order('cook', { bots: [name], on: true }, `${name} now looks after the food for its home.`)
   $('open-skill').hidden = !here || b.skilled === null
   put($('open-skill'), b.skilled ? 'Fight plainly' : 'Fight skilfully')
   $('open-skill').title = 'Skilful fighting uses critical hits and footwork'

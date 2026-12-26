@@ -82,6 +82,9 @@ pub struct Household {
     stores: Option<[i32; 3]>,
     #[serde(default)]
     chest: Option<[i32; 3]>,
+    /// Who is to look after the food, if somebody has been picked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cook: Option<String>,
     /// Those who came first are first.
     pub members: Vec<Member>,
 }
@@ -155,7 +158,7 @@ impl Settlement {
 
     /// Finds a home for a bot that's at a place: of those nearby the one with the fewest bots, or a new one. `size`: how
     /// many bots a home is for. `own`: the chest of a home it has already, which will do if there's no other.
-    fn join(&mut self, name: &str, at: [i32; 2], size: usize, own: Option<[i32; 3]>) {
+    pub(super) fn join(&mut self, name: &str, at: [i32; 2], size: usize, own: Option<[i32; 3]>) {
         self.spawn.get_or_insert(at);
         if self.home_of(name).is_some() {
             return;
@@ -272,7 +275,7 @@ impl Households {
         })
     }
 
-    fn change<T>(&self, how: impl FnOnce(&mut Settlement) -> T) -> std::io::Result<T> {
+    pub(super) fn change<T>(&self, how: impl FnOnce(&mut Settlement) -> T) -> std::io::Result<T> {
         let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let text = std::fs::read_to_string(&self.file).unwrap_or_default();
         // A file we can't make sense of isn't written over: that would forget every home in it.

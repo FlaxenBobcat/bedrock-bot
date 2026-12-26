@@ -412,7 +412,7 @@ impl Bot {
     }
 
     /// Gets food until there's this much, or no more to be found, and says how it went.
-    async fn gather_food(self: &Rc<Self>, points: f64) -> Outcome {
+    pub(super) async fn gather_food(self: &Rc<Self>, points: f64) -> Outcome {
         let had = self.need();
         let result = self.stock_up(Trip { points, range: NEARBY, far: true, cook: true, asked: true }).await;
         let Need { ready, raw, .. } = self.need();
@@ -426,6 +426,18 @@ impl Bot {
             Ok(()) => self.say(format!("{have}. I found no more.")),
         }
         Ok(())
+    }
+
+    /// The same for the chests at home, without a word to anyone.
+    pub(super) async fn gather_for_home(self: &Rc<Self>, points: f64) -> Outcome {
+        let had = self.need();
+        let nearby = Trip { points, range: NEARBY, far: false, cook: true, asked: true };
+        let mut result = self.stock_up(nearby).await;
+        // A long search is only for when there's nothing at all, and then a little will do.
+        if self.need().ready <= had.ready {
+            result = self.stock_up(Trip { points: points.min(had.ready + LOW), far: true, ..nearby }).await;
+        }
+        if self.need().ready > had.ready { Ok(()) } else { result }
     }
 
     /// Gets food until there's enough, and cooks it if that's part of it. An error says why it stopped short.
@@ -541,6 +553,8 @@ impl Bot {
         let before = self.need();
         let Some(mut trip) = before.with_nothing_to_do(is_free) else { return };
         let can_wait = !before.is_starving() && self.is_night();
+        // With a bot at home that looks after the food, the rest eat what it brings in.
+        trip.far &= !(self.has_cook() && self.has_meals_at_home());
         // On our own, tools and a home come before a long walk, as long as we aren't hungry.
         trip.far &= !(self.life.on_its_own.get() && before.hunger > HUNGRY);
         // Animals are hard to find in the dark, and archers aren't.
@@ -566,6 +580,16 @@ impl Bot {
             Ok(())
         });
     }
+}
+
+/// What a cook can make a meal of.
+pub(super) fn raw_kinds() -> impl Iterator<Item = Token> {
+    DISHES.iter().map(|d| d.raw)
+}
+
+/// What the food in a chest is worth, cooked or raw.
+pub(super) fn meals_in(chest: &Chest) -> f64 {
+    chest.items.iter().map(|(name, pile)| food_points(name) * f64::from(pile.count)).sum()
 }
 
 /// What a kind of thing in the bag is worth without any work.

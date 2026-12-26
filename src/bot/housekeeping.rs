@@ -209,7 +209,7 @@ impl Bot {
     }
 
     /// The same for one we know, from whichever side there's a way.
-    async fn visit_known(self: &Rc<Self>, chest: &Chest) -> Outcome<(Pos, u8)> {
+    pub(super) async fn visit_known(self: &Rc<Self>, chest: &Chest) -> Outcome<(Pos, u8)> {
         let mut result = GiveUp::because("there's no way to it");
         for p in chest.blocks() {
             if result.is_err() && !self.is_shut(p) {
@@ -285,7 +285,7 @@ impl Bot {
     }
 
     /// Gets things out of the chests at home. Returns how many.
-    pub(super) async fn take_from_stock(self: &Rc<Self>, token: Token, count: i32) -> i32 {
+    pub(super) async fn take_from_stock(self: &Rc<Self>, token: &str, count: i32) -> i32 {
         let mut got = 0;
         let mut done: Vec<Pos> = Vec::new();
         let mut has_made_room = false;

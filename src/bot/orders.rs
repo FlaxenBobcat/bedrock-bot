@@ -16,11 +16,11 @@ use super::talk;
 use crate::proto::{Pos, pos, vec3};
 
 /// Those that can be given on the bot's page.
-pub const FROM_PANEL: [&str; 53] = [
+pub const FROM_PANEL: [&str; 54] = [
     "duel", "skill", "deposit", "give", "return", "surface", "guard", "follow", "come", "goto", "stop", "mine", "gear", "move", "get", "plan",
     "farm", "home", "take", "harvest", "plant", "sleep", "fish", "build", "place", "lead", "stock", "bring", "store", "chests", "area", "pen",
     "breed", "light", "ride", "tame", "pets", "enchant", "repair", "brew", "nether", "overworld", "portal", "trades", "villagers", "buy", "sell",
-    "food", "raid", "boss", "settle", "goals", "fill",
+    "food", "raid", "boss", "settle", "goals", "fill", "cook",
 ];
 
 /// These only ask something, so whatever the bot is in the middle of goes on.
@@ -172,7 +172,7 @@ impl Bot {
 
     pub(super) fn order(self: &Rc<Self>, name: &str, args: &[&str], sender: &str) {
         let is_note = name == "place" && args.first() != Some(&"go") || name == "pen" || name == "settle" && args == ["list"] || name == "portal" && args.first() == Some(&"list");
-        if QUESTIONS.contains(&name) || matches!(name, "skill" | "goals") || is_note {
+        if QUESTIONS.contains(&name) || matches!(name, "skill" | "goals" | "cook") || is_note {
             return self.carry_out(name, args, sender);
         }
         self.life.unfinished.take();
@@ -226,6 +226,7 @@ impl Bot {
             "stock" => self.order_stock(args),
             "chests" => self.order_chests(),
             "store" => self.order_store(),
+            "cook" => self.order_cook(args),
             "fill" => self.order_fill(args),
             "goals" => self.order_goals(args),
             "settle" => self.order_settle(args),
@@ -317,6 +318,7 @@ impl Bot {
             "stock [item]",
             "bring <item> [count] [player]",
             "store",
+            "cook [on|off]",
             "fill <item> <how many>",
             "goals [on|off]",
             "settle [with <bot>]",

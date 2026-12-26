@@ -34,6 +34,8 @@ const SETTLED: Duration = Duration::from_secs(5);
 const FRUITLESS: Duration = Duration::from_secs(120);
 /// What a bot wrote longer ago than this says nothing any more.
 const STALE: Duration = Duration::from_secs(10);
+/// It may be dead for a moment, or joining again, before we count it as gone.
+const GONE: Duration = Duration::from_secs(60);
 
 const TOOLS: [&str; 2] = ["sword", "pickaxe"];
 
@@ -52,6 +54,8 @@ struct Note {
     at: Vec3,
     home: Option<u32>,
     has: Belongings,
+    /// It works on goals of its own, and has no orders.
+    is_on_its_own: bool,
     /// Somebody is bringing it something, or it's left alone, until then.
     seen_to: Option<Instant>,
 }
@@ -130,10 +134,24 @@ impl Bot {
         let who = (self.life.settings.server(), self.life.player().to_string());
         let home = self.life.households.all().home_of(&who.1).map(|h| h.id);
         let (dimension, has) = (self.world.borrow().dimension, self.belongings_to_note());
+        let is_on_its_own = self.life.on_its_own.get() && !self.life.stays_put.get() && self.has_no_orders();
         let mut all = notes();
         let all = all.get_or_insert_default();
         let seen_to = all.get(&who).and_then(|n| n.seen_to);
-        all.insert(who, Note { written: Instant::now(), dimension, at: self.position.get(), home, has, seen_to });
+        all.insert(who, Note { written: Instant::now(), dimension, at: self.position.get(), home, has, is_on_its_own, seen_to });
+    }
+
+    /// Whether a bot is there, works on goals of its own and has no orders.
+    pub(super) fn is_on_its_own(&self, name: &str) -> bool {
+        let who = (self.life.settings.server(), name.to_owned());
+        notes().as_ref().and_then(|all| all.get(&who)).is_some_and(|n| n.is_on_its_own && n.written.elapsed() < GONE)
+    }
+
+    /// Whether another bot close by has something to eat that it could give us.
+    pub(super) fn has_food_beside_us(&self) -> bool {
+        let (server, me) = (self.life.settings.server(), self.life.player());
+        let is_near = |n: &Note| n.written.elapsed() < STALE && distance(n.at, self.position.get()) <= HOUSEMATE && n.has.meals > OURS;
+        notes().as_ref().is_some_and(|all| all.iter().any(|((on, name), n)| *on == server && **name != *me && is_near(n)))
     }
 
     fn belongings_to_note(&self) -> Belongings {
