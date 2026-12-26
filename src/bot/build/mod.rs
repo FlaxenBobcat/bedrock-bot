@@ -414,6 +414,10 @@ impl Bot {
         // On a wide site we'd be walking all over it, and the others with us.
         let tidied = if making.tiles > 1 { area.grown(2) } else { site.area().grown(8) };
         let (mut stalls, mut first, mut fewest) = (0, None, usize::MAX);
+        // What we couldn't get when we began may have been dug up here since.
+        for item in self.on_hand_at_site(making.without.iter().copied().collect()).await {
+            making.without.remove(item);
+        }
         // How much was left while we waited for the others, and for how many rounds that hasn't changed.
         let mut waited = (0, 0);
         // The rounds in a row that we've stood aside because nothing got better.
@@ -978,6 +982,7 @@ impl Bot {
         if self.bag.free_slots() <= yard::FILLING_UP {
             self.make_space(making, site).await;
         }
+        self.take_materials(&targets).await;
         if let Err(GiveUp::Full) = self.fetch_all(targets, &mut making.without).await {
             self.log("My bag is full, so I build with what I have first");
             making.stacks = (making.stacks / 2).max(FEWEST_STACKS);
