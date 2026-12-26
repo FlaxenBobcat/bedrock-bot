@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::bag::{food_points, is_put_by, spaced, weapon_score};
+use super::claims::{TAKEN, is_shared_out};
 use super::entities::{Entity, LONG_AGO};
 use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
@@ -715,15 +716,20 @@ impl Bot {
             found.sort_by(|a, b| a.away.total_cmp(&b.away));
         }
         let need = (f64::from(job.count) * tries_for(first, job.token)).ceil().max(1.0) as usize;
+        // What another bot is after makes clumps of its own, and those are worth less.
+        let taken = if is_shared_out(first) { self.taken() } else { Default::default() };
+        let (theirs, free): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|f| taken.contains(&f.at));
+        let gap = if reach { 3 } else { 1 };
+        let clumps = veins(&free, gap).into_iter().take(25).map(|v| (v, 0.0)).chain(veins(&theirs, gap).into_iter().take(10).map(|v| (v, TAKEN)));
         let mut best: Option<(f64, f64, Vec<Found>)> = None;
-        for vein in veins(&found, if reach { 3 } else { 1 }).into_iter().take(25) {
+        for (vein, claimed) in clumps {
             let size = vein.len().min(need) as f64;
             let at = vein[0].at;
             let is_deep = at.y < 55 && !self.block_name(at).contains("log");
             let toll = if is_risky && !is_deep { 4.0 } else { 1.0 };
             // Sand on the beach before sand on the sea bed.
             let is_wet = is_on_sea_bed(&self.world.borrow(), at);
-            let way = vein[0].away * if is_deep { 24.0 } else { 12.0 } * toll + if is_wet { DIVING } else { 0.0 };
+            let way = vein[0].away * if is_deep { 24.0 } else { 12.0 } * toll + if is_wet { DIVING } else { 0.0 } + claimed;
             let score = way / size + 25.0 * toll + if is_wet { DIVING } else { 0.0 };
             if best.as_ref().is_some_and(|b| score >= b.0) {
                 continue;
@@ -804,6 +810,7 @@ impl Bot {
         let had = self.count(job.token);
         let is_dry = !is_beside_water(&self.world.borrow(), first.at); // digging under water takes long
         let vein: Rc<[Pos]> = vein.iter().map(|f| f.at).collect();
+        let _claim = self.claim(&vein, self.block_name(first.at));
         // From dry land, if that will do: afloat, digging takes five times as long, or twenty-five.
         let goal = goal_at(vein.clone(), reach);
         let trunk = if is_wood(&job) { goal_beside(vein.clone()) } else { None };
@@ -846,8 +853,10 @@ impl Bot {
                 let will_do = |k: &'static Kind| mine.contains(&k.name) || also.contains(&k.name);
                 let mut all = self.within(REACH + 0.3, will_do);
                 let is_fair = self.life.settings.only_ore_in_sight;
+                let taken = if is_shared_out(mine[0]) { self.taken() } else { Default::default() };
                 all.retain(|&(p, k)| {
                     self.may_go(p)
+                        && (!taken.contains(&p) || vein.contains(&p))
                         && self.may_gather(p)
                         && !self.is_in_building(p)
                         && !(is_dry && is_beside_water(&world, p))
