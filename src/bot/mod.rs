@@ -121,6 +121,9 @@ use crate::proto::{Outbox, Pos, Vec3, Writer, pos, vec3};
 /// Said by a bot that's handing something over, so that the others make room.
 pub const STAND_BACK: &str = "Stand back, I am";
 
+/// Ticks without a word from the server before we ask for one, and before we take it that it has dropped us.
+const ODDLY_QUIET: i64 = 200;
+const DROPPED: i64 = 1200;
 /// How many ticks of our own movement to remember, to do them over when the server corrects one of them.
 const REMEMBERED: usize = 60;
 /// Ticks before each step of respawning is tried again.
@@ -196,6 +199,8 @@ pub struct Bot {
     held_up: Cell<(Vec3, i64, u32)>,
     /// We've said goodbye, to join again.
     is_rejoining: Cell<bool>,
+    /// The tick we last heard from the server in.
+    heard: Cell<i64>,
     was_sprinting: Cell<bool>,
     was_sneaking: Cell<bool>,
     resume_at: Cell<Option<i64>>,
@@ -248,6 +253,7 @@ impl Bot {
             corrections: Cell::default(),
             held_up: Cell::default(),
             is_rejoining: Cell::default(),
+            heard: Cell::default(),
             was_sprinting: Cell::default(),
             was_sneaking: Cell::default(),
             resume_at: Cell::default(),
@@ -339,6 +345,7 @@ impl Bot {
     // ---- What the server tells us ----
 
     pub fn on(self: &Rc<Self>, event: Event) {
+        self.heard.set(self.tick.get());
         self.track(&event);
         // Before `feel`, which forgets whoever has died.
         self.watch_boss(&event);
@@ -449,6 +456,21 @@ impl Bot {
         if self.life.unfinished.borrow().is_some() {
             self.resume_at.set(Some(self.tick.get() + SETTLE_IN));
         }
+    }
+
+    /// With nothing to hear for a while, asks the server for something that it always answers: a piece of the map.
+    fn mind_silence(&self) {
+        let quiet = self.tick.get() - self.heard.get();
+        if quiet >= ODDLY_QUIET && quiet % ODDLY_QUIET == 0 {
+            let p = self.feet();
+            let request = send::subchunk_request(self.world.borrow().dimension, pos(p.x >> 4, 0, p.z >> 4), [p.y >> 4].into_iter());
+            self.send(request);
+        }
+    }
+
+    /// Whether the server has dropped us without a word. The connection can outlast that.
+    pub fn is_dropped(&self) -> bool {
+        self.tick.get() - self.heard.get() >= DROPPED
     }
 
     fn put_at(&self, position: Vec3) {
@@ -589,6 +611,7 @@ impl Bot {
 
     pub fn run_tick(self: &Rc<Self>) {
         self.tick.set(self.tick.get() + 1);
+        self.mind_silence();
         self.world.borrow_mut().check(self.tick.get(), &mut self.out.borrow_mut());
         self.mind_bag();
         self.note_bag();
