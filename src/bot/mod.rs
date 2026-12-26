@@ -55,6 +55,7 @@ pub mod needs;
 mod nether;
 pub mod orders;
 mod outnumbered;
+mod pantry;
 mod pearls;
 mod pens;
 pub mod places;

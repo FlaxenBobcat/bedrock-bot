@@ -994,6 +994,7 @@ impl Bot {
         while !pending.is_empty() {
             // Again and again, as tools wear out.
             if dug % 24 == 0 {
+                self.eat_at_site().await;
                 self.tools_for_site(&pending, no_tool).await;
             }
             let p = pending.swap_remove(self.next_to_dig(&pending));

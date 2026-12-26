@@ -407,9 +407,16 @@ impl Bot {
         }
         self.stand_down("starting a job");
         self.say("Gathering food: whatever I can get quickest.");
-        let Need { ready, raw, .. } = self.need();
-        let points = ready + raw + FULL;
-        self.start_task("gathering food", move |bot| async move { bot.gather_food(points).await });
+        self.start_task("gathering food", move |bot| async move {
+            loop {
+                let Need { ready, raw, .. } = bot.need();
+                bot.gather_food(ready + raw + FULL).await?;
+                // Where others are building they eat it as fast as we bring it.
+                if !bot.bring_to_builders().await {
+                    return Ok(());
+                }
+            }
+        });
     }
 
     /// Gets food until there's this much, or no more to be found, and says how it went.

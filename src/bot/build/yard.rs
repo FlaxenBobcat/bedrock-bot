@@ -231,7 +231,8 @@ impl Bot {
         is_done
     }
 
-    async fn fill_chests(self: &Rc<Self>, yard: &Yard) -> bool {
+    /// Takes what we have too much of to the chests of a site. Returns whether it all went in.
+    pub(in crate::bot) async fn fill_chests(self: &Rc<Self>, yard: &Yard) -> bool {
         self.work.yard.set(Some(yard.pos()));
         // Chests that nothing went into, for whatever reason.
         let mut useless: Vec<Pos> = Vec::new();
