@@ -110,6 +110,11 @@ enum Trouble {
     Wet,
 }
 
+/// Whether it's water that others run from: a block put in its place ends that. Plants in water stand in such.
+fn stands(k: &Kind) -> bool {
+    k.water && (k.source || !k.name.ends_with("water"))
+}
+
 /// How a piece came out.
 enum Left {
     Nothing,
@@ -1126,6 +1131,8 @@ impl Bot {
         let mut pending = cells.to_vec();
         let also: FxHashSet<Pos> = cells.iter().copied().collect();
         let (mut dug, mut missed) = (0, 0);
+        // Where we've looked into where the water comes from.
+        let mut followed: FxHashSet<Pos> = FxHashSet::default();
         while !pending.is_empty() {
             // Again and again, as tools wear out.
             if dug % 24 == 0 {
@@ -1138,6 +1145,10 @@ impl Bot {
                 break;
             }
             let p = pending.swap_remove(self.next_to_dig(&pending));
+            if self.trouble_with(p) == Trouble::Wet && self.filler_count() > 0 && followed.insert(p) && self.stop_flow(p).await {
+                pending.push(p);
+                continue;
+            }
             if !self.dig_cell(p, &also).await {
                 self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
                 self.skip(p, NOT_AGAIN);
@@ -1166,7 +1177,9 @@ impl Bot {
     fn trouble_with(&self, p: Pos) -> Trouble {
         let world = self.world.borrow();
         let beside = || (0..6).map(|face| beyond(p, face));
-        if beside().any(|c| world.at(c).is_some_and(|k| k.water)) {
+        let mut water = beside().filter_map(|c| world.at(c)).filter(|k| k.water).peekable();
+        // What stands there is filled in first. What runs comes from somewhere else.
+        if water.peek().is_some() && (!water.all(stands) || self.filler_count() == 0) {
             Trouble::Wet
         } else if beside().any(|c| world.passable_at(c)) {
             Trouble::None
@@ -1213,8 +1226,9 @@ impl Bot {
         p != pos(feet.x, feet.y - 1, feet.z) || self.is_solid(pos(p.x, p.y - 1, p.z))
     }
 
-    /// Fills the lava that touches a block, before that block goes and it runs out over us. Returns whether there's none left.
-    async fn shut_out_lava(self: &Rc<Self>, p: Pos) -> bool {
+    /// Fills the lava and the standing water that touch a block, before that block goes and it runs out over us. What's in
+    /// the way of the plan is dug out again later. Returns whether there's no lava left.
+    async fn shut_out(self: &Rc<Self>, p: Pos) -> bool {
         const TRIES: u32 = 3;
         const ANSWER: u32 = 10;
         // A click on grass and the like would put the block right there.
@@ -1224,15 +1238,13 @@ impl Bot {
         for side in 0..6 {
             let at = beyond(p, side);
             let is_lava = || self.kind(at).is_some_and(|k| k.lava);
+            let comes_in = || self.kind(at).is_some_and(|k| k.lava || stands(k));
             for _ in 0..TRIES {
-                if !is_lava() {
+                if !comes_in() || !self.hold_filler().await {
                     break;
                 }
-                if !self.hold_filler().await {
-                    return false;
-                }
                 self.put_down(Place { on: p, at, side });
-                until(ANSWER, || !is_lava()).await;
+                until(ANSWER, || !comes_in()).await;
             }
             if is_lava() {
                 self.log(format!("I can't fill in the lava at {}, {}, {}", at.x, at.y, at.z));
@@ -1240,6 +1252,48 @@ impl Bot {
             }
         }
         true
+    }
+
+    /// Follows the water that runs by a block to where it comes from, and puts blocks there. Then the rest runs dry by itself.
+    /// Returns whether any of it is shut off now.
+    async fn stop_flow(self: &Rc<Self>, p: Pos) -> bool {
+        /// Water that we look through, and springs that we close in one go.
+        const FOLLOWED: usize = 800;
+        const SPRINGS: usize = 6;
+        const DRAINS: u32 = 30;
+        let mut springs = {
+            let world = self.world.borrow();
+            let is = |p: Pos, wanted: fn(&Kind) -> bool| world.at(p).is_some_and(wanted);
+            let runs = |k: &Kind| k.water && !stands(k);
+            let mut seen: FxHashSet<Pos> = FxHashSet::default();
+            let mut next: Vec<Pos> = (0..6).map(|face| beyond(p, face)).filter(|&c| is(c, runs)).collect();
+            let mut springs = Vec::new();
+            // Standing water isn't followed any further: only the edge that it runs out at counts, not the lake behind that.
+            while let Some(at) = next.pop().filter(|_| seen.len() < FOLLOWED) {
+                for c in (0..6).map(|face| beyond(at, face)) {
+                    if is(c, |k| k.water) && seen.insert(c) {
+                        if is(c, stands) { springs.push(c) } else { next.push(c) }
+                    }
+                }
+            }
+            springs
+        };
+        let here = self.position.get();
+        springs.sort_by(|&a, &b| distance(here, middle(a)).total_cmp(&distance(here, middle(b))));
+        let mut closed = 0;
+        for at in springs.into_iter().take(SPRINGS) {
+            let names = self.bag.slot_names();
+            let Some(filler) = names.into_iter().find(|n| is_filler(n)) else { break };
+            let is_near = self.distance_to(at) <= REACH - 0.4 && self.feet() != at || self.travel(Goal::in_reach_of(at, REACH - 0.8), 2).await;
+            if is_near && self.place_against(at, filler).await {
+                closed += 1;
+            }
+        }
+        if closed > 0 {
+            self.log(format!("Closed {closed} springs that ran to {}, {}, {}", p.x, p.y, p.z));
+            wait(DRAINS).await;
+        }
+        closed > 0
     }
 
     /// Takes away one block of the site. `also`: blocks that are to go as well, if they're in front of it.
@@ -1268,9 +1322,9 @@ impl Bot {
             }
         }
         for _ in 0..4 {
-            let Err(before) = self.view(p) else { return self.shut_out_lava(p).await && self.dig_one(p).await };
+            let Err(before) = self.view(p) else { return self.shut_out(p).await && self.dig_one(p).await };
             let Some(&first) = before.iter().find(|&&b| also.contains(&b) || self.work.gather.may_dig_at(b) && self.may_dig(b)) else { return false };
-            if !self.shut_out_lava(first).await || !self.dig_one(first).await {
+            if !self.shut_out(first).await || !self.dig_one(first).await {
                 return false;
             }
         }
