@@ -374,8 +374,12 @@ impl Bot {
             return false;
         }
         let before = self.need();
-        let Some(trip) = before.during_a_job(self.job_seconds() > 120, self.life.settings.auto_food) else { return false };
-        if !self.is_worth_it(trip) {
+        let Some(mut trip) = before.during_a_job(self.job_seconds() > 120, self.life.settings.auto_food) else { return false };
+        let waits = trip.range > PASSING && self.waits_for_food();
+        if waits && before.raw > 0.0 {
+            // Cooking what we have is quick.
+            trip = Trip { points: before.raw, range: PASSING, far: false, ..trip };
+        } else if waits || !self.is_worth_it(trip) {
             next.set(self.tick.get() + 100);
             return false;
         }
