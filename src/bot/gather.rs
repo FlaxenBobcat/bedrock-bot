@@ -342,7 +342,8 @@ impl Bot {
     }
 
     pub(super) fn may_go(&self, p: Pos) -> bool {
-        !self.is_forbidden(p.x.into(), p.z.into()) && self.work.skip.borrow().get(&p).is_none_or(|&until| until < self.tick.get())
+        let tick = self.tick.get();
+        !self.is_forbidden(p.x.into(), p.z.into()) && !self.work.backoff.is_barred(p, tick) && self.work.skip.borrow().get(&p).is_none_or(|&until| until < tick)
     }
 
     /// Leaves a block alone for a while.
@@ -789,6 +790,10 @@ impl Bot {
     }
 
     pub(super) async fn fetch(self: &Rc<Self>, jobs: Vec<PlanStep>) -> Outcome {
+        self.unless_told_off(self.fetch_now(jobs)).await
+    }
+
+    async fn fetch_now(self: &Rc<Self>, jobs: Vec<PlanStep>) -> Outcome {
         let choice = self.choose(&jobs);
         let say_so = |job: &PlanStep| self.now(format!("Getting {} ({} {} to go)", names_of(&jobs), job.count, spaced(job.token)));
         let (job, vein, reach, need) = match choice {

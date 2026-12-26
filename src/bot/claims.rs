@@ -78,6 +78,13 @@ impl Bot {
         here.map_or_else(Default::default, |here| here.iter().filter(|(_, by)| **by != *me).map(|(p, _)| *p).collect())
     }
 
+    /// The blocks that we're after ourselves.
+    pub(super) fn claimed(&self) -> Vec<Pos> {
+        let (all, me) = (claims(), self.life.player());
+        let here = all.as_ref().and_then(|all| all.get(&self.claim_spot()));
+        here.map_or_else(Vec::new, |here| here.iter().filter(|(_, by)| **by == *me).map(|(p, _)| *p).collect())
+    }
+
     /// Lays claim to what we're about to dig, if it's the kind of thing that's shared out. `clump`: nearest first.
     pub(super) fn claim(&self, clump: &[Pos], block: &str) -> Option<Claim> {
         let is_worth_it = !clump.is_empty() && is_shared_out(block);
