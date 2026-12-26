@@ -6,6 +6,7 @@ use std::rc::Rc;
 use super::Bot;
 use super::buildings::Yard;
 use super::food::meals_in;
+use super::planner::{Token, fits};
 use super::stores::{Chest, away};
 use super::travel::apart;
 
@@ -18,6 +19,10 @@ const HUNGRY: f64 = 14.0;
 /// Ticks between two looks for something to eat, and after one that came to nothing.
 const OFTEN: i64 = 200;
 const NOTHING: i64 = 1200;
+/// The same for taking things to the chests, in case nothing went in.
+const NO_ROOM: i64 = 1200;
+/// How much stays with us of what the errand is for: two stacks. A bag full of cobblestone has no room for a pickaxe.
+const KEPT: i32 = 128;
 
 /// The chest to eat from: the nearest with a share in it, or else the one with the most.
 fn chest_to_eat_from(chests: Vec<Chest>, far: impl Fn(&Chest) -> f64) -> Option<Chest> {
@@ -33,6 +38,29 @@ impl Bot {
         let yards = all.iter().filter(|b| !b.done && b.server == server && b.dimension == dimension).filter_map(|b| b.yard);
         let far = |y: &Yard| apart(y.pos(), here);
         yards.filter(|y| far(y) <= REACH).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// With a full bag, on an errand for something we're building: takes what we don't need to the chests by the site, so
+    /// that it isn't thrown on the ground. `wanted` stays with us. Returns whether there's room now.
+    pub(super) async fn store_at_site(self: &Rc<Self>, wanted: &[Token]) -> bool {
+        let next = &self.work.store_next;
+        if self.work.opens.borrow().is_none() || !self.life.settings.auto_store || self.tick.get() < next.get() {
+            return false;
+        }
+        let Some(yard) = self.yard_near() else { return false };
+        // Making another chest there may take us here again, and then there's only the ground left.
+        next.set(self.tick.get() + NO_ROOM);
+        let before = self.work.needed.borrow().clone();
+        let names = self.bag.slot_names();
+        let ours = names.iter().filter(|n| !n.is_empty() && wanted.iter().any(|w| fits(w, n))).map(|&n| (n, KEPT));
+        self.work.needed.borrow_mut().extend(ours);
+        Box::pin(self.fill_chests(&yard)).await;
+        self.work.needed.replace(before);
+        let has_room = self.bag.free_slots() >= 2;
+        if has_room {
+            next.set(0);
+        }
+        has_room
     }
 
     /// In the middle of digging: gets something to eat when we're hungry and have nothing. First from the chests by the site,

@@ -690,8 +690,12 @@ impl Bot {
         self.work.lost.borrow_mut().extend(close);
     }
 
-    /// Keeps a couple of slots free, throwing away rubbish we have no use for.
-    pub async fn make_room(&self, wanted: &[Token]) -> Outcome {
+    /// Keeps a couple of slots free: into the chests by the site where we build, or else by throwing away rubbish we have
+    /// no use for.
+    pub async fn make_room(self: &Rc<Self>, wanted: &[Token]) -> Outcome {
+        if self.bag.free_slots() < 2 {
+            self.store_at_site(wanted).await;
+        }
         for _ in 0..4 {
             if self.bag.free_slots() >= 2 {
                 break;

@@ -170,7 +170,9 @@ impl Bot {
         };
         if self.bag.free_slots() == 0 {
             let needs: Vec<Token> = way.needs.iter().map(|n| n.0).collect();
-            self.drop_junk(&needs).await?;
+            if !self.store_at_site(&needs).await {
+                self.drop_junk(&needs).await?;
+            }
         }
         if way.size <= 2 {
             self.open_bag().await;
