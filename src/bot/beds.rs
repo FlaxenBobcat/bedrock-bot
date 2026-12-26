@@ -58,8 +58,8 @@ impl Bot {
 
     /// Our own house, if it's close enough to go back to for the night: the one with our chest in it.
     fn home_to_sleep(&self) -> Option<Pos> {
-        // Without a bed there, home is only for sitting the night out.
-        let is_of_use = !self.works_at_night() || self.own_bed().is_some();
+        // Without a bed there it's only for sitting the night out, which our own goals see to when there's nothing better.
+        let is_of_use = !self.life.on_its_own.get() || self.own_bed().is_some();
         self.home().filter(|&chest| is_of_use && self.is_in_building(chest) && apart(self.feet(), chest) <= HOMEWARD)
     }
 

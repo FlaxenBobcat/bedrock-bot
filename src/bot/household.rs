@@ -51,11 +51,11 @@ const BED_TIME: u32 = 6000;
 const AT_THE_HOUSE: usize = 3;
 /// On our own account, one builds the house for so many.
 const EACH_BUILDS_FOR: usize = 4;
-/// The logs that a house takes with all that's in it, and the least that one of us brings along.
-const HOUSE_LOGS: i32 = 32;
-const FEWEST_LOGS: i32 = 12;
+/// The logs for what's in a house and for the tools to build it, and the least that one of us brings along.
+const HOUSE_LOGS: i32 = 12;
+const FEWEST_LOGS: i32 = 6;
 /// Trees this near are worth felling before we set off, for no longer than so many ticks.
-const TREES_NEARBY: f64 = 32.0;
+const TREES_NEARBY: f64 = 48.0;
 const WOOD_TIME: u32 = 2400;
 /// Double chests in the row, to begin with and at most. With fewer free slots than this in all of them, there's one more.
 const PAIRS: i32 = 4;
@@ -591,15 +591,12 @@ impl Bot {
         let share = (HOUSE_LOGS / builders as i32).max(FEWEST_LOGS);
         let me = self.position.get();
         let is_wood = |name: &str| name.ends_with("_log") && !name.starts_with("stripped_");
-        let nearest = self.world.borrow().find(|k| is_wood(k.name), me, 1).first().copied();
-        let Some((tree, away)) = nearest else { return };
-        // All of one kind, as the walls are.
-        let kind = self.block_name(tree);
-        let short = share - self.count(kind) - self.count("planks") / 4;
+        let Some(away) = self.world.borrow().find(|k| is_wood(k.name), me, 1).first().map(|f| f.1) else { return };
+        let short = share - self.count("log") - self.count("planks") / 4;
         if away > TREES_NEARBY || short <= 0 || self.is_night() && self.is_poorly_equipped() {
             return;
         }
-        let _ = within(WOOD_TIME, self.obtain(kind, self.count(kind) + short)).await;
+        let _ = within(WOOD_TIME, self.obtain("log", self.count("log") + short)).await;
         self.mover.stop();
         self.close_screen();
         self.pack_up().await;
