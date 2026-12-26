@@ -32,6 +32,7 @@ pub mod fish;
 mod food;
 pub mod gather;
 mod gaze;
+mod greet;
 pub mod handover;
 pub mod hands;
 mod harvest;
@@ -626,7 +627,8 @@ impl Bot {
         if let Some(step) = self.move_step().or_else(|| self.work_step()) {
             return Some(step);
         }
-        if self.course.following().is_some() { self.follow_step() } else { self.walk_step() }
+        let step = if self.course.following().is_some() { self.follow_step() } else { self.walk_step() };
+        if step.is_none() && !self.mover.is_going() { self.mind_manners() } else { step }
     }
 
     /// Tells the server what we do this tick. Newer servers work out movement themselves, and a player that sends none of

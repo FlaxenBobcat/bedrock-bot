@@ -187,6 +187,29 @@ module.exports = {
       return { ok: got.every(n => n >= 4), note: `${got.join(', ')} logs`, score: Math.round(walked) + 1 }
     }
   },
+  greet: {
+    about: 'A player it listens to turns up: it walks over and waves once, and crouches and jumps along with them',
+    pad: { half: 34, floor: 'grass_block' }, team: 2, person: true, settings: { listenTo: Array.from({ length: 60 }, (_, i) => `Walker${i + 1}`) }, seconds: 110, long: true, higher: false,
+    order: async (c) => {
+      const [bot, person] = c.bots
+      await c.run(`tp ${person.name} ${c.at(200, 0, 0).join(' ')}`)
+      await sleep(64000) // long enough to be greeted again: they've met on joining
+      const said = bot.log.length
+      await c.see('forget', bot.name)
+      await c.run(`tp ${person.name} ${c.at(14, 0, 0).join(' ')}`)
+      for (let i = 0; i < 40 && !/Greeting Walker/.test(bot.log.slice(said)); i++) await sleep(250)
+      await sleep(9000)
+      const before = await c.tally(bot)
+      await person.order('move', 'crouch')
+      await sleep(5000)
+      await person.order('move', 'jump')
+      await sleep(5000)
+      const [after, theirs] = [await c.tally(bot), await c.tally(person)]
+      const [a, b] = [await c.player(bot), await c.player(person)]
+      c.seen = { crouched: after.crouched - before.crouched, jumped: after.jumped - before.jumped, emotes: after.emotes, apart: Math.round(Math.hypot(...[0, 2].map(k => Object.values(a.at)[k] - Object.values(b.at)[k]))), theirs: [theirs.crouched, theirs.jumped, theirs.emotes.length] }
+    },
+    check: async (c) => { const s = c.seen; return { ok: s.crouched >= 20 && s.jumped === 1 && s.emotes.length === 1 && s.apart <= 5, note: JSON.stringify(s) } }
+  },
   selfgear: {
     about: 'Nothing to do, and iron in the bag: after two minutes it makes itself a full set of iron gear and comes back',
     pad: { half: 34, floor: 'grass_block' }, settings: { autoGear: true }, seconds: 230, long: true, higher: false,
