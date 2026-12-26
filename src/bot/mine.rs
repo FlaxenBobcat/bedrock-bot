@@ -14,6 +14,9 @@ use super::work::{GiveUp, Outcome};
 use crate::path::router::Goal;
 use crate::proto::{Pos, pos, vec3};
 
+/// How far around the place where we drowned we leave the ore alone, and for how many ticks.
+const FLOODED: f64 = 32.0;
+const NOT_AGAIN: i64 = 24_000;
 /// Ore is noticed this far off.
 const SEE: f64 = 24.0;
 /// A branch of the mine, and how far apart two of them start, which leaves two blocks of rock between them.
@@ -144,6 +147,13 @@ impl Bot {
         let mut seen = self.work.gather.seen.borrow_mut();
         seen.retain(|&p| self.kind(p).is_none_or(|k| is_buried(k.name)));
         seen.iter().filter_map(|&p| Some((p, self.kind(p)?.name))).collect()
+    }
+
+    /// We drowned: the ore we know of around here isn't worth another try. A bot once went back for the same one twice, and
+    /// drowned each time.
+    pub(super) fn leave_flooded_ore(&self) {
+        let near = self.known_ore().into_iter().map(|(p, _)| p).filter(|&p| self.distance_to(p) <= FLOODED);
+        near.for_each(|p| self.skip(p, NOT_AGAIN));
     }
 
     fn knows_of(&self, wanted: &[&str]) -> bool {

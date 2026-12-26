@@ -412,6 +412,9 @@ impl Bot {
             Event::DeathInfo { cause } => {
                 self.work.cause.replace(cause.clone());
                 self.die();
+                if cause.contains("drown") {
+                    self.leave_flooded_ore();
+                }
                 self.log(format!("Died ({}).", if cause.is_empty() { "unknown cause" } else { &cause }));
             }
             Event::ChangeDimension { dimension, position, loading_screen, .. } => self.on_dimension(dimension, position, loading_screen),
