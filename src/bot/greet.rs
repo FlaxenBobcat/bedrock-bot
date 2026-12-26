@@ -114,6 +114,21 @@ impl Bot {
         off <= FACING
     }
 
+    /// Whoever has been near us all along, also during a job, isn't greeted again. Called every tick.
+    pub(super) fn note_company(&self) {
+        const OFTEN: i64 = 20;
+        let (tick, me) = (self.tick.get(), self.position.get());
+        if tick % OFTEN != 0 {
+            return;
+        }
+        let mut seen = self.work.greet.seen.borrow_mut();
+        for p in self.players.borrow().iter().filter(|p| !p.gone && distance(p.pos, me) <= COME_OVER) {
+            if let Some(last) = seen.get_mut(&p.unique).filter(|last| tick - **last < AWAY) {
+                *last = tick;
+            }
+        }
+    }
+
     /// The nearest player who's no bot.
     fn nearest_person(&self) -> Option<Player> {
         let me = self.position.get();

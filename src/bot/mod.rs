@@ -5,6 +5,7 @@
 
 mod aid;
 pub mod area;
+mod alongside;
 mod backoff;
 pub mod bag;
 mod beds;
@@ -336,6 +337,7 @@ impl Bot {
         self.watch_rides(&event);
         self.watch_raid(&event);
         self.watch_players(&event);
+        self.watch_digging(&event);
         match event {
             Event::StartGame(start) => self.on_start(&start),
             Event::EntityEvent { id, event: entity_event::DEATH, .. } => self.on_death_of(id),
@@ -583,6 +585,8 @@ impl Bot {
         self.survey_land();
         self.offer_help();
         self.warn_players();
+        self.work_alongside();
+        self.note_company();
         let (step, urgent) = self.choose_step();
         let mut step = step.unwrap_or_default();
         let drive = self.ride_along(&step);

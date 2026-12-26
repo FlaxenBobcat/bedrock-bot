@@ -145,6 +145,7 @@ pub struct Work {
     pub(super) sentry: super::sentry::Memory,
     pub(super) upgrade: super::upgrade::Memory,
     pub(super) greet: super::greet::Memory,
+    pub(super) alongside: super::alongside::Memory,
     pub(super) backoff: super::backoff::Memory,
     pub(super) repairs: super::repair::Memory,
     pub(super) stumps: super::trees::Stumps,

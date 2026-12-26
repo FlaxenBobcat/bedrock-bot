@@ -85,6 +85,17 @@ impl Bot {
         here.map_or_else(Vec::new, |here| here.iter().filter(|(_, by)| **by == *me).map(|(p, _)| *p).collect())
     }
 
+    /// The same for somebody else.
+    pub(super) fn claim_for(&self, who: &str, blocks: Vec<Pos>) -> Claim {
+        Claim::take(self.claim_spot(), blocks, who)
+    }
+
+    /// Whether there's nothing in it but what somebody else is after.
+    pub(super) fn is_all_taken(&self, choice: &super::gather::Choice) -> bool {
+        let taken = self.taken();
+        matches!(choice, super::gather::Choice::Dig { vein, .. } if vein.iter().all(|f| taken.contains(&f.at)))
+    }
+
     /// Lays claim to what we're about to dig, if it's the kind of thing that's shared out. `clump`: nearest first.
     pub(super) fn claim(&self, clump: &[Pos], block: &str) -> Option<Claim> {
         let is_worth_it = !clump.is_empty() && is_shared_out(block);
