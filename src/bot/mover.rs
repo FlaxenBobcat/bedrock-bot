@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::entities::Player;
@@ -251,7 +251,7 @@ impl Mover {
         options.bad = self.bad.borrow().clone();
         options.bad.extend(bot.foul_air());
         options.avoid = self.avoid.borrow().clone();
-        options.underfoot = bot.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect();
+        options.underfoot = bot.under_others();
         options.flood = self.flood.get();
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
@@ -1129,6 +1129,11 @@ impl Bot {
             }
         }
         f
+    }
+
+    /// The blocks that other players stand on.
+    pub(super) fn under_others(&self) -> FxHashSet<Pos> {
+        self.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect()
     }
 
     /// Puts a block down, and remembers that it's ours.

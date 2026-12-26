@@ -18,12 +18,12 @@ use super::fight::{Fight, REACH};
 use super::planner::fits;
 use super::potions::Throw;
 use super::retreat::Retreat;
-use super::script::Step;
+use super::script::{Look, Step};
 use super::senses::effect;
-use super::walk::{WALK_SPEED, distance, flat};
+use super::walk::{WALK_SPEED, distance, flat, heading};
 use crate::game::physics::EYE;
 use crate::path::router::Route;
-use crate::proto::send::UseOn;
+use crate::proto::send::{UseOn, goodbye};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// Eating takes 32 ticks. This leaves a margin.
@@ -47,6 +47,12 @@ const FIRST_LOOK: i64 = 280;
 /// Ticks it takes to swim one block, on the safe side, and what's to be left when we come up.
 const SWIM_TICKS: i64 = 10;
 const LAST_BREATH: i64 = 40;
+
+/// The server puts us back about once a second while something is in our way. After so many times in a row on the same spot
+/// we try to get off it, each way for so many ticks, and after so many we join again.
+const HELD_FAST: u32 = 40;
+const HELD_FOR_GOOD: u32 = 100;
+const WAY_TICKS: i64 = 15;
 
 /// Something being eaten or drunk.
 #[derive(Clone, Debug)]
@@ -177,6 +183,9 @@ impl Bot {
         if let Some(step) = self.escape() {
             return Some(step);
         }
+        if let Some(step) = self.shake_loose() {
+            return Some(step);
+        }
         self.mind_raiders();
         if let Some(foe) = self.rival() {
             return Some(self.fight_rival(foe));
@@ -243,6 +252,33 @@ impl Bot {
             self.hold_weapon();
         }
         self.pick_up_step()
+    }
+
+    /// The server keeps putting us back on the same spot, whatever we try there, such as getting at a mob behind something
+    /// that isn't on our map. Tries every way off it, and if there's none it leaves the game to join again.
+    fn shake_loose(&self) -> Option<Step> {
+        let (at, last, times) = self.held_up.get();
+        let (me, tick) = (self.position.get(), self.tick.get());
+        if times < HELD_FAST || tick - last > 40 || distance(at, me) > 0.8 {
+            return None;
+        }
+        if times == HELD_FAST && tick == last {
+            self.log("The server keeps putting me back here: trying every way off this spot");
+        }
+        if times >= HELD_FOR_GOOD {
+            if !self.is_rejoining.replace(true) {
+                self.log("There's no getting off this spot: joining again");
+                self.send(goodbye("Stuck, joining again"));
+            }
+            return Some(Step::default());
+        }
+        let feet = self.feet();
+        let ways = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+        let (dx, dz) = ways[(tick / WAY_TICKS % 4) as usize];
+        // Not off an edge.
+        let y = self.side_step(feet, feet.x + dx, feet.z + dz);
+        let push = y.map(|_| (f64::from(dx) * WALK_SPEED, f64::from(dz) * WALK_SPEED));
+        Some(Step { push, jump: y.is_none_or(|y| y > feet.y), look: Some(Look { yaw: heading(dx.into(), dz.into()), pitch: 0.0 }), ..Default::default() })
     }
 
     /// Stays where we are, eats if need be and hits what's in reach.
