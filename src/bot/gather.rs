@@ -182,7 +182,7 @@ pub(super) enum Parts {
 }
 
 /// Things that wear out.
-fn is_gear(name: &str) -> bool {
+pub(super) fn is_gear(name: &str) -> bool {
     stack_size(name) == 1 && !name.ends_with("bucket") && !name.ends_with("bed")
 }
 
@@ -529,7 +529,7 @@ impl Bot {
         planner.plan(targets, &self.means(blocked))
     }
 
-    fn means(&self, blocked: &Blocked) -> Means {
+    pub(super) fn means(&self, blocked: &Blocked) -> Means {
         let sight = self.sight();
         let water = sight.blocks.get("water").copied().filter(|&d| d <= 64.0);
         Means {

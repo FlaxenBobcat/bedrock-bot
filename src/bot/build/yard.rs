@@ -6,11 +6,12 @@ use std::rc::Rc;
 
 use super::{Making, share, wall};
 use crate::bot::Bot;
-use crate::bot::bag::{Slot, spaced};
+use crate::bot::bag::{Slot, lasting, spaced};
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::chests::is_chest;
 use crate::bot::hands::opens;
-use crate::bot::planner::{is_log, is_planks};
+use crate::bot::gather::is_gear;
+use crate::bot::planner::{Blocked, Token, is_log, is_planks};
 use crate::bot::script::{until, wait};
 use crate::bot::stores::{Chest, Family, away, family_of};
 use crate::bot::travel::{apart, ground_at};
@@ -501,27 +502,85 @@ impl Bot {
         self.take_at_site(&yard, tool, 1).await > 0
     }
 
-    /// Takes up to so many of something out of the nearest chest of a site with any. Returns how many we got.
-    pub(super) async fn take_at_site(self: &Rc<Self>, yard: &Yard, item: &'static str, count: i32) -> i32 {
-        let here = self.feet();
-        let has_some = |c: &Chest| c.items.get(item).is_some_and(|pile| pile.count > 0);
-        let chests = self.chests_by_site(yard.pos());
-        let Some(p) = chests.iter().filter(|c| has_some(c)).map(Chest::pos).min_by(|&a, &b| away(a, here).total_cmp(&away(b, here))) else {
-            return 0;
-        };
+    /// Takes up to so many of something out of the chests of a site. Returns how many we got.
+    pub(super) async fn take_at_site(self: &Rc<Self>, yard: &Yard, item: &str, count: i32) -> i32 {
+        /// Chests we go to for one thing, and how many of the nearest ones a bot chooses from: many come at the same time.
+        const MOST: usize = 12;
+        const NEAREST: usize = 4;
         self.work.yard.set(Some(yard.pos()));
-        self.now(format!("Getting {} from the chests by the site", spaced(item)));
-        let Ok(kind) = self.open_chest(p).await else {
-            self.close_screen();
-            return 0;
-        };
-        let slot = (0..self.bag.container().len()).find(|&s| self.name_in_chest(s) == item);
-        let got = match slot {
-            Some(slot) => self.take_out(kind, slot, count).await,
-            None => 0,
-        };
-        self.leave_chest(p);
+        let (mut got, mut seen) = (0, Vec::new());
+        for _ in 0..MOST {
+            let here = self.feet();
+            let has_some = |c: &Chest| c.items.get(item).is_some_and(|pile| pile.count > 0);
+            let mut chests: Vec<Pos> = self.chests_by_site(yard.pos()).iter().filter(|c| has_some(c)).map(Chest::pos).collect();
+            chests.retain(|p| !seen.contains(p));
+            if got >= count || chests.is_empty() || self.bag.free_slots() == 0 {
+                break;
+            }
+            chests.sort_by(|&a, &b| away(a, here).total_cmp(&away(b, here)));
+            // For a single thing the nearest will do.
+            let choice = if count > 1 { chests.len().min(NEAREST) } else { 1 };
+            let p = chests[rand::random_range(0..choice)];
+            seen.push(p);
+            self.now(format!("Getting {} from the chests by the site", spaced(item)));
+            let Ok(kind) = self.open_chest(p).await else {
+                self.close_screen();
+                continue;
+            };
+            let slots = self.bag.container().len();
+            for slot in 0..slots {
+                if got < count && self.name_in_chest(slot) == item {
+                    got += self.take_out(kind, slot, count - got).await;
+                }
+            }
+            self.leave_chest(p);
+        }
         got
+    }
+
+    /// What there is in the chests by the site where we build, besides gear: that may be worn.
+    fn site_stock(&self) -> Vec<(&'static str, i32)> {
+        let Some(yard) = self.yard_near().filter(|_| self.life.settings.auto_store) else { return Vec::new() };
+        let mut stock: BTreeMap<&'static str, i32> = BTreeMap::new();
+        for chest in self.chests_by_site(yard.pos()) {
+            for (name, pile) in chest.items.iter().filter(|(name, _)| !is_gear(name)) {
+                *stock.entry(lasting(name)).or_default() += pile.count;
+            }
+        }
+        stock.into_iter().filter(|s| s.1 > 0).collect()
+    }
+
+    /// Of these materials, those that the chests by the site have, or have what it takes to craft them.
+    pub(super) async fn on_hand_at_site(&self, items: Vec<&'static str>) -> Vec<&'static str> {
+        let (stock, Some(planner)) = (self.site_stock(), self.planner()) else { return Vec::new() };
+        let mut there = Vec::new();
+        for item in items.into_iter().filter(|_| !stock.is_empty()) {
+            let mut means = self.means(&Blocked::default());
+            means.have.extend(&stock);
+            if stock.iter().any(|s| s.0 == item) || planner.plan(&[(item, 1)], &means).is_ok() {
+                there.push(item);
+            }
+            // Planning takes a moment, and a big plan has many materials.
+            wait(1).await;
+        }
+        there
+    }
+
+    /// Gets materials, or what they're made from, out of the chests by the site. The rest has to come from elsewhere.
+    pub(super) async fn take_materials(self: &Rc<Self>, targets: &[(Token, i32)]) {
+        let (stock, Some(yard), Some(planner)) = (self.site_stock(), self.yard_near(), self.planner()) else { return };
+        if stock.is_empty() {
+            return;
+        }
+        let parts = planner.from_stock(targets, &self.means(&Blocked::default()), stock);
+        if parts.is_empty() {
+            return;
+        }
+        let list: Vec<String> = parts.iter().map(|(name, n)| format!("{n} {}", spaced(name))).collect();
+        self.log(format!("From the chests by the site: {}", list.join(", ")));
+        for (name, n) in parts {
+            self.take_at_site(&yard, name, n).await;
+        }
     }
 
     fn look_at_spot(&self, yard: &Yard, row: i32, n: i32) -> Option<Spot> {
