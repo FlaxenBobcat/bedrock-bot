@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use super::Bot;
 use super::bag::{BAG_SIZE, SMOKER_INGREDIENT, Slot, open_place, spaced};
+use super::gather::Parts;
 use super::hands::{REACH, is_axe};
 use super::planner::{
     Act, Blocked, Test, Token, Way, filled, fits, furnaces_for, is_coal, is_for_smoker, is_log, is_planks, smokers_for, token_of, tool_level,
@@ -493,6 +494,13 @@ impl Bot {
 
     /// Tools, sword and armour of a material, skipping what we already have.
     pub async fn gear(self: &Rc<Self>, tier: &str) -> Outcome {
+        // What's in the chests at home needn't be made or mined.
+        let mut todo = self.gear_missing("iron", tier);
+        if tier == "diamond" {
+            todo.extend(self.gear_missing("diamond", tier));
+        }
+        self.fetch_parts(&todo, Parts::Gear).await;
+        self.dress().await;
         // A sword and stone tools first: the rest is no use if a zombie gets us.
         let basics = self.gear_basics(tier);
         if !basics.is_empty() {

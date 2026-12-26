@@ -838,15 +838,7 @@ impl Planner {
 
     /// What to do, in order, to hold so many of each target in the end. Or why that can't be done.
     pub fn plan(&self, targets: &[(Token, i32)], means: &Means) -> Result<Vec<PlanStep>, String> {
-        let mut planning = Planning {
-            planner: self,
-            means,
-            cost: self.costs(means),
-            draft: Draft { bag: means.have.clone(), steps: Vec::new(), level: means.pick, has_table: means.table },
-            busy: Vec::new(),
-            missing: None,
-            effort: 0,
-        };
+        let mut planning = self.start(means, Vec::new());
         for &(token, n) in targets {
             planning.missing = None;
             planning.effort = 0;
@@ -856,6 +848,23 @@ impl Planner {
         }
         planning.add_fuel()?;
         Ok(in_order(planning.draft.steps))
+    }
+
+    fn start<'a>(&'a self, means: &'a Means, stock: Vec<(&'static str, i32)>) -> Planning<'a> {
+        let draft = Draft { bag: means.have.clone(), stock, fetched: Vec::new(), steps: Vec::new(), level: means.pick, has_table: means.table };
+        Planning { planner: self, means, cost: self.costs(means), draft, busy: Vec::new(), missing: None, effort: 0 }
+    }
+
+    /// What to take along from the chests for these targets, when so many of each thing are in there.
+    pub fn from_stock(&self, targets: &[(Token, i32)], means: &Means, stock: Vec<(&'static str, i32)>) -> Vec<(&'static str, i32)> {
+        let mut planning = self.start(means, stock);
+        for &(token, n) in targets {
+            planning.effort = 0;
+            // What can't be had doesn't matter here: what there is of it still helps.
+            planning.need(token, n);
+        }
+        let _ = planning.add_fuel();
+        planning.draft.fetched
     }
 
     /// Says why something can't be had, naming the part that's the trouble.
@@ -931,6 +940,9 @@ pub fn describe(steps: &[PlanStep]) -> String {
 #[derive(Clone)]
 struct Draft {
     bag: Vec<(&'static str, i32)>,
+    /// What's in the chests, and what we take from there.
+    stock: Vec<(&'static str, i32)>,
+    fetched: Vec<(&'static str, i32)>,
     steps: Vec<PlanStep>,
     level: u8,
     has_table: bool,
@@ -977,8 +989,31 @@ impl Planning<'_> {
         got
     }
 
+    /// The same from the chests.
+    fn take_from_stock(&mut self, token: Token, n: i32) -> i32 {
+        let Draft { stock, fetched, .. } = &mut self.draft;
+        let mut got = 0;
+        for (name, count) in stock.iter_mut().filter(|s| will_do(token, s.0)) {
+            let t = (*count).min(n - got);
+            if t <= 0 {
+                continue;
+            }
+            *count -= t;
+            got += t;
+            match fetched.iter_mut().find(|f| f.0 == *name) {
+                Some(f) => f.1 += t,
+                None => fetched.push((*name, t)),
+            }
+        }
+        got
+    }
+
     fn held(&self, token: Token) -> i32 {
-        self.draft.bag.iter().filter(|b| will_do(token, b.0)).map(|b| b.1).sum()
+        self.draft.bag.iter().chain(&self.draft.stock).filter(|b| will_do(token, b.0)).map(|b| b.1).sum()
+    }
+
+    fn is_carried(&self, token: Token, n: i32) -> bool {
+        self.draft.bag.iter().filter(|b| will_do(token, b.0)).map(|b| b.1).sum::<i32>() >= n
     }
 
     fn put(&mut self, token: Token, n: i32) {
@@ -1008,9 +1043,10 @@ impl Planning<'_> {
         }
     }
 
-    /// Has n of a token set aside: from the bag first, then by producing them.
+    /// Has n of a token set aside: from the bag first, then from the chests, then by producing them.
     fn need(&mut self, token: Token, n: i32) -> bool {
         let short = n - self.take(token, n);
+        let short = short - self.take_from_stock(token, short);
         short <= 0 || self.produce(token, short)
     }
 
@@ -1135,7 +1171,7 @@ impl Planning<'_> {
             }
             Act::Hunt { .. } => self.step(token, n, choice.act.clone()),
             Act::Fish => {
-                if self.held("fishing_rod") == 0 {
+                if !self.is_carried("fishing_rod", 1) {
                     if !self.need("fishing_rod", 1) {
                         return false;
                     }
@@ -1241,7 +1277,7 @@ impl Planning<'_> {
             }
         }
         let furnaces = wanted - self.means.furnaces;
-        if !self.need(fuel.0, fuel.1) || self.held("furnace") < furnaces && !self.need("furnace", furnaces) {
+        if !self.need(fuel.0, fuel.1) || !self.is_carried("furnace", furnaces) && !self.need("furnace", furnaces) {
             let part = self.missing.unwrap_or("planks");
             let what = self.missing.map_or("fuel".into(), worded);
             return Err(format!("smelting takes {what}, and {}", self.planner.why(part, self.means)));
@@ -1296,6 +1332,17 @@ mod tests {
         let mut spider = means(&[], Some(20.0));
         spider.sight.mobs.insert("spider", 8.0);
         assert!(steps(&spider, "cod", 1).unwrap().contains("hunt for 2 string"));
+    }
+
+    #[test]
+    fn the_chests_come_before_a_trip() {
+        let from = |have: &[(&'static str, i32)], stock: &[(&'static str, i32)]| planner().from_stock(&[("fishing_rod", 1)], &means(have, None), stock.to_vec());
+        assert_eq!(from(&[], &[("fishing_rod", 1), ("string", 9)]), [("fishing_rod", 1)], "the thing itself is quickest");
+        let mut parts = from(&[("string", 1)], &[("string", 9), ("stick", 64), ("crafting_table", 1), ("dirt", 64)]);
+        parts.sort_unstable();
+        assert_eq!(parts, [("crafting_table", 1), ("stick", 3), ("string", 1)], "only what's short, and nothing that's no use");
+        assert_eq!(from(&[("fishing_rod", 1)], &[("string", 9)]), [], "it has one already");
+        assert_eq!(from(&[], &[("oak_planks", 9)]).iter().map(|p| p.1).sum::<i32>(), 6, "planks for the table and the sticks");
     }
 
     #[test]

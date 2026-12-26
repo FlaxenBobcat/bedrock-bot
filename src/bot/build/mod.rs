@@ -25,6 +25,7 @@ use super::Bot;
 use super::bag::spaced;
 use super::buildings::Building;
 use super::craft::stack_size;
+use super::gather::Parts;
 use super::hands::{PLACE_SLOT, REACH, beyond};
 use super::planner::{Act, Blocked, Token};
 use super::script::{Step, turn, until, wait};
@@ -692,7 +693,8 @@ impl Bot {
         for (&item, &n) in bill {
             // Water and lava only if we have them in a bucket.
             let is_liquid = item.ends_with("_bucket");
-            if will_do(self.count(item), n as i32, is_exact && !is_liquid) {
+            // What runs out later on is left out then.
+            if will_do(self.count(item), n as i32, is_exact && !is_liquid) || !self.parts_at_home(&[(item, n as i32)], Parts::Anything).is_empty() {
                 continue;
             }
             if is_liquid || self.plan_for(&[(item, n as i32)], &Blocked::default()).is_err() {
@@ -769,7 +771,8 @@ impl Bot {
 
     /// The animals we'd have to go after for a material, and how much of what they drop. None: it takes none.
     fn animals_for(&self, item: &'static str, n: u32) -> Option<(Vec<&'static str>, i32)> {
-        if self.count(item) >= n as i32 {
+        let at_home: i32 = self.parts_at_home(&[(item, n as i32)], Parts::Anything).iter().filter(|p| p.0 == item).map(|p| p.1).sum();
+        if self.count(item) + at_home >= n as i32 {
             return None;
         }
         let plan = self.plan_for(&[(item, n as i32)], &Blocked::default()).unwrap_or_default();

@@ -21,6 +21,7 @@ mod claims;
 pub mod converse;
 pub mod course;
 pub mod craft;
+mod declutter;
 mod dragon;
 pub mod duel;
 mod enchant;

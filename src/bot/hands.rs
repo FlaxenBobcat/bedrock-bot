@@ -122,6 +122,14 @@ pub fn beyond(p: Pos, side: u8) -> Pos {
     }
 }
 
+/// What nobody misses.
+pub(super) fn is_junk(name: &str) -> bool {
+    name_is!(
+        name,
+        r"^(dirt|gravel|diorite|andesite|granite|tuff|sandstone|red_sandstone|calcite|netherrack|leaf_litter|\w+_sapling|\w+_terracotta|hardened_clay|rotten_flesh|flint|poisonous_potato|snowball|clay_ball|\w+_leaves|azalea)$"
+    )
+}
+
 impl Bot {
     pub fn kind(&self, p: Pos) -> Option<&'static Kind> {
         self.world.borrow().at(p)
@@ -629,18 +637,14 @@ impl Bot {
             }
             counts.into_iter().max_by_key(|&(slot, count)| (count, std::cmp::Reverse(slot))).map(|c| c.0)
         };
-        let junk = |n: &str| {
-            name_is!(
-                n,
-                r"^(dirt|gravel|diorite|andesite|granite|tuff|sandstone|red_sandstone|calcite|netherrack|leaf_litter|\w+_sapling|\w+_terracotta|hardened_clay|rotten_flesh|flint|poisonous_potato|snowball|clay_ball|\w+_leaves|azalea)$"
-            )
-        };
         let lesser = |n: &str| name_is!(n, r"^(sand|red_sand|cobbled_deepslate|wheat_seeds|beetroot_seeds|spider_eye|dandelion|poppy)$");
+        // Gear that we have better of.
+        let worse = || self.worse_gear().into_iter().find(|&s| !is_wanted(names[s]) && !is_needed(s) && !self.owed.holds(names[s]));
         // Stone is useful, but one stack is plenty.
         let second_stone = || {
             if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).skip(1).find(|&i| !is_needed(i)) }
         };
-        let Some(slot) = biggest(junk).or_else(|| biggest(lesser)).or_else(second_stone) else {
+        let Some(slot) = biggest(is_junk).or_else(worse).or_else(|| biggest(lesser)).or_else(second_stone) else {
             return if self.bag.free_slots() > 0 { Ok(()) } else { Err(GiveUp::Full) };
         };
         let count = self.bag.items()[slot].count;
@@ -651,6 +655,13 @@ impl Bot {
     /// Throws something out of the bag where there's the most room, and leaves it lying: with a full bag we'd otherwise
     /// pick it straight up again.
     pub(super) async fn throw_away(&self, slot: usize, count: u16, name: &str) {
+        self.throw_all(&[(slot, count)]).await;
+        wait(8).await;
+        self.leave_lying(&[name]);
+    }
+
+    /// Throws these out of these slots to where there's most room, without waiting for them to land.
+    pub(super) async fn throw_all(&self, things: &[(usize, u16)]) {
         let f = self.feet();
         let ways = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
         let (dx, dz) = {
@@ -664,12 +675,17 @@ impl Bot {
         for _ in 0..3 {
             turn(Step::look(away)).await;
         }
-        self.drop_from(slot, count, format!("dropped {name}")).await;
+        for &(slot, count) in things {
+            self.drop_from(slot, count, format!("dropped {}", self.bag.name_in(Slot::Bag(slot)))).await;
+        }
         self.close_screen();
-        wait(8).await;
+    }
+
+    /// We don't pick these up again where they lie about us now.
+    pub(super) fn leave_lying(&self, names: &[&str]) {
         let t = self.tick.get();
         let entities = self.entities.borrow();
-        let mine = entities.iter().filter(|(_, e)| e.item.as_ref().is_some_and(|i| self.bag.name_of(i) == name));
+        let mine = entities.iter().filter(|(_, e)| e.item.as_ref().is_some_and(|i| names.contains(&self.bag.name_of(i))));
         let close = mine.filter(|(_, e)| distance(e.pos, self.position.get()) < 8.0).map(|(&id, _)| (id, t + GONE_AFTER));
         self.work.lost.borrow_mut().extend(close);
     }
