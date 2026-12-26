@@ -293,7 +293,7 @@ impl Bot {
             self.check_overlap(area)?;
             // A wide one is checked piece by piece, once each is in view.
             if tiles == 1 {
-                self.check_built(&plan, origin, area)?;
+                self.check_built(&plan, origin, area, false)?;
             }
         }
         site.ground = ground.or(site.ground);
@@ -398,6 +398,8 @@ impl Bot {
     ) -> Outcome<Left> {
         let (plan, origin) = (making.plan, making.origin);
         let area = column(origin, plan.size, piece);
+        // On a wide site we'd be walking all over it, and the others with us.
+        let tidied = if making.tiles > 1 { area.grown(2) } else { site.area().grown(8) };
         let (mut stalls, mut first, mut fewest) = (0, None, usize::MAX);
         // How much was left while we waited for the others, and for how many rounds that hasn't changed.
         let mut waited = (0, 0);
@@ -432,7 +434,7 @@ impl Bot {
             share.note_left(number, wrong);
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
-                if self.tidy(site, plan).await {
+                if self.tidy(site, plan, tidied).await {
                     continue;
                 }
                 return Ok(Left::Nothing);
@@ -441,9 +443,8 @@ impl Bot {
             let (top, lowest) = open_layer(&todo.dig, |p| self.trouble_with(p) == Trouble::None && !self.is_skipped(p));
             let (floor, is_ahead) = share.note_dig(piece.tile, top, lowest);
             if is_ahead {
-                if self.tidy(site, plan).await {
-                    continue;
-                }
+                // Our scaffolding here goes with the next layer, whoever digs it.
+                self.life.own.borrow_mut().retain(|&p| !area.contains(p));
                 return Ok(Left::Ahead);
             }
             let all = todo.dig.len();
@@ -458,7 +459,7 @@ impl Bot {
                 let has_work = todo.dig.iter().any(|&p| is_ours(p)) || todo.place.iter().any(|c| is_ours(c.0));
                 if !has_work {
                     // To the others our scaffolding is in the way, and they'd wait for us to take it down.
-                    if self.tidy(site, plan).await {
+                    if self.tidy(site, plan, tidied).await {
                         continue;
                     }
                     if share.is_work_beside(piece.tile) {
@@ -490,13 +491,13 @@ impl Bot {
             // With others at work here, one of them may just be in the way.
             if stalls >= STALLS && strips > 1 && rests < MOST_WAITS {
                 rests += 1;
-                self.tidy(site, plan).await;
+                self.tidy(site, plan, tidied).await;
                 let _patient = self.work.watch.patiently();
                 wait(100).await;
                 continue;
             }
             if stalls >= STALLS {
-                self.tidy(site, plan).await;
+                self.tidy(site, plan, tidied).await;
                 return Ok(Left::Stuck { better: fewest < at_first });
             }
             let which = if making.tiles > 1 { format!(", piece {} of {}", piece.tile + 1, making.tiles) } else { String::new() };
@@ -636,7 +637,7 @@ impl Bot {
         let pieces = parts::split(making.plan.size);
         let ground = pieces.iter().find(|p| p.tile == tile).expect("there's a piece on every tile");
         let area = column(making.origin, making.plan.size, *ground);
-        if let Err(why) = self.check_built(making.plan, making.origin, area) {
+        if let Err(why) = self.check_built(making.plan, making.origin, area, true) {
             // Nothing of it stands yet, so it needn't be remembered.
             if site.checked.is_empty() && self.count_done(making.plan, making.origin, ground.fill).0 == 0 {
                 self.life.buildings.forget(site).map_err(|e| GiveUp::Because(format!("I can't write down where I build: {e}")))?;
@@ -697,15 +698,17 @@ impl Bot {
     }
 
     /// Nothing that somebody built may be in the way of a new building, apart from what the plan has there anyway.
-    fn check_built(&self, plan: &Blueprint, origin: Pos, area: Cuboid) -> Outcome {
+    /// `is_wide`: whether it's a piece of a wide site, with all there is in the rock below it.
+    fn check_built(&self, plan: &Blueprint, origin: Pos, area: Cuboid, is_wide: bool) -> Outcome {
         let world = self.world.borrow();
+        let is_wild = |p: Pos| is_wide && world.at(p).is_some_and(|k| site::is_found_in_rock(k.name));
         let planned = |p: Pos| {
             let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
             plan.at(cell).zip(world.state(p.x, p.y, p.z)).is_some_and(|(wanted, is)| todo::is_done(wanted, is))
         };
         // What the plan has nothing to say about is left alone anyway.
         let is_left = |p: Pos| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_none();
-        match site::built_in(&world, area, |p| planned(p) || is_left(p) || self.life.own.borrow().contains(&p)) {
+        match site::built_in(&world, area, |p| planned(p) || is_left(p) || is_wild(p) || self.life.own.borrow().contains(&p)) {
             Some((p, name)) => {
                 GiveUp::because(format!("I can't build there: something is built, such as {} at {}, {}, {}", spaced(name), p.x, p.y, p.z))
             }
@@ -736,7 +739,7 @@ impl Bot {
         let area = site.area();
         // A wide one is checked piece by piece later.
         let is_wide = parts::split(plan.size).iter().any(|p| p.tile > 0);
-        let looks_free = is_wide || self.is_mapped(area) && self.check_built(plan, origin, area).is_ok();
+        let looks_free = is_wide || self.is_mapped(area) && self.check_built(plan, origin, area, false).is_ok();
         if is_new && self.check_overlap(area).is_ok() && looks_free {
             self.write_down(&site);
         }
@@ -1543,7 +1546,7 @@ impl Bot {
             self.now(format!("Closing the wall of {}", making.name));
             self.fetch_materials(&open, area, making, site).await;
             self.place_cells(&open, &making.without).await;
-            self.tidy(site, plan).await;
+            self.tidy(site, plan, site.area().grown(8)).await;
         }
         open.retain(|&(p, w)| !self.state_at(p).is_some_and(|s| todo::is_done(w, s)));
         if let Some((p, _)) = open.first() {
@@ -1602,10 +1605,10 @@ impl Bot {
         self.write_down(site);
     }
 
-    /// Takes our scaffolding away, from the top down. Returns whether any of it went.
-    async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint) -> bool {
+    /// Takes our scaffolding within a box away, from the top down. Returns whether any of it went.
+    async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint, within: Cuboid) -> bool {
         let mut temps = self.scaffolding(site.area(), plan);
-        temps.retain(|&p| self.block_name(p) != "air");
+        temps.retain(|&p| within.contains(p) && self.block_name(p) != "air");
         let mut went = false;
         if !temps.is_empty() {
             self.now("Taking away my scaffolding");
