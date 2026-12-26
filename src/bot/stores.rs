@@ -20,6 +20,8 @@ use crate::proto::{Pos, pos};
 
 /// Chests this close to the home chest are ours to use.
 pub const AROUND_HOME: f64 = 16.0;
+/// The same for the chests beside a building site, of which a big dig takes hundreds.
+pub const AROUND_SITE: f64 = 84.0;
 /// Slots in a chest by itself, and in two that are joined.
 const SINGLE: usize = 27;
 const DOUBLE: usize = 54;
@@ -258,9 +260,9 @@ impl Stores {
     }
 
     /// What we know of the chests around a home.
-    pub fn around(&self, server: &str, home: Pos) -> Vec<Chest> {
+    pub fn around(&self, server: &str, home: Pos, range: f64) -> Vec<Chest> {
         let all = self.all();
-        all.get(server).into_iter().flatten().filter(|c| c.blocks().any(|b| away(b, home) <= AROUND_HOME)).cloned().collect()
+        all.get(server).into_iter().flatten().filter(|c| c.blocks().any(|b| away(b, home) <= range)).cloned().collect()
     }
 
     pub fn put(&self, server: &str, chest: Chest, row: &[Pos]) -> Result<(), String> {
@@ -423,16 +425,16 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         let file = folder.join("bots").join("chests.json");
         let (one, two) = (Stores::new(file.clone()), Stores::new(file.clone()));
-        assert!(one.around(HERE, at(0)).is_empty(), "no file yet");
+        assert!(one.around(HERE, at(0), AROUND_HOME).is_empty(), "no file yet");
         one.put(HERE, chest(3, 27, &[("dirt", 5, 1)]), &[]).unwrap();
         one.put(HERE, chest(300, 27, &[("dirt", 7, 1)]), &[]).unwrap();
         two.known.forget();
-        assert_eq!(two.around(HERE, at(0)).iter().map(|c| c.count("dirt")).collect::<Vec<_>>(), [5], "the other one is far from home");
-        assert!(two.around("other.test:19132", at(0)).is_empty());
+        assert_eq!(two.around(HERE, at(0), AROUND_HOME).iter().map(|c| c.count("dirt")).collect::<Vec<_>>(), [5], "the other one is far from home");
+        assert!(two.around("other.test:19132", at(0), AROUND_HOME).is_empty());
         two.forget(HERE, 1, &[at(3)]).unwrap();
-        assert_eq!(two.around(HERE, at(0)).len(), 1, "that was in another dimension");
+        assert_eq!(two.around(HERE, at(0), AROUND_HOME).len(), 1, "that was in another dimension");
         two.forget(HERE, 0, &[at(3)]).unwrap();
-        assert!(two.around(HERE, at(0)).is_empty());
+        assert!(two.around(HERE, at(0), AROUND_HOME).is_empty());
         fs::write(&file, "{ broken").unwrap();
         assert!(one.put(HERE, chest(3, 27, &[]), &[]).is_err(), "it isn't written over");
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ broken");

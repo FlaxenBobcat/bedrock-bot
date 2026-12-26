@@ -2,6 +2,7 @@
 //! builder there, and those on one piece of ground take a strip of it each.
 
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::parts::Part;
 use crate::game::cuboid::Cuboid;
@@ -13,15 +14,44 @@ struct Site {
     /// In the order they began, with the ground each is on.
     builders: Vec<(String, Option<usize>)>,
     pieces: Vec<Piece>,
+    /// How deep the digging is on each piece of ground that somebody has looked at and that has any left.
+    digs: Vec<Dig>,
     /// Ground where something of somebody's stands.
     taken: Vec<usize>,
 }
 
 struct Piece {
     tile: usize,
+    /// The ground it's on.
+    ground: Cuboid,
     /// Blocks still to dig or put down, as far as we know.
     left: usize,
     done: bool,
+}
+
+/// The digging on one piece of ground.
+struct Dig {
+    tile: usize,
+    /// The highest layer with more than a few blocks that can be got at, and how many are left there.
+    top: Option<(i32, usize)>,
+    /// The deepest layer with anything to dig.
+    lowest: i32,
+    /// When it last got further, and how often somebody has looked since.
+    since: Instant,
+    looks: u32,
+}
+
+/// A layer that got no further in this time, though it was looked at so often, doesn't hold up the others any more: what's
+/// left of it may lie behind water or lava.
+const HELD_UP: Duration = Duration::from_secs(45);
+const LOOKS: u32 = 8;
+/// Counts for the ground that nobody has looked at yet. Its layers aren't known, only how much there is in all of them.
+const UNSEEN: usize = 6000;
+
+impl Dig {
+    fn is_held_up(&self, now: Instant) -> bool {
+        self.looks >= LOOKS && now.saturating_duration_since(self.since) >= HELD_UP
+    }
 }
 
 static AT_WORK: Mutex<Vec<Site>> = Mutex::new(Vec::new());
@@ -49,9 +79,9 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
     if let Some(site) = all.iter_mut().find(|s| s.what == share.what) {
         site.builders.push(builder);
     } else {
-        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, left: left.get(i).copied().unwrap_or(1), done: false };
+        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, ground: p.clear, left: left.get(i).copied().unwrap_or(1), done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, taken: Vec::new() });
+        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), taken: Vec::new() });
     }
     share
 }
@@ -62,7 +92,33 @@ impl Site {
         self.pieces.iter().position(|p| p.tile == tile && !p.done)
     }
 
-    fn choose(&self, name: &str, aside: &[usize]) -> Option<usize> {
+    /// Whether two pieces of ground lie side by side, or are the same one.
+    fn is_beside(&self, tile: usize, other: usize) -> bool {
+        let ground = |tile: usize| self.pieces.iter().find(|p| p.tile == tile).map(|p| p.ground);
+        let meets = |(a, b): (Cuboid, Cuboid)| {
+            a.min.x <= b.max.x + 1 && b.min.x <= a.max.x + 1 && a.min.z <= b.max.z + 1 && b.min.z <= a.max.z + 1
+        };
+        ground(tile).zip(ground(other)).is_some_and(meets)
+    }
+
+    /// The layer to dig at on some ground: the highest that's open there or right beside it. So a pit goes down all together,
+    /// or it'd be full of shafts that nobody gets out of. None: everything may go.
+    fn floor(&self, tile: usize, now: Instant) -> Option<i32> {
+        // On its own a bot would only be walking to and fro.
+        if self.builders.len() < 2 {
+            return None;
+        }
+        self.digs.iter().filter(|d| !d.is_held_up(now) && self.is_beside(tile, d.tile)).filter_map(|d| d.top).map(|t| t.0).max()
+    }
+
+    /// Whether there's nothing to do on some ground until the others are as deep.
+    fn is_ahead(&self, tile: usize, now: Instant) -> bool {
+        let floor = self.floor(tile, now);
+        let dig = self.digs.iter().find(|d| d.tile == tile);
+        dig.zip(floor).is_some_and(|(d, floor)| d.top.map(|t| t.0) != Some(floor) && d.lowest < floor)
+    }
+
+    fn choose(&self, name: &str, aside: &[usize], now: Instant) -> Option<usize> {
         let mut open = (0..self.pieces.len()).filter(|&i| !self.pieces[i].done && !aside.contains(&self.pieces[i].tile));
         // On its own a bot goes over all of the ground, layers at a time.
         if self.builders.len() == 1 {
@@ -71,10 +127,13 @@ impl Site {
         let mut best: Option<(f64, usize)> = None;
         for i in open {
             let tile = self.pieces[i].tile;
-            if self.next_on(tile) != Some(i) {
+            if self.next_on(tile) != Some(i) || self.is_ahead(tile, now) {
                 continue;
             }
-            let left: usize = self.pieces.iter().filter(|p| p.tile == tile && !p.done).map(|p| p.left.max(1)).sum();
+            let all: usize = self.pieces.iter().filter(|p| p.tile == tile && !p.done).map(|p| p.left.max(1)).sum();
+            // While there's digging, what counts is what's left of the layer.
+            let in_layer = self.digs.iter().find(|d| d.tile == tile).and_then(|d| d.top).map(|t| t.1);
+            let left = if self.digs.is_empty() { all } else { in_layer.unwrap_or(all.min(UNSEEN)) };
             let others = self.builders.iter().filter(|b| b.0 != name && b.1 == Some(tile)).count();
             let each = left as f64 / (others + 1) as f64;
             if best.is_none_or(|b| each > b.0) {
@@ -82,6 +141,25 @@ impl Site {
             }
         }
         best.map(|b| b.1)
+    }
+}
+
+impl Site {
+    fn note_dig(&mut self, tile: usize, top: Option<(i32, usize)>, lowest: Option<i32>, now: Instant) -> (Option<i32>, bool) {
+        let known = self.digs.iter().position(|d| d.tile == tile);
+        match (known, lowest) {
+            (Some(i), Some(lowest)) => {
+                let d = &mut self.digs[i];
+                if top < d.top {
+                    (d.since, d.looks) = (now, 0);
+                }
+                (d.top, d.lowest, d.looks) = (top, lowest, d.looks + 1);
+            }
+            (Some(i), None) => _ = self.digs.swap_remove(i),
+            (None, Some(lowest)) => self.digs.push(Dig { tile, top, lowest, since: now, looks: 0 }),
+            (None, None) => {}
+        }
+        (self.floor(tile, now), self.is_ahead(tile, now))
     }
 }
 
@@ -93,7 +171,7 @@ impl Share {
     /// The piece we go to next, which others then count us as being on. `aside`: ground we don't want now.
     pub fn choose(&self, aside: &[usize]) -> Option<usize> {
         self.with(|site| {
-            let chosen = site.choose(&self.name, aside);
+            let chosen = site.choose(&self.name, aside, Instant::now());
             let tile = chosen.map(|i| site.pieces[i].tile);
             if let Some(me) = site.builders.iter_mut().find(|b| b.0 == self.name) {
                 me.1 = tile;
@@ -114,6 +192,23 @@ impl Share {
     /// What we've found to be left of a piece.
     pub fn note_left(&self, piece: usize, left: usize) {
         self.with(|site| site.pieces[piece].left = left);
+    }
+
+    /// How deep the digging is on some ground: the highest layer that's open and how much there is in it, and the deepest
+    /// with anything to dig. Returns the layer to dig at there now, and whether this ground has to wait for it.
+    pub fn note_dig(&self, tile: usize, top: Option<(i32, usize)>, lowest: Option<i32>) -> (Option<i32>, bool) {
+        self.with(|site| site.note_dig(tile, top, lowest, Instant::now()))
+    }
+
+    /// We can't get to some ground: that counts as a look that came to nothing.
+    pub fn note_no_way(&self, tile: usize) {
+        self.with(|site| site.digs.iter_mut().filter(|d| d.tile == tile).for_each(|d| d.looks += 1));
+    }
+
+    /// Whether some ground only waits for the others to be as deep.
+    pub fn is_any_ahead(&self) -> bool {
+        let now = Instant::now();
+        self.with(|site| site.pieces.iter().any(|p| !p.done && site.is_ahead(p.tile, now)))
     }
 
     pub fn note_done(&self, piece: usize) {
@@ -214,6 +309,50 @@ mod tests {
         assert_eq!((all[0].choose(&[]), all[0].choose(&[2]), all[0].is_all_done()), (Some(5), None, false));
         all[2].note_done(5);
         assert_eq!((all[0].choose(&[]), all[0].is_all_done()), (None, true));
+    }
+
+    #[test]
+    fn a_pit_goes_down_all_together() {
+        let all: Vec<Share> = ["Ann", "Bob"].iter().map(|n| join("pit".into(), n, &pieces(3), &[])).collect();
+        let ann = &all[0];
+        assert_eq!(ann.note_dig(0, Some((20, 500)), Some(3)), (Some(20), false));
+        assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(20), true), "it's a layer ahead");
+        assert!(ann.is_any_ahead());
+        assert_eq!(ann.choose(&[2]), Some(0), "and nobody else goes there");
+        assert_eq!(ann.note_dig(0, Some((19, 400)), Some(3)), (Some(19), false));
+        assert_eq!(ann.choose(&[2]), Some(1), "now most is left there");
+        // Only a few blocks are left higher up, and there's more below.
+        assert_eq!(ann.note_dig(0, None, Some(3)), (Some(19), true));
+        assert_eq!(ann.note_dig(0, None, None), (Some(19), false), "with nothing to dig there's building to do");
+        drop(all);
+    }
+
+    #[test]
+    fn only_the_ground_beside_it_has_to_keep_up() {
+        let part = |tile: usize| {
+            let ground = Cuboid::new(pos(10 * tile as i32, 0, 0), pos(10, 30, 10));
+            Part { fill: ground, clear: ground, tile }
+        };
+        let row: Vec<Part> = (0..3).map(part).collect();
+        let (one, _two) = (join("row".into(), "Ann", &row, &[]), join("row".into(), "Bob", &row, &[]));
+        one.note_dig(0, Some((9, 100)), Some(0));
+        assert_eq!(one.note_dig(1, Some((8, 100)), Some(0)), (Some(9), true));
+        assert_eq!(one.note_dig(2, Some((8, 100)), Some(0)), (Some(8), false), "that's two pieces away");
+        assert_eq!(one.note_dig(2, Some((7, 100)), Some(0)), (Some(8), true));
+    }
+
+    #[test]
+    fn a_layer_that_gets_no_further_holds_nobody_up() {
+        let (one, _two) = (join("lava".into(), "Ann", &pieces(2), &[]), join("lava".into(), "Bob", &pieces(2), &[]));
+        let start = Instant::now();
+        let note = |tile, top, after| one.with(|s| s.note_dig(tile, Some(top), Some(0), start + Duration::from_secs(after)));
+        note(0, (9, 100), 0);
+        (1..=LOOKS).for_each(|i| _ = note(0, (9, 100), 5 * u64::from(i)));
+        assert_eq!(note(1, (8, 700), 44), (Some(9), true));
+        assert_eq!(note(1, (8, 700), 46), (Some(8), false));
+        assert_eq!(note(0, (9, 90), 47), (Some(9), false), "until it does");
+        // Where nobody has been for a while it's just waiting for somebody to come.
+        assert_eq!(note(1, (8, 700), 500), (Some(9), true));
     }
 
     #[test]
