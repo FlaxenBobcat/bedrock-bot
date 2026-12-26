@@ -285,7 +285,7 @@ const liveMap = (tools) => {
     const bots = all.filter(d => d.open)
     const of = asked ?? (bots.find(d => tools.picked.has(d.name)) ?? bots[0])?.in ?? dimension
     if (of !== dimension) { dimension = of; if (picked) close(); fetchLand() }
-    $('map-dimension').value = dimension
+    for (const b of $('map-dimension').children) b.setAttribute('aria-pressed', Number(b.value) === dimension)
     const dots = all.filter(d => d.in === dimension)
     aim(dots, isAsked)
     showLand()
@@ -293,7 +293,7 @@ const liveMap = (tools) => {
     const lost = state.people.filter(p => !p.at).map(p => p.name)
     const others = all.filter(d => d.in !== dimension)
     const where = DIMENSIONS.map((name, i) => [name, others.filter(d => d.in === i).map(d => d.name)]).filter(w => w[1].length)
-    const notes = [solid ? `Drag to turn, scroll to zoom, and move with W, A, S and D after a click on it, or by dragging with the right button (or two fingers). Full screen, the mouse looks around.${ghost ? ' Click the ground to place the building.' : ' Choose “Build” and a plan to see it here.'} Only the top of the land is known, so trees look like pillars and caves don’t show.` : ghost ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click to place the building.' : dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
+    const notes = [solid ? `Drag to turn, scroll to zoom, and move with W, A, S and D after a click on it, or by dragging with the right button (or two fingers). Full screen, the mouse looks around.${ghost ? ' Click the ground to place the building.' : ' Choose “Build”, “A building” and a plan to see it here.'} Only the top of the land is known, so trees look like pillars and caves don’t show.` : ghost ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click to place the building.' : dots.length || land.size ? 'Squares are bots, circles are players. Drag to move, scroll to zoom. Click a spot to send bots there, or press “Mark out land” and drag over some to give them work on it.' : 'Nothing to show yet. The map fills in as the bots get about.']
     if (where.length) notes.push(`${where.map(([name, who]) => `In ${name}: ${both(who)}`).join('. ')}.`)
     if (lost.length) notes.push(`Position not known: ${both(lost)}.`)
     put($('map-note'), notes.join(' '))
@@ -462,7 +462,7 @@ const liveMap = (tools) => {
   }
 
   box.addEventListener('pointerdown', (e) => {
-    if (!view || e.button || e.target.closest('#spot')) return
+    if (!view || e.button || e.target.closest('#spot, #zoom')) return
     const at = spotOf(e)
     if (solid) { pressed = at; return }
     held.set(e.pointerId, at)
@@ -474,7 +474,7 @@ const liveMap = (tools) => {
     if (solid) return
     if (!held.has(e.pointerId)) {
       if (!ghost || e.pointerType === 'touch' || corner()) return
-      hover = e.target.closest('#spot') ? null : blockAt(...spotOf(e))
+      hover = e.target.closest('#spot, #zoom') ? null : blockAt(...spotOf(e))
       return soon()
     }
     const at = spotOf(e)
@@ -573,7 +573,7 @@ const liveMap = (tools) => {
   $('fit').onclick = () => { mode = 'all'; show(true) }
   $('follow').onclick = () => { mode = 'follow'; if (view) view.scale = Math.max(view.scale, 3); show(true) }
   $('mark').onclick = () => mark(!isMarking)
-  $('map-dimension').onchange = () => { asked = Number($('map-dimension').value); if (mode === 'free') mode = 'all'; show(true) }
+  for (const b of $('map-dimension').children) b.onclick = () => { asked = Number(b.value); if (mode === 'free') mode = 'all'; show(true) }
   $('map-wipe').onclick = () => toast('Wipe all the land on this map, in every dimension? What the bots see now comes back, the rest has to be seen again.', false, {
     text: 'Wipe it',
     run: () => order('wipe-map', {}, 'The map is wiped.').then(fetchLand)

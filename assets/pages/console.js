@@ -8,6 +8,7 @@ const both = (names) => names.length < 2 ? names.join('') : `${names.slice(0, -1
 const STATUS = { online: 'In the game', joining: 'Joining…', starting: 'Starting…', leaving: 'Leaving…', off: 'Not running' }
 
 let state = null
+let made = 0 // how many rows for bots there have been
 let items = [] // [id, name]
 let picked = new Set(JSON.parse(localStorage.getItem('picked') || '[]'))
 
@@ -40,35 +41,95 @@ function toast (text, error, extra) {
 }
 $('toast-close').onclick = () => $('toast').hidePopover()
 
+// ---- Menus and tabs ----
+/** Puts a menu below its button, or above it if there's more room there. */
+function placeMenu (menu) {
+  const b = document.querySelector(`[popovertarget="${menu.id}"]`).getBoundingClientRect()
+  const below = innerHeight - b.bottom - 13, above = b.top - 13
+  const isUp = menu.scrollHeight > below && above > below
+  menu.style.maxHeight = `${isUp ? above : below}px`
+  menu.style.left = `${Math.max(8, Math.min(b.left < innerWidth / 4 ? b.left : b.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`
+  menu.style.top = `${isUp ? b.top - 5 - menu.offsetHeight : b.bottom + 5}px`
+}
+const openMenu = () => document.querySelector('.pop:popover-open')
+document.addEventListener('toggle', (e) => {
+  if (!e.target.matches?.('.pop')) return
+  if (e.newState === 'open') placeMenu(e.target)
+  e.target.classList.toggle('placed', e.newState === 'open')
+}, true) // it doesn't bubble
+document.addEventListener('click', (e) => { if (!e.target.closest('form.pop')) e.target.closest('.pop button, .pop a')?.closest('.pop').hidePopover() })
+document.addEventListener('scroll', (e) => { const menu = openMenu(); if (menu && !menu.contains(e.target)) menu.hidePopover() }, true)
+addEventListener('resize', () => openMenu()?.hidePopover())
+
+/** Tabs that each show the page they name. Gives what opens one by its id. */
+function tabs (list, shown) {
+  const all = [...list.querySelectorAll('[role=tab]')]
+  const show = (id) => {
+    for (const t of all) {
+      const isIt = t.id === id
+      t.setAttribute('aria-selected', isIt)
+      t.tabIndex = isIt ? 0 : -1
+      $(t.getAttribute('aria-controls')).hidden = !isIt
+    }
+    shown?.(id)
+  }
+  for (const t of all) t.onclick = () => show(t.id)
+  list.onkeydown = (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const next = all[(all.indexOf(document.activeElement) + step + all.length) % all.length]
+    show(next.id)
+    next.focus()
+  }
+  show(all[0].id)
+  return show
+}
+
+// Once it's been removed it stays away in this browser. Settings says the same.
+$('unofficial').hidden = localStorage.getItem('noticeSeen') === 'yes'
+$('unofficial-close').onclick = () => { localStorage.setItem('noticeSeen', 'yes'); $('unofficial').hidden = true }
+
 // ---- The bots ----
 const cards = new Map()
 
-function makeCard (name) {
+function makeCard (name, id) {
   const li = el('li')
-  const tick = el('input'); tick.type = 'checkbox'; tick.id = `pick-${name}`
-  const label = el('label', name); label.htmlFor = tick.id
-  const top = el('div', null, 'top')
-  const c = { li, tick, status: el('span', '', 'status'), task: el('div', '', 'task'), numbers: el('div', null, 'numbers'), warnings: el('div', null, 'warnings'), next: el('div', '', 'next'), signIn: el('div', null, 'sign-in'), row: el('div', null, 'row') }
-  top.append(tick, label, c.status)
+  const tick = el('input'); tick.type = 'checkbox'; tick.id = `pick-${id}`; tick.setAttribute('aria-label', `Choose ${name}`)
+  const c = { li, tick, status: el('span', '', 'status'), task: el('span', '', 'task'), warnings: el('span', null, 'warnings'), next: el('div', '', 'next'), signIn: el('div', null, 'sign-in') }
   const meter = (what) => {
     const m = el('div', null, 'meter'), text = el('span'), track = el('div', null, 'track'), fill = el('i')
     track.append(fill); m.append(text, track)
-    return { m, set: (v) => { put(text, `${what} ${Math.ceil(v)}/20`); fill.style.width = `${Math.min(100, v * 5)}%`; m.classList.toggle('low', v <= 8) } }
+    return { m, set: (v) => { put(text, `${what} ${Math.ceil(v)}`); m.title = `${what}: ${Math.ceil(v)} of 20`; fill.style.width = `${Math.min(100, v * 5)}%`; m.classList.toggle('low', v <= 8) } }
   }
-  c.health = meter('Health'); c.hunger = meter('Food'); c.place = el('span', '', 'dim')
-  c.numbers.append(c.health.m, c.hunger.m, c.place)
-  const button = (text, run) => { const b = el('button', text); b.type = 'button'; b.setAttribute('aria-label', `${text}: ${name}`); b.onclick = run; c.row.append(b); return b }
-  button('Open', () => openBot(name))
-  c.stop = button('Stop job', () => order('stop', { bots: [name] }, `${name} has stopped its job.`))
-  c.skip = button('Next job', () => order('skip', { bots: [name] }))
-  c.start = button('Start bot', () => startBot(name))
-  c.leave = button('Leave server', () => order('leave', { bots: [name] }, `${name} is leaving.`))
-  c.remove = button('Remove', () => order('remove', { bots: [name] }, `${name} is off the list.`))
+  c.health = meter('Health'); c.hunger = meter('Food')
+  const button = (to, text, run, cls) => { const b = el('button', text, cls); b.type = 'button'; b.setAttribute('aria-label', `${text}: ${name}`); b.onclick = run; to.append(b); return b }
+  const about = el('div', null, 'about'), top = el('div', null, 'top'), numbers = el('div', null, 'numbers'), ends = el('div', null, 'ends'), menu = el('div', null, 'pop')
+  const open = button(top, name, () => openBot(name), 'name')
+  open.setAttribute('aria-label', `Open ${name}`)
+  top.append(c.status, c.task)
+  const below = el('div', null, 'sub')
+  below.append(c.warnings, c.next)
+  about.append(top, c.signIn, below)
+  numbers.append(c.health.m, c.hunger.m)
+  c.numbers = numbers
+  c.stop = button(ends, 'Stop', () => order('stop', { bots: [name] }, `${name} has stopped its job.`))
+  c.start = button(ends, 'Start', () => startBot(name))
+  menu.id = `menu-${id}`; menu.popover = 'auto'
+  const more = button(ends, '⋯', null, 'dots')
+  more.setAttribute('aria-label', `More for ${name}`)
+  more.setAttribute('popovertarget', menu.id)
+  button(menu, 'Open', () => openBot(name))
+  c.skip = button(menu, 'Next job', () => order('skip', { bots: [name] }))
+  c.goals = button(menu, 'Work on its own', () => turnGoals([name], c.goals.getAttribute('aria-pressed') !== 'true'), 'switch')
+  c.leave = button(menu, 'Leave server', () => order('leave', { bots: [name] }, `${name} is leaving.`))
+  c.remove = button(menu, 'Remove from the list', () => order('remove', { bots: [name] }, `${name} is off the list.`), 'danger')
   tick.onchange = () => { tick.checked ? picked.add(name) : picked.delete(name); choose() }
-  li.append(top, c.task, c.signIn, c.numbers, c.warnings, c.next, c.row)
+  li.append(tick, about, numbers, ends, menu)
   return c
 }
 
+const turnGoals = (bots, on) => order('goals', { bots, on }, `${both(bots)} now ${on ? `${bots.length > 1 ? 'work on their' : 'works on its'} own goals when there are no orders` : `${bots.length > 1 ? 'wait' : 'waits'} for orders`}.`)
 const startBot = (name) => order('start', { name }, `${name} is starting. It takes about 10 seconds to join.`)
 
 function nextText (b) {
@@ -94,11 +155,11 @@ function showBots () {
   for (const n of picked) if (!names.has(n)) picked.delete(n)
   state.bots.forEach((b, i) => {
     let c = cards.get(b.name)
-    if (!c) { c = makeCard(b.name); cards.set(b.name, c) }
+    if (!c) { c = makeCard(b.name, ++made); cards.set(b.name, c) }
     if ($('bots').children[i] !== c.li) $('bots').insertBefore(c.li, $('bots').children[i] || null)
     const here = b.status === 'online'
-    put(c.status, STATUS[b.status]); c.status.className = `status ${b.status}`
-    put(c.task, here ? b.task : b.signIn ? 'Waiting for you to sign in with Microsoft' : b.problem || (b.status === 'off' ? '' : 'Not in the game yet'))
+    put(c.status, here ? '' : STATUS[b.status]); c.status.className = `status ${b.status}`
+    put(c.task, here ? b.task : b.signIn ? 'Waiting for you to sign in with Microsoft' : b.problem || '')
     c.task.classList.toggle('bad', !here && !!b.problem && !b.signIn)
     const code = b.signIn?.code || ''
     if (c.code !== code) {
@@ -113,16 +174,19 @@ function showBots () {
     c.numbers.hidden = !here
     if (here) {
       c.health.set(b.health); c.hunger.set(b.hunger)
-      put(c.place, b.position ? `${b.position.x}, ${b.position.y}, ${b.position.z}` : '')
     }
     const w = JSON.stringify(b.warnings)
     if (c.shown !== w) { c.shown = w; c.warnings.replaceChildren(...b.warnings.map(x => el('span', x.text, x.level))) }
     c.warnings.hidden = !b.warnings.length
     const lines = [jobText(b), nextText(b)].filter(Boolean)
+    if (b.position) lines.push(`At ${b.position.x}, ${b.position.y}, ${b.position.z}`)
     if (c.lines !== lines.join('\n')) { c.lines = lines.join('\n'); c.next.replaceChildren(...lines.map(t => el('div', t))) }
     c.next.hidden = !lines.length
     const up = b.status !== 'off'
+    c.li.classList.toggle('off', !up)
     c.stop.hidden = !(b.current || b.otherwise)
+    c.goals.hidden = !here || b.onItsOwn === null
+    c.goals.setAttribute('aria-pressed', !!b.onItsOwn)
     c.skip.hidden = !b.queue.length || !here
     put(c.skip, b.held && !b.current ? 'Start queue' : 'Next job')
     c.skip.setAttribute('aria-label', `${c.skip.textContent}: ${b.name}`)
@@ -147,7 +211,8 @@ function showBots () {
   }
   const isMost = state.bots.filter(b => b.status !== 'off').length >= state.maxBots
   $('add-button').disabled = isMost
-  $('add-button').title = isMost ? `No more than ${state.maxBots} at once. You can change that in Settings.` : ''
+  $('add-full').hidden = !isMost
+  put($('add-full'), isMost ? `No more than ${state.maxBots} at once. You can change that in Settings.` : '')
 }
 
 /** How many are playing on the server and how many it takes, as it says itself. */
@@ -165,33 +230,41 @@ function showPlayers ({ state: now, used, max }) {
 
 $('add').onsubmit = async (e) => {
   e.preventDefault()
-  if (await startBot($('add-name').value.trim())) $('add-name').value = ''
+  if (await startBot($('add-name').value.trim())) { $('add-name').value = ''; $('add').hidePopover() }
 }
 $('all').onchange = () => { picked = new Set($('all').checked ? state.bots.map(b => b.name) : []); choose() }
 
 // ---- Giving jobs ----
-// fields: what to ask.
+// The kinds of jobs, and what's under each. `fields`: what to ask.
+const GROUPS = {
+  Gather: ['farm', 'food'],
+  Go: ['goto', 'come', 'follow', 'ride', 'nether', 'overworld', 'surface'],
+  Protect: ['protect', 'guard', 'raid', 'wither', 'dragon', 'spar'],
+  Build: ['build', 'settle', 'light', 'portal'],
+  Items: ['give', 'bring', 'fill', 'store', 'chest'],
+  Gear: ['gear', 'repair', 'enchant', 'brew'],
+  Trade: ['buy', 'sell', 'villagers']
+}
 const TYPES = [
-  { id: 'farm', name: 'Farm', fields: ['item', 'count', 'then', 'split', 'endless'] },
+  { id: 'farm', name: 'Farm an item', fields: ['item', 'count', 'then', 'split', 'endless'] },
   { id: 'food', name: 'Gather food', fields: [], hint: 'Gets whatever food is quickest to reach, such as animals and ripe crops, and cooks it. It stops with about 20 steaks’ worth more than it had, or when it can’t find any more.' },
-  { id: 'settle', name: 'Settle in a home', fields: ['whose'], hint: 'They build a home together 100 to 250 blocks from here: a house with furnaces, a bunkhouse with a bed for each of them, and chests. Bots without a home join one nearby that has room.' },
-  { id: 'goals', name: 'Work on their own', fields: [], hint: 'From then on, a bot without orders works on its own goals: a shared home with a bed, stone tools, iron gear, food for the chests, and then diamond gear. Your orders always come first. To stop it, open the bot and choose “Wait for orders”.' },
-  { id: 'protect', name: 'Protect', fields: ['player'], hint: 'Stays with them and fights off mobs until you stop it. Makes iron gear first if it has none.' },
+  { id: 'settle', name: 'A shared home', fields: ['whose'], hint: 'They build a home together 100 to 250 blocks from here: a house with furnaces, a bunkhouse with a bed for each of them, and chests. Bots without a home join one nearby that has room.' },
+  { id: 'protect', name: 'Protect a player', fields: ['player'], hint: 'Stays with them and fights off mobs until you stop it. Makes iron gear first if it has none.' },
   { id: 'guard', name: 'Guard a place', fields: ['radius', 'xyz'], hint: 'Walks around it and fights off mobs, and players who attack first, until you stop it. Leave the place empty to guard its home chest, or click a spot on the map. Makes iron gear first if it has none.' },
-  { id: 'follow', name: 'Follow', fields: ['player'], hint: 'Keeps following until you stop it.' },
-  { id: 'goto', name: 'Go to a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
-  { id: 'come', name: 'Go to a player', fields: ['player'] },
+  { id: 'follow', name: 'Follow a player', fields: ['player'], hint: 'Keeps following until you stop it.' },
+  { id: 'goto', name: 'To a place', fields: ['xyz'], hint: 'Or click a spot on the map.' },
+  { id: 'come', name: 'To a player', fields: ['player'] },
   { id: 'gear', name: 'Make gear', fields: ['tier'], hint: 'Pickaxe, sword and full armour, starting from nothing if need be.' },
   { id: 'ride', name: 'Ride somewhere', fields: ['vehicle', 'xyz'], hint: 'Or click a spot on the map. It uses a boat, tame horse or minecart nearby, and can make a boat itself. A minecart only goes where the rails go.' },
-  { id: 'build', name: 'Build', fields: ['plan', 'around', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground. X, height and Z are its lowest corner.' },
+  { id: 'build', name: 'A building', fields: ['plan', 'around', 'xyz'], hint: 'They fetch the materials themselves, and share the work. Click the map to say where, or leave the place empty and they pick free ground. X, height and Z are its lowest corner.' },
   { id: 'light', name: 'Light an area', fields: ['radius', 'xyz'], hint: 'Puts torches wherever mobs could spawn, as few as it can. Leave the place empty to light the area around the bot. It gets the torches itself.' },
-  { id: 'nether', name: 'Go to the Nether', fields: [], hint: 'Walks through the nearest portal it knows or sees.' },
-  { id: 'overworld', name: 'Back to the Overworld', fields: [], hint: 'Walks through the nearest portal in the Nether.' },
-  { id: 'portal', name: 'Build a portal', fields: ['xyz'], hint: 'Builds a Nether portal and lights it. It gets the obsidian itself if it has none, which takes a while. Leave the place empty to build it near the bot.' },
+  { id: 'nether', name: 'To the Nether', fields: [], hint: 'Walks through the nearest portal it knows or sees.' },
+  { id: 'overworld', name: 'To the Overworld', fields: [], hint: 'Walks through the nearest portal in the Nether.' },
+  { id: 'portal', name: 'A Nether portal', fields: ['xyz'], hint: 'Builds a Nether portal and lights it. It gets the obsidian itself if it has none, which takes a while. Leave the place empty to build it near the bot.' },
   { id: 'raid', name: 'Fight off a raid', fields: [], hint: 'Fights the raiders of a village nearby until the raid is over. Several bots do better than one.' },
   { id: 'wither', name: 'Fight the wither', fields: [], hint: 'For a wither that’s already there. It needs good armour, a sword, a bow and 64 arrows.' },
   { id: 'dragon', name: 'Fight the ender dragon', fields: [], hint: 'Goes through an open End portal nearby. It needs good armour, a sword, a bow and 64 arrows, and a stack of cobblestone helps to get across.' },
-  { id: 'give', name: 'Give', fields: ['what', 'item', 'count', 'player'] },
+  { id: 'give', name: 'Give to a player', fields: ['what', 'item', 'count', 'player'] },
   { id: 'chest', name: 'Empty its bag', fields: ['near'], hint: 'Puts everything except its armour and best sword in the chest. The chest has to be within 10 blocks.' },
   { id: 'store', name: 'Put things away', fields: [], hint: 'Puts what it doesn’t need in the chests at home, each thing where it belongs.' },
   { id: 'fill', name: 'Fill the chests', fields: ['item', 'count'], hint: 'Gets this until there are so many in the chests at home. Pick several bots with the same home and they share the work.' },
@@ -210,7 +283,20 @@ for (const t of TYPES) {
   radio.type = 'radio'; radio.name = 'type'; radio.value = t.id; radio.checked = t.id === 'farm'
   radio.onchange = () => { showFields(); if (t.id === 'build') showPlans(); if (t.id === 'brew' && $('count').value > 12) $('count').value = 3 }
   label.append(radio, el('span', t.name))
-  $('types').append(label)
+  t.label = label
+}
+const lastOf = {} // the job chosen last in each group
+for (const [group, ids] of Object.entries(GROUPS)) {
+  $('types').append(...ids.map(id => TYPES.find(t => t.id === id).label))
+  const b = el('button', group)
+  b.type = 'button'
+  b.onclick = () => {
+    const radio = [...$('job').elements.type].find(r => r.value === (lastOf[group] || ids[0]))
+    if (radio.checked) return
+    radio.checked = true
+    radio.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  $('groups').append(b)
 }
 const type = () => TYPES.find(t => t.id === $('job').elements.type.value)
 const chosen = () => state ? state.bots.filter(b => picked.has(b.name)) : []
@@ -219,6 +305,7 @@ function choose () {
   localStorage.setItem('picked', JSON.stringify([...picked]))
   for (const [n, c] of cards) { c.tick.checked = picked.has(n); c.li.classList.toggle('picked', picked.has(n)) }
   const all = state.bots.length
+  put($('how-many'), picked.size ? `${picked.size} of ${all} chosen` : 'Choose all')
   $('all').checked = all > 0 && picked.size === all
   $('all').indeterminate = picked.size > 0 && picked.size < all
   showFields()
@@ -227,8 +314,14 @@ function choose () {
 function showFields () {
   const who = chosen()
   const names = who.map(b => b.name)
-  put($('who'), names.length ? `For ${both(names)}.` : 'Tick one or more bots above first.')
   const t = type()
+  for (const b of $('groups').children) {
+    const isOpen = GROUPS[b.textContent].includes(t.id)
+    b.setAttribute('aria-expanded', isOpen)
+    if (!isOpen) continue
+    lastOf[b.textContent] = t.id
+    for (const other of TYPES) other.label.hidden = !GROUPS[b.textContent].includes(other.id)
+  }
   const on = new Set(t.fields)
   if (t.id === 'farm') {
     if ($('then').value.match(/give|player/)) on.add('player')
@@ -248,15 +341,23 @@ function showFields () {
     if (on.has('count') && who.length > 1 && !$('split').checked) hint += ' Each bot fetches this many.'
   }
   if (t.id === 'spar' && who.length !== 2) hint = 'Choose exactly two bots.'
+  if (!who.length) hint = `Tick one or more bots above first. ${hint}`
   const busy = who.filter(b => b.current || b.otherwise)
   if (busy.length) hint += ` “Start now” replaces what ${both(busy.map(b => b.name))} ${busy.length > 1 ? 'are' : 'is'} doing.`
   put($('hint'), hint.trim())
 
   const ready = who.length > 0 && !(t.id === 'spar' && who.length !== 2)
-  $('now').disabled = $('later').disabled = $('plan-times').disabled = !ready
+  put($('now'), who.length > 1 ? `Start now, ${who.length} bots` : who.length ? `Start now, ${names[0]}` : 'Start now')
+  $('now').disabled = $('when').disabled = !ready
   $('stop').disabled = !busy.length
   $('leave').disabled = !who.some(b => b.status !== 'off')
-  $('wake').hidden = !who.some(b => b.status === 'off')
+  const here = who.filter(b => b.status === 'online')
+  $('more').disabled = !who.length
+  put($('more-for'), who.length > 4 ? `For ${who.length} bots` : `For ${both(names)}`)
+  $('skip').disabled = !here.some(b => b.queue.length)
+  $('wake').disabled = !who.some(b => b.status === 'off')
+  $('goals-on').disabled = !here.some(b => b.onItsOwn === false)
+  $('goals-off').disabled = !here.some(b => b.onItsOwn)
 }
 
 for (const id of ['then', 'what', 'near', 'whose', 'player', 'split', 'endless']) $(id).addEventListener('change', showFields)
@@ -399,6 +500,9 @@ $('later').onclick = () => submit('queue')
 $('plan-times').onclick = () => { const job = readJob(); if (job) openTiming({ bots: chosen().map(b => b.name), job }) }
 $('stop').onclick = () => { const bots = chosen().filter(b => b.current || b.otherwise).map(b => b.name); order('stop', { bots }, `Stopped ${both(bots)}.`) }
 $('leave').onclick = () => { const bots = chosen().filter(b => b.status !== 'off').map(b => b.name); order('leave', { bots }, `${both(bots)} ${bots.length > 1 ? 'are' : 'is'} leaving.`) }
+
+$('skip').onclick = () => { const bots = chosen().filter(b => b.status === 'online' && b.queue.length).map(b => b.name); order('skip', { bots }, `${both(bots)}: on to the next job.`) }
+for (const [id, on] of [['goals-on', true], ['goals-off', false]]) $(id).onclick = () => turnGoals(chosen().filter(b => b.status === 'online' && b.onItsOwn === !on).map(b => b.name), on)
 
 $('wake').onclick = async () => {
   const bots = chosen().filter(b => b.status === 'off').map(b => b.name)
@@ -555,31 +659,59 @@ let shownSchedules = ''
 function showSchedules () {
   const all = state.schedules.map(s => ({ s, lines: runLines(s) }))
   const key = JSON.stringify(all)
-  if (shownSchedules === key) return
+  if (shownSchedules === key || openMenu()?.id.startsWith('schedule-')) return // not from under the mouse
   shownSchedules = key
+  put($('schedule-count'), all.length)
+  $('schedule-count').hidden = !all.length
   // Whoever is on a button with the keyboard stays there.
   const at = document.activeElement?.dataset?.schedule
   $('schedules-none').hidden = all.length > 0
   $('schedule-list').replaceChildren(...all.map(({ s, lines }) => {
-    const li = el('li'), text = el('div'), row = el('div', null, 'row')
-    const button = (name, run) => { const b = el('button', name); b.type = 'button'; b.dataset.schedule = `${s.id} ${row.children.length}`; b.setAttribute('aria-label', `${name}: ${s.label}`); b.onclick = run; row.append(b) }
+    const li = el('li'), text = el('div'), row = el('div', null, 'pop'), more = el('button', '⋯', 'dots')
+    row.id = `schedule-${s.id}`; row.popover = 'auto'
+    more.type = 'button'; more.dataset.schedule = s.id; more.setAttribute('aria-label', `More for ${s.label}`); more.setAttribute('popovertarget', row.id)
+    const button = (name, run) => { const b = el('button', name); b.type = 'button'; b.setAttribute('aria-label', `${name}: ${s.label}`); b.onclick = run; row.append(b) }
     const names = s.bots.length > 4 ? `${s.bots.length} bots` : both(s.bots.map(b => b.name))
     text.append(el('strong', s.label), el('div', `${s.when}, by ${names}. ${s.on ? `Next: ${s.next}.` : 'Paused.'}`, s.on ? '' : 'warn'), ...lines.map(l => el('div', l, 'dim')))
     button('Do it now', () => order('schedule-now', { id: s.id }, 'Job given.'))
     button('Change', () => openTiming(s))
     button(s.on ? 'Pause' : 'Go on', () => order('schedule-on', { id: s.id, on: !s.on }))
     button('Remove', () => order('schedule-remove', { id: s.id }, `No longer planned: ${s.label}.`))
-    li.append(text, row)
+    li.append(text, more, row)
     return li
   }))
   if (at) document.querySelector(`[data-schedule="${at}"]`)?.focus()
 }
+
+// ---- Shared homes ----
+let shownHomes = ''
+async function showHomes () {
+  if ($('page-homes').hidden) return
+  let homes
+  try { ({ homes } = await (await fetch('/api/homes')).json()) } catch { return } // the rest of the page says so
+  if (!homes) return
+  const cooks = state.bots.filter(b => b.cook).map(b => b.name)
+  const key = JSON.stringify([homes, cooks])
+  if (shownHomes === key) return
+  shownHomes = key
+  $('homes-none').hidden = homes.length > 0
+  $('home-list').replaceChildren(...homes.map(h => {
+    const li = el('li'), cook = h.members.find(n => cooks.includes(n))
+    li.append(el('strong', h.at ? `${h.isBegun ? 'Home' : 'A new home'} at ${h.at.join(', ')}` : 'A new home, still looking for a place'),
+      el('div', h.members.length ? `${h.members.length} ${h.members.length === 1 ? 'bot' : 'bots'}: ${both(h.members)}.` : 'Nobody lives here now.'))
+    if (cook) li.append(el('div', `${cook} looks after the food.`, 'dim'))
+    return li
+  }))
+}
+tabs(document.querySelector('#work .tabs'), showHomes)
 
 // ---- One bot, opened ----
 let opened = null
 let lastLine = 0
 let drawn = {}
 const drawBag = showBag($('open-bag'))
+const showPage = tabs(document.querySelector('#open .tabs'), (id) => { if (id === 'tab-log') $('open-log').scrollTop = $('open-log').scrollHeight })
+$('skin-change').onclick = () => { showPage('tab-skin'); $('tab-skin').focus() }
 
 function openBot (name) {
   opened = name
@@ -588,6 +720,7 @@ function openBot (name) {
   drawBag({ armour: [], items: [], offhand: null, skin: undefined })
   $('open-log').replaceChildren()
   put($('open-name'), name)
+  showPage('tab-bag')
   showOpened()
   if (!$('open').open) $('open').showModal()
 }
@@ -613,15 +746,14 @@ async function showOpened () {
   $('open-leave').hidden = !up || b.status === 'leaving'
   $('open-start').hidden = up
   $('open-goals').hidden = !here || b.onItsOwn === null
-  put($('open-goals'), b.onItsOwn ? 'Wait for orders' : 'Work on its own')
+  $('open-goals').setAttribute('aria-pressed', !!b.onItsOwn)
   $('open-goals').title = 'On its own, a bot without orders works on a home, tools, iron and diamond gear and food'
-  $('open-goals').onclick = () => order('goals', { bots: [name], on: !b.onItsOwn }, b.onItsOwn ? `${name} now waits for orders.` : `${name} now works on its own goals when it has no orders.`)
+  $('open-goals').onclick = () => turnGoals([name], !b.onItsOwn)
   $('open-cook').hidden = !here || !b.onItsOwn || b.cook !== false
-  put($('open-cook'), 'Look after the food')
   $('open-cook').title = 'One bot of each shared home hunts, harvests and cooks for all of them'
   $('open-cook').onclick = () => order('cook', { bots: [name], on: true }, `${name} now looks after the food for its home.`)
   $('open-skill').hidden = !here || b.skilled === null
-  put($('open-skill'), b.skilled ? 'Fight plainly' : 'Fight skilfully')
+  $('open-skill').setAttribute('aria-pressed', !!b.skilled)
   $('open-skill').title = 'Skilful fighting uses critical hits and footwork'
   $('open-skill').onclick = () => order('skill', { bots: [name], on: !b.skilled }, b.skilled ? `${name} now fights without critical hits and footwork.` : `${name} now uses critical hits and footwork.`)
 
@@ -647,10 +779,8 @@ async function showOpened () {
       : [el('li', 'None yet.', 'dim')]))
   }
   drawBag({ armour: b.armour, offhand: b.offhand, items: b.items, held: b.held_slot })
-  if (changed('page', [name, up])) {
-    const a = el('a', 'Its own page'); a.href = `/bot/${name}/`; a.target = '_blank'
-    $('open-page').replaceChildren(...(up ? [a, ' has buttons for single orders.'] : []))
-  }
+  $('open-page').hidden = $('open-more').hidden = !up
+  $('open-page').href = `/bot/${name}/`
   if (changed('skin', b.skin)) showSkin(name, b.skin)
   const box = $('open-log')
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40
@@ -664,7 +794,7 @@ async function showOpened () {
     box.append(row)
     if (box.children.length > 300) box.firstChild.remove()
   }
-  if (atEnd) box.scrollTop = box.scrollHeight
+  if (atEnd && !$('page-log').hidden) box.scrollTop = box.scrollHeight
 }
 $('open-stop').onclick = () => order('stop', { bots: [opened] }, `${opened} has stopped its job.`)
 $('open-leave').onclick = () => order('leave', { bots: [opened] }, `${opened} is leaving.`)
@@ -742,6 +872,7 @@ $('listen').onsubmit = async (e) => {
 
 // ---- Settings and quitting ----
 let shown = false
+const showSettings = tabs($('setup-tabs'))
 function showButtons () {
   shown = true
   $('app-buttons').hidden = false
@@ -753,9 +884,11 @@ function showButtons () {
 }
 
 async function openSetup () {
+  $('setup-tabs').hidden = !state.ready
+  if (!$('setup').open) showSettings('set-server')
   $('setup-form').hidden = state.fixed
   if (state.outside) put($('setup-same'), 'Use the server’s address on your network, not 127.0.0.1, even if it runs on the same machine as the bots.')
-  $('chat').hidden = $('mining').hidden = $('homes').hidden = $('limit').hidden = !state.ready // there's nowhere to keep these yet
+  $('limit').hidden = !state.ready // there's nowhere to keep this yet, nor what's on the other pages
   const s = await (await fetch('/api/settings')).json()
   $('setup-host').value = s.host
   $('setup-port').value = s.port
@@ -859,6 +992,7 @@ async function refresh () {
   showPeople()
   showListeners()
   showSchedules()
+  showHomes()
   choose()
   showMap()
   showOpened()

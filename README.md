@@ -30,12 +30,13 @@ With `online-mode=true`, every bot needs its own Microsoft account, and the serv
 ## The console
 
 The console shows each bot's health, food, position and what it's doing. 
-Click a bot to see its inventory, queue and log. 
-To give a job, tick one or more bots, pick the job, then start it or add it to the queue.
+Click a bot's name to see its inventory, queue, skin and log. The dots on its row have more, such as **Leave server** and **Work on its own**.
+
+To give a job, tick one or more bots, pick a kind of job and then the job, and press **Start now**. The arrow beside it adds the job to the queue instead, or puts it on a schedule. To stop, start or send off several bots at once, tick them and use the buttons above the list.
 
 At the top it says how many players are on the server and how many it allows. The server tells the console both.
 
-Ten skins come with the bots: robot, miner, lumberjack, farmer, beekeeper, wizard, diver, fox, frog and astronaut. Each new bot gets one that few others wear. To change it, click the bot and pick another under **Skin**, or use a picture of your own. The bot wears it from the next time it joins.
+Ten skins come with the bots: robot, miner, lumberjack, farmer, beekeeper, wizard, diver, fox, frog and astronaut. Each new bot gets one that few others wear. To change it, click the bot's name and pick another under **Skin**, or use a picture of your own. The bot wears it from the next time it joins.
 
 If you quit the console the bots leave the server. When you start it again they come back and carry on.
 
@@ -46,11 +47,11 @@ The map shows the land the bots have seen, from above, with the bots and players
 - **Send bots somewhere:** tick them, then click a spot on the map.
 - **Give them work on some land:** tick them, press **Mark out land** and drag over it. They can look it over, chop the trees, harvest the crops or clear it between two heights. Several bots share the land between them. They won't clear land with something built on it.
 
-If you start a new world at the same address, press **Wipe map**.
+If you start a new world at the same address, press **View** above the map and then **Wipe map**.
 
 ## Talking to the bots
 
-Bots ignore game chat until you add players in the console: press **Settings** and look under **Who can give orders in game chat**. They only check the name.
+Bots ignore game chat until you add players in the console: press **Settings** and then **Game chat**. They only check the name.
 
 Use ordinary sentences, with a bot's name or `#` in front:
 
@@ -123,7 +124,7 @@ You can also use commands, such as `#come`, or `#Rex come` for one bot:
 
 ### Goals of its own
 
-A bot normally waits for orders. Open it in the console and press **Work on its own**, or say `goals on`, and without orders it works down this list. It takes the first thing that isn't true yet, and looks again each time, so a tool that breaks or a bed that's gone comes up again by itself.
+A bot normally waits for orders. In the console, press the dots on its row and then **Work on its own**, or say `goals on`, and without orders it works down this list. It takes the first thing that isn't true yet, and looks again each time, so a tool that breaks or a bed that's gone comes up again by itself.
 
 1. It's home for the night, unless it has armour.
 2. It has food with it, if there's some in the chests at home.
@@ -139,7 +140,7 @@ Your orders come first. It starts on its own goals again two minutes after your 
 
 ### Shared homes
 
-Tell the bots to `settle`, or tick them in the console and choose **Settle in a home**. They share homes of up to 10, so a big group doesn't put up a house each. Bots that start together are split evenly: 15 make two homes, of 8 and 7. A home takes four more than it's for. With a fifth, the five newest move out and start another.
+Tell the bots to `settle`, or tick them in the console and choose **Build** and then **A shared home**. The **Homes** tab shows who lives where. They share homes of up to 10, so a big group doesn't put up a house each. Bots that start together are split evenly: 15 make two homes, of 8 and 7. A home takes four more than it's for. With a fifth, the five newest move out and start another.
 
 One of them picks the place, 100 to 250 blocks from where the first bot started and at least 150 from the next home. Then they build it together:
 
@@ -151,9 +152,9 @@ Bots with a shared home don't gather anything within 75 blocks of another group'
 
 Bots with nothing to do also look after each other. One with better armour, a better sword or a better pickaxe than it needs brings it to a bot nearby that has worse, and shares its food with one that has next to none. Those from its own home come first, and the one with the least armour before the others. It keeps what it wears, enough to eat, and anything it's holding for a player. This is part of `autoChores`, and works between bots run from the same console.
 
-**One bot for the food.** Of the bots in a home that have goals turned on, one looks after the food for all: it harvests, hunts, cooks and fills the chests. The others eat from those and don't go looking while there's some left. It's the one that has lived there longest, unless you say `cook on` to another, or press **Look after the food** on its page in the console. When it leaves or gets an order, the next one takes over.
+**One bot for the food.** Of the bots in a home that have goals turned on, one looks after the food for all: it harvests, hunts, cooks and fills the chests. The others eat from those and don't go looking while there's some left. It's the one that has lived there longest, unless you say `cook on` to another, or open it in the console and choose **Look after the food** under **More**. When it leaves or gets an order, the next one takes over.
 
-**Filling the chests together.** Say `fill iron_ingot 128` to several bots with the same home, or choose **Fill the chests** in the console. Each goes for a part of what's missing, until there are that many in the chests.
+**Filling the chests together.** Say `fill iron_ingot 128` to several bots with the same home, or choose **Items** and then **Fill the chests** in the console. Each goes for a part of what's missing, until there are that many in the chests.
 
 **Starting fresh.** A bot with goals turned on that's starving, with nothing to eat in its bag, the chests or a bot nearby, lets itself fall to its death close to the bed it last slept in, and comes back with a full stomach. Everything it has goes in the chests first, and it fetches it afterwards. It costs its experience levels. It never does this during an order, when mobs are close, or while it holds something for a player.
 
@@ -167,7 +168,7 @@ Ask "what's in the chests?" or "how much iron do we have?". When you say "get me
 
 ### Guarding a base
 
-Say `Rex, guard the house`, or choose **Guard a place** in the console. The bot walks around the place day and night and goes after any mob that comes near, until you tell it to stop. It wears iron armour or better for this. It takes that from the chests at home if there is any, and otherwise makes it first, which takes a while. Several bots guarding the same place spread out around it.
+Say `Rex, guard the house`, or choose **Protect** and then **Guard a place** in the console. The bot walks around the place day and night and goes after any mob that comes near, until you tell it to stop. It wears iron armour or better for this. It takes that from the chests at home if there is any, and otherwise makes it first, which takes a while. Several bots guarding the same place spread out around it.
 
 Players who come by are left alone. If one hits a bot or someone on your list of players to listen to, the bot tells them to stop. If they do it again within half a minute, it fights them until they die or leave. It never fights your own bots or anyone on that list, and it doesn't use crystals or TNT near your base.
 
@@ -214,18 +215,18 @@ After two minutes with nothing to do, a bot within 48 blocks of its home chest l
 
 Each chore is for one bot at a time, so the others don't all run after it. A bot drops its chore as soon as you give it an order. Tell it to stop, and it does no chores until its next order.
 
-It doesn't break anything it can tell was built, and puts torches only on natural ground and rock. It does harvest your crops, so if you want a field left alone, add it to `keepAway`. To turn chores off, untick **Do chores around home** under **Settings**.
+It doesn't break anything it can tell was built, and puts torches only on natural ground and rock. It does harvest your crops, so if you want a field left alone, add it to `keepAway`. To turn chores off, untick **Do chores around home** in **Settings**, under **When idle**.
 
 ### Jobs on a schedule
 
-Choose a job in the console as usual, but press **Schedule** instead of **Start now**. That works for land marked out on the map too, so a bot can harvest your field every morning. Then say when: at set times on the days you choose, or every so often, from 5 minutes to 7 days.
+Choose a job in the console as usual, but instead of **Start now**, press the arrow beside it and then **Schedule**. That works for land marked out on the map too, so a bot can harvest your field every morning. Then say when: at set times on the days you choose, or every so often, from 5 minutes to 7 days.
 
 - A bot that's busy finishes its job first, and then does the planned one before the rest of its queue. A job that never ends, such as following you, isn't finished by itself. Tick **Interrupt a job it's busy with** to have the bot break off and carry on afterwards. It won't break off a trade or a delivery halfway.
 - A bot that isn't in the game skips that time. Tick **Join the server for it** and it joins, does the job and leaves again.
 - The console has to be running. If it was closed at a set time, the bot does the job up to 15 minutes late, and after that skips it.
 - “Stop job” also drops planned jobs that were waiting for that bot. They come round again at their next time.
 
-Under **Schedule** at the bottom of the page you can see what's planned, when it's next and how it went the last time. You can also start a job early, change its times, pause it or remove it.
+The **Schedule** tab beside **Give a job** shows what's planned, when it's next and how it went the last time. Its dots let you start a job early, change its times, pause it or remove it.
 
 Times are by the clock of the computer the console runs on. In Docker, set `TZ` to your time zone.
 
