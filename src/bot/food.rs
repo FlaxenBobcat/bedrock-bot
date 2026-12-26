@@ -21,6 +21,8 @@ use crate::proto::{Pos, Vec3};
 
 /// With less than this we top up during a job, and that's how far.
 const LOW: f64 = 24.0;
+/// Enough while there's a home or iron gear still to get: two or three meals.
+const FOR_NOW: f64 = 12.0;
 pub(super) const JOB: f64 = 80.0;
 /// The same for when there's nothing to do.
 const IDLE_LOW: f64 = 64.0;
@@ -458,7 +460,7 @@ impl Bot {
     async fn lay_in(self: &Rc<Self>, mut trip: Trip) -> Outcome {
         // With a home or iron gear still to get, a few meals will do: a bot once stood fishing for five minutes.
         if !trip.asked && self.has_no_time_yet() {
-            trip.points = trip.points.min(LOW);
+            trip.points = trip.points.min(FOR_NOW);
         }
         let began = self.tick.get();
         let memory = &self.work.gather;
