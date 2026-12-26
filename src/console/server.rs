@@ -154,6 +154,7 @@ impl Console {
                     "/api/bot" => self.details(name),
                     "/api/skin" => self.skin_of(name),
                     "/api/plans" => self.plan_names(),
+                    "/api/homes" => self.shared_homes(),
                     "/map.js" => return Reply::text("text/javascript", include_str!("../../assets/pages/map.js")),
                     "/map.css" => return Reply::text("text/css", include_str!("../../assets/pages/map.css")),
                     "/api/skins" => return Reply::json(&Skin::all_built_in().iter().map(|s| s.built_in).collect::<Vec<_>>()),

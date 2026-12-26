@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::Bot;
 use super::build::shapes::Shape;
@@ -124,6 +125,12 @@ impl Household {
     /// Where it is, or is going to be.
     fn centre(&self) -> Option<[i32; 2]> {
         self.house.or(self.chest).map(|p| [p[0], p[2]]).or(self.aim)
+    }
+
+    /// For the console: where it is, whether any of it stands and who lives there.
+    pub fn shown(&self) -> Value {
+        let members: Vec<&str> = self.members.iter().map(|m| m.name.as_str()).collect();
+        json!({ "at": self.centre(), "isBegun": self.is_begun(), "members": members })
     }
 
     /// Whether there's anything of it yet. Until then it doesn't matter who lives there.
