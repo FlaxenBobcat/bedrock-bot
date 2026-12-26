@@ -536,10 +536,13 @@ impl Bot {
             self.work.needed.replace(self.next_batch(&todo.place, area, making));
             let (mut no_tool, mut picks_up) = (FxHashSet::default(), true);
             while !in_the_way.is_empty() {
-                let is_full = || picks_up && self.bag.free_slots() <= yard::FILLING_UP;
+                // With no chest for it, what we dig is left lying, but only for as long as it takes to try again.
+                let may_try = making.no_chests_until;
+                let is_full = || {
+                    if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }
+                };
                 in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full).await;
                 if !in_the_way.is_empty() {
-                    // With no chest for it, the rest is left lying. That's no reason to stop.
                     picks_up = self.make_space(making, site).await;
                     self.go_to_site(area).await?;
                     self.now(&*status);
