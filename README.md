@@ -298,6 +298,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | Collects an item and stores it in its chest | Yes | |
 | Remembers what's in the chests at home | Yes | |
 | Puts its loot away by itself | Yes | |
+| Away from home, drops junk and gear it has better of | Yes | |
 | Brings you things from the chests | Yes | |
 | Sorts items into different chests | Yes | |
 | Chops, harvests or clears land marked out on the map | Yes | |
