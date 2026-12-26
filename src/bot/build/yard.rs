@@ -44,10 +44,10 @@ const ROUND: usize = 40;
 const MADE_AT_ONCE: usize = 4;
 /// Free slots it takes to make a chest from nothing: logs, planks, sticks, a sword, a table and the chest, and one to spare.
 const TO_CRAFT: usize = 7;
-/// Empty chests to have ready for stone and for earth: so many, and one more for every few that are full.
+/// Empty chests to have ready for stone and for earth: so many, and one more for every few builders.
 const READY: usize = 2;
-const FULL_PER_READY: usize = 4;
-const MOST_READY: usize = 10;
+const BUILDERS_PER_READY: usize = 10;
+const MOST_READY: usize = 12;
 /// Ticks to wait for a chest when others are at making them.
 const WAITS: u32 = 400;
 /// Ticks before we try again after that came to nothing.
@@ -136,7 +136,7 @@ fn next_spot(yard: &Yard, chests: &[Chest], family: Family, look: impl Fn(i32, i
 
 /// The kinds of things whose rows are short of empty chests, each as often as it's short, and in turn. `look`: as for
 /// `next_spot`.
-fn short_of(yard: &Yard, chests: &[Chest], look: impl Fn(i32, i32) -> Option<Spot>) -> Vec<Family> {
+fn short_of(yard: &Yard, chests: &[Chest], builders: usize, look: impl Fn(i32, i32) -> Option<Spot>) -> Vec<Family> {
     let is_used = |p: Pos| chests.iter().any(|c| c.covers(p) && !c.items.is_empty());
     let empty_in = |row: i32| (0..LONG).filter(|&n| matches!(look(row, n), Some(Spot::Chest(p)) if !is_used(p))).count();
     let used: Vec<(i32, Family)> = chests.iter().filter_map(|c| Some((row_of(yard, c.pos())?, c.family()?))).collect();
@@ -144,10 +144,9 @@ fn short_of(yard: &Yard, chests: &[Chest], look: impl Fn(i32, i32) -> Option<Spo
     let mut spare: usize = rows().filter(|r| !used.iter().any(|u| u.0 == *r)).map(empty_in).sum();
     let kinds: BTreeSet<Family> = [Family::Stone, Family::Earth].into_iter().chain(used.iter().map(|u| u.1)).collect();
     let short = kinds.into_iter().map(|family| {
-        let full = used.iter().filter(|u| u.1 == family).count();
         let its_rows: BTreeSet<i32> = used.iter().filter(|u| u.1 == family).map(|u| u.0).collect();
         let is_plenty = matches!(family, Family::Stone | Family::Earth);
-        let wanted = if is_plenty { (READY + full / FULL_PER_READY).min(MOST_READY) } else { 1 };
+        let wanted = if is_plenty { (READY + builders / BUILDERS_PER_READY).min(MOST_READY) } else { 1 };
         let mut left = wanted.saturating_sub(its_rows.into_iter().map(empty_in).sum());
         let from_spare = left.min(spare);
         spare -= from_spare;
@@ -409,8 +408,8 @@ impl Bot {
     }
 
     /// What there should be more empty chests for by a site.
-    pub(super) fn rows_short_of_chests(&self, yard: &Yard) -> Vec<Family> {
-        short_of(yard, &self.chests_in_rows(yard), |row, n| self.look_at_spot(yard, row, n))
+    pub(super) fn rows_short_of_chests(&self, yard: &Yard, builders: usize) -> Vec<Family> {
+        short_of(yard, &self.chests_in_rows(yard), builders, |row, n| self.look_at_spot(yard, row, n))
     }
 
     /// Puts down an empty chest where the next one for a kind of thing goes.
@@ -588,10 +587,11 @@ mod tests {
             }
         };
         let (stone, earth) = (Family::Stone, Family::Earth);
-        assert_eq!(short_of(&YARD, &[], look(&[])), [stone, earth, stone, earth], "two of each to begin with");
+        assert_eq!(short_of(&YARD, &[], 6, look(&[])), [stone, earth, stone, earth], "two of each to begin with");
         let used = [chest(0, 0, "cobblestone", 27), chest(1, 0, "dirt", 3)];
-        assert_eq!(short_of(&YARD, &used, look(&[(0, 0), (1, 0), (0, 1), (0, 2), (1, 1)])), [earth]);
-        assert_eq!(short_of(&YARD, &used, look(&[(0, 0), (1, 0), (-1, 0), (-1, 1), (-1, 2), (-1, 3)])), [], "an unused row will do");
+        assert_eq!(short_of(&YARD, &used, 6, look(&[(0, 0), (1, 0), (0, 1), (0, 2), (1, 1)])), [earth]);
+        assert_eq!(short_of(&YARD, &used, 6, look(&[(0, 0), (1, 0), (-1, 0), (-1, 1), (-1, 2), (-1, 3)])), [], "an unused row will do");
+        assert_eq!(short_of(&YARD, &[], 86, look(&[(0, 0), (0, 1)])).len(), 18, "more builders fill them sooner");
     }
 
     #[test]
