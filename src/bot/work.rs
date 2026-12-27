@@ -166,6 +166,8 @@ pub struct Work {
     pub(super) plan: RefCell<(Weak<Blueprint>, Pos)>,
     /// The tick from which we may take the shared stairs again.
     pub(super) stairs_next: Cell<i64>,
+    /// The tick from which we may try again to get to the layers we build at.
+    pub(super) level_next: Cell<i64>,
     /// The block we've begun to dig, and from which side.
     pub(super) digging: Cell<Option<(Pos, i32)>>,
     /// The last spot whose light we have seen to.

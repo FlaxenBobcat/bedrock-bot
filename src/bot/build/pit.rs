@@ -1,5 +1,6 @@
 //! Getting about at a big dig: the stairs that everybody shares, and taking away the pillars and bridges nobody needs any more.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -39,6 +40,10 @@ const FAR_OFF: f64 = 150.0;
 const ON_STAIRS: f64 = 7.0;
 /// Ticks before we try the stairs again after we couldn't get there.
 const NOT_NOW: i64 = 1200;
+/// The same when the stairs are the only way.
+const SOON: i64 = 100;
+/// A site counts as closed over when at most one in so many columns still goes down deep.
+const OPENINGS: usize = 10;
 /// How far around a site we clear away what bots left.
 const AROUND: i32 = 48;
 /// Blocks taken away before we look again, and with fewer than this it can wait.
@@ -184,19 +189,71 @@ impl Bot {
             return;
         }
         let all = self.shared_stairs();
-        let ride = all.iter().filter(|s| s.done).filter_map(|s| Some((s, way_by(s, goal, f)?))).min_by(|a, b| a.1.1.total_cmp(&b.1.1));
-        let Some((stairs, (level, _))) = ride else { return };
-        self.work.stairs_next.set(i64::MAX);
+        let ride = |s| Some((s, way_by(s, goal, f, &|level| self.is_only_way(s, goal, level))?));
+        let ride = all.iter().filter(|s| s.done).filter_map(ride).min_by(|a, b| a.1.cost.total_cmp(&b.1.cost));
+        let Some((stairs, Ride { level, is_only_way, .. })) = ride else { return };
+        // When we're called off on the way there, we may take them again next time.
+        let on_the_way = OnTheWay(&self.work.stairs_next);
+        on_the_way.0.set(i64::MAX);
         let mut went_well = true;
         for height in [f.y, level] {
             let height = height.clamp(stairs.at[1], stairs.at[1] + stairs.high);
             let (on, corner) = (stairs.clone(), stairs.area().middle());
             let to = pos(corner.x, height, corner.z);
             let goal = Goal { reached: Rc::new(move |p| (p.y - height).abs() <= 1 && on.is_step(p)), guess: crate::path::guess_to(to.x, Some(to.y), to.z) };
-            went_well = went_well && self.travel(goal, 2).await;
+            // There's no use in trying it over the closed roof, so we go there from however far off.
+            went_well = went_well && if is_only_way { self.travel_far(goal, to).await } else { self.travel(goal, 2).await };
         }
         self.log(format!("{} the stairs to height {level}", if went_well { "Took" } else { "Couldn't take" }));
-        self.work.stairs_next.set(if went_well { 0 } else { self.tick.get() + NOT_NOW });
+        drop(on_the_way);
+        self.work.stairs_next.set(if went_well { 0 } else { self.tick.get() + if is_only_way { SOON } else { NOT_NOW } });
+    }
+
+    /// Goes to the height we build at, if we're a storey or more away from it. There may be only one way up or down, which
+    /// we wouldn't find while looking for a spot from where to put down a block.
+    pub(super) async fn go_to_level(self: &Rc<Self>, layers: Cuboid) {
+        const NEXT: i64 = 600;
+        let is_there = move |p: Pos| (layers.min.y - 3..=layers.max.y + 3).contains(&p.y);
+        if is_there(self.feet()) || self.work.level_next.get() > self.tick.get() {
+            return;
+        }
+        self.work.level_next.set(self.tick.get() + NEXT);
+        let (inside, c) = (layers.grown(4), layers.middle());
+        let goal = Goal { reached: Rc::new(move |p| is_there(p) && inside.contains(p)), guess: crate::path::guess_to(c.x, Some(c.y), c.z) };
+        // On foot first: with digging and building there's so much to look at that we'd miss the way that's there.
+        if self.tread(goal.clone()).await || self.travel(goal, 2).await {
+            self.work.level_next.set(0);
+        }
+    }
+
+    /// Whether a site is closed over, so that it's only by its stairs that we get in to a goal at a height, or out to it.
+    fn is_only_way(&self, stairs: &Stairs, goal: &Goal, level: i32) -> bool {
+        const APART: usize = 8;
+        const AROUND_US: i32 = 48;
+        let f = self.feet();
+        let top = stairs.at[1] + stairs.high;
+        let is_down = |y: i32| y <= top - HIGH;
+        if is_down(f.y) == is_down(level) {
+            return false;
+        }
+        let Some(site) = self.life.buildings.all().iter().find(|b| b.stairs.as_ref() == Some(stairs)).map(Building::area) else { return false };
+        let columns = |around: Cuboid| (around.min.x..=around.max.x).step_by(APART).flat_map(move |x| (around.min.z..=around.max.z).step_by(APART).map(move |z| (x, z)));
+        // What's down there has to be in the site, and not in a valley or a cave beside it.
+        let is_in_site = if is_down(level) {
+            let nearest = |all: &mut dyn Iterator<Item = (i32, i32)>| all.map(|(x, z)| (goal.guess)(pos(x, level, z))).fold(f64::INFINITY, f64::min);
+            let beyond = site.grown(APART as i32 * 2);
+            nearest(&mut columns(site)) <= nearest(&mut columns(beyond).filter(|&(x, z)| !site.contains(pos(x, site.min.y, z))))
+        } else {
+            site.grown(2).contains(f)
+        };
+        if !is_in_site {
+            return false;
+        }
+        let near = Cuboid { min: pos(site.min.x.max(f.x - AROUND_US), 0, site.min.z.max(f.z - AROUND_US)), max: pos(site.max.x.min(f.x + AROUND_US), 0, site.max.z.min(f.z + AROUND_US)) };
+        let world = self.world.borrow();
+        let tops: Vec<i32> = columns(near).filter_map(|(x, z)| ground_at(&world, x, z)).collect();
+        let open = tops.iter().filter(|&&y| is_down(y + 1)).count();
+        !tops.is_empty() && open * OPENINGS <= tops.len()
     }
 
     /// Takes away what bots put down to get about around a site, where nobody is near it. Returns whether there's still some.
@@ -286,9 +343,24 @@ impl Bot {
     }
 }
 
-/// The height to leave the stairs at on the way from `f` to a goal, and the ticks it takes that way. None: it's quicker
-/// without them.
-fn way_by(stairs: &Stairs, goal: &Goal, f: Pos) -> Option<(i32, f64)> {
+/// Nobody sets out for the stairs again while on the way to them.
+struct OnTheWay<'a>(&'a Cell<i64>);
+
+impl Drop for OnTheWay<'_> {
+    fn drop(&mut self) {
+        self.0.set(0);
+    }
+}
+
+/// A way by the stairs: the height to leave them at, and the ticks it takes.
+struct Ride {
+    level: i32,
+    cost: f64,
+    is_only_way: bool,
+}
+
+/// The way from `f` to a goal by the stairs. None: it's quicker without them.
+fn way_by(stairs: &Stairs, goal: &Goal, f: Pos, is_only_way: &dyn Fn(i32) -> bool) -> Option<Ride> {
     let (low, high) = (stairs.at[1], stairs.at[1] + stairs.high);
     let guess = |x: i32, y: i32, z: i32| (goal.guess)(pos(x, y, z));
     // The height of the goal is where the guess is lowest right over or under us.
@@ -304,7 +376,11 @@ fn way_by(stairs: &Stairs, goal: &Goal, f: Pos) -> Option<(i32, f64)> {
     let there = f64::from(f.x - c.x).hypot(f64::from(f.z - c.z)) * STEP;
     let by_stairs = there + climb * ON_STAIRS + guess(c.x, level, c.z);
     let alone = guess(f.x, level, f.z) + climb * ON_OUR_OWN;
-    (guess(c.x, level, c.z).is_finite() && by_stairs < alone).then_some((level, by_stairs))
+    if !guess(c.x, level, c.z).is_finite() {
+        return None;
+    }
+    let is_only_way = is_only_way(level);
+    (is_only_way || by_stairs < alone).then_some(Ride { level, cost: by_stairs, is_only_way })
 }
 
 #[cfg(test)]
@@ -316,11 +392,12 @@ mod tests {
     fn the_stairs_are_for_big_differences_in_height_not_far_from_them() {
         let stairs = Stairs { at: [0, 0, 0], high: 60, doors: Vec::new(), done: true };
         let goal = |x, y| Goal { reached: goal_near(x, Some(y), 3, 1), guess: guess_to(x, Some(y), 3) };
-        assert_eq!(way_by(&stairs, &goal(20, 40), pos(20, 4, 3)).map(|w| w.0), Some(40), "up");
-        assert_eq!(way_by(&stairs, &goal(20, 4), pos(20, 60, 3)).map(|w| w.0), Some(4), "down");
+        assert_eq!(way_by(&stairs, &goal(20, 40), pos(20, 4, 3), &|_| false).map(|w| w.level), Some(40), "up");
+        assert_eq!(way_by(&stairs, &goal(20, 4), pos(20, 60, 3), &|_| false).map(|w| w.level), Some(4), "down");
         let anywhere = Goal { reached: goal_near(90, None, 3, 1), guess: guess_to(90, None, 3) };
-        assert_eq!(way_by(&stairs, &anywhere, pos(20, 4, 3)).map(|w| w.0), Some(60), "out for something");
-        assert_eq!(way_by(&stairs, &goal(20, 8), pos(20, 4, 3)), None, "that's no height");
-        assert_eq!(way_by(&stairs, &goal(300, 14), pos(300, 4, 3)), None, "too far off");
+        assert_eq!(way_by(&stairs, &anywhere, pos(20, 4, 3), &|_| false).map(|w| w.level), Some(60), "out for something");
+        assert_eq!(way_by(&stairs, &goal(20, 8), pos(20, 4, 3), &|_| false).map(|w| w.level), None, "that's no height");
+        assert_eq!(way_by(&stairs, &goal(300, 14), pos(300, 4, 3), &|_| false).map(|w| w.level), None, "too far off");
+        assert_eq!(way_by(&stairs, &goal(300, 14), pos(300, 4, 3), &|_| true).map(|w| w.level), Some(14), "however far, when there's no other way");
     }
 }

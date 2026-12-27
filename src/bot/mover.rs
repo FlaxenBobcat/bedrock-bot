@@ -10,7 +10,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::build::share;
-use super::entities::Player;
 use super::hands::REACH;
 use super::script::{Look, Next, Script, Step, turn, wait};
 use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
@@ -23,6 +22,8 @@ use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// How near a route point's centre counts as there.
 const REACHED: f64 = 0.3;
+/// How far from the middle of a ladder's block we go down it, away from the wall.
+const CLEAR_OF_IT: f64 = 0.12;
 /// The longest a jump out of a tub takes, in ticks.
 const HOP: u32 = 20;
 /// How long to think in one tick, while walking and while standing. Other bots share the thread, so not for long.
@@ -358,6 +359,7 @@ impl Mover {
     /// Something went wrong on the way to a step: make it dearer and look again.
     fn lost(&self, bot: &Bot, why: Why) {
         let (n, f) = (self.current(), bot.footing());
+        share::end_turn(&bot.life.settings.username);
         let text = if let Why::Other(text) = why { text } else { "the world changed" };
         let to = n.as_ref().map_or(String::new(), |n| format!(" going to {},{},{} ({:?})", n.at.x, n.at.y, n.at.z, n.kind));
         bot.log(format!("Route to change: {text} at {},{},{}{to}", f.x, f.y, f.z));
@@ -1019,6 +1021,19 @@ impl Mover {
                 }
                 return step;
             }
+            // On top of a ladder we'd stand on its edge for ever if we were only a hair too close to the wall.
+            Move::Climb if ground && n.at.y < from.y => {
+                let mut to = c;
+                let world = bot.world.borrow();
+                if let Some(k) = world.kind(n.at.x, n.at.y, n.at.z) {
+                    boxes_at(|p| world.kind(p.x, p.y, p.z), k, n.at, |b| {
+                        let off = |low: f64, high: f64| if high - low > 0.5 { 0.0 } else if low + high < 1.0 { CLEAR_OF_IT } else { -CLEAR_OF_IT };
+                        to.x += off(b[0], b[3]);
+                        to.z += off(b[2], b[5]);
+                    });
+                }
+                return self.settle_at(bot, to.x, to.z, Step::default());
+            }
             Move::Climb | Move::Rung => return self.settle(bot, n.at, Step { jump: n.at.y > from.y, ..Default::default() }),
             Move::Mount => return self.push(bot, dx, dz, Step { jump: true, ..Default::default() }),
             Move::Down => return self.settle(bot, n.at, Step::default()),
@@ -1053,51 +1068,51 @@ impl Mover {
         self.push(bot, dx, dz, Step { sprint: fresh && n.kind == Move::Walk && (d > 1.3 || straight), ..Default::default() })
     }
 
-    /// No block goes where somebody else stands, so of several in one shaft nobody would ever get up. The first by name
-    /// goes first, and the others step aside for a moment.
-    async fn take_turns(&self, bot: &Rc<Bot>, up: Pos) {
-        const ASIDE: u32 = 50;
-        const PATIENCE: u32 = 30;
+    /// No block goes where somebody else stands, so of several in one shaft nobody would ever get up. They go one after the
+    /// other, and those who wait step aside. Returns false if it takes too long.
+    async fn take_turns(&self, bot: &Rc<Bot>, up: Pos) -> bool {
+        const PATIENCE: u32 = 200;
+        const FOR_OTHERS: u32 = 30;
         let foot = pos(up.x, up.y - 1, up.z);
-        let others = || {
-            let players = bot.players.borrow();
-            let is_here = |p: &&Player| {
+        let name = &bot.life.settings.username;
+        if !share::is_our_turn(foot.x, foot.z, name) {
+            let _patient = bot.work.watch.patiently();
+            // Not all of them on the same spot.
+            let turned = name.bytes().map(usize::from).sum::<usize>() % 4;
+            let sides = (0..4).map(|i| [(1, 0), (0, 1), (-1, 0), (0, -1)][(i + turned) % 4]);
+            let stand = |p: Pos| bot.world.borrow().stand(p.x, p.y, p.z);
+            let aside = sides.map(|(dx, dz)| [1, 2].map(|far| pos(foot.x + dx * far, foot.y, foot.z + dz * far))).find(|c| stand(c[0]));
+            let aside = aside.map_or(foot, |c| if stand(c[1]) { c[1] } else { c[0] });
+            let mut waited = 0;
+            while !share::is_our_turn(foot.x, foot.z, name) {
+                waited += 1;
+                if waited > PATIENCE {
+                    return false;
+                }
+                turn(self.settle(bot, aside, Step::default())).await;
+            }
+        }
+        // Somebody may still be on their way out, and we go back to where the way up begins.
+        for _ in 0..FOR_OTHERS {
+            let is_free = !bot.players.borrow().iter().any(|p| {
                 let (dx, dz, dy) = (p.pos.x - f64::from(foot.x) - 0.5, p.pos.z - f64::from(foot.z) - 0.5, p.pos.y - EYE - f64::from(foot.y));
                 !p.gone && dx.abs() < 0.82 && dz.abs() < 0.82 && (-1.9..1.0).contains(&dy)
-            };
-            players.iter().filter(is_here).map(|p| p.name.clone()).collect::<Vec<_>>()
-        };
-        let here = others();
-        if here.is_empty() {
-            return;
-        }
-        let is_first = here.iter().all(|name| *name > bot.life.settings.username);
-        let aside = [(1, 0), (0, 1), (-1, 0), (0, -1)].map(|(dx, dz)| pos(foot.x + dx, foot.y, foot.z + dz));
-        let free = aside.into_iter().find(|p| bot.world.borrow().stand(p.x, p.y, p.z)).filter(|_| !is_first);
-        for _ in 0..if free.is_some() { ASIDE } else { PATIENCE } {
-            match free {
-                Some(cell) => turn(self.settle(bot, cell, Step::default())).await,
-                None => turn(self.settle(bot, foot, Step::default())).await,
-            }
-            if free.is_none() && others().is_empty() {
+            });
+            if is_free && flat(bot.position.get(), middle(foot)) < 0.3 {
                 break;
             }
+            turn(self.settle(bot, foot, Step::default())).await;
         }
-        if free.is_some() {
-            // Back to where the way up begins.
-            for _ in 0..20 {
-                if flat(bot.position.get(), middle(foot)) < 0.3 {
-                    break;
-                }
-                turn(self.settle(bot, foot, Step::default())).await;
-            }
-        }
+        share::is_our_turn(foot.x, foot.z, name);
+        true
     }
 
     /// Jumps and puts a block where our feet were.
     async fn pillar(&self, bot: &Rc<Bot>, n: &RouteStep) {
         const DOWN: Look = Look { yaw: 0.0, pitch: 89.0 };
-        self.take_turns(bot, n.at).await;
+        if !self.take_turns(bot, n.at).await {
+            return self.lost(bot, Why::Other("too many go up here"));
+        }
         if !bot.hold_filler().await {
             return self.lost(bot, Why::Other("no blocks left"));
         }
@@ -1130,7 +1145,10 @@ impl Mover {
             }
         }
         if bot.footing().y < n.at.y {
-            self.lost(bot, Why::Other("could not pillar"));
+            return self.lost(bot, Why::Other("could not pillar"));
+        }
+        if self.path.borrow().get(self.index.get() + 1).is_none_or(|s| s.kind != Move::Pillar) {
+            share::end_turn(&bot.life.settings.username);
         }
     }
 }

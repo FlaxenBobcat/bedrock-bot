@@ -547,6 +547,9 @@ impl Bot {
             if !self.check_tile(making, site, piece.tile)? {
                 return Ok(Left::Taken);
             }
+            if making.tiles > 1 && !share.is_digging() {
+                self.go_to_level(Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) }).await;
+            }
             // These don't wait until somebody has dug a bag full, as there may be nothing left to dig.
             if self.help_with(&[Job::Stairs, Job::Order], making, site, share).await {
                 continue;

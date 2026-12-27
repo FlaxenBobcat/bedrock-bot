@@ -165,6 +165,27 @@ pub fn end_ladder(name: &str) {
     LADDERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|l| l.1 != name);
 }
 
+/// Who's going up where on blocks they put under their feet, or waits to, by column. The first of a column goes first.
+static SHAFTS: Mutex<Vec<((i32, i32), String, Instant)>> = Mutex::new(Vec::new());
+/// Whoever hasn't asked for so long is no longer there.
+const GONE: Duration = Duration::from_secs(3);
+
+/// Whether it's our turn to go up in a column. If not, we're in the queue from now on, for as long as we keep asking.
+pub fn is_our_turn(x: i32, z: i32, name: &str) -> bool {
+    let mut shafts = SHAFTS.lock().unwrap_or_else(|e| e.into_inner());
+    shafts.retain(|s| s.2.elapsed() < GONE && (s.1 != name || s.0 == (x, z)));
+    match shafts.iter_mut().find(|s| s.1 == name) {
+        Some(s) => s.2 = Instant::now(),
+        None => shafts.push(((x, z), name.into(), Instant::now())),
+    }
+    shafts.iter().find(|s| s.0 == (x, z)).is_some_and(|s| s.1 == name)
+}
+
+/// We're up, or going elsewhere.
+pub fn end_turn(name: &str) {
+    SHAFTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.1 != name);
+}
+
 /// The last blocks that any of us dug, who it was, and when. For telling why somebody fell.
 static DUG: Mutex<VecDeque<(Pos, String, Instant)>> = Mutex::new(VecDeque::new());
 const MOST_DUG: usize = 2000;
@@ -735,6 +756,15 @@ mod tests {
         all[0].note_done(1);
         assert!(!all[0].leave_for_later(0) && !all[0].is_all_done());
         assert_eq!(all[0].choose(&[]), Some(0));
+    }
+
+    #[test]
+    fn they_go_up_a_shaft_one_after_the_other() {
+        assert!(is_our_turn(900, 9, "Cy") && !is_our_turn(900, 9, "Ann") && !is_our_turn(900, 9, "Bob") && is_our_turn(901, 9, "Dee"));
+        end_turn("Cy");
+        assert!(!is_our_turn(900, 9, "Bob") && is_our_turn(900, 9, "Ann"));
+        end_turn("Ann");
+        assert!(!is_our_turn(900, 9, "Cy") && is_our_turn(900, 9, "Bob"));
     }
 
     #[test]
