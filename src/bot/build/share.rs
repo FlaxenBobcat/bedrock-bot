@@ -86,7 +86,7 @@ impl Dig {
 /// The blocks that any of us put down, and when. To the others they're in the way of the plan like the rock is, but they
 /// aren't a reason to climb back up.
 static PROPS: Mutex<Vec<(Pos, Instant)>> = Mutex::new(Vec::new());
-const MOST_PROPS: usize = 4000;
+const MOST_PROPS: usize = 12_000;
 /// For so long whoever put it there may still be standing on it, or on the way over it.
 const IN_USE: Duration = Duration::from_secs(60);
 
