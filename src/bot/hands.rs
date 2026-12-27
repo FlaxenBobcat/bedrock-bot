@@ -355,6 +355,7 @@ impl Bot {
                 turn(act(action::STOP_BREAK)).await;
             }
             self.work.watch.changed(p, kind.name, self.tick.get());
+            super::build::share::note_dug(p, &self.life.settings.username);
             self.work.gather.note_progress();
             for _ in 0..attempt * 8 {
                 turn(still.clone()).await;

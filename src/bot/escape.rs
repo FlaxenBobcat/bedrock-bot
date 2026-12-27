@@ -8,8 +8,10 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
+use super::build::share;
 use super::entities::LONG_AGO;
 use super::hands::{PLACE_SLOT, beyond};
+use super::mover::underfoot;
 use super::script::{Look, Next, Script, Step, turn, until, wait};
 use super::senses::effect;
 use super::survive::Errand;
@@ -75,6 +77,8 @@ pub(super) struct Escapes {
     top: Cell<f64>,
     /// Where we last stood on something.
     ledge: Cell<f64>,
+    /// Where that was, until we've told how we came to fall from there.
+    stood: Cell<Option<Vec3>>,
     pub(super) is_burning: Cell<bool>,
     /// The server has us flat in the water.
     pub(super) is_swimming: Cell<bool>,
@@ -94,6 +98,7 @@ impl Default for Escapes {
             stuck: Cell::new(LONG_AGO),
             top: Cell::new(f64::NEG_INFINITY),
             ledge: Cell::new(f64::NEG_INFINITY),
+            stood: Cell::default(),
             is_burning: Cell::default(),
             is_swimming: Cell::default(),
             flat: Cell::default(),
@@ -605,6 +610,7 @@ impl Bot {
         if is_held {
             escapes.top.set(height);
             escapes.ledge.set(height);
+            escapes.stood.set(self.on_ground().then(|| self.position.get()));
             // The water did its work, so we take it along again.
             if tick - escapes.poured.get() < 40 && self.bag.has("bucket").is_some() {
                 escapes.poured.set(LONG_AGO);
@@ -629,6 +635,9 @@ impl Bot {
             // Nothing to fear. But if that's thanks to steering, we have to go on with it.
             return way.map(|_| steer);
         }
+        if let Some(at) = escapes.stood.take() {
+            self.tell_of_fall(at, harm);
+        }
         let Some(slot) = self.bag.has("water_bucket").filter(|_| !self.is_in_nether()) else {
             if let Some(look) = self.make_ledge(height, harm) {
                 return Some(Step::look(look));
@@ -651,6 +660,17 @@ impl Bot {
             if way.is_some() { Look { yaw: ahead.yaw, ..there } } else { there }
         });
         Some(Step { look: Some(aim), ..steer })
+    }
+
+    /// Logs what became of the blocks we stood on, and the step we were taking.
+    fn tell_of_fall(&self, at: Vec3, harm: f64) {
+        let held_by = underfoot(at).map(|p| {
+            let by = share::who_dug(p).map_or(String::new(), |(who, ago)| format!(", dug by {who} {:.1} s ago", ago.as_secs_f64()));
+            format!("{} at {}, {}, {}{by}", self.block_name(p), p.x, p.y, p.z)
+        });
+        let held_by = held_by.collect::<Vec<_>>().join("; ");
+        let step = self.mover.current().map_or("no step".into(), |s| format!("{:?} to {}, {}, {}", s.kind, s.at.x, s.at.y, s.at.z));
+        self.log(format!("Falling, which may cost {harm:.0}. On the way: {step}. I stood on {held_by}"));
     }
 
     /// No water, and a fall that costs a lot. Beside a wall we put a block on it below us, and come to rest on that after a
