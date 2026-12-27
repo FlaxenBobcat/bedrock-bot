@@ -428,6 +428,10 @@ impl Bot {
                     Some(_) => {}
                     // The others are at the last of it, or of a layer.
                     None => {
+                        if self.help_out(&making, &site, &share).await || self.fetch_ahead(&mut making, &pieces, &share).await {
+                            aside.clear();
+                            continue;
+                        }
                         self.now(format!("Waiting for the others to finish {name}"));
                         let _patient = self.work.watch.patiently();
                         wait(200).await;
@@ -443,6 +447,16 @@ impl Bot {
                     making.built.push(self.count_done(&plan, origin, piece.fill));
                     share.note_done(i);
                     got_further = true;
+                    // What stands above it already needn't be looked at once more when we get there.
+                    for above in share.above(i) {
+                        wait(1).await;
+                        let todo = self.still_to_do(&plan, origin, &making.without, pieces[above]);
+                        if todo.unknown + todo.dig.len() + todo.place.len() > 0 {
+                            break;
+                        }
+                        making.built.push(self.count_done(&plan, origin, pieces[above].fill));
+                        share.note_done(above);
+                    }
                 }
                 Left::Taken => {
                     share.note_taken(piece.tile);
@@ -452,9 +466,7 @@ impl Bot {
                 Left::Ahead => {}
                 Left::ToOthers => aside.push(piece.tile),
                 Left::ToFetchers => {
-                    if !share.leave_for_later(i) {
-                        aside.push(piece.tile);
-                    }
+                    aside.push(piece.tile);
                     got_further = true; // that's no reason to give up
                 }
                 Left::Stuck { better } => {
@@ -535,6 +547,9 @@ impl Bot {
             if !self.check_tile(making, site, piece.tile)? {
                 return Ok(Left::Taken);
             }
+            if making.tiles > 1 && !share.is_digging() {
+                self.go_to_level(Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) }).await;
+            }
             // These don't wait until somebody has dug a bag full, as there may be nothing left to dig.
             if self.help_with(&[Job::Stairs, Job::Order], making, site, share).await {
                 continue;
@@ -602,12 +617,21 @@ impl Bot {
                 let whole = if making.tiles == 1 { site.area() } else { area };
                 let is_ours = |p: Pos| share::strip(p, whole, strips) == part;
                 let has_work = todo.dig.iter().any(|&p| is_ours(p)) || todo.place.iter().any(|c| is_ours(c.0));
-                if !has_work {
+                // Done with ours, we help the others here with what none of them is close to.
+                let (me, others) = (self.position.get(), self.fellows());
+                let is_free = |p: Pos| !is_theirs(middle(p), me, &others);
+                let helps = !has_work && todo.place.iter().any(|c| is_free(c.0) && !making.without.contains(todo::needs(c.1).map_or("", |n| n.0)));
+                if helps {
+                    todo.place.retain(|c| is_free(c.0));
+                    todo.dig.retain(|&p| is_free(p));
+                }
+                if !has_work && !helps {
                     // To the others our scaffolding is in the way, and they'd wait for us to take it down.
                     if self.tidy(site, plan, tidied, false).await {
                         continue;
                     }
-                    if share.is_work_beside(piece.tile) {
+                    // There may be something to do on other ground, or beside the building.
+                    if making.tiles > 1 && (share.is_open_beside(piece.tile) || goes_on) {
                         return Ok(Left::ToOthers);
                     }
                     if waited.0 != wrong {
@@ -619,6 +643,8 @@ impl Bot {
                 if has_work {
                     todo.dig.retain(|&p| is_ours(p));
                     todo.place.retain(|c| is_ours(c.0));
+                } else if helps {
+                    // We've picked it already.
                 } else if waited.1 <= MOST_WAITS {
                     self.now(format!("Waiting for the others to finish {}", making.name));
                     let _patient = self.work.watch.patiently();
@@ -645,7 +671,7 @@ impl Bot {
                 self.tidy(site, plan, tidied, false).await;
                 return Ok(Left::Stuck { better: fewest < at_first });
             }
-            let which = if making.tiles > 1 { format!(", storey {storey} of {storeys}, piece {} of {}", piece.tile + 1, making.tiles) } else { String::new() };
+            let which = if making.tiles > 1 { format!(", layers {} to {}, piece {} of {}", piece.fill.min.y + 1, piece.fill.max.y + 1, piece.tile + 1, making.tiles) } else { String::new() };
             let status = format!("Building {}{which}: {wrong} blocks to go ({parts})", making.name);
             self.now(&*status);
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
@@ -1181,6 +1207,26 @@ impl Bot {
         }
         drop(errand);
         false
+    }
+
+    /// Gets materials for the layers that come next, from the chests by the site, while there's no room for us at these.
+    /// Returns whether we got any.
+    async fn fetch_ahead(self: &Rc<Self>, making: &mut Making<'_>, pieces: &[Part], share: &share::Share) -> bool {
+        let next = share.next_band();
+        if next.is_empty() || share.is_digging() || self.bag.free_slots() <= yard::FILLING_UP {
+            return false;
+        }
+        let piece = pieces[next[rand::random_range(0..next.len())]];
+        let todo = self.still_to_do(making.plan, making.origin, &making.without, piece);
+        let batch = self.next_batch(&todo.place, column(making.origin, making.plan.size, piece), making);
+        let targets: Vec<(Token, i32)> = batch.into_iter().filter(|&(item, n)| self.count(item) < n).collect();
+        if self.on_hand_at_site(targets.iter().map(|t| t.0).collect()).await.is_empty() {
+            return false;
+        }
+        self.now("Getting materials for the next layers");
+        let before = self.bag.free_slots();
+        self.take_materials(&targets).await;
+        self.bag.free_slots() < before
     }
 
     async fn fetch_all(self: &Rc<Self>, targets: Vec<(Token, i32)>, without: &mut FxHashSet<&'static str>) -> Outcome {

@@ -9,7 +9,7 @@ pub const WIDE: i32 = 48;
 /// A plan with no more cells than this is done in one piece.
 const SMALL: i64 = 150_000;
 /// Layers of a tall plan that go up on every piece of ground before the next ones are begun.
-const BAND: i32 = 16;
+const BAND: i32 = 5;
 
 /// A piece of a plan, in the plan's own counting.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,14 +73,14 @@ mod tests {
     fn a_wide_and_tall_one_is_cut_both_ways_and_covers_every_cell_once() {
         let size = pos(100, 60, 100);
         let parts = split(size);
-        assert_eq!(parts.len(), 9 * 4);
+        assert_eq!(parts.len(), 9 * 12);
         let cells: i64 = parts.iter().map(|p| p.fill.cells().count() as i64).sum();
         assert_eq!(cells, 100 * 60 * 100);
         assert!(parts.iter().all(|p| p.fill.max.x - p.fill.min.x < WIDE && p.fill.max.z - p.fill.min.z < WIDE));
         // All the ground first, a band high, then the next band.
         assert!(parts[..9].iter().all(|p| p.fill.min.y == 0 && p.clear.max.y == 59));
-        assert!(parts[9..27].iter().all(|p| p.fill.min.y > 0 && p.clear == p.fill));
-        assert!(parts[27..].iter().all(|p| p.fill.max.y == 59 && p.clear.min.y == 0), "the scaffolding goes at the end");
+        assert!(parts[9..99].iter().all(|p| p.fill.min.y > 0 && p.clear == p.fill));
+        assert!(parts[99..].iter().all(|p| p.fill.max.y == 59 && p.clear.min.y == 0), "the scaffolding goes at the end");
         // Back and forth: the second row starts where the first ended.
         assert_eq!(parts[3].fill.min.x, parts[2].fill.min.x);
     }
@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn a_tall_narrow_one_is_cut_into_layers() {
         let parts = split(pos(40, 100, 40));
-        assert_eq!(parts.len(), 7);
+        assert_eq!(parts.len(), 20);
         assert!(parts.iter().all(|p| p.tile == 0));
     }
 }
