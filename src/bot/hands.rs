@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
 use super::bag::{EFFICIENCY, Slot, enchantment, is_put_by, open_place, spaced, wear};
+use super::craft::stack_size;
 use super::planner::{Token, fits, is_log, is_planks, tool_level};
 use super::script::{Step, turn, until, wait};
 use super::senses::effect;
@@ -26,6 +27,19 @@ pub const REACH: f64 = 4.5;
 pub const PLACE_SLOT: usize = 5;
 /// The ticks things lie about before they're gone: five minutes.
 pub const GONE_AFTER: i64 = 6000;
+
+/// A smaller pile isn't worth the time it takes to throw it out.
+const WORTH_SHEDDING: u16 = 8;
+/// Ticks between two looks for a pile to throw out before we dig.
+const SHED_PAUSE: i64 = 100;
+/// With mobs this near we don't stop for it.
+const SHED_ROOM: f64 = 8.0;
+
+/// Whether all that a block leaves still goes into the bag. An empty name is a free slot.
+fn has_room_for(slots: &[(&str, u16)], drops: &[String]) -> bool {
+    let takes = |drop: &String| slots.iter().any(|&(name, count)| name.is_empty() || name == drop && count < stack_size(name));
+    drops.iter().all(takes)
+}
 
 /// The other tools have their own.
 fn tool_slot(name: &str) -> usize {
@@ -664,6 +678,31 @@ impl Bot {
             if is_wanted("cobblestone") { None } else { (0..names.len()).filter(|&i| matches!(names[i], "cobblestone" | "cobbled_deepslate")).skip(1).find(|&i| !is_needed(i)) }
         };
         biggest(is_junk).or_else(worse).or_else(|| biggest(lesser)).or_else(second_stone)
+    }
+
+    /// Out on the way with a full bag, each block we dig would stay lying by itself, and hundreds of those slow the
+    /// server down. One pile thrown out makes room for the next 64. At a building, what we dig goes into the chests.
+    async fn shed_for(&self, p: Pos) {
+        let tick = self.tick.get();
+        if !self.is_working() || !self.life.settings.survival || tick < self.work.shed_next.get() || !self.on_ground() || self.in_water() {
+            return;
+        }
+        let Some(kind) = self.kind(p).filter(|k| k.natural) else { return };
+        let is_full = {
+            let items = self.bag.items();
+            let slots: Vec<(&str, u16)> = items.iter().map(|i| (self.bag.name_of(i), i.count)).collect();
+            !has_room_for(&slots, &kind.block.drops)
+        };
+        if !is_full || self.is_in_building(p) || !self.crowd(SHED_ROOM).is_empty() {
+            return;
+        }
+        self.work.shed_next.set(tick + SHED_PAUSE);
+        let after = self.work.after.borrow().clone();
+        let Some(slot) = self.junk_slot(&after) else { return };
+        let (name, count) = (self.bag.name_in(Slot::Bag(slot)), self.bag.item(Slot::Bag(slot)).count);
+        if count >= WORTH_SHEDDING {
+            self.throw_away(slot, count, name).await;
+        }
     }
 
     /// Throws something out of the bag where there's the most room, and leaves it lying: with a full bag we'd otherwise
