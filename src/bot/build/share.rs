@@ -2,6 +2,7 @@
 //! builder there, and those on one piece of ground take a strip of it each.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -144,7 +145,11 @@ const MOST_PROPS: usize = 12_000;
 /// For so long whoever put it there may still be standing on it, or on the way over it.
 const IN_USE: Duration = Duration::from_secs(60);
 
+/// How many there have been in all, those that are gone again too.
+static PUT_UP: AtomicUsize = AtomicUsize::new(0);
+
 pub fn note_prop(p: Pos) {
+    PUT_UP.fetch_add(1, Ordering::Relaxed);
     let mut props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
     props.retain(|q| q.0 != p);
     if props.len() >= MOST_PROPS {
@@ -629,7 +634,8 @@ impl Share {
                 let later: Vec<usize> = site.pieces.iter().enumerate().filter(|(i, p)| p.band == band && !p.done && site.waits(*i, now)).map(|(_, p)| p.left).collect();
                 format!("{}: {left} left in {} pieces, {unseen} not seen, {} left for later in {}, {hands} of us", band + 1, open.len(), later.iter().sum::<usize>(), later.len())
             });
-            Some(format!("Layers open up to set {}. {}", site.band + 1, bands.collect::<Vec<_>>().join("; ")))
+            let put_up = PUT_UP.load(Ordering::Relaxed);
+            Some(format!("Layers open up to set {}. {}. Put up to climb on so far: {put_up}", site.band + 1, bands.collect::<Vec<_>>().join("; ")))
         })
     }
 

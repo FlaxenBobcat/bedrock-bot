@@ -46,6 +46,8 @@ pub struct Trip {
     pub near: f64,
     /// Whether we may put blocks down.
     pub build: bool,
+    /// Only all the way there or not at all.
+    pub whole: bool,
     /// The steps were worked out by someone else: don't look for another way if they turn out to be impossible.
     fixed: bool,
     /// Don't wait long for a way to open up when there's none.
@@ -57,7 +59,7 @@ pub struct Trip {
 impl Trip {
     pub fn new(goal: Goal) -> Trip {
         let options = Options { dig: true, section: 60.0 * STEP, ..Default::default() };
-        Trip { goal, options, near: 0.0, build: true, fixed: false, impatient: false, look: None }
+        Trip { goal, options, near: 0.0, build: true, whole: false, fixed: false, impatient: false, look: None }
     }
 }
 
@@ -173,7 +175,8 @@ impl Mover {
     pub fn go(&self, bot: &Bot, mut trip: Trip) {
         trip.options.keep = bot.kept();
         trip.options.opens = bot.work.opens.borrow().clone();
-        trip.options.breaks = bot.work.breaks.borrow().clone();
+        // A way on foot is one that leaves everything as it is.
+        trip.options.breaks = if trip.whole { None } else { bot.work.breaks.borrow().clone() };
         trip.options.wary = true;
         trip.options.stairs = bot.shared_stairs();
         trip.options.loose = bot.left_by_bots();
@@ -204,7 +207,7 @@ impl Mover {
         self.clear();
         let goal = Goal { reached: Rc::new(move |p| p == end), guess: Rc::new(|_| 0.0) };
         let options = Options { dig: false, ..Default::default() };
-        self.trip.replace(Some(Rc::new(Trip { goal, options, near: 0.0, build: true, fixed: true, impatient: false, look })));
+        self.trip.replace(Some(Rc::new(Trip { goal, options, near: 0.0, build: true, whole: false, fixed: true, impatient: false, look })));
         self.state.set(State::Going);
         self.misses.set(0);
         self.changes.set(0);
@@ -308,6 +311,10 @@ impl Mover {
             search.stats(),
             self.slowest.get().as_secs_f64() * 1000.0
         ));
+        if self.trip().whole && joint.is_none() && found.as_ref().is_none_or(|r| r.partial) {
+            let is_there = (self.trip().goal.reached)(bot.footing());
+            return self.finish(if is_there { State::Arrived } else { State::Failed });
+        }
         let Some(found) = found else {
             if joint.is_some() {
                 self.partial.set(false);

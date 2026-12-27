@@ -89,6 +89,8 @@ const FEW_LEFT: usize = 40;
 /// One of us for so many blocks to clear away, and how many rounds the rest of us leave it to them.
 const EACH_CLEARS: usize = 4;
 const LONGEST_ASIDE: u32 = 24;
+/// The same while there's still something to build.
+const SHORTLY_ASIDE: u32 = 3;
 /// Pieces of a wide building that one of us looks over before going on.
 const MOST_LOOKED_AT: usize = 20;
 /// With more than this to put down, a block in the way that we can't get at isn't worth much time.
@@ -672,14 +674,16 @@ impl Bot {
                 (standing, todo.dig) = todo.dig.into_iter().partition(is_prop);
             }
             let (part, strips) = share.team(number);
-            // For a handful a few of us do: with everybody at it, more is put up to climb on than comes down.
-            if is_last_of_all && part as usize >= wrong.div_ceil(EACH_CLEARS) && cleared < LONGEST_ASIDE {
+            // For a handful a few of us do: with everybody at it, more is put up to climb on than comes down, and we stand on
+            // what the others want to dig.
+            let (each, longest) = if is_last_of_all { (EACH_CLEARS, LONGEST_ASIDE) } else { (1, SHORTLY_ASIDE) };
+            if making.tiles > 1 && !goes_on && part as usize >= wrong.div_ceil(each) && cleared < longest {
                 cleared += 1;
                 // What we put up beside the building is nobody else's to take away.
-                if self.tidy(site, plan, tidied, true).await {
+                if is_last_of_all && self.tidy(site, plan, tidied, true).await {
                     continue;
                 }
-                self.now(format!("Waiting for the others to clear up after {}", making.name));
+                self.now(format!("Waiting for the others to finish the last of {}", making.name));
                 let _patient = self.work.watch.patiently();
                 self.clear_off(&todo).await;
                 wait(100).await;
@@ -1564,7 +1568,8 @@ impl Bot {
             }
             self.take_back(Some(p)).await;
             if !self.dig_cell(p, &also).await {
-                self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
+                let held = self.players.borrow().iter().filter(|o| !o.gone && underfoot(o.pos).any(|q| q == p)).count();
+                self.log(format!("I couldn't dig the {} at {}, {}, {}, with {held} standing on it. In view: {}", spaced(self.block_name(p)), p.x, p.y, p.z, self.view(p).is_ok()));
                 self.skip(p, NOT_AGAIN);
                 share::note_missed(p);
                 missed += 1;
@@ -2056,7 +2061,10 @@ impl Bot {
                     eyes.is_some_and(|eyes| bot.best_aim(eyes, p, wanted, more, worst, &tried_so_far).is_some())
                 };
                 // Looking for a way is no use if nowhere near would do.
-                if !around(p).cells().any(&good) || !self.reach_spot(Goal::around(p, good)).await {
+                let goal = Goal::around(p, good.clone());
+                // What's raised takes in the rest, so whatever is quickest to build comes out of that.
+                let is_there = around(p).cells().any(&good) && if raised { self.reach_spot(goal).await } else { self.spot_on_foot(goal).await };
+                if !is_there {
                     break;
                 }
                 self.to_the_middle().await;
@@ -2084,7 +2092,7 @@ impl Bot {
             if !self.holds_others(on) || self.eyes_in(up, false).is_none() {
                 continue;
             }
-            if !self.reach_spot(Goal::around(up, move |f| f == up)).await {
+            if !self.spot_on_foot(Goal::around(up, move |f| f == up)).await {
                 continue;
             }
             self.to_the_middle().await;

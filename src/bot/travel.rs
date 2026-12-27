@@ -24,6 +24,8 @@ const BRIEFLY: Duration = Duration::from_millis(60);
 const NEARBY: Duration = Duration::from_millis(250);
 /// How long to think about the way across somebody's home, where there may be only one.
 const THOROUGHLY: Duration = Duration::from_millis(500);
+/// Ticks that whoever is at a building with others would rather walk than put a block down.
+const A_LAST_RESORT: f64 = 50.0;
 /// How far a builder drops if there's no other way down from a roof. It costs a few points of health.
 const OFF_A_ROOF: i32 = 7;
 
@@ -173,9 +175,22 @@ impl Bot {
 
     /// The same for a spot about a building, and down from high up whichever way there is.
     pub async fn reach_spot(self: &Rc<Self>, goal: Goal) -> bool {
+        // A longer way on foot leaves nothing behind that has to be cleared away.
+        if self.is_building_wide() {
+            if self.walk_there(goal.clone(), None).await || self.walk_there(goal.clone(), Some(OFF_A_ROOF)).await {
+                return true;
+            }
+            let near = |t: &mut Trip| (t.options.longest, t.options.place_penalty) = (NEARBY, A_LAST_RESORT);
+            return self.build_there(goal, 1, near).await;
+        }
         let near = |t: &mut Trip| t.options.longest = NEARBY;
         self.travel_with(goal.clone(), 1, near).await
             || self.travel_with(goal, 1, |t| (t.options.longest, t.options.max_drop) = (NEARBY, OFF_A_ROOF)).await
+    }
+
+    /// The same for one of several ways to do something: with others at work here we don't put anything up for it yet.
+    pub(super) async fn spot_on_foot(self: &Rc<Self>, goal: Goal) -> bool {
+        if self.is_building_wide() { self.walk_there(goal, None).await } else { self.reach_spot(goal).await }
     }
 
     /// A few steps on foot: no digging and no building, for where the ground is someone else's.
@@ -203,8 +218,42 @@ impl Bot {
         self.travel_with(goal, 1, |t| t.options.dive = true).await
     }
 
+    /// Whether we're at a building with others, who'd have to live with whatever we put up to get about.
+    fn is_building_wide(&self) -> bool {
+        self.work.opens.borrow().is_some() && self.work.plan.borrow().0.upgrade().is_some()
+    }
+
+    /// Goes to a goal by what's there already: floors, stairs, ladders, and what the others put up. Nothing if that doesn't
+    /// lead all the way.
+    pub(super) async fn walk_there(self: &Rc<Self>, goal: Goal, max_drop: Option<i32>) -> bool {
+        let on_foot = |t: &mut Trip| {
+            (t.build, t.whole) = (false, true);
+            (t.options.longest, t.options.section) = (NEARBY, f64::INFINITY);
+            t.options.max_drop = max_drop.unwrap_or(t.options.max_drop);
+        };
+        self.build_there(goal, 1, on_foot).await
+    }
+
     pub(super) async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, choose: impl Fn(&mut Trip)) -> bool {
         Box::pin(self.ride_stairs(&goal)).await;
+        if self.is_building_wide() {
+            let mut trip = Trip::new(goal.clone());
+            choose(&mut trip);
+            // On foot first, however far round it is.
+            if trip.build && (trip.options.place_penalty < 1000.0) && self.walk_there(goal.clone(), Some(trip.options.max_drop)).await {
+                return true;
+            }
+        }
+        self.build_there(goal, tries, |t| {
+            if self.is_building_wide() {
+                t.options.place_penalty = A_LAST_RESORT;
+            }
+            choose(t);
+        }).await
+    }
+
+    /// The same, but straight away with bridges and pillars where they help.
+    async fn build_there(self: &Rc<Self>, goal: Goal, tries: u32, choose: impl Fn(&mut Trip)) -> bool {
         let mut left = tries;
         let mut has_pickaxe = self.pick_level() > 0;
         while left > 0 {
