@@ -1693,7 +1693,7 @@ impl Bot {
                     pending.push((p, wanted));
                 }
                 Put::Failed => {
-                    if let Some(lid) = self.open_up(p).await {
+                    if let Some(lid) = self.take_lid(p).await {
                         let is_in = matches!(self.put(p, wanted, true).await, Put::Done);
                         pending.push(lid);
                         if is_in {
@@ -1730,7 +1730,7 @@ impl Bot {
 
     /// What was missing when its surroundings were built can be shut in on all sides by now. Takes away a block beside it
     /// that we can get at and that we get back whole. Returns that one, to put it back.
-    async fn open_up(self: &Rc<Self>, p: Pos) -> Option<(Pos, u16)> {
+    async fn take_lid(self: &Rc<Self>, p: Pos) -> Option<(Pos, u16)> {
         let sides: Vec<Pos> = (0..6).map(|side| beyond(p, side)).collect();
         if !sides.iter().all(|&q| self.holds_others(q)) {
             return None;
