@@ -142,6 +142,9 @@ pub fn hint(state: u16) -> Hint {
             }
         }
     }
+    if name == "cactus" {
+        hint.faces = 1 << 1; // it stands on sand, and nothing solid may be beside it
+    }
     match text("torch_facing_direction") {
         Some("top") => hint.faces = 1 << 1,
         Some("west") => hint.faces = 1 << 5,
@@ -316,6 +319,8 @@ mod tests {
         let trapdoor = |way: &str| hint(state("trapdoor", &[("direction", way)])).heading;
         assert_eq!(["0", "1", "2", "3"].map(trapdoor), [Some(1), Some(3), Some(2), Some(0)]);
         assert_eq!(hint(state("cobblestone", &[])), Hint::default());
+        let cactus = hint(state("cactus", &[]));
+        assert!(cactus.allows_face(1) && (2..6).all(|side| !cactus.allows_face(side)), "only on top of what's below");
     }
 
     #[test]
