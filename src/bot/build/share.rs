@@ -17,6 +17,10 @@ struct Site {
     pieces: Vec<Piece>,
     /// How deep the digging is on each piece of ground that somebody has looked at and that has any left.
     digs: Vec<Dig>,
+    /// Ground where the digging is done, and only building is left.
+    dug: Vec<usize>,
+    /// What one of us went to look for and couldn't get, and until when nobody else goes for it.
+    missing: Vec<(&'static str, Instant)>,
     /// Ground where something of somebody's stands.
     taken: Vec<usize>,
     /// Who does something else for the others just now, and until when nobody needs to look into a job.
@@ -56,6 +60,10 @@ const LOOKS: u32 = 8;
 const FAR_BELOW: i32 = 5;
 /// Counts for the ground that nobody has looked at yet. Its layers aren't known, only how much there is in all of them.
 const UNSEEN: usize = 6000;
+/// Digging with this many blocks for each of us comes before all building.
+const ENOUGH: f64 = 20.0;
+/// So long nobody looks again for what one of us couldn't find.
+const NOT_FOUND: Duration = Duration::from_secs(1200);
 
 impl Dig {
     fn is_held_up(&self, now: Instant) -> bool {
@@ -90,7 +98,7 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
     } else {
         let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, ground: p.clear, left: left.get(i).copied().unwrap_or(1), done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
+        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
     share
 }
@@ -149,7 +157,7 @@ impl Site {
         if self.builders.len() == 1 {
             return open.next();
         }
-        let mut best: Option<(f64, usize)> = None;
+        let mut best: Option<((bool, f64), usize)> = None;
         for i in open {
             let tile = self.pieces[i].tile;
             if self.next_on(tile) != Some(i) || self.is_ahead(tile, now) {
@@ -161,8 +169,11 @@ impl Site {
             let left = if self.digs.is_empty() { all } else { in_layer.unwrap_or(all.min(UNSEEN)) };
             let others = self.builders.iter().filter(|b| b.0 != name && b.1 == Some(tile)).count();
             let each = left as f64 / (others + 1) as f64;
-            if best.is_none_or(|b| each > b.0) {
-                best = Some((each, i));
+            // Building can wait. The hole has to be there first, and what comes out of it is what we build with.
+            let has_digging = in_layer.is_some() || !self.dug.contains(&tile) && self.digs.iter().all(|d| d.tile != tile);
+            let rank = (has_digging && each >= ENOUGH, each);
+            if best.is_none_or(|b| rank > b.0) {
+                best = Some((rank, i));
             }
         }
         best.map(|b| b.1)
@@ -172,6 +183,10 @@ impl Site {
 impl Site {
     fn note_dig(&mut self, tile: usize, top: Option<(i32, usize)>, lowest: Option<i32>, now: Instant) -> (Option<i32>, bool) {
         let known = self.digs.iter().position(|d| d.tile == tile);
+        self.dug.retain(|&t| t != tile);
+        if lowest.is_none() {
+            self.dug.push(tile);
+        }
         match (known, lowest) {
             (Some(i), Some(lowest)) => {
                 let d = &mut self.digs[i];
@@ -234,6 +249,26 @@ impl Share {
     pub fn is_any_ahead(&self) -> bool {
         let now = Instant::now();
         self.with(|site| site.pieces.iter().any(|p| !p.done && site.is_ahead(p.tile, now)))
+    }
+
+    /// Whether there's digging that somebody can get on with. Nobody leaves for materials then.
+    pub fn is_digging(&self) -> bool {
+        let now = Instant::now();
+        self.with(|site| site.builders.len() > 1 && site.digs.iter().any(|d| d.top.is_some() && !d.is_held_up(now)))
+    }
+
+    /// One of us looked for a material and couldn't get any.
+    pub fn note_missing(&self, item: &'static str) {
+        self.with(|site| {
+            site.missing.retain(|m| m.0 != item);
+            site.missing.push((item, Instant::now() + NOT_FOUND));
+        });
+    }
+
+    /// What the others couldn't get a while ago.
+    pub fn missing(&self) -> Vec<&'static str> {
+        let now = Instant::now();
+        self.with(|site| site.missing.iter().filter(|m| now < m.1).map(|m| m.0).collect())
     }
 
     pub fn note_done(&self, piece: usize) {
@@ -408,6 +443,21 @@ mod tests {
         assert_eq!((one.team(0), two.team(0), elsewhere.team(0)), ((0, 2), (1, 2), (0, 1)));
         drop(one);
         assert_eq!(two.team(0), (0, 1));
+    }
+
+    #[test]
+    fn digging_comes_before_building() {
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("first the hole".into(), n, &pieces(3), &[5000; 6])).into();
+        all[0].note_dig(0, None, None);
+        all[0].note_dig(1, Some((9, 300)), Some(0));
+        assert_eq!(all[0].choose(&[]), Some(2), "nobody has looked there yet");
+        all[1].note_dig(2, None, None);
+        assert_eq!(all[1].choose(&[]), Some(1));
+        assert_eq!((all[0].choose(&[1]), all[0].is_digging()), (Some(0), true), "with no room left to dig");
+        all[0].note_dig(1, None, None);
+        assert!(!all[0].is_digging());
+        all[0].note_missing("mud");
+        assert_eq!(all[1].missing(), ["mud"]);
     }
 
     #[test]
