@@ -61,6 +61,8 @@ struct Piece {
     is_looked_at: bool,
     /// What the others climbed on, once it's to go.
     loose: usize,
+    /// Whether all of it was up at some time.
+    was_built: bool,
     /// The least there ever was left, and when it last became less.
     fewest: Option<usize>,
     further: Option<Instant>,
@@ -309,7 +311,7 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
         site.builders.push(builder);
     } else {
         let band = |i: usize| pieces[..i].iter().filter(|q| q.tile == pieces[i].tile).count();
-        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, loose: 0, fewest: None, further: None, done: false };
+        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, loose: 0, was_built: false, fewest: None, further: None, done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
         all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), band: 0, further: Instant::now(), told: None, last: Vec::new(), first_seen: None, was_left: usize::MAX, taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
@@ -581,6 +583,14 @@ impl Share {
                 site.waits.push((piece, now + a_while));
             }
             is_open
+        })
+    }
+
+    /// Whether all of a piece was up at some time, now or before.
+    pub fn note_built(&self, piece: usize, is_built: bool) -> bool {
+        self.with(|site| {
+            site.pieces[piece].was_built |= is_built;
+            site.pieces[piece].was_built
         })
     }
 
