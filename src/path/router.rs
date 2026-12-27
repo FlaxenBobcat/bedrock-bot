@@ -175,6 +175,8 @@ pub struct Options {
     pub keep: Rc<[Cuboid]>,
     /// Apart from this.
     pub opens: Option<Opens>,
+    /// Blocks in a building that others put down to stand on, which may go as well.
+    pub loose: Rc<FxHashSet<Pos>>,
     /// The land we're digging out: beside it we dig only if there's no other way.
     pub land: Option<Cuboid>,
     /// What players stand on: digging it away would drop them.
@@ -203,6 +205,7 @@ impl Default for Options {
             avoid: Vec::new(),
             keep: Rc::default(),
             opens: None,
+            loose: Rc::default(),
             land: None,
             underfoot: FxHashSet::default(),
             wary: false,
@@ -372,7 +375,7 @@ impl Digging<'_> {
         let o = self.options;
         // In a building only what we put up ourselves to stand on may go.
         let p = pos(x, y, z);
-        let in_building = !self.own.contains(&p) && o.keep.iter().any(|b| b.contains(p));
+        let in_building = !self.own.contains(&p) && !o.loose.contains(&p) && o.keep.iter().any(|b| b.contains(p));
         let opened = if in_building { o.opens.as_ref().and_then(|opens| opens(p, k.state)) } else { Some(0.0) };
         let kept = o.underfoot.contains(&p) || opened.is_none() || o.stairs.iter().any(|s| s.is_part(p));
         // Nobody can stand in powder snow, but it's quickly dug.

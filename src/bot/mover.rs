@@ -13,7 +13,7 @@ use super::build::share;
 use super::hands::REACH;
 use super::script::{Look, Next, Script, Step, turn, wait};
 use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
-use crate::game::kind::{Kind, boxes_at};
+use crate::game::kind::{Kind, boxes_at, kind_of};
 use crate::game::physics::EYE;
 use crate::game::world::World;
 use crate::path::ladders::{Ladder, ladders};
@@ -175,6 +175,7 @@ impl Mover {
         trip.options.opens = bot.work.opens.borrow().clone();
         trip.options.wary = true;
         trip.options.stairs = bot.shared_stairs();
+        trip.options.loose = bot.left_by_bots();
         let tick = bot.tick.get();
         let moving = self.is_going() && tick - self.last_tick.get() < 5;
         if !moving {
@@ -1069,8 +1070,8 @@ impl Mover {
     }
 
     /// No block goes where somebody else stands, so of several in one shaft nobody would ever get up. They go one after the
-    /// other, and those who wait step aside. Returns false if it takes too long.
-    async fn take_turns(&self, bot: &Rc<Bot>, up: Pos) -> bool {
+    /// other, and those who wait step aside. Returns why we can't, if it takes too long or the way isn't there any more.
+    async fn take_turns(&self, bot: &Rc<Bot>, up: Pos) -> Option<Why> {
         const PATIENCE: u32 = 200;
         const FOR_OTHERS: u32 = 30;
         let foot = pos(up.x, up.y - 1, up.z);
@@ -1087,31 +1088,36 @@ impl Mover {
             while !share::is_our_turn(foot.x, foot.z, name) {
                 waited += 1;
                 if waited > PATIENCE {
-                    return false;
+                    return Some(Why::Other("too many go up here"));
                 }
                 turn(self.settle(bot, aside, Step::default())).await;
             }
         }
         // Somebody may still be on their way out, and we go back to where the way up begins.
+        let is_open = |p: Pos| bot.world.borrow().passable_at(p);
         for _ in 0..FOR_OTHERS {
+            // Whoever went before us may have left what they stood on.
+            if !is_open(foot) || !is_open(up) {
+                return Some(Why::WorldChanged);
+            }
             let is_free = !bot.players.borrow().iter().any(|p| {
                 let (dx, dz, dy) = (p.pos.x - f64::from(foot.x) - 0.5, p.pos.z - f64::from(foot.z) - 0.5, p.pos.y - EYE - f64::from(foot.y));
                 !p.gone && dx.abs() < 0.82 && dz.abs() < 0.82 && (-1.9..1.0).contains(&dy)
             });
             if is_free && flat(bot.position.get(), middle(foot)) < 0.3 {
-                break;
+                share::is_our_turn(foot.x, foot.z, name);
+                return None;
             }
             turn(self.settle(bot, foot, Step::default())).await;
         }
-        share::is_our_turn(foot.x, foot.z, name);
-        true
+        Some(Why::Other("somebody is in the way"))
     }
 
     /// Jumps and puts a block where our feet were.
     async fn pillar(&self, bot: &Rc<Bot>, n: &RouteStep) {
         const DOWN: Look = Look { yaw: 0.0, pitch: 89.0 };
-        if !self.take_turns(bot, n.at).await {
-            return self.lost(bot, Why::Other("too many go up here"));
+        if let Some(why) = self.take_turns(bot, n.at).await {
+            return self.lost(bot, why);
         }
         if !bot.hold_filler().await {
             return self.lost(bot, Why::Other("no blocks left"));
@@ -1267,6 +1273,21 @@ impl Bot {
         if tick >= known.0.saturating_add(AGAIN) || tick < known.0 {
             let cells = self.world.borrow().find(|k| k.name == "ladder", self.position.get(), MOST);
             *known = (tick, ladders(cells.into_iter().map(|c| c.0)).into());
+        }
+        known.1.clone()
+    }
+
+    /// What the bots here put down to stand on, and the plan we're at doesn't want there, as it was a moment ago. One of those
+    /// left in the only opening to the next floor would keep everybody else out.
+    fn left_by_bots(&self) -> Rc<FxHashSet<Pos>> {
+        const AGAIN: i64 = 60;
+        let (plan, origin) = self.work.plan.borrow().clone();
+        let Some(plan) = plan.upgrade() else { return Rc::default() };
+        let tick = self.tick.get();
+        let mut known = self.work.loose.borrow_mut();
+        if tick >= known.0.saturating_add(AGAIN) || tick < known.0 {
+            let is_unwanted = |p: &Pos| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_some_and(|w| kind_of(w).name == "air");
+            *known = (tick, Rc::new(share::props().into_keys().filter(is_unwanted).collect()));
         }
         known.1.clone()
     }
