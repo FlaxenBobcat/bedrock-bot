@@ -24,8 +24,9 @@ const SLOWED: f64 = 5.0;
 const CLIMB: f64 = 8.5;
 /// Ticks to put up a ladder.
 const RUNG: f64 = 5.0;
-/// Ticks we'd rather walk to a ladder that's there already than begin a new one: that's some 14 blocks.
-const NEW_LADDER: f64 = 50.0;
+/// Ticks we'd rather walk to a ladder that's there already, for each block that a new one is high: 25 blocks for one 10 high.
+/// It has to stay cheaper than a pillar at every step, or the search only ever keeps the pillar.
+const NEW_LADDER: f64 = 9.0;
 /// To open a door and shut it behind us.
 const DOOR: f64 = 12.0;
 /// The widest gap to jump.
@@ -633,8 +634,8 @@ impl Digging<'_> {
                     _ => 3,
                 };
                 let place = Some(Place { on: pos(x + dx, y + 1, z + dz), at: up, side });
-                let first = if hanging { 0.0 } else { RUNG + NEW_LADDER };
-                reach(Move::Rung, up, CLIMB + RUNG + first + t, Need::of(&[head]), More { place, ..Default::default() });
+                let first = if hanging { 0.0 } else { RUNG };
+                reach(Move::Rung, up, CLIMB + RUNG + NEW_LADDER + first + t, Need::of(&[head]), More { place, ..Default::default() });
             }
         }
     }
