@@ -269,7 +269,8 @@ impl Mover {
         // With no way found like that, anything goes.
         let is_choosy = self.misses.get() == 0;
         options.ladders = if is_choosy && self.is_held_up.get() && options.blocks > 0 { 0 } else { ladders.clamp(0, u16::MAX.into()) as u16 };
-        if options.ladders > 0 && is_choosy {
+        options.frames = if trip.build { bot.count("scaffolding").clamp(0, u16::MAX.into()) as u16 } else { 0 };
+        if options.ladders + options.frames > 0 && is_choosy {
             options.climbs = bot.climbs();
         }
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
@@ -504,6 +505,9 @@ impl Mover {
             if self.is_done(&bot, &n, from, f) {
                 self.index.set(index + 1);
                 self.leaping.set(false);
+                if n.kind == Move::Climb && n.at.y < from.y && bot.is_done_with_tower(n.at) {
+                    self.take_tower_down(&bot, n.at).await;
+                }
                 continue;
             }
             // Cut corners: go straight for the furthest step that's all level ground.
@@ -550,7 +554,7 @@ impl Mover {
             }
 
             // Empty the way first, looking again each time: gravel keeps coming down.
-            if before && !n.need.is_empty() && (ground || wet || matches!(n.kind, Move::Climb | Move::Mount | Move::Rung)) {
+            if before && !n.need.is_empty() && (ground || wet || matches!(n.kind, Move::Climb | Move::Mount | Move::Rung | Move::Tower)) {
                 let shut = {
                     let world = bot.world.borrow();
                     n.need.iter().find(|&p| !world.passable_at(p) && !passes(&world, &n, p))
@@ -671,6 +675,16 @@ impl Mover {
                         None => return self.lost(&bot, Why::WorldChanged),
                     }
                 }
+                Move::Tower => {
+                    share::note_climb(n.at);
+                    let went_well = self.put_scaffolding(&bot, index, from).await;
+                    share::end_ladder(&bot.life.settings.username);
+                    match went_well {
+                        Some(true) => {}
+                        Some(false) => return self.lost(&bot, Why::Other("could not put up scaffolding")),
+                        None => return self.lost(&bot, Why::WorldChanged),
+                    }
+                }
                 Move::Bridge => {
                     if !self.lay(&bot, &n, from).await {
                         return;
@@ -711,6 +725,126 @@ impl Mover {
             bot.log("There's no room to jump out of here, so I break it");
             bot.dig_one(tub).await;
         }
+    }
+
+    /// Of several who want to go up around here one puts up the tower. The others wait for it and look again: None.
+    async fn begin_tower(&self, bot: &Rc<Bot>, from: Pos) -> Option<()> {
+        const THEIRS: u32 = 50;
+        let name = &bot.life.settings.username;
+        for tick in 0..THEIRS {
+            if share::begin_ladder(from, name) {
+                if tick == 0 {
+                    return Some(());
+                }
+                bot.work.climbs.borrow_mut().0 = i64::MIN;
+                return None;
+            }
+            turn(self.settle(bot, from, Step::default())).await;
+        }
+        // Nothing has come of theirs.
+        Some(())
+    }
+
+    /// Down at the bottom of our own tower: breaks it there, and waits for the rest of it to come down to us.
+    async fn take_tower_down(&self, bot: &Rc<Bot>, p: Pos) {
+        const DOWN_IN: u32 = 8;
+        for _ in 0..DOWN_IN {
+            if bot.on_ground() {
+                break;
+            }
+            turn(self.settle(bot, p, Step { sneak: true, ..Default::default() })).await;
+        }
+        let mut tower = bot.tower_on(p);
+        if bot.dig_one(p).await {
+            tower.push(p);
+            for _ in 0..bot.forget_tower(&tower) {
+                turn(self.settle(bot, p, Step::default())).await;
+            }
+            self.pick_up_around(bot, p).await;
+        }
+    }
+
+    /// Picks up the scaffolding that came down a step or two away, as far as it's level ground, and comes back.
+    async fn pick_up_around(&self, bot: &Rc<Bot>, p: Pos) {
+        const MOST: u32 = 60;
+        const NEAR: f64 = 4.0;
+        for _ in 0..MOST {
+            let me = bot.position.get();
+            let lies = |at: Vec3| pos(at.x.floor() as i32, (at.y + 0.1).floor() as i32, at.z.floor() as i32);
+            let (nearest, is_any_falling) = {
+                let entities = bot.entities.borrow();
+                let drops = entities.values().filter(|e| e.item.as_ref().is_some_and(|i| bot.bag.name_of(i) == "scaffolding")).map(|e| e.pos);
+                let close: Vec<Vec3> = drops.filter(|&at| flat(at, middle(p)) < NEAR && lies(at).y >= p.y).collect();
+                let there = close.iter().copied().filter(|&at| is_visible(bot, me, lies(at), p.y));
+                // What's higher up may have come to rest on something there.
+                let is_in_air = |&at: &Vec3| bot.world.borrow().kind(lies(at).x, lies(at).y - 1, lies(at).z).is_some_and(|k| k.open);
+                (there.min_by(|&a, &b| flat(a, me).total_cmp(&flat(b, me))), close.iter().any(is_in_air))
+            };
+            let Some(at) = nearest else {
+                if !is_any_falling {
+                    break;
+                }
+                turn(self.settle(bot, p, Step::default())).await;
+                continue;
+            };
+            turn(self.settle_at(bot, at.x, at.z, Step::default())).await;
+        }
+        for _ in 0..MOST {
+            if flat(bot.position.get(), middle(p)) < REACHED {
+                break;
+            }
+            turn(self.settle(bot, p, Step::default())).await;
+        }
+    }
+
+    /// Puts up the scaffolding for this step and those that go on straight up from it, all from where we stand: clicking
+    /// on scaffolding puts the next one on top.
+    /// None: somebody else has put one up here meanwhile.
+    async fn put_scaffolding(&self, bot: &Rc<Bot>, index: usize, from: Pos) -> Option<bool> {
+        const TRIES: u32 = 3;
+        const ANSWER: u32 = 12;
+        /// One that's lower than this everybody puts up for themselves.
+        const SHARED: usize = 4;
+        const DOWN: Look = Look { yaw: 0.0, pitch: 89.0 };
+        let is_up = |p: Pos| bot.kind(p).is_some_and(|k| k.frame);
+        if is_up(from) {
+            return Some(true);
+        }
+        let below = pos(from.x, from.y - 1, from.z);
+        // As far as there's nothing to dig first.
+        let cells: Vec<Pos> = {
+            let (path, world) = (self.path.borrow(), bot.world.borrow());
+            let up = path.iter().skip(index).take_while(|s| s.kind == Move::Tower && s.need.iter().all(|p| world.passable_at(p)));
+            up.filter_map(|s| s.more.place).map(|p| p.at).collect()
+        };
+        if cells.is_empty() || !bot.is_solid(below) && !is_up(below) {
+            return Some(false);
+        }
+        if cells.len() >= SHARED && !is_up(below) {
+            self.begin_tower(bot, from).await?;
+        }
+        for _ in 0..TRIES {
+            for (i, &at) in cells.iter().enumerate() {
+                if is_up(at) {
+                    continue;
+                }
+                if !bot.hold_scaffolding().await {
+                    // Out of it: we go up as far as it reaches, and see from there.
+                    return Some(is_up(from));
+                }
+                let on = if i == 0 { below } else { from };
+                let sneak = bot.opens_at(on);
+                turn(self.settle(bot, from, Step { sneak, ..Step::look(DOWN) })).await;
+                bot.put_down(Place { on, at, side: 1 });
+            }
+            for _ in 0..ANSWER {
+                if cells.iter().all(|&p| is_up(p)) {
+                    return Some(true);
+                }
+                turn(self.settle(bot, from, Step::look(DOWN))).await;
+            }
+        }
+        Some(is_up(from))
     }
 
     /// Puts up the ladders for one step up a wall: where we are, if there's none, and above. None: somebody else is
@@ -916,7 +1050,7 @@ impl Mover {
         let at = f64::from(n.at.y);
         let ground = bot.on_ground();
         match n.kind {
-            Move::Climb | Move::Rung if n.at.y > from.y => return feet >= at - 0.05,
+            Move::Climb | Move::Rung | Move::Tower if n.at.y > from.y => return feet >= at - 0.05,
             Move::Climb => return f.y <= n.at.y && d < 0.45,
             Move::Swim => return d < 0.5 && feet > at - 0.6 && (n.at.y >= from.y || feet < at + 0.4),
             Move::Pillar | Move::Down => return ground && f.y == n.at.y,
@@ -1023,6 +1157,10 @@ impl Mover {
                 }
                 return step;
             }
+            // Down through scaffolding, which holds us up unless we sneak.
+            Move::Climb if n.at.y < from.y && bot.kind(n.at).is_some_and(|k| k.frame) => {
+                return self.settle(bot, n.at, Step { sneak: true, ..Default::default() });
+            }
             // On top of a ladder we'd stand on its edge for ever if we were only a hair too close to the wall.
             Move::Climb if ground && n.at.y < from.y => {
                 let mut to = c;
@@ -1036,7 +1174,7 @@ impl Mover {
                 }
                 return self.settle_at(bot, to.x, to.z, Step::default());
             }
-            Move::Climb | Move::Rung => return self.settle(bot, n.at, Step { jump: n.at.y > from.y, ..Default::default() }),
+            Move::Climb | Move::Rung | Move::Tower => return self.settle(bot, n.at, Step { jump: n.at.y > from.y, ..Default::default() }),
             Move::Mount => return self.push(bot, dx, dz, Step { jump: true, ..Default::default() }),
             Move::Down => return self.settle(bot, n.at, Step::default()),
             _ => {}
@@ -1265,14 +1403,14 @@ impl Bot {
         f
     }
 
-    /// The ladders around us, as they were a moment ago.
+    /// The ladders and the scaffolding around us, as they were a moment ago.
     pub(super) fn climbs(&self) -> Rc<[Ladder]> {
         const AGAIN: i64 = 60;
         const MOST: usize = 4000;
         let tick = self.tick.get();
         let mut known = self.work.climbs.borrow_mut();
         if tick >= known.0.saturating_add(AGAIN) || tick < known.0 {
-            let cells = self.world.borrow().find(|k| k.name == "ladder", self.position.get(), MOST);
+            let cells = self.world.borrow().find(|k| k.name == "ladder" || k.frame, self.position.get(), MOST);
             *known = (tick, ladders(cells.into_iter().map(|c| c.0)).into());
         }
         known.1.clone()

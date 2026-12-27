@@ -263,7 +263,9 @@ impl Bot {
         for _ in 0..LOOKS {
             wait(1).await;
             let left = self.leftovers(making, site);
-            if left.len() < WORTH_IT || self.has_a_load(super::yard::FILLING_UP) {
+            // A tower goes by its lowest block, but it's all of it that's in the way.
+            let blocks = left.len() + left.iter().map(|&p| self.tower_on(p).len()).sum::<usize>();
+            if blocks < WORTH_IT || self.has_a_load(super::yard::FILLING_UP) {
                 break;
             }
             if went == 0 {
@@ -320,7 +322,7 @@ impl Bot {
         // Of ladders, those that are one too many, and those that nobody has used for long.
         let is_plans = |p: Pos| {
             let cell = pos(p.x - making.origin.x, p.y - making.origin.y, p.z - making.origin.z);
-            making.plan.at(cell).is_some_and(|w| kind_of(w).name == "ladder")
+            making.plan.at(cell).is_some_and(|w| kind_of(w).climb)
         };
         let has_plans = |l: &Ladder| l.cells().any(is_plans);
         let all = self.climbs().to_vec();
@@ -338,7 +340,7 @@ impl Bot {
             let is_on = |o: &Vec3| l.cells().any(|p| distance(*o, middle(p)) < CLEAR_OF);
             l.cells().all(is_ours) && !others.iter().any(is_on)
         };
-        let ladders = extra.iter().filter(|l| is_free(l)).take(LADDERS).flat_map(|l| l.cells());
+        let ladders = extra.iter().filter(|l| is_free(l)).take(LADDERS).flat_map(|l| l.cells()).filter(|&p| !self.is_upper_frame(p));
         blocks.chain(ladders).collect()
     }
 }

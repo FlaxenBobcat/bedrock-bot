@@ -50,6 +50,10 @@ const STEP_ALONG: usize = 8;
 /// Chests filled or put down in one go, and made in one go.
 const ROUND: usize = 40;
 const MADE_AT_ONCE: usize = 4;
+/// The scaffolding a builder takes along: more when there's less than this, up to so much.
+const FRAMES: &str = "scaffolding";
+const FEW_FRAMES: i32 = 16;
+const ENOUGH_FRAMES: i32 = 48;
 /// Free slots it takes to make a chest from nothing: logs, planks, sticks, a sword, a table and the chest, and one to spare.
 const TO_CRAFT: usize = 7;
 /// Empty chests to have ready for stone and for earth: so many, and one more for every few builders.
@@ -707,6 +711,11 @@ impl Bot {
         if parts.is_empty() {
             return;
         }
+        // While we're there: scaffolding to climb on, as long as there's some.
+        let frames = self.count(FRAMES);
+        let is_there = self.site_stock().iter().any(|s| s.0 == FRAMES);
+        let climbing = (is_there && frames < FEW_FRAMES).then_some((FRAMES, ENOUGH_FRAMES - frames));
+        let parts: Vec<_> = parts.into_iter().filter(|p| climbing.is_none() || p.0 != FRAMES).chain(climbing).collect();
         let list: Vec<String> = parts.iter().map(|(name, n)| format!("{n} {}", spaced(name))).collect();
         self.log(format!("From the chests by the site: {}", list.join(", ")));
         for (name, n) in parts {

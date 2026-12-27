@@ -25,9 +25,14 @@ const SLOWED: f64 = 5.0;
 const CLIMB: f64 = 8.5;
 /// Ticks to put up a ladder.
 const RUNG: f64 = 5.0;
+/// Ticks to go up or down a block in scaffolding, and to put one up.
+const IN_FRAME: f64 = 6.7;
+const FRAME: f64 = 1.0;
 /// Ticks we'd rather walk to a ladder that's there already, for each block that a new one is high: 25 blocks for one 10 high.
 /// It has to stay cheaper than a pillar at every step, or the search only ever keeps the pillar.
 const NEW_LADDER: f64 = 9.0;
+/// The same for scaffolding. For a block or two we put up our own, rather than dirt.
+const NEW_TOWER: f64 = 4.0;
 /// A wall lower than this isn't worth a ladder.
 const LOW: i32 = 4;
 /// To open a door and shut it behind us.
@@ -41,6 +46,8 @@ const NEVER: f64 = f64::INFINITY;
 /// Ticks we'd rather walk than come down on a field, and than dig beside the land that we were told to dig out.
 const TRAMPLES: f64 = 60.0;
 const OFF_THE_LAND: f64 = 200.0;
+/// And than leave scaffolding before we're at the bottom of it, where we can take it back.
+const JUMPS_OUT: f64 = 15.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
@@ -58,6 +65,8 @@ pub enum Move {
     Pillar,
     /// Up a wall, on a ladder that we put there.
     Rung,
+    /// Up through scaffolding that we put there.
+    Tower,
 }
 
 /// A block to put down: against the `side` of block `on`, so that it's at `at`.
@@ -159,7 +168,9 @@ pub struct Options {
     pub place_penalty: f64,
     /// How many ladders we can put up.
     pub ladders: u16,
-    /// Those that are up already. Close to one we don't begin another, but go up that one, and make it longer if need be.
+    /// How many blocks of scaffolding we can put up.
+    pub frames: u16,
+    /// Those that are up already, scaffolding too. Close to one we don't begin another, but go up that one, and make it longer if need be.
     pub climbs: Rc<[Ladder]>,
     /// Stairs that everybody uses: their steps are never dug, and nothing is put down on them.
     pub stairs: Rc<[Stairs]>,
@@ -198,6 +209,7 @@ impl Default for Options {
             blocks: 0,
             place_penalty: 8.0,
             ladders: 0,
+            frames: 0,
             climbs: Rc::default(),
             stairs: Rc::default(),
             max_drop: 3,
@@ -240,7 +252,7 @@ impl World {
 
     /// Whether the ground under a feet block holds us up.
     pub fn floor(&self, x: i32, y: i32, z: i32) -> bool {
-        self.kind(x, y, z).is_some_and(|k| k.low > 0.0 || k.climb || self.kind(x, y - 1, z).is_some_and(|b| b.solid))
+        self.kind(x, y, z).is_some_and(|k| k.low > 0.0 || k.climb || self.kind(x, y - 1, z).is_some_and(|b| b.solid || b.frame))
     }
 
     /// Whether the bot can be in a feet block without doing anything to it first.
@@ -445,7 +457,9 @@ impl Digging<'_> {
         // Coming down on a field tramples it.
         let mut reach = |kind: Move, to: Pos, cost: f64, need: Need, more: More| {
             let tramples = matches!(kind, Move::Drop | Move::Gap) && w.kind(to.x, to.y - 1, to.z).is_some_and(|k| k.name == "farmland");
-            reach(kind, to, if tramples { cost + TRAMPLES } else { cost }, need, more);
+            // Jumping out of scaffolding halfway leaves it standing.
+            let jumps_out = kind == Move::Drop && w.at(c.at).is_some_and(|k| k.frame);
+            reach(kind, to, cost + if tramples { TRAMPLES } else { 0.0 } + if jumps_out { JUMPS_OUT } else { 0.0 }, need, more);
         };
         let Pos { x, y, z } = c.at;
         let k0 = w.kind(x, y, z);
@@ -474,7 +488,9 @@ impl Digging<'_> {
             reach(Move::Swim, down, SWIM, Need::NONE, More::default());
         }
         let low = k0.map_or(0.0, |k| k.low);
-        let full = c.placed || w.solid(x, y - 1, z);
+        let on_frame = w.kind(x, y - 1, z).is_some_and(|k| k.frame);
+        let in_frame = k0.is_some_and(|k| k.frame);
+        let full = c.placed || on_frame || w.solid(x, y - 1, z);
         let can_place = c.used < o.blocks && !o.stairs.iter().any(|s| s.area().contains(c.at));
         let run = if wet { SWIM } else { STEP };
         let door = k0.filter(|k| k.door.is_some());
@@ -515,7 +531,7 @@ impl Digging<'_> {
             if t < NEVER {
                 let need = Need::of(&[above, pos(nx, y, nz)]);
                 let below = w.kind(nx, y - 1, nz);
-                if kn.low > 0.0 || kn.climb || below.is_some_and(|k| k.solid) {
+                if kn.low > 0.0 || kn.climb || below.is_some_and(|k| k.solid || k.frame) {
                     reach(Move::Walk, pos(nx, y, nz), run + t, need, More::default());
                 } else {
                     gap = t == 0.0;
@@ -526,6 +542,13 @@ impl Digging<'_> {
                             // Running water may be gone by the time we land in it.
                             let risk = if d > HIGH && b.name.ends_with("water") && !b.source { DEADLY_JUMP } else { 0.0 };
                             reach(Move::Drop, pos(nx, y - d, nz), run + t + 2.0 + 5.0 * deep + risk, need, More::default());
+                            break;
+                        }
+                        // We come down on top of scaffolding, not in it.
+                        if b.frame {
+                            if d - 1 <= o.max_drop {
+                                reach(Move::Drop, pos(nx, y - d + 1, nz), run + t + 2.0 + 4.0 * f64::from(d - 1).sqrt(), need, More::default());
+                            }
                             break;
                         }
                         let holds = if b.climb { d <= 3 } else { d <= o.max_drop && (b.low > 0.0 || b.open && w.solid(nx, y - d - 1, nz)) };
@@ -578,7 +601,8 @@ impl Digging<'_> {
                     reach(Move::Drop, pos(nx, y - 1, nz), run + 5.0 + t, Need::of(&cells), More::default());
                 }
             }
-            if gap && full && !wet && low == 0.0 {
+            // (In scaffolding a jump only takes us up.)
+            if gap && full && !in_frame && !wet && low == 0.0 {
                 self.jumps(c.at, dx, dz, &mut reach);
             }
         }
@@ -601,7 +625,7 @@ impl Digging<'_> {
                 reach(Move::Swim, pos(nx, y, nz), SWIM * DIAGONAL, Need::NONE, More::default());
             } else if w.floor(nx, y, nz) {
                 reach(Move::Walk, pos(nx, y, nz), run * DIAGONAL, Need::NONE, More::default());
-            } else if full && !wet && low == 0.0 {
+            } else if full && !in_frame && !wet && low == 0.0 {
                 self.corner_jump(c.at, dx, dz, &mut reach);
             }
         }
@@ -610,7 +634,7 @@ impl Digging<'_> {
         let below = pos(x, y - 1, z);
         if let Some(kb) = w.at(below) {
             if kb.climb || hanging && kb.open && w.floor(x, y - 1, z) {
-                reach(Move::Climb, below, CLIMB, Need::NONE, More::default());
+                reach(Move::Climb, below, if kb.frame { IN_FRAME } else { CLIMB }, Need::NONE, More::default());
             } else if !kb.open && !c.placed && w.solid(x, y - 2, z) {
                 let t = self.clear_at(below);
                 if t < NEVER {
@@ -620,16 +644,33 @@ impl Digging<'_> {
         }
         // Straight up: a ladder, or a block under our feet.
         let (up, head) = (pos(x, y + 1, z), pos(x, y + 2, z));
-        if hanging && w.at(up).is_some_and(|k| k.climb) {
+        if hanging && w.at(up).is_some_and(|k| k.climb || in_frame && k.open) {
             let t = self.clear_at(head);
             if t < NEVER {
-                reach(Move::Climb, up, CLIMB + t, Need::of(&[head]), More::default());
+                reach(Move::Climb, up, if in_frame { IN_FRAME } else { CLIMB } + t, Need::of(&[head]), More::default());
             }
         } else if can_place && full && !wet && low == 0.0 && !hanging && k0.is_some_and(|k| k.replaceable) {
             let t = self.clear_at(head);
             if t < NEVER {
                 let place = Some(Place { on: below, at: c.at, side: 1 });
                 reach(Move::Pillar, up, 11.0 + t + price, Need::of(&[head]), More { place, ..Default::default() });
+            }
+        }
+        // The same with scaffolding, which we climb from the inside, and which comes down as soon as its lowest block goes.
+        if c.used < o.frames
+            && full
+            && !wet
+            && low == 0.0
+            && !hanging
+            && k0.is_some_and(|k| k.replaceable)
+            && w.at(up).is_some_and(|k| k.open)
+            && !o.stairs.iter().any(|s| s.area().contains(c.at))
+        {
+            let t = self.clear_at(head);
+            if t < NEVER {
+                let place = Some(Place { on: below, at: c.at, side: 1 });
+                let another = if !on_frame && o.climbs.iter().any(|l| l.serves(c.at)) { NEW_TOWER } else { 0.0 };
+                reach(Move::Tower, up, IN_FRAME + FRAME + another + price / 2.0 + t, Need::of(&[head]), More { place, ..Default::default() });
             }
         }
         // Up a wall, on ladders that stay there for the others.
@@ -1284,5 +1325,27 @@ mod tests {
         let ticks: DigTicks = Rc::new(|_| 12.0);
         assert!(!can_dig(&world, &Own::default(), &options, &ticks, step));
         assert!(can_dig(&world, &Own::default(), &options, &ticks, pos(step.x, step.y + 1, step.z)));
+    }
+
+    #[test]
+    fn scaffolding_is_climbed_from_the_inside() {
+        let kinds = |steps: &[RouteStep], kind: Move| steps.iter().filter(|s| s.kind == kind).count();
+        let world = rock(&[("air", [8, 52, 8], [20, 60, 20])]);
+        // Out of a pit 9 deep.
+        let options = || Options { frames: 20, ladders: 20, blocks: 60, ..Default::default() };
+        let up = route(&world, pos(14, 52, 14), options(), |p| p.y == 61);
+        assert_eq!((kinds(&up, Move::Tower), kinds(&up, Move::Pillar), kinds(&up, Move::Rung)), (9, 0, 0), "{up:?}");
+        // Not when nothing is to be put down.
+        let up = route(&world, pos(14, 52, 14), Options { place_penalty: 1000.0, dig: true, ..options() }, |p| p.y == 61);
+        assert_eq!(kinds(&up, Move::Tower), 0, "{up:?}");
+        // One that's there already is gone up to its top and down again, and made higher if need be.
+        let world = rock(&[("air", [2, 50, 8], [28, 60, 20]), ("scaffolding", [10, 50, 14], [10, 60, 14])]);
+        let up = route(&world, pos(14, 50, 14), Options::default(), |p| p == pos(10, 61, 14));
+        assert_eq!(kinds(&up, Move::Climb), 11, "{up:?}");
+        let down = route(&world, pos(10, 61, 14), Options { max_drop: 0, ..Default::default() }, |p| p.y == 50);
+        assert_eq!(kinds(&down, Move::Climb), 11, "{down:?}");
+        let climbs = [Ladder { x: 10, z: 14, low: 50, high: 60 }].into();
+        let up = route(&world, pos(14, 50, 14), Options { climbs, ..options() }, |p| p.y == 63);
+        assert_eq!((kinds(&up, Move::Climb), kinds(&up, Move::Tower)), (11, 2), "{up:?}");
     }
 }

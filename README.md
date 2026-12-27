@@ -282,7 +282,7 @@ When a bot's bag is filling up, it puts chests beside the building and takes the
 
 On a tall building everyone works on the same five layers, from the bottom up, and nobody starts on the next five until there's too little left to keep everyone busy. A few bots finish that. A bot that has finished its part helps the others there. When there's no room for one more, it clears up or fetches materials for the next layers. Blocks the bots can't get or can't place are left for later and tried again after 15 minutes. If nothing gets done for 3 minutes, they move up all the same.
 
-When four or more bots build something at least 10 blocks deep, one of them digs stairs in the rock beside the pit, with openings into it on the way. They all use those stairs, and they stay when the building is done. Bots with ladders in their bags put one up on a steep wall of four blocks or more, and everyone nearby shares it. If it's too short, the next bot makes it longer. Bots take back the blocks they stood on when they move on. A few of them clear up what's left: old pillars and bridges, and ladders that aren't in the plan and are one too many or haven't been used for ten minutes.
+When four or more bots build something at least 10 blocks deep, one of them digs stairs in the rock beside the pit, with openings into it on the way. They all use those stairs, and they stay when the building is done. Bots with ladders in their bags put one up on a steep wall of four blocks or more, and everyone nearby shares it. If it's too short, the next bot makes it longer. Bots with scaffolding in their bags use that instead: they put up a tower, climb it from the inside, and once they're back at the bottom they break the lowest block and pick up what comes down. Everyone nearby shares a tower too. Put scaffolding in the chests beside the building and the builders take some along when they fetch materials. Bots take back the blocks they stood on when they move on. A few of them clear up what's left: old pillars and bridges, and ladders that aren't in the plan and are one too many or haven't been used for ten minutes.
 
 With four or more bots on a big build, a few of them work for the rest: they put up chests, make stone shovels and pickaxes, and bring food. Where there's water near the chests, the ones on food also sow a field beside it, with the potatoes, carrots and seeds from the chests. They harvest what's ripe, bake it and put it in the chests.
 
@@ -362,6 +362,7 @@ In the console the plan is also drawn on the map, at its real size. Click the ma
 | **Building** | | |
 | Builds from a schematic | Yes | |
 | Builds walls, floors, towers, bridges, stairs and houses | Yes | |
+| Climbs on scaffolding, and takes it down again | Yes | |
 | Builds a starter base | Yes | |
 | Several bots build together | Yes | |
 | Guards a base | Yes | |

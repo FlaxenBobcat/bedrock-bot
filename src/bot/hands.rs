@@ -321,8 +321,8 @@ impl Bot {
             // In water we hold on to the bottom, if it's close: afloat it takes five times as long.
             let depth = if is_under { 3 } else { 2 };
             let dive = self.in_water() && (2..=depth).any(|d| self.is_solid(pos(eyes.x, eyes.y - d, eyes.z)));
-            // On a ladder or a vine we stay where we are.
-            let hangs = !self.on_ground() && self.kind(self.feet()).is_some_and(|k| k.climb);
+            // On a ladder or a vine we stay where we are. In scaffolding sneaking would take us down.
+            let hangs = !self.on_ground() && self.kind(self.feet()).is_some_and(|k| k.climb && !k.frame);
             for _ in 0..if hangs {
                 0
             } else if dive {
@@ -449,6 +449,10 @@ impl Bot {
 
     pub async fn hold_ladder(&self) -> bool {
         self.hold_block(|n| n == "ladder").await
+    }
+
+    pub async fn hold_scaffolding(&self) -> bool {
+        self.hold_block(|n| n == "scaffolding").await
     }
 
     pub async fn hold_filler(&self) -> bool {
