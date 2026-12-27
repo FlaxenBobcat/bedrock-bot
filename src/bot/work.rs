@@ -166,6 +166,8 @@ pub struct Work {
     pub(super) steps: RefCell<Vec<Pos>>,
     /// The ladders around us, and when we looked.
     pub(super) climbs: RefCell<(i64, Rc<[Ladder]>)>,
+    /// What the bots here put down that the plan doesn't want, and when we looked.
+    pub(super) loose: RefCell<(i64, Rc<FxHashSet<Pos>>)>,
     /// The plan we're building and its lowest corner, to tell those from what belongs there.
     pub(super) plan: RefCell<(Weak<Blueprint>, Pos)>,
     /// The tick from which we may take the shared stairs again.
