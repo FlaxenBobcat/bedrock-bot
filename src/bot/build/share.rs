@@ -279,6 +279,11 @@ pub fn is_begun(what: &str) -> bool {
     at_work().iter().any(|s| s.what == what)
 }
 
+/// Whether one of us is at a big site where there's still something to put down or to dig.
+pub fn is_building(name: &str) -> bool {
+    at_work().iter().any(|s| s.builders.iter().any(|b| b.0 == name) && s.is_building(None))
+}
+
 /// Whether one of us had better go on to higher layers, wherever it's building.
 pub fn is_spare(name: &str) -> bool {
     at_work().iter().any(|s| s.is_spare(name))
@@ -385,6 +390,12 @@ impl Site {
     }
 
     /// Whether the others will do for what's left of the piece one of us is on, now that higher layers are open.
+    fn is_building(&self, apart_from: Option<usize>) -> bool {
+        let now = Instant::now();
+        let is_open = |i: usize| Some(i) != apart_from && !self.pieces[i].done && !self.waits(i, now);
+        self.pieces.len() > 1 && (0..self.pieces.len()).any(|i| is_open(i) && self.pieces[i].left > 0)
+    }
+
     fn is_spare(&self, name: &str) -> bool {
         let on = |b: &(String, Option<usize>)| b.1.filter(|&i| self.pieces[i].band < self.band);
         let Some(ours) = self.builders.iter().find(|b| b.0 == name).and_then(on) else { return false };
@@ -648,6 +659,12 @@ impl Share {
     pub fn is_any_ahead(&self) -> bool {
         let now = Instant::now();
         self.with(|site| site.pieces.iter().any(|p| !p.done && site.is_ahead(p.tile, now)))
+    }
+
+    /// Whether there's still something to put down or to dig on a big site, on other pieces than this one. What we put down
+    /// to get about stays until then.
+    pub fn is_building_apart_from(&self, piece: usize) -> bool {
+        self.with(|site| site.is_building(Some(piece)))
     }
 
     /// Whether there's digging that somebody can get on with. Nobody leaves for materials then.
@@ -1026,6 +1043,15 @@ mod tests {
         assert!(all[0].leave_for_later(2));
         (0..4).filter(|&i| i != 2).for_each(|i| all[0].note_done(i));
         all.iter().for_each(|s| assert!(s.choose(&[]).unwrap() >= 4));
+    }
+
+    #[test]
+    fn what_they_climbed_on_stays_while_there_is_something_to_build() {
+        let all: Vec<Share> = ["Eve", "Fay"].map(|n| join("tidied last".into(), n, &pieces(1), &[9, 9])).into();
+        all[0].note_done(0);
+        assert!(is_building("Eve") && !is_building("Gus") && !all[0].is_building_apart_from(1));
+        all[1].note_left(1, 0);
+        assert!(!is_building("Fay"), "now it goes");
     }
 
     #[test]

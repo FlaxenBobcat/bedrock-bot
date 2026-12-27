@@ -329,12 +329,9 @@ impl Bot {
         extra.sort_by_key(|l| (l.x, l.z, l.low));
         extra.dedup();
         let is_free = |l: &Ladder| {
-            // What we put up on the way is ours, also where another plan goes. After a restart we don't know any more which
-            // ones those are, and outside the building, or in another one, they may be somebody else's.
-            let is_ours = |p: Pos| match props.get(&p) {
-                Some(&may_go) => may_go && around.contains(p) && !self.is_skipped(p),
-                None => site.area().contains(p) && !kept.iter().any(|b| b.contains(p)) && !self.is_skipped(p),
-            };
+            // Only what we put up on the way is ours. After a restart we don't know any more which ones those are, so the rest
+            // stays: somebody may have built it for everybody.
+            let is_ours = |p: Pos| props.get(&p).is_some_and(|&may_go| may_go && around.contains(p) && !self.is_skipped(p));
             let is_on = |o: &Vec3| l.cells().any(|p| distance(*o, middle(p)) < CLEAR_OF);
             l.cells().all(is_ours) && !others.iter().any(is_on)
         };

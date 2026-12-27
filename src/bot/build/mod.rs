@@ -600,8 +600,9 @@ impl Bot {
                 let layers = Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) };
                 todo.dig.retain(|&p| layers.contains(p));
             }
-            // Scaffolding stays for whoever builds above, unless it stands where something else is to be.
-            if goes_on {
+            // Scaffolding stays until everything is built, unless it stands where something else is to be.
+            let is_last_of_all = !goes_on && todo.place.is_empty() && !share.is_building_apart_from(number);
+            if !is_last_of_all {
                 let props = share::props();
                 let is_planned = |p: Pos| {
                     plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_some_and(|s| kind_of(s).name != "air")
@@ -620,6 +621,13 @@ impl Bot {
             let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !is_prop(p)).collect();
             let (to_place, loose) = (todo.place.len(), todo.dig.len() - rock.len());
             share.note_left(number, wrong.saturating_sub(loose));
+            if wrong == 0 && !goes_on && !is_last_of_all && making.tiles > 1 {
+                share.note_left(number, 0);
+                if share.is_building_apart_from(number) {
+                    return Ok(Left::ToOthers);
+                }
+                continue;
+            }
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
                 if !goes_on && self.tidy(site, plan, tidied, true).await {
@@ -804,6 +812,7 @@ impl Bot {
             }
             let is_left_to_others = self.fetch_materials(&todo.place, area, making, site, Some(share)).await;
             self.go_to_site(area).await?;
+            self.now(&*status);
             let next = self.next_to_place(&todo.place, making, strips == 1);
             // The rest is fetched once there's nothing left to dig.
             if next.is_empty() && share.is_digging() && share.is_work_beside(piece.tile) {
@@ -1061,7 +1070,10 @@ impl Bot {
         // Our own scaffolding stays until the end. Some blocks can't be broken at all.
         // Water and lava can't be dug away, and neither can blocks like bedrock.
         let can_go = |k: &Kind| !k.water && !k.lava && k.block.hardness.is_some_and(|h| h >= 0.0);
-        todo.dig.retain(|&p| !(own.contains(&p) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
+        // A ladder that none of us put up is somebody's way in, and ours too.
+        let props = share::props();
+        let is_somebodys = |p: Pos| self.block_name(p) == "ladder" && !props.contains_key(&p);
+        todo.dig.retain(|&p| !((own.contains(&p) || is_somebodys(p)) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
         todo
     }
 
@@ -2143,6 +2155,10 @@ impl Bot {
     /// Takes our scaffolding within a box away, from the top down. Returns whether any of it went. `is_last`: the ladders
     /// go too, whoever put them up, as nobody needs them any more.
     async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint, within: Cuboid, is_last: bool) -> bool {
+        if share::is_building(&self.life.settings.username) {
+            self.note_temps(site, plan);
+            return false;
+        }
         let mut temps = self.scaffolding(site.area(), plan);
         const ACROSS: u32 = 60;
         if is_last {
