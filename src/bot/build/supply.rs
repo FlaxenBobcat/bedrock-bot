@@ -25,6 +25,8 @@ pub const BIG: usize = 3000;
 /// Seconds until somebody looks again whether there's enough, and after it came to nothing.
 const ENOUGH_FOR: u64 = 45;
 const FAILED_FOR: u64 = 180;
+/// The same for the floor before the chests: those who put new ones down level it themselves.
+const LEVEL_FOR: u64 = 120;
 const FOR_GOOD: u64 = 86_400;
 /// Chests made in one go: that's 32 logs.
 const AT_ONCE: usize = 16;
@@ -61,10 +63,12 @@ pub enum Job {
     Stairs,
     /// Taking away old pillars and bridges.
     Order,
+    /// Levelling the floor before the walls of chests.
+    Floor,
 }
 
 impl Job {
-    pub const ALL: [Job; 5] = [Job::Stairs, Job::Order, Job::Chests, Job::Food, Job::Tools];
+    pub const ALL: [Job; 6] = [Job::Stairs, Job::Order, Job::Chests, Job::Food, Job::Tools, Job::Floor];
 }
 
 /// How many bots a job is for, with so many builders and so many blocks to go: one, and one more for every few builders.
@@ -77,6 +81,7 @@ pub fn hands_for(job: Job, builders: usize, left: usize) -> usize {
         Job::Tools => (50, 5),
         Job::Stairs => (usize::MAX, 1),
         Job::Order => (20, 6),
+        Job::Floor => (50, 3),
     };
     if builders < FEWEST || left < BIG { 0 } else { (1 + builders / per_bot).min(most) }
 }
@@ -92,6 +97,7 @@ impl Bot {
             Job::Tools => settings.auto_store,
             Job::Stairs => making.below >= pit::DEEP,
             Job::Order => true,
+            Job::Floor => settings.auto_store && self.yard_near().is_some_and(|y| y.walls),
         };
         if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
     }
@@ -136,9 +142,11 @@ impl Bot {
                 (Some(yard), Job::Tools) => self.supply_tools(&yard, share).await,
                 (Some(yard), Job::Stairs) => self.supply_stairs(making, site, &yard).await,
                 (Some(_), Job::Order) => self.supply_order(making, site).await,
+                (Some(yard), Job::Floor) => self.supply_floor(&yard).await,
             };
             shift.rest(match (went_well, job) {
                 (true, Job::Stairs) => FOR_GOOD,
+                (true, Job::Floor) => LEVEL_FOR,
                 (true, _) => ENOUGH_FOR,
                 (false, _) => FAILED_FOR,
             });

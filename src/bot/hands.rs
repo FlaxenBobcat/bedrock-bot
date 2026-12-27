@@ -545,13 +545,14 @@ impl Bot {
         if self.slot_of(name).is_none() {
             return GiveUp::because(format!("I have no {} to place. Give me one", spaced(name)));
         }
+        self.leave_chests().await;
         for round in 0..3 {
             for cut in [false, true] {
                 for (dx, dz) in &SIDES[..if cut { 4 } else { 8 }] {
                     for dy in [0, 1, -1] {
                         let f = self.feet();
                         let p = pos(f.x + dx, f.y + dy, f.z + dz);
-                        if round < 2 && self.is_among_chests(p) {
+                        if self.is_among_chests(p) {
                             continue;
                         }
                         if let Some(at) = self.place_at(p, name, cut, round == 2).await? {

@@ -352,13 +352,18 @@ pub fn is_for_smoker(name: &str) -> bool {
     matches!(name, "raw_meat" | "beef" | "porkchop" | "mutton" | "chicken" | "rabbit" | "cod" | "salmon" | "potato" | "kelp")
 }
 
-/// How many smokers to use for so much food, of those there are.
+/// The same for a blast furnace, which does so with ore.
+pub fn is_for_blast(name: &str) -> bool {
+    name.ends_with("_ore") || matches!(name, "raw_iron" | "raw_gold" | "raw_copper" | "ancient_debris")
+}
+
+/// How many smokers to use for so much food, or blast furnaces for so much ore, of those there are.
 pub fn smokers_for(food: i32, have: i32) -> i32 {
     have.min((food + 3) / 4)
 }
 
 /// How many furnaces make the quickest job of it, beside so many smokers. They all burn at once, so it's done when the
-/// last one is. A smoker does the work of two, but only on food.
+/// last one is. A smoker does the work of two, but only on food, and a blast furnace on ore: `food` is whatever goes in those.
 pub fn furnaces_for(food: i32, rest: i32, smokers: i32) -> i32 {
     let shared = |count: i32, among: i32| if count == 0 { 0 } else { (count + among - 1) / among };
     let ticks = |furnaces: i32| {
@@ -592,6 +597,8 @@ pub struct Means {
     pub furnaces: i32,
     /// And so many smokers.
     pub smokers: i32,
+    /// And blast furnaces.
+    pub blasts: i32,
     /// How far the nearest water is, if there is any to fish in.
     pub water: Option<f64>,
     pub blocked: Blocked,
@@ -1261,8 +1268,13 @@ impl Planning<'_> {
             smokers = 1;
         }
         self.missing = None;
-        // Each needs its own share, rounded up. A smoker takes two.
-        let wanted = furnaces_for(food, total - food, smokers);
+        let is_ore = |s: &&PlanStep| matches!(&s.act, Act::Smelt(way) if is_for_blast(way.needs[0].0));
+        let ore: i32 = self.draft.steps.iter().filter(is_ore).map(|s| s.count).sum();
+        let blasts = smokers_for(ore, self.means.blasts);
+        // Each needs its own share, rounded up. A smoker or blast furnace takes two.
+        let quick = if smokers > 0 { food } else { 0 } + if blasts > 0 { ore } else { 0 };
+        let smokers = smokers + blasts;
+        let wanted = furnaces_for(quick, total - quick, smokers);
         let parts = wanted + 2 * smokers;
         let share = |i: i32| (f64::from((total - i).max(0)) / f64::from(parts)).ceil();
         let burn = |each: f64| {
