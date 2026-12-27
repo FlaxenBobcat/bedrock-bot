@@ -269,6 +269,11 @@ fn hurts_without(p: Pos, held_by: &[Pos], is_solid: impl Fn(Pos) -> bool) -> boo
     held_by.contains(&p) && !below.any(|q| q != p && is_solid(q))
 }
 
+/// Whether one of those with their eyes here would fall far enough to get hurt without `p`.
+fn hurts_others_without(p: Pos, others: &[Vec3], is_solid: impl Fn(Pos) -> bool) -> bool {
+    others.iter().any(|&eyes| hurts_without(p, &underfoot(eyes).collect::<Vec<_>>(), &is_solid))
+}
+
 /// Whether someone with their eyes here stands on a block, or is about to walk over it.
 fn is_crossing(eyes: Vec3, p: Pos) -> bool {
     const NEAR: f64 = 4.0;
@@ -1344,7 +1349,8 @@ impl Bot {
         self.keeps_footing(self.feet(), p) && !drops_without(p, &held_by, |q| self.is_solid(q))
     }
 
-    /// Digs a block in view, unless we'd fall and get hurt without it. For somebody who's walking over it we wait a moment.
+    /// Digs a block in view, unless we or somebody else would fall and get hurt without it. For somebody who's walking over
+    /// it we wait a moment.
     async fn dig_with_care(self: &Rc<Self>, p: Pos) -> bool {
         const ACROSS: u32 = 20;
         let hurts = || {
@@ -1361,7 +1367,13 @@ impl Bot {
             return false;
         }
         until(ACROSS, || !self.carries_others(p)).await;
-        !hurts() && self.dig_one(p).await
+        !hurts() && !self.lets_others_fall(p) && self.dig_one(p).await
+    }
+
+    /// Whether somebody else stands on a block, and would fall and get hurt without it.
+    fn lets_others_fall(&self, p: Pos) -> bool {
+        let others: Vec<Vec3> = self.players.borrow().iter().filter(|o| !o.gone).map(|o| o.pos).collect();
+        hurts_others_without(p, &others, |q| self.is_solid(q))
     }
 
     /// Whether a block with nothing under it is one that somebody else is walking over.
@@ -1913,6 +1925,16 @@ mod tests {
         let at_the_edge: Vec<Pos> = underfoot(vec3(1.2, 65.0 + EYE, 0.5)).collect();
         assert!(hurts_without(ledge, &at_the_edge, |q| q == ledge));
         assert!(!hurts_without(ledge, &at_the_edge, |q| q == ledge || q == pos(1, 64, 0)), "the next one holds us too");
+    }
+
+    #[test]
+    fn we_dont_dig_away_what_keeps_others_from_a_long_fall() {
+        let ledge = pos(0, 64, 0);
+        let (on_it, beside) = (vec3(0.5, 65.0 + EYE, 0.5), vec3(2.5, 65.0 + EYE, 0.5));
+        assert!(hurts_others_without(ledge, &[beside, on_it], |q| q.y == 64 || q.y == 60), "four blocks down");
+        assert!(!hurts_others_without(ledge, &[beside, on_it], |q| q.y == 64 || q.y == 61), "three don't hurt");
+        assert!(!hurts_others_without(ledge, &[beside], |q| q.y == 64), "nobody's on it");
+        assert!(!hurts_others_without(ledge, &[], |q| q.y == 64));
     }
 
     #[test]
