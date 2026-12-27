@@ -953,6 +953,9 @@ impl Bot {
         let mut text = format!("To build {} ({} x {} x {}) I need {}.", making.name, s.x, s.y, s.z, list(bill.iter().map(|(&i, &n)| (i, n))));
         text += &format!(" I have {}.", list(have));
         if !making.without.is_empty() {
+            // Too long for the chat, but somebody who wants to bring them has to know them all.
+            let all: Vec<String> = out.clone().map(|(item, n)| format!("{n} {}", spaced(item))).collect();
+            self.log(format!("All that I can't get for {}: {}", making.name, all.join(", ")));
             text += &format!(" I can't get {}, so I leave that out.", list(out));
         }
         self.say(text);
