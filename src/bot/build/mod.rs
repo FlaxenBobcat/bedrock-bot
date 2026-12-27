@@ -17,7 +17,7 @@ mod yard;
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -113,6 +113,28 @@ enum Trouble {
 /// Whether it's water that others run from: a block put in its place ends that. Plants in water stand in such.
 fn stands(k: &Kind) -> bool {
     k.water && (k.source || !k.name.ends_with("water"))
+}
+
+/// Where the water that runs by a block comes from: standing water at the edge of it, which isn't followed any further. Up
+/// first, as a flood spreads over far more cells below than there are on the way to where it begins. `stands`: whether the
+/// water in a cell does, if there's any. `most`: how many cells are looked through.
+fn springs_of(p: Pos, most: usize, stands: impl Fn(Pos) -> Option<bool>) -> Vec<Pos> {
+    let mut seen: FxHashSet<Pos> = FxHashSet::default();
+    let mut next: BinaryHeap<(i32, i32, i32)> = BinaryHeap::new();
+    let mut springs = Vec::new();
+    let mut at = p;
+    loop {
+        for c in (0..6).map(|face| beyond(at, face)) {
+            // What stands right beside the block is filled in when that's dug.
+            match stands(c) {
+                Some(true) if at != p && seen.insert(c) => springs.push(c),
+                Some(false) if seen.insert(c) => next.push((c.y, c.x, c.z)),
+                _ => {}
+            }
+        }
+        let Some((y, x, z)) = next.pop().filter(|_| seen.len() < most) else { return springs };
+        at = pos(x, y, z);
+    }
 }
 
 /// How a piece came out.
@@ -434,6 +456,8 @@ impl Bot {
         }
         // How much was left while we waited for the others, and for how many rounds that hasn't changed.
         let mut waited = (0, 0);
+        // Where we've looked into where the water comes from.
+        let mut followed: FxHashSet<Pos> = FxHashSet::default();
         // The rounds in a row that we've stood aside because nothing got better.
         let mut rests = 0;
         loop {
@@ -581,6 +605,17 @@ impl Bot {
             // What we couldn't get at a moment ago waits until there's nothing else.
             if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
                 in_the_way.retain(|&p| !self.is_skipped(p));
+            }
+            // Wet blocks are dug last, and by then the water runs over everything below. So one of us shuts it off first.
+            if part == 0 && self.filler_count() > 0 {
+                let is_wet = |p: &Pos| !followed.contains(p) && self.trouble_with(*p) == Trouble::Wet;
+                let wet = in_the_way.iter().copied().filter(is_wet).max_by_key(|p| p.y);
+                if let Some(wet) = wet {
+                    followed.insert(wet);
+                    if self.stop_flow(wet).await {
+                        continue;
+                    }
+                }
             }
             let is_more = is_layered || in_the_way.len() > MOST_TO_DIG;
             keep_first(&mut in_the_way, MOST_TO_DIG, |&p| (self.trouble_with(p), Reverse(p.y)));
@@ -1308,35 +1343,24 @@ impl Bot {
         const DRAINS: u32 = 30;
         let mut springs = {
             let world = self.world.borrow();
-            let is = |p: Pos, wanted: fn(&Kind) -> bool| world.at(p).is_some_and(wanted);
-            let runs = |k: &Kind| k.water && !stands(k);
-            let mut seen: FxHashSet<Pos> = FxHashSet::default();
-            let mut next: Vec<Pos> = (0..6).map(|face| beyond(p, face)).filter(|&c| is(c, runs)).collect();
-            let mut springs = Vec::new();
-            // Standing water isn't followed any further: only the edge that it runs out at counts, not the lake behind that.
-            while let Some(at) = next.pop().filter(|_| seen.len() < FOLLOWED) {
-                for c in (0..6).map(|face| beyond(at, face)) {
-                    if is(c, |k| k.water) && seen.insert(c) {
-                        if is(c, stands) { springs.push(c) } else { next.push(c) }
-                    }
-                }
-            }
-            springs
+            springs_of(p, FOLLOWED, |c| world.at(c).filter(|k| k.water).map(stands))
         };
         let here = self.position.get();
         springs.sort_by(|&a, &b| distance(here, middle(a)).total_cmp(&distance(here, middle(b))));
-        let mut closed = 0;
+        let (found, mut closed) = (springs.len(), 0);
         for at in springs.into_iter().take(SPRINGS) {
             let names = self.bag.slot_names();
             let Some(filler) = names.into_iter().find(|n| is_filler(n)) else { break };
             let is_near = self.distance_to(at) <= REACH - 0.4 && self.feet() != at || self.travel(Goal::in_reach_of(at, REACH - 0.8), 2).await;
-            if is_near && self.place_against(at, filler).await {
+            if is_near && self.get_in_view(at).await && self.place_against(at, filler).await {
                 closed += 1;
             }
         }
         if closed > 0 {
             self.log(format!("Closed {closed} springs that ran to {}, {}, {}", p.x, p.y, p.z));
             wait(DRAINS).await;
+        } else {
+            self.log(format!("I couldn't close any of the {found} springs I know of that run to {}, {}, {}", p.x, p.y, p.z));
         }
         closed > 0
     }
@@ -1841,6 +1865,21 @@ mod tests {
         assert!(is_enclosed(pos(2, 1, 2), area, wall));
         assert!(!is_enclosed(pos(2, 1, 2), area, |p| wall(p) && p != gap));
         assert!(!is_enclosed(pos(9, 1, 2), area, wall), "we're outside already");
+    }
+
+    #[test]
+    fn water_is_followed_up_to_its_spring() {
+        // It falls onto a wide floor.
+        let spring = pos(20, 30, 20);
+        let stands = |p: Pos| {
+            let is_fall = (p.x, p.z) == (20, 20) && (1..30).contains(&p.y);
+            let is_flood = p.y == 0 && (0..41).contains(&p.x) && (0..41).contains(&p.z);
+            (p == spring).then_some(true).or((is_fall || is_flood).then_some(false))
+        };
+        assert_eq!(springs_of(pos(20, 1, 21), 800, stands), [spring]);
+        assert_eq!(springs_of(pos(20, 29, 21), 800, stands), [spring]);
+        assert!(springs_of(pos(20, 15, 25), 800, stands).is_empty(), "there's no water beside it");
+        assert!(springs_of(pos(20, 30, 21), 800, stands).is_empty(), "that one is filled in as it's dug");
     }
 
     #[test]
