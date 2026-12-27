@@ -105,6 +105,8 @@ static DUG: Mutex<VecDeque<(Pos, String, Instant)>> = Mutex::new(VecDeque::new()
 const MOST_DUG: usize = 2000;
 
 pub fn note_dug(p: Pos, name: &str) {
+    // Else the list fills up with what's long gone, and forgets what still stands.
+    PROPS.lock().unwrap_or_else(|e| e.into_inner()).retain(|q| q.0 != p);
     let mut dug = DUG.lock().unwrap_or_else(|e| e.into_inner());
     if dug.len() >= MOST_DUG {
         dug.pop_front();
@@ -527,6 +529,8 @@ mod tests {
         note_prop(p);
         assert_eq!(props().get(&p), Some(&false));
         assert_eq!(props().get(&pos(-7, 301, 12345)), None);
+        note_dug(p, "Ann");
+        assert_eq!(props().get(&p), None, "it's gone");
     }
 
     #[test]

@@ -243,10 +243,11 @@ fn layer(p: Pos) -> i32 {
     p.y.div_euclid(LAYER)
 }
 
-/// Whether there's nothing left but what one of us put down.
-fn are_all_props(cells: &[Pos]) -> bool {
-    let props = share::props();
-    cells.iter().all(|p| props.contains_key(p))
+/// Whether a block stands all but free, like those of a pillar or a bridge. After a restart nobody knows any more which ones
+/// we put up, and a dig leaves nothing else like it.
+fn stands_free(p: Pos, is_open: impl Fn(Pos) -> bool) -> bool {
+    const SIDES: usize = 4;
+    (0..6).filter(|&side| is_open(beyond(p, side))).count() >= SIDES
 }
 
 /// Whether one of the others is nearer to something than we are.
@@ -529,7 +530,10 @@ impl Bot {
             // Nobody goes deeper than the layer that's open here or right beside.
             // The pillars and bridges of the others don't count, or we'd climb up to take them down on pillars of our own.
             let props = share::props();
-            let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !props.contains_key(p)).collect();
+            let is_prop = |p: &Pos| props.contains_key(p) || self.stands_free(*p);
+            let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !is_prop(p)).collect();
+            let (to_place, loose) = (todo.place.len(), todo.dig.len() - rock.len());
+            let parts = format!("{} to dig, {to_place} to put down, {loose} of scaffolding", rock.len());
             let (top, lowest) = open_layer(&rock, |p| self.trouble_with(p) == Trouble::None && !self.is_skipped(p));
             let (floor, is_ahead) = share.note_dig(piece.tile, top, lowest);
             if is_ahead {
@@ -543,7 +547,7 @@ impl Bot {
             // They go when we come by, and the rest of them at the very end.
             let mut standing = Vec::new();
             if is_layered && lowest.is_some() {
-                (standing, todo.dig) = todo.dig.into_iter().partition(|p| props.contains_key(p));
+                (standing, todo.dig) = todo.dig.into_iter().partition(is_prop);
             }
             let (part, strips) = share.team(piece.tile);
             // Whoever is done with their strip of a layer helps with the rest of it, as there's more to come below.
@@ -606,7 +610,7 @@ impl Bot {
                 return Ok(Left::Stuck { better: fewest < at_first });
             }
             let which = if making.tiles > 1 { format!(", piece {} of {}", piece.tile + 1, making.tiles) } else { String::new() };
-            let status = format!("Building {}{which}: {wrong} blocks to go", making.name);
+            let status = format!("Building {}{which}: {wrong} blocks to go ({parts})", making.name);
             self.now(&*status);
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
             // Unless the rest got stuck: then we go for it all, rather than give up with it never tried.
@@ -661,7 +665,7 @@ impl Bot {
                     // A bot with nothing in its hands to put away is as good as any for a job that's open.
                     share.is_job_open(&jobs) || if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }
                 };
-                let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells) || is_layered && are_all_props(cells);
+                let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells) || is_layered && self.are_all_props(cells);
                 in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
                 if !in_the_way.is_empty() {
                     let has_helped = self.help_out(making, site, share).await;
@@ -1178,9 +1182,10 @@ impl Bot {
         // What somebody stands on comes last: without it they'd fall, in a pit a long way.
         let held = self.under_others();
         let props = share::props();
-        let top = top_layer(cells, |p| !held.contains(&p) && !props.contains_key(&p) && self.trouble_with(p) == Trouble::None);
+        let is_prop = |p: Pos| props.contains_key(&p) || self.stands_free(p);
+        let top = top_layer(cells, |p| !held.contains(&p) && !is_prop(p) && self.trouble_with(p) == Trouble::None);
         let in_reach = |p: Pos| {
-            let is_next = props.get(&p).copied().unwrap_or_else(|| top.is_none_or(|top| layer(p) >= top));
+            let is_next = props.get(&p).copied().unwrap_or_else(|| top.is_none_or(|top| layer(p) >= top) || self.stands_free(p));
             let is_close = !is_afloat && !held.contains(&p) && is_next && self.distance_to(p) <= REACH - 0.4;
             is_close
                 && !is_theirs(middle(p), me, &others)
@@ -1193,7 +1198,7 @@ impl Bot {
             let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
             // Of what's in reach the highest, and otherwise the nearest of the layer.
             let height = |p: Pos| if only_reachable { p.y } else { layer(p) };
-            let is_last = |p: &Pos| held.contains(p) || !only_reachable && props.contains_key(p);
+            let is_last = |p: &Pos| held.contains(p) || !only_reachable && is_prop(*p);
             let key = |i: usize| (is_last(&cells[i]), trouble(i), Reverse(height(cells[i])));
             let fit: Vec<(usize, _)> = (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).map(|i| (i, key(i))).collect();
             let first = fit.iter().map(|&(_, key)| key).min()?;
@@ -1289,6 +1294,17 @@ impl Bot {
             self.collect_ours(6.0).await;
         }
         pending
+    }
+
+    fn stands_free(&self, p: Pos) -> bool {
+        let world = self.world.borrow();
+        stands_free(p, |c| world.passable_at(c))
+    }
+
+    /// Whether there's nothing left but what one of us put down.
+    fn are_all_props(&self, cells: &[Pos]) -> bool {
+        let props = share::props();
+        cells.iter().all(|p| props.contains_key(p) || self.stands_free(*p))
     }
 
     fn trouble_with(&self, p: Pos) -> Trouble {
@@ -1913,6 +1929,19 @@ mod tests {
         assert!(!drops_without(edge, &held_by, |q| q == edge || q == pos(1, 64, 0)), "the next one holds us too");
         assert!(!drops_without(edge, &held_by, |q| q == edge || q == pos(0, 63, 0)), "one block down");
         assert!(!drops_without(pos(-1, 64, 0), &held_by, |q| q == edge), "not under us");
+    }
+
+    #[test]
+    fn pillars_and_bridges_stand_free_and_the_ground_doesnt() {
+        let pillar = |p: Pos| (p.x, p.z) == (0, 0) && p.y < 70;
+        assert!(stands_free(pos(0, 69, 0), |p| !pillar(p)), "the top of it");
+        assert!(stands_free(pos(0, 65, 0), |p| !pillar(p)), "halfway up");
+        let bridge = |p: Pos| (p.y, p.z) == (64, 0);
+        assert!(stands_free(pos(3, 64, 0), |p| !bridge(p)));
+        let ground = |p: Pos| p.y < 64;
+        assert!(!stands_free(pos(0, 63, 0), |p| !ground(p)));
+        let corner = |p: Pos| p.y < 64 && p.x <= 0 && p.z <= 0;
+        assert!(!stands_free(pos(0, 63, 0), |p| !corner(p)), "the edge of what's left of a layer");
     }
 
     #[test]
