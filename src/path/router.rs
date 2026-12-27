@@ -263,6 +263,11 @@ impl World {
 /// Ticks we'd rather walk than go right beside lava or fire, or along an edge that it's under.
 const SCORCHING: f64 = 40.0;
 const OVER_LAVA: f64 = 15.0;
+/// Whether a drop won't hurt more than was meant: a deep one needs water to land in.
+pub fn lands_well(w: &World, from: Pos, to: Pos, max_drop: i32) -> bool {
+    from.y - to.y <= max_drop || w.at(to).is_some_and(|k| k.swims())
+}
+
 /// How far down lava under an edge counts.
 const DEEP: i32 = 24;
 
@@ -489,7 +494,9 @@ impl Digging<'_> {
                         let Some(b) = w.kind(nx, y - d, nz) else { break };
                         let deep = f64::from(d).sqrt();
                         if b.swims() {
-                            reach(Move::Drop, pos(nx, y - d, nz), run + t + 2.0 + 5.0 * deep, need, More::default());
+                            // Running water may be gone by the time we land in it.
+                            let risk = if d > HIGH && b.name.ends_with("water") && !b.source { DEADLY_JUMP } else { 0.0 };
+                            reach(Move::Drop, pos(nx, y - d, nz), run + t + 2.0 + 5.0 * deep + risk, need, More::default());
                             break;
                         }
                         let holds = if b.climb { d <= 3 } else { d <= o.max_drop && (b.low > 0.0 || b.open && w.solid(nx, y - d - 1, nz)) };
@@ -1080,6 +1087,22 @@ mod tests {
         world.set(pos(10, 60, 5), drags);
         let steps = route(&world, pos(5, 60, 5), Options::default(), |p| p.x >= 15);
         assert!(steps.iter().all(|s| (s.at.x, s.at.z) != (10, 5)), "round it, not through it");
+    }
+
+    #[test]
+    fn a_long_way_down_ends_in_water_that_stays() {
+        // Two shafts down to a room, each with water at the bottom. In the nearer one it runs.
+        let (near, far) = (pos(10, 42, 8), pos(14, 42, 8));
+        let shaft = |p: Pos| ("air", [p.x, 42, p.z], [p.x, 60, p.z]);
+        let mut world = rock(&[("air", [8, 42, 8], [16, 44, 8]), shaft(near), shaft(far), ("water", [14, 42, 8], [14, 42, 8])]);
+        let runs = |s: &u16| kind_of(*s).name.ends_with("water") && !kind_of(*s).source;
+        world.set(near, (0..data().states.len() as u16).find(runs).expect("running water"));
+        let steps = route(&world, pos(8, 61, 8), Options::default(), |p| p.y == 42);
+        assert_eq!(steps.last().map(|s| s.at), Some(far));
+        assert!(lands_well(&world, pos(14, 61, 8), far, 3) && lands_well(&world, pos(10, 61, 8), near, 3));
+        world.set(near, data().block("air").unwrap().state);
+        assert!(!lands_well(&world, pos(10, 61, 8), near, 3), "it ran dry");
+        assert!(lands_well(&world, pos(10, 45, 8), near, 3), "not far down");
     }
 
     #[test]

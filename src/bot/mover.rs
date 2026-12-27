@@ -16,7 +16,7 @@ use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
 use crate::game::kind::{Kind, boxes_at};
 use crate::game::physics::EYE;
 use crate::game::world::World;
-use crate::path::router::{Goal, Move, Options, Place, Route, RouteStep, STEP, Search, Turn, can_dig, is_risky};
+use crate::path::router::{Goal, Move, Options, Place, Route, RouteStep, STEP, Search, Turn, can_dig, is_risky, lands_well};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
 /// How near a route point's centre counts as there.
@@ -786,12 +786,17 @@ impl Mover {
     /// Whether a step and the few after it are still possible.
     fn holds(&self, bot: &Bot) -> bool {
         let world = bot.world.borrow();
-        for n in self.path.borrow().iter().skip(self.index.get()).take(5) {
+        let (index, max_drop) = (self.index.get(), self.trip().options.max_drop);
+        for (i, n) in self.path.borrow().iter().enumerate().skip(index).take(5) {
             if n.more.place.is_some() || n.dig > 0 || n.kind == Move::Down {
                 return true; // the rest depends on what we change first
             }
             if n.need.iter().any(|p| !world.passable_at(p) && !passes(&world, n, p)) {
                 return true; // dug when we get there
+            }
+            // The water may have run dry since. While we're falling there's no way back.
+            if n.kind == Move::Drop && (i > index || bot.on_ground()) && !lands_well(&world, self.before(i), n.at, max_drop) {
+                return false;
             }
             if n.kind != Move::Swim && !world.floor(n.at.x, n.at.y, n.at.z) && !world.at(n.at).is_some_and(|k| k.water) {
                 return false;
