@@ -146,6 +146,10 @@ pub struct Work {
     pub(super) shed_next: Cell<i64>,
     /// What may be dug on the way in the building we're at work on.
     pub(super) opens: RefCell<Option<crate::path::router::Opens>>,
+    /// What may be broken even of what's finished, when there's no other way out.
+    pub(super) breaks: RefCell<Option<crate::path::router::Opens>>,
+    /// Whether we're on the way to what's left of a building, and may turn round when others will do for it.
+    pub(super) turns_round: Cell<bool>,
     /// Where the chests by the building site are.
     pub(super) yard: Cell<Option<Pos>>,
     pub(super) chores: super::chores::Chores,

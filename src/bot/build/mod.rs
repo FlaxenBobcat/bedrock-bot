@@ -80,6 +80,10 @@ const SPOTS_PER_TICK: usize = 200;
 /// Blocks in a row that we can't get at before we look at the whole site again, and the ticks we leave those alone.
 const MOST_MISSED: u32 = 8;
 const NOT_AGAIN: i64 = 2400;
+/// Pieces of a wide building that one of us looks over before going on.
+const MOST_LOOKED_AT: usize = 20;
+/// With more than this to put down, a block in the way that we can't get at isn't worth much time.
+const MUCH: usize = 100;
 /// Ticks we'd rather walk than dig through a block that isn't in the way of the building.
 const AROUND_ROOMS: f64 = 20.0;
 /// Pieces of a plan looked through in a tick, to count what's to do in them.
@@ -428,7 +432,21 @@ impl Bot {
         // Ground we've left for now, the last piece we got stuck on, and whether anything got better since we last tried it all.
         let (mut aside, mut stuck, mut got_further) = (Vec::new(), None, false);
         while !share.is_all_done() {
-            let Some(i) = share.choose(&aside) else {
+            for p in share::take_broken(area) {
+                let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
+                if let Some(broken) = pieces.iter().position(|q| q.fill.contains(cell)) {
+                    share.reopen(broken);
+                }
+            }
+            if tiles > 1 {
+                self.count_unseen(&mut making, &pieces, &share).await;
+                until(100, || !share.is_counting()).await;
+            }
+            let chosen = share.choose(&aside);
+            if let Some(progress) = share.progress().filter(|_| tiles > 1) {
+                self.log(progress);
+            }
+            let Some(i) = chosen else {
                 // While there's ground that waits for the others, we don't give up: it may be ours to dig in a moment.
                 match stuck.take_if(|_| !share.is_any_ahead()) {
                     Some(piece) if !got_further => return GiveUp::because(self.what_is_left(&making, piece)),
@@ -459,7 +477,7 @@ impl Bot {
                     share.note_taken(piece.tile);
                     got_further = true;
                 }
-                // It isn't chosen again before it may go on.
+                // It isn't chosen again before it may go on, or before there's room for us.
                 Left::Ahead => {}
                 Left::ToOthers => aside.push(i),
                 Left::ToFetchers => {
@@ -493,7 +511,7 @@ impl Bot {
             self.put_by(&mut making, &site, Some(yard)).await;
         }
         self.write_down(&site);
-        let report = self.report_of(&making, &bill, &site, making.built.len() == pieces.len(), taken.len());
+        let report = self.report_of(&making, &bill, &site, making.built.len() >= pieces.len(), taken.len());
         self.say(report);
         Ok(())
     }
@@ -534,7 +552,18 @@ impl Bot {
             if first.is_none() && share.is_done(number) {
                 return Ok(Left::Nothing);
             }
-            if let Err(why) = self.go_to_site(area).await {
+            if share.is_spare() {
+                self.tidy(site, plan, tidied, false).await;
+                return Ok(Left::Ahead);
+            }
+            let went = {
+                let _on_the_way = self.turns_round();
+                self.go_to_piece(area, &|| !share.is_spare()).await
+            };
+            if let Err(why) = went {
+                if share.is_spare() {
+                    return Ok(Left::Ahead);
+                }
                 share.note_no_way(piece.tile);
                 if !share.is_work_beside(piece.tile) {
                     return Err(why);
@@ -553,20 +582,11 @@ impl Bot {
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
-            // After a restart nobody knows yet how much of what's above is there already.
-            if making.tiles > 1 && todo.unknown == 0 && share.is_uncounted(piece.tile) {
-                for above in share.above(number) {
-                    let part = parts::split(plan.size)[above];
-                    let todo = self.still_to_do(plan, origin, &making.without, part);
-                    match todo.dig.len() + todo.place.len() {
-                        0 if todo.unknown == 0 => {
-                            making.built.push(self.count_done(plan, origin, part.fill));
-                            share.note_done(above);
-                        }
-                        left => share.note_left(above, left + todo.unknown),
-                    }
-                    wait(1).await;
-                }
+            // The first layers come with all there is to dig above them, and the last ones with what's below. When it's
+            // about these layers alone, that's for whoever is at the others.
+            if share.is_rest(number) || storey > 1 && !goes_on && !todo.place.is_empty() {
+                let layers = Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) };
+                todo.dig.retain(|&p| layers.contains(p));
             }
             // Scaffolding stays for whoever builds above, unless it stands where something else is to be.
             if goes_on {
@@ -713,10 +733,16 @@ impl Bot {
                 }
             }
             let mut in_the_way = [todo.dig, standing, self.leaves_above(area)].concat();
-            // What we couldn't get at a moment ago waits until there's nothing else.
-            if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
+            // What we couldn't get at a moment ago waits until there's nothing else. Neither do we go on trying, or try what
+            // another bot just did, while there's a lot to put down.
+            let has_much_to_place = making.tiles > 1 && to_place > MUCH;
+            if has_much_to_place {
+                let missed = share::missed();
+                in_the_way.retain(|p| !missed.contains(p));
+            } else if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
                 in_the_way.retain(|&p| !self.is_skipped(p));
             }
+            let tried = if has_much_to_place { in_the_way.clone() } else { Vec::new() };
             // Wet blocks are dug last, and by then the water runs over everything below. So one of us shuts it off first.
             if part == 0 && self.filler_count() > 0 {
                 let is_wet = |p: &Pos| !followed.contains(p) && self.trouble_with(*p) == Trouble::Wet;
@@ -740,8 +766,11 @@ impl Bot {
                     // A bot with nothing in its hands to put away is as good as any for a job that's open.
                     share.is_job_open(&jobs) || if picks_up { self.has_a_load(yard::FILLING_UP) } else { may_try > 0 && self.tick.get() >= may_try }
                 };
-                let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells) || is_layered && self.are_all_props(cells);
-                in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
+                let is_left = |cells: &[Pos]| share.is_spare() || tried.iter().any(|&p| self.is_skipped(p)) || leaves_rest && self.are_all_theirs(cells) || is_layered && self.are_all_props(cells);
+                {
+                    let _on_the_way = self.turns_round();
+                    in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
+                }
                 self.take_back(None).await;
                 if !in_the_way.is_empty() {
                     let has_helped = self.help_out(making, site, share).await;
@@ -755,7 +784,7 @@ impl Bot {
                 }
             }
             // Nothing is put down while there's a lot to dig: we'd only be walking up and down in between.
-            if is_more {
+            if is_more || share.is_spare() {
                 continue;
             }
             let is_left_to_others = self.fetch_materials(&todo.place, area, making, site, Some(share)).await;
@@ -967,16 +996,42 @@ impl Bot {
 
     /// Gets near enough that all of a box is on the map.
     async fn go_to_site(self: &Rc<Self>, area: Cuboid) -> Outcome {
+        self.go_to_piece(area, &|| true).await
+    }
+
+    /// The same, for as long as we're needed there.
+    async fn go_to_piece(self: &Rc<Self>, area: Cuboid, is_needed: &dyn Fn() -> bool) -> Outcome {
         let centre = area.middle();
         let (wide, high) = ((area.max.x - area.min.x + 1).max(area.max.z - area.min.z + 1), area.max.y - area.min.y + 1);
         let range = f64::from(wide) / 2.0 + 12.0;
         if apart(self.feet(), centre) > range || !self.is_mapped(area) {
             self.pack_up().await; // the plan may need the table, and it's a long way back for the wood
             self.now(format!("Going to the building site at {}, {}, {}", centre.x, area.min.y, centre.z));
-            self.travel_far(Goal::near(centre, range - 4.0, high + 16), centre).await;
-            until(100, || self.is_mapped(area)).await;
+            self.travel_far_while(Goal::near(centre, range - 4.0, high + 16), centre, is_needed).await;
+            until(100, || self.is_mapped(area) || !is_needed()).await;
         }
         if self.is_mapped(area) { Ok(()) } else { GiveUp::because("I can't get to the building site") }
+    }
+
+    /// Counts what's left of the pieces in view that nobody has looked at yet. After a restart much of it may be there
+    /// already, and to some of it there may be no way.
+    async fn count_unseen(&self, making: &mut Making<'_>, pieces: &[Part], share: &share::Share) {
+        let area = |i: usize| column(making.origin, making.plan.size, pieces[i]);
+        for _ in 0..MOST_LOOKED_AT {
+            let Some(i) = share.look_at(|i| self.is_mapped(area(i))) else { return };
+            let todo = self.still_to_do(making.plan, making.origin, &making.without, pieces[i]);
+            let props = share::props();
+            let to_dig = todo.dig.iter().filter(|&p| !props.contains_key(p) && !self.stands_free(*p)).count();
+            match to_dig + todo.place.len() {
+                _ if todo.unknown > 0 => share.look_again(i),
+                0 => {
+                    making.built.push(self.count_done(making.plan, making.origin, pieces[i].fill));
+                    share.note_done(i);
+                }
+                left => share.note_left(i, left),
+            }
+            wait(1).await;
+        }
     }
 
     /// What a piece of the plan lacks against what's there, without what we leave out.
@@ -1408,6 +1463,7 @@ impl Bot {
             if !self.dig_cell(p, &also).await {
                 self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
                 self.skip(p, NOT_AGAIN);
+                share::note_missed(p);
                 missed += 1;
                 // The rest are likely behind the same rock. Time to look at it all again.
                 if missed >= MOST_MISSED {
@@ -1487,6 +1543,18 @@ impl Bot {
             self.work.opens.replace(Some(Rc::new(opens)));
         }
         Way(&self.work.opens)
+    }
+
+    /// Until the result is dropped, we turn round on the way once others will do where we're going.
+    fn turns_round(&self) -> impl Drop + use<'_> {
+        struct OnTheWay<'a>(&'a std::cell::Cell<bool>);
+        impl Drop for OnTheWay<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        self.work.turns_round.set(true);
+        OnTheWay(&self.work.turns_round)
     }
 
     /// Whether digging a block from these feet won't drop us further than one block.

@@ -173,6 +173,7 @@ impl Mover {
     pub fn go(&self, bot: &Bot, mut trip: Trip) {
         trip.options.keep = bot.kept();
         trip.options.opens = bot.work.opens.borrow().clone();
+        trip.options.breaks = bot.work.breaks.borrow().clone();
         trip.options.wary = true;
         trip.options.stairs = bot.shared_stairs();
         trip.options.loose = bot.left_by_bots();

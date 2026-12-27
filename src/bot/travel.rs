@@ -6,11 +6,12 @@ use std::time::Duration;
 use rustc_hash::FxHashMap;
 
 use super::Bot;
-use super::hands::REACH;
+use super::hands::{REACH, opens};
 use super::mover::{State, Trip};
 use super::script::{Step, turn, until, wait};
 use super::walk::{distance, feet_of, flat, middle};
 use super::work::{GiveUp, Outcome};
+use crate::game::kind::kind_of;
 use crate::game::physics::EYE;
 use crate::game::world::{MIN_Y, World};
 use crate::path::guess_to;
@@ -58,8 +59,16 @@ impl Goal {
     }
 }
 
+/// So often, in ticks, we ask on the way whether we're still needed at the end of it.
+const LOOKED_UP: i64 = 20;
 /// Tries in a row that got us no nearer until we give up on a long way.
 const IN_VAIN: u32 = 5;
+/// After so many, whoever is walled in may break through what's built.
+const WALLED_IN: u32 = 2;
+/// The health we want to have left after a long fall.
+const WELL_ENOUGH: f64 = 10.0;
+/// Ticks we'd rather walk than break one block of it.
+const BREAK_OUT: f64 = 300.0;
 /// So many blocks nearer counts as getting on.
 const NEARER: f64 = 8.0;
 
@@ -85,6 +94,15 @@ impl Vain {
     }
 }
 
+/// Nothing that's finished is broken any more once this is dropped.
+struct Shut<'a>(&'a Bot);
+
+impl Drop for Shut<'_> {
+    fn drop(&mut self) {
+        self.0.work.breaks.take();
+    }
+}
+
 impl Bot {
     /// Goes to wherever the goal accepts. Returns whether it got there.
     pub async fn travel(self: &Rc<Self>, goal: Goal, tries: u32) -> bool {
@@ -94,13 +112,26 @@ impl Bot {
     /// Goes a long way. What stops us on it is mostly gone or behind us a little later, so we only give up after a few tries
     /// in a row that got us no nearer. Returns whether we got there.
     pub async fn travel_far(self: &Rc<Self>, goal: Goal, to: Pos) -> bool {
+        self.travel_far_while(goal, to, &|| true).await
+    }
+
+    /// The same, but we turn round where we stop once we're no longer needed there.
+    pub async fn travel_far_while(self: &Rc<Self>, goal: Goal, to: Pos, is_needed: &dyn Fn() -> bool) -> bool {
         let mut vain = Vain::new(apart(self.feet(), to));
+        let _shut = Shut(self);
+        let mut max_drop = 0;
         loop {
-            if self.travel(goal.clone(), 8).await {
+            if self.travel_with(goal.clone(), 8, |t| t.options.max_drop = t.options.max_drop.max(max_drop)).await {
                 return true;
             }
+            if !is_needed() {
+                return false;
+            }
             match vain.stopped_at(apart(self.feet(), to)) {
-                0 => {}
+                0 => {
+                    self.work.breaks.take();
+                    max_drop = 0;
+                }
                 n if n >= IN_VAIN => return false,
                 n => {
                     self.log(format!("There's no way on from here. Trying again another way ({n})"));
@@ -108,6 +139,17 @@ impl Bot {
                     // Out of a cave or a pit the way on is often over the top.
                     if !self.is_in_nether() {
                         self.go_up().await;
+                    }
+                    if n < WALLED_IN {
+                        continue;
+                    }
+                    // Up on a block in the air there's only one way, and a fall costs a point of health for each block but three.
+                    max_drop = (self.health.get() - WELL_ENOUGH) as i32 + 3;
+                    // While others build, a room may be closed around us. The hole we make in it is built up again.
+                    if self.work.opens.borrow().is_some() && self.is_in_building(self.feet()) {
+                        self.log("I'm walled in here, so I break through");
+                        let can_break = |_, state| (kind_of(state).solid && !opens(kind_of(state).name)).then_some(BREAK_OUT);
+                        self.work.breaks.replace(Some(Rc::new(can_break)));
                     }
                 }
             }
@@ -170,7 +212,12 @@ impl Bot {
             self.mover.stop();
             self.mover.go(self, trip);
             let may_dig = !is_gentle && dig;
+            let is_called_off = || self.work.turns_round.get() && self.tick.get() % LOOKED_UP == 0 && super::build::share::is_spare(&self.life.settings.username);
             while self.mover.is_going() && !(may_dig && has_pickaxe && self.pick_level() == 0) {
+                if is_called_off() && self.on_ground() {
+                    self.mover.stop();
+                    return false;
+                }
                 turn(self.mover.step(self).unwrap_or_default()).await;
             }
             if self.mover.state() == State::Arrived {
