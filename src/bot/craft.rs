@@ -229,7 +229,7 @@ impl Bot {
         };
         // With things lying about us, a slot we've made free is full again in no time. So we swap it for something we can
         // do without, in one go.
-        let wanted: Vec<Token> = filled(recipe).filter_map(|i| token_of(&i.want)).collect();
+        let wanted = kept_for(recipe, name);
         let Some((to, is_free)) = to.map(|slot| (slot, true)).or_else(|| Some((self.junk_slot(&wanted)?, false))) else { return 0 };
         let mut changes = vec![Change::Craft { recipe: recipe.network_id, times: batch as u8, squares: squares.items }];
         changes.extend(
@@ -668,9 +668,33 @@ impl Goal {
     }
 }
 
+/// What stays in a full bag while we make something: what goes into it, and what we've made of it already. Or a second stone
+/// shovel would take the place of the first, which counts for nothing next to one of diamond.
+fn kept_for(recipe: &Recipe, made: Token) -> Vec<Token> {
+    filled(recipe).filter_map(|i| token_of(&i.want)).chain([made]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proto::packets::{Ingredient, Want};
+
+    #[test]
+    fn what_we_have_just_made_stays_in_a_full_bag() {
+        let square = |name: &str| Ingredient { want: Want::Item(name.into()), meta: 0, count: 1 };
+        let recipe = Recipe {
+            id: "stone_shovel".into(),
+            shape: Some((1, 3)),
+            input: vec![square("minecraft:cobblestone"), square("minecraft:stick"), square("minecraft:stick")],
+            output: Vec::new(),
+            block: "crafting_table".into(),
+            priority: 0,
+            network_id: 0,
+        };
+        let kept = kept_for(&recipe, "stone_shovel");
+        assert!(kept.contains(&"stone_shovel"), "or the next one takes its place");
+        assert!(kept.contains(&"stick") && kept.contains(&"cobblestone"));
+    }
 
     #[test]
     fn nothing_is_made_that_the_gear_has_no_use_for() {
