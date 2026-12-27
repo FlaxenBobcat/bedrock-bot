@@ -540,6 +540,7 @@ impl Bot {
             table: self.near_table().is_some(),
             furnaces: self.near_furnaces().len() as i32,
             smokers: self.near_smokers().len() as i32,
+            blasts: self.near_blasts().len() as i32,
             blocked: blocked.clone(),
         }
     }

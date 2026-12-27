@@ -14,7 +14,7 @@ pub(super) mod share;
 pub mod site;
 mod supply;
 pub mod todo;
-mod wall;
+pub(super) mod wall;
 mod yard;
 
 use std::cell::RefCell;

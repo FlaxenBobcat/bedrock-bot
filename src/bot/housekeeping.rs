@@ -13,6 +13,7 @@ use super::chests::is_chest;
 use super::handover::Wanted;
 use super::orders::NO_HOME;
 use super::planner::{Token, fits};
+use super::build::wall;
 use super::stores::{DOUBLE, AROUND_HOME, AROUND_SITE, Chest, away, best_for, is_whole, now, stock_text};
 use super::travel::apart;
 use super::walk::middle;
@@ -106,7 +107,11 @@ impl Bot {
 
     /// The same beside a building site.
     pub(super) fn chests_by_site(&self, yard: Pos) -> Vec<Chest> {
-        self.chests_within(yard, AROUND_SITE)
+        let is_near = |c: &Chest| away(c.pos(), yard) <= AROUND_SITE;
+        let Some(site) = self.yard_near().filter(|y| y.walls && y.pos() == yard) else { return self.chests_within(yard, AROUND_SITE) };
+        let mut chests = self.chests_within(yard, wall::farthest());
+        chests.retain(|c| is_near(c) || wall::wall_of(&site, c.pos()).is_some());
+        chests
     }
 
     fn chests_within(&self, home: Pos, range: f64) -> Vec<Chest> {
@@ -131,7 +136,8 @@ impl Bot {
     /// Writes down what's in the chest that's open.
     pub(super) fn note_chest(&self, p: Pos) {
         let places = [(self.home(), AROUND_HOME), (self.work.yard.get(), AROUND_SITE)];
-        let is_ours = places.iter().any(|&(at, range)| at.is_some_and(|c| away(c, p) <= range));
+        let is_in_wall = || self.yard_near().is_some_and(|y| y.walls && wall::wall_of(&y, p).is_some());
+        let is_ours = places.iter().any(|&(at, range)| at.is_some_and(|c| away(c, p) <= range)) || is_in_wall();
         let name = self.block_name(p);
         let chest = {
             let contents = self.bag.container();

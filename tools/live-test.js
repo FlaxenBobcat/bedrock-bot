@@ -212,7 +212,8 @@ async function gathering (server, bot) {
   })
 }
 
-// Food goes in a smoker: one the bot makes, and one that's standing a short walk away. Ore still goes in a furnace.
+// Food goes in a smoker: one the bot makes, and one that's standing a short walk away. Ore goes in a furnace, or in a blast furnace
+// that's standing there.
 async function smoking (server, bot) {
   const give = (items) => { for (const [item, n] of Object.entries(items)) server.tell(`give ${bot.name} ${item} ${n}`) }
   // Has it get these, and gives the time that took and what it said about cooking.
@@ -252,6 +253,18 @@ async function smoking (server, bot) {
     const { took, log } = await cook('iron_ingot', 3, 120)
     if (!/in a furnace/.test(log)) throw new Error('it never said it used a furnace')
     return `3 ingots in ${took} s`
+  })
+  await check('smelts iron in a blast furnace that stands there', async () => {
+    const at = await server.where(bot.name)
+    const [x, y, z] = [Math.floor(at.x) + 5, Math.floor(at.y), Math.floor(at.z)]
+    server.tell(`fill ${x - 1} ${y} ${z - 1} ${x + 1} ${y + 2} ${z + 1} air`)
+    server.tell(`setblock ${x} ${y} ${z} blast_furnace`)
+    give({ raw_iron: 8, coal: 2 })
+    await until('its iron', 10, () => bot.has(/^raw_iron$/))
+    const { took, log } = await cook('iron_ingot', 8, 120)
+    if (!/in a blast furnace/.test(log)) throw new Error('it never said it used a blast furnace')
+    await server.ask(`testforblock ${x} ${y} ${z} blast_furnace`, /Successfully found/)
+    return `8 ingots in ${took} s`
   })
 }
 
