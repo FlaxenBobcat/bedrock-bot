@@ -134,13 +134,16 @@ pub fn hint(state: u16) -> Hint {
         } else if name == "hopper" {
             hint.faces = 1 << (side ^ 1); // its spout goes into what we click
         } else {
-            // It faces whoever puts it down.
-            match side {
+            // It faces whoever puts it down, but an observer watches what they look at.
+            match if name == "observer" { side ^ 1 } else { side } {
                 0 => hint.tilt = Some(-1),
                 1 => hint.tilt = Some(1),
-                _ => hint.heading = [0, 2, 3, 1].get(usize::from(side) - 2).copied(),
+                side => hint.heading = [0, 2, 3, 1].get(usize::from(side) - 2).copied(),
             }
         }
+    }
+    if name == "cactus" {
+        hint.faces = 1 << 1; // it stands on sand, and nothing solid may be beside it
     }
     match text("torch_facing_direction") {
         Some("top") => hint.faces = 1 << 1,
@@ -309,10 +312,15 @@ mod tests {
         assert_eq!(torch.faces, 1 << 5, "on the block to the west, so on its east side");
         let dispenser = hint(state("dispenser", &[("facing_direction", "1")]));
         assert_eq!(dispenser.tilt, Some(1), "facing up: we look down on it");
+        let observer = |side: &str| hint(state("observer", &[("minecraft:facing_direction", side)]));
+        assert_eq!(["south", "west", "north", "east"].map(|s| observer(s).heading), [0, 1, 2, 3].map(Some), "it watches what we look at");
+        assert_eq!(["down", "up"].map(|s| observer(s).tilt), [Some(1), Some(-1)]);
         // As a 1.26 server has it: looking south gives 3, west 0, north 2, east 1.
         let trapdoor = |way: &str| hint(state("trapdoor", &[("direction", way)])).heading;
         assert_eq!(["0", "1", "2", "3"].map(trapdoor), [Some(1), Some(3), Some(2), Some(0)]);
         assert_eq!(hint(state("cobblestone", &[])), Hint::default());
+        let cactus = hint(state("cactus", &[]));
+        assert!(cactus.allows_face(1) && (2..6).all(|side| !cactus.allows_face(side)), "only on top of what's below");
     }
 
     #[test]

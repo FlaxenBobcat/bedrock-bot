@@ -230,6 +230,13 @@ async fn any_around(p: Pos, good: impl Fn(Pos) -> bool) -> bool {
     false
 }
 
+/// The item a whole block leaves when it's dug, if that puts the same block back.
+fn gives_itself(state: u16) -> Option<&'static str> {
+    let (item, count) = todo::needs(state)?;
+    let kind = kind_of(state);
+    (kind.bulk && count == 1 && !todo::hangs(state) && matches!(kind.block.drops.as_slice(), [only] if only == item)).then_some(item)
+}
+
 fn at_offset(origin: Pos, cell: Pos) -> Pos {
     pos(origin.x + cell.x, origin.y + cell.y, origin.z + cell.z)
 }
@@ -1724,6 +1731,9 @@ impl Bot {
                 continue;
             }
             self.take_back(Some(p)).await;
+            if kind_of(wanted).name == "cactus" {
+                self.clear_beside(p).await;
+            }
             // Ways of clicking that the rules don't speak of are for when all else has failed.
             match self.put(p, wanted, propped.contains(&p)).await {
                 Put::Done => {}
@@ -1736,6 +1746,13 @@ impl Bot {
                     pending.push((p, wanted));
                 }
                 Put::Failed => {
+                    if let Some(lid) = self.take_lid(p).await {
+                        let is_in = matches!(self.put(p, wanted, true).await, Put::Done);
+                        pending.push(lid);
+                        if is_in {
+                            continue;
+                        }
+                    }
                     self.log(format!("I couldn't put {} at {}, {}, {}", spaced(kind_of(wanted).name), p.x, p.y, p.z));
                     // Whatever goes on top of it would only make it harder to get at.
                     pending.retain(|c| c.0 != pos(p.x, p.y + 1, p.z));
@@ -1753,6 +1770,37 @@ impl Bot {
         let hint = aim::hint(wanted);
         self.state_at(p).is_some_and(|s| todo::takes_more(wanted, s))
             || (0..6).any(|face| hint.allows_face(face) && self.holds_others(beyond(p, face ^ 1)))
+    }
+
+    /// Takes away what we've put up beside a cell, for what breaks with anything solid next to it.
+    async fn clear_beside(self: &Rc<Self>, p: Pos) {
+        for q in (2..6).map(|side| beyond(p, side)) {
+            if self.kind(q).is_some_and(|k| k.bulk && is_filler(k.name)) && !self.is_needed(q) {
+                self.dig_cell(q, &FxHashSet::default()).await;
+            }
+        }
+    }
+
+    /// What was missing when its surroundings were built can be shut in on all sides by now. Takes away a block beside it
+    /// that we can get at and that we get back whole. Returns that one, to put it back.
+    async fn take_lid(self: &Rc<Self>, p: Pos) -> Option<(Pos, u16)> {
+        let sides: Vec<Pos> = (0..6).map(|side| beyond(p, side)).collect();
+        if !sides.iter().all(|&q| self.holds_others(q)) {
+            return None;
+        }
+        for q in sides {
+            let Some((state, item)) = self.state_at(q).and_then(|s| Some((s, gives_itself(s)?))) else { continue };
+            let bot = self.clone();
+            let good = move |f: Pos| {
+                let eyes = bot.eyes_in(f, false).filter(|&eyes| distance(eyes, middle(q)) <= REACH - 0.4);
+                eyes.is_some_and(|eyes| bot.keeps_footing(f, q) && bot.world.borrow().view(eyes, q).is_ok())
+            };
+            if !self.opens_at(q) && any_around(q, good).await && self.dig_cell(q, &FxHashSet::default()).await {
+                self.collect(&|n| n == item, 5.0).await;
+                return Some((q, state));
+            }
+        }
+        None
     }
 
     /// Puts up dirt for a block that would hang in the air, to take away again at the end.
@@ -2106,6 +2154,15 @@ mod tests {
         let many: Vec<(&str, u32)> = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].into_iter().map(|n| (n, 1)).collect();
         assert!(list(many).ends_with(", 1 h, 2 more kinds"));
         assert_eq!(list([]), "nothing");
+    }
+
+    #[test]
+    fn only_what_we_get_back_whole_is_opened_up() {
+        let state = |name: &str| data().block(name).unwrap().state;
+        assert_eq!(gives_itself(state("cobbled_deepslate")), Some("cobbled_deepslate"));
+        for name in ["deepslate", "stone", "glass", "torch", "air"] {
+            assert_eq!(gives_itself(state(name)), None, "{name}");
+        }
     }
 
     #[test]

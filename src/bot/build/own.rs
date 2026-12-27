@@ -133,7 +133,7 @@ impl Bot {
     }
 
     /// Whether a block has to stay: it's part of the plan or of the stairs, something hangs on it, or it keeps water out.
-    fn is_needed(&self, p: Pos) -> bool {
+    pub(super) fn is_needed(&self, p: Pos) -> bool {
         let (plan, origin) = self.work.plan.borrow().clone();
         let wanted = plan.upgrade().and_then(|plan| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)));
         let is_planned = wanted.zip(self.state_at(p)).is_some_and(|(w, s)| kind_of(w).name != "air" && todo::is_done(w, s));
