@@ -1,3 +1,4 @@
+pub mod ladders;
 pub mod router;
 pub mod stairs;
 pub mod vehicle;

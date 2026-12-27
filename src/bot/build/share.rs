@@ -112,8 +112,28 @@ pub fn note_prop(p: Pos) {
 /// Where ladders are going up, who's at it, and since when.
 static LADDERS: Mutex<Vec<(Pos, String, Instant)>> = Mutex::new(Vec::new());
 /// Another ladder this close would lead up the same wall.
-const SAME_CLIMB: i32 = 16;
-const PUT_UP_IN: Duration = Duration::from_secs(20);
+const SAME_CLIMB: i32 = 12;
+const PUT_UP_IN: Duration = Duration::from_secs(10);
+
+/// When any of us last went up or down a ladder, by the column it's in.
+static CLIMBED: Mutex<Vec<((i32, i32), Instant)>> = Mutex::new(Vec::new());
+const UNUSED: Duration = Duration::from_secs(600);
+
+pub fn note_climb(p: Pos) {
+    let mut climbed = CLIMBED.lock().unwrap_or_else(|e| e.into_inner());
+    climbed.retain(|c| c.0 != (p.x, p.z));
+    climbed.push(((p.x, p.z), Instant::now()));
+}
+
+/// Whether nobody has used a ladder for long. One that we know nothing of counts as used just now.
+pub fn is_unused(x: i32, z: i32) -> bool {
+    let mut climbed = CLIMBED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = climbed.iter().find(|c| c.0 == (x, z)) {
+        return c.1.elapsed() >= UNUSED;
+    }
+    climbed.push(((x, z), Instant::now()));
+    false
+}
 
 /// Begins a ladder, unless somebody else is putting one up close by.
 pub fn begin_ladder(at: Pos, name: &str) -> bool {
@@ -124,6 +144,11 @@ pub fn begin_ladder(at: Pos, name: &str) -> bool {
         ladders.push((at, name.into(), Instant::now()));
     }
     is_free
+}
+
+/// Whether we're the one who's at it.
+pub fn has_ladder_begun(name: &str) -> bool {
+    LADDERS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.1 == name)
 }
 
 /// We're off it.
@@ -630,7 +655,7 @@ mod tests {
         assert!(begin_ladder(at, "Ann") && !begin_ladder(pos(7005, 21, 7000), "Bob"));
         assert!(begin_ladder(pos(7060, 20, 7000), "Cid"), "that's far enough");
         end_ladder("Ann");
-        assert!(begin_ladder(pos(7005, 21, 7000), "Bob"));
+        assert!(begin_ladder(pos(7005, 21, 7000), "Bob") && has_ladder_begun("Bob"), "if the first gives up, the next one goes on");
     }
 
     #[test]

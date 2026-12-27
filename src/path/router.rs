@@ -12,6 +12,7 @@ use super::stairs::Stairs;
 use crate::game::cuboid::Cuboid;
 use crate::game::kind::{Axis, Half, Kind};
 use crate::game::world::World;
+use super::ladders::Ladder;
 use crate::proto::{Pos, pos};
 
 /// Ticks to cross one block at a run.
@@ -27,6 +28,8 @@ const RUNG: f64 = 5.0;
 /// Ticks we'd rather walk to a ladder that's there already, for each block that a new one is high: 25 blocks for one 10 high.
 /// It has to stay cheaper than a pillar at every step, or the search only ever keeps the pillar.
 const NEW_LADDER: f64 = 9.0;
+/// A wall lower than this isn't worth a ladder.
+const LOW: i32 = 4;
 /// To open a door and shut it behind us.
 const DOOR: f64 = 12.0;
 /// The widest gap to jump.
@@ -156,6 +159,8 @@ pub struct Options {
     pub place_penalty: f64,
     /// How many ladders we can put up.
     pub ladders: u16,
+    /// Those that are up already. Close to one we don't begin another, but go up that one, and make it longer if need be.
+    pub climbs: Rc<[Ladder]>,
     /// Stairs that everybody uses: their steps are never dug, and nothing is put down on them.
     pub stairs: Rc<[Stairs]>,
     pub max_drop: i32,
@@ -189,6 +194,7 @@ impl Default for Options {
             blocks: 0,
             place_penalty: 8.0,
             ladders: 0,
+            climbs: Rc::default(),
             stairs: Rc::default(),
             max_drop: 3,
             longest: Duration::from_millis(1500),
@@ -621,11 +627,14 @@ impl Digging<'_> {
         if c.used < o.ladders && (full || hanging) && !wet && low == 0.0 && w.at(up).is_some_and(|k| k.open && k.replaceable) {
             let has_ladder = hanging || !k0.is_some_and(|k| k.replaceable);
             let holds = |p: Pos| w.at(p).is_some_and(|k| k.bulk && !k.leaves && !k.falling);
-            let wall = SIDES.into_iter().find(|&(dx, dz)| holds(pos(x + dx, y + 1, z + dz)) && (has_ladder || holds(pos(x + dx, y, z + dz))));
+            // Up a block or two we go some other way, and take back what we put down for it.
+            let goes_up = |dx: i32, dz: i32| (0..LOW).all(|up| holds(pos(x + dx, y + up, z + dz)) && (up == 0 || w.at(pos(x, y + up, z)).is_some_and(|k| k.open)));
+            let wall = SIDES.into_iter().find(|&(dx, dz)| if has_ladder { holds(pos(x + dx, y + 1, z + dz)) } else { goes_up(dx, dz) });
             let t = self.clear_at(head);
             if let Some((dx, dz)) = wall
                 && t < NEVER
                 && !o.stairs.iter().any(|s| s.area().contains(c.at))
+                && (has_ladder || !o.climbs.iter().any(|l| l.serves(c.at)))
             {
                 let side = match (dx, dz) {
                     (1, _) => 4,

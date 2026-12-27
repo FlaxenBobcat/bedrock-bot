@@ -76,7 +76,7 @@ pub fn hands_for(job: Job, builders: usize, left: usize) -> usize {
         // Tools are quickly made.
         Job::Tools => (50, 5),
         Job::Stairs => (usize::MAX, 1),
-        Job::Order => (25, 4),
+        Job::Order => (20, 6),
     };
     if builders < FEWEST || left < BIG { 0 } else { (1 + builders / per_bot).min(most) }
 }

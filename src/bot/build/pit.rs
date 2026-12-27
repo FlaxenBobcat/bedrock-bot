@@ -17,9 +17,10 @@ use crate::game::blueprint::Blueprint;
 use crate::game::cuboid::Cuboid;
 use crate::game::data::data;
 use crate::game::kind::{is_filler, kind_of};
+use crate::path::ladders::{Ladder, spare};
 use crate::path::router::{Goal, STEP};
 use crate::path::stairs::{self, Stairs};
-use crate::proto::{Pos, pos};
+use crate::proto::{Pos, Vec3, pos};
 
 /// A pit has to be this deep for stairs.
 pub(super) const DEEP: i32 = 10;
@@ -43,6 +44,8 @@ const AROUND: i32 = 48;
 /// Blocks taken away before we look again, and with fewer than this it can wait.
 const LOOKED_AT: usize = 64;
 const WORTH_IT: usize = 6;
+/// Ladders to take down in one go.
+const LADDERS: usize = 6;
 const LOOKS: usize = 6;
 /// Nobody may be this close to what we take away.
 const CLEAR_OF: f64 = 5.0;
@@ -207,7 +210,7 @@ impl Bot {
                 break;
             }
             if went == 0 {
-                self.log("My job for now: taking away old pillars and bridges");
+                self.log("My job for now: taking away old pillars, bridges and ladders");
             }
             self.now("Taking away pillars and bridges nobody uses");
             let before = left.len();
@@ -219,7 +222,7 @@ impl Bot {
             // What we put up ourselves for it.
             let here = Cuboid { min: self.feet(), max: self.feet() }.grown(24);
             let mut site = site.clone();
-            self.tidy(&mut site, making.plan, here).await;
+            self.tidy(&mut site, making.plan, here, false).await;
             self.log(format!("Took away {went} blocks of old pillars and bridges"));
         }
         went > 0
@@ -256,7 +259,30 @@ impl Bot {
         // Bare rock is everywhere, and what's dug out of it is what gets put down.
         let wanted = |name: &str| is_filler(name) && !matches!(name, "stone" | "deepslate");
         let found = self.world.borrow().find_where(|k| wanted(k.name), will_do, self.position.get(), LOOKED_AT);
-        found.into_iter().map(|f| f.0).collect()
+        let blocks = found.into_iter().map(|f| f.0);
+        // Of ladders, those that are one too many, and those that nobody has used for long.
+        let is_plans = |p: Pos| {
+            let cell = pos(p.x - making.origin.x, p.y - making.origin.y, p.z - making.origin.z);
+            making.plan.at(cell).is_some_and(|w| kind_of(w).name == "ladder")
+        };
+        let has_plans = |l: &Ladder| l.cells().any(is_plans);
+        let all = self.climbs().to_vec();
+        let mut extra = spare(all.clone(), has_plans);
+        extra.extend(all.into_iter().filter(|l| share::is_unused(l.x, l.z) && !has_plans(l)));
+        extra.sort_by_key(|l| (l.x, l.z, l.low));
+        extra.dedup();
+        let is_free = |l: &Ladder| {
+            // What we put up on the way is ours, also where another plan goes. After a restart we don't know any more which
+            // ones those are, and outside the building, or in another one, they may be somebody else's.
+            let is_ours = |p: Pos| match props.get(&p) {
+                Some(&may_go) => may_go && around.contains(p) && !self.is_skipped(p),
+                None => site.area().contains(p) && !kept.iter().any(|b| b.contains(p)) && !self.is_skipped(p),
+            };
+            let is_on = |o: &Vec3| l.cells().any(|p| distance(*o, middle(p)) < CLEAR_OF);
+            l.cells().all(is_ours) && !others.iter().any(is_on)
+        };
+        let ladders = extra.iter().filter(|l| is_free(l)).take(LADDERS).flat_map(|l| l.cells());
+        blocks.chain(ladders).collect()
     }
 }
 

@@ -4,6 +4,7 @@
 
 pub mod aim;
 mod order;
+mod own;
 pub mod parts;
 mod pit;
 pub mod plans;
@@ -499,6 +500,7 @@ impl Bot {
     ) -> Outcome<Left> {
         let (plan, origin) = (making.plan, making.origin);
         let area = column(origin, plan.size, piece);
+        self.work.plan.replace((Arc::downgrade(plan), origin));
         // On a wide site we'd be walking all over it, and the others with us.
         let tidied = if making.tiles > 1 { area.grown(2) } else { site.area().grown(8) };
         let (mut stalls, mut first, mut fewest) = (0, None, usize::MAX);
@@ -556,7 +558,7 @@ impl Bot {
             share.note_left(number, wrong);
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
-                if !goes_on && self.tidy(site, plan, tidied).await {
+                if !goes_on && self.tidy(site, plan, tidied, true).await {
                     continue;
                 }
                 return Ok(Left::Nothing);
@@ -602,7 +604,7 @@ impl Bot {
                 let has_work = todo.dig.iter().any(|&p| is_ours(p)) || todo.place.iter().any(|c| is_ours(c.0));
                 if !has_work {
                     // To the others our scaffolding is in the way, and they'd wait for us to take it down.
-                    if self.tidy(site, plan, tidied).await {
+                    if self.tidy(site, plan, tidied, false).await {
                         continue;
                     }
                     if share.is_work_beside(piece.tile) {
@@ -634,13 +636,13 @@ impl Bot {
             // With others at work here, one of them may just be in the way.
             if stalls >= STALLS && strips > 1 && rests < MOST_WAITS {
                 rests += 1;
-                self.tidy(site, plan, tidied).await;
+                self.tidy(site, plan, tidied, false).await;
                 let _patient = self.work.watch.patiently();
                 wait(100).await;
                 continue;
             }
             if stalls >= STALLS {
-                self.tidy(site, plan, tidied).await;
+                self.tidy(site, plan, tidied, false).await;
                 return Ok(Left::Stuck { better: fewest < at_first });
             }
             let which = if making.tiles > 1 { format!(", storey {storey} of {storeys}, piece {} of {}", piece.tile + 1, making.tiles) } else { String::new() };
@@ -701,6 +703,7 @@ impl Bot {
                 };
                 let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells) || is_layered && self.are_all_props(cells);
                 in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
+                self.take_back(None).await;
                 if !in_the_way.is_empty() {
                     let has_helped = self.help_out(making, site, share).await;
                     if self.has_a_load(yard::FILLING_UP) || !picks_up {
@@ -721,11 +724,11 @@ impl Bot {
             let next = self.next_to_place(&todo.place, making, strips == 1);
             // The rest is fetched once there's nothing left to dig.
             if next.is_empty() && share.is_digging() && share.is_work_beside(piece.tile) {
-                self.tidy(site, plan, tidied).await;
+                self.tidy(site, plan, tidied, false).await;
                 return Ok(Left::ToOthers);
             }
             if next.is_empty() && is_left_to_others {
-                self.tidy(site, plan, tidied).await;
+                self.tidy(site, plan, tidied, false).await;
                 if share.is_work_beside(piece.tile) {
                     return Ok(Left::ToFetchers);
                 }
@@ -737,6 +740,7 @@ impl Bot {
             }
             let began = self.tick.get();
             self.place_cells(&next, &making.without).await;
+            self.take_back(None).await;
             self.note_temps(site, plan);
             // Nothing could be done just now. Trying again at once would come to the same.
             if self.tick.get() - began < 10 {
@@ -1341,6 +1345,7 @@ impl Bot {
                 pending.push(p);
                 continue;
             }
+            self.take_back(Some(p)).await;
             if !self.dig_cell(p, &also).await {
                 self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
                 self.skip(p, NOT_AGAIN);
@@ -1613,6 +1618,7 @@ impl Bot {
                 self.prop_up(low, what).await;
                 continue;
             }
+            self.take_back(Some(p)).await;
             // Ways of clicking that the rules don't speak of are for when all else has failed.
             match self.put(p, wanted, propped.contains(&p)).await {
                 Put::Done => {}
@@ -1667,6 +1673,7 @@ impl Bot {
                 return false;
             }
             self.life.own.borrow_mut().insert(cell);
+            self.note_step(cell);
         }
         true
     }
@@ -1891,7 +1898,7 @@ impl Bot {
             self.now(format!("Closing the wall of {}", making.name));
             self.fetch_materials(&open, area, making, site, None).await;
             self.place_cells(&open, &making.without).await;
-            self.tidy(site, plan, site.area().grown(8)).await;
+            self.tidy(site, plan, site.area().grown(8), true).await;
         }
         open.retain(|&(p, w)| !self.state_at(p).is_some_and(|s| todo::is_done(w, s)));
         if let Some((p, _)) = open.first() {
@@ -1950,11 +1957,17 @@ impl Bot {
         self.write_down(site);
     }
 
-    /// Takes our scaffolding within a box away, from the top down. Returns whether any of it went.
-    async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint, within: Cuboid) -> bool {
+    /// Takes our scaffolding within a box away, from the top down. Returns whether any of it went. `is_last`: the ladders
+    /// go too, whoever put them up, as nobody needs them any more.
+    async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint, within: Cuboid, is_last: bool) -> bool {
         let mut temps = self.scaffolding(site.area(), plan);
         const ACROSS: u32 = 60;
-        temps.retain(|&p| within.contains(p) && self.block_name(p) != "air");
+        if is_last {
+            let props = share::props();
+            let is_planned = |p: Pos| plan.at(pos(p.x - site.at[0], p.y - site.at[1], p.z - site.at[2])).is_some_and(|w| kind_of(w).name == "ladder");
+            temps.extend(self.climbs().iter().flat_map(|l| l.cells()).filter(|p| props.contains_key(p) && !is_planned(*p)));
+        }
+        temps.retain(|&p| within.contains(p) && self.block_name(p) != "air" && (is_last || self.block_name(p) != "ladder"));
         let mut went = false;
         if !temps.is_empty() {
             self.now("Taking away my scaffolding");
