@@ -311,51 +311,120 @@ impl Bot {
         if escapes.script.borrow().is_some() || tick < escapes.stuck.get() {
             return None;
         }
-        let column = self.thinnest_lid()?;
-        self.log("No way up for air: digging through the ceiling");
+        let way = self.way_to_lid()?;
+        let at = way.last()?;
+        self.log(format!("No way up for air: digging through the ceiling at {}, {}, {}", at.x, at.y + 1, at.z));
         let bot = self.clone();
-        self.begin_escape(async move { bot.dig_up(column).await });
+        self.begin_escape(async move { bot.dig_up(way).await });
         self.go_on_escaping()
     }
 
-    /// The cell close by from which there's the least to dig through to get to some air.
-    fn thinnest_lid(&self) -> Option<Pos> {
+    /// The cells our head swims through to where it takes the least time to dig up to some air. A hole in dry rock over the
+    /// water is enough: it stays dry, so we can breathe in it.
+    fn way_to_lid(&self) -> Option<Vec<Pos>> {
+        /// Digging afloat and under water takes so many times as long, and swimming one block so many ticks.
+        const AFLOAT: f64 = 25.0;
+        const SWIM: f64 = 10.0;
+        const FAR: usize = 24;
+        let head = self.head();
         let world = self.world.borrow();
-        let head = self.cell(EYE);
         let is_water = |p: Pos| world.at(p).is_some_and(|k| k.water);
-        let lid = |x: i32, z: i32| {
-            // Up through the water, and then through the lid.
-            let above = |y| pos(x, y, z);
-            let start = (head.y..head.y + 24).find(|&y| !is_water(above(y)))?;
-            let thick = (0..=LID).find(|&n| world.at(above(start + n)).is_some_and(|k| k.open && !k.water))?;
-            // (Digging a way through ice never leaves it dry, so it doesn't count as something to dig otherwise.)
-            let can_dig = |p: Pos| world.at(p).is_some_and(|k| k.name == "ice") || self.may_dig(p);
-            (0..thick).all(|n| can_dig(above(start + n))).then_some((pos(x, start - 1, z), thick))
+        let can_dig = |p: Pos| world.at(p).is_some_and(|k| k.name == "ice") || self.may_dig_in_water(p);
+        let table = self.dig_table();
+        // How long it takes to dig up from a cell under the ceiling, in blocks we could swim meanwhile.
+        let lid = |from: Pos| {
+            let mut effort = 0.0;
+            for n in 1..=LID {
+                let p = pos(from.x, from.y + n, from.z);
+                if world.at(p).is_some_and(|k| k.open && !k.water) {
+                    return Some(effort as usize);
+                }
+                if !can_dig(p) {
+                    return None;
+                }
+                effort += world.at(p).map_or(0.0, |k| table(k)) * AFLOAT / SWIM;
+                let over = pos(p.x, p.y + 1, p.z);
+                let is_dry = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(x, z)| !is_water(pos(p.x + x, p.y, p.z + z)));
+                if is_dry && !is_water(over) && !world.at(over).is_none_or(|k| k.falling) {
+                    return Some(effort as usize);
+                }
+            }
+            None
         };
-        let near = (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z)));
-        let cells = near.filter(|&(x, z)| (0..=4).all(|i| is_water(pos(head.x + x * i / 4, head.y, head.z + z * i / 4))));
-        let effort = |(x, z): (i32, i32)| lid(head.x + x, head.z + z).map(|(at, thick)| (at, thick * 4 + (x.abs() + z.abs()) * 2 + at.y - head.y));
-        cells.filter_map(effort).min_by_key(|c| c.1).map(|c| c.0)
+        let mut seen = FxHashSet::from_iter([head]);
+        // Each with how far it is, and the one we get to it from.
+        let mut cells = vec![(head, 0, 0)];
+        let mut best: Option<(usize, usize)> = None;
+        let mut next = 0;
+        while let Some(&(at, far, _)) = cells.get(next) {
+            if best.is_some_and(|b| far >= b.0) || far > FAR {
+                break;
+            }
+            let up = pos(at.x, at.y + 1, at.z);
+            if !is_water(up)
+                && let Some(effort) = lid(at).map(|effort| far + effort)
+                && best.is_none_or(|b| effort < b.0)
+            {
+                best = Some((effort, next));
+            }
+            for (dx, dy, dz) in [(0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+                let p = pos(at.x + dx, at.y + dy, at.z + dz);
+                // Our legs need room too.
+                if is_water(p) && (dy > 0 || is_water(pos(p.x, p.y - 1, p.z))) && seen.insert(p) {
+                    cells.push((p, far + 1, next));
+                }
+            }
+            next += 1;
+        }
+        let mut i = best?.1;
+        let mut way = vec![cells[i].0];
+        while i > 0 {
+            i = cells[i].2;
+            way.push(cells[i].0);
+        }
+        way.reverse();
+        Some(way)
     }
 
-    async fn dig_up(self: Rc<Self>, from: Pos) -> bool {
-        let up = |n: i32| pos(from.x, from.y + n, from.z);
-        for n in 1..=LID + 1 {
-            // Right under it, holding on to nothing: that takes long enough, so not from further off than need be.
-            for _ in 0..200 {
-                let me = self.position.get();
-                let (dx, dz) = (f64::from(from.x) + 0.5 - me.x, f64::from(from.z) + 0.5 - me.z);
-                if dx.hypot(dz) < 0.25 && me.y > f64::from(from.y + n) - 0.6 {
-                    break;
+    /// Swims until our head is in a cell of the water, or as good as.
+    async fn swim_to(&self, to: Pos) {
+        for _ in 0..40 {
+            let me = self.position.get();
+            let (dx, dz) = (f64::from(to.x) + 0.5 - me.x, f64::from(to.z) + 0.5 - me.z);
+            if dx.hypot(dz) < 0.25 && me.y > f64::from(to.y) + 0.4 {
+                break;
+            }
+            let speed = WALK_SPEED / dx.hypot(dz).max(WALK_SPEED);
+            turn(Step { push: Some((dx * speed, dz * speed)), jump: true, ..Default::default() }).await;
+        }
+    }
+
+    async fn dig_up(self: Rc<Self>, way: Vec<Pos>) -> bool {
+        const FLOWS: u32 = 8;
+        for &p in &way {
+            self.swim_to(p).await;
+        }
+        let Some(&from) = way.last() else { return false };
+        let is_air = |p: Pos| self.kind(p).is_none_or(|k| k.open && !k.water);
+        for n in 1..=LID {
+            let p = pos(from.x, from.y + n, from.z);
+            if !is_air(p) && !self.is_water(p) {
+                // Standing on something it goes five times as fast.
+                let floor = pos(p.x, p.y - 3, p.z);
+                if self.is_water(floor)
+                    && let Some(filler) = self.bag.slot_names().into_iter().find(|n| is_filler(n))
+                {
+                    self.place_against(floor, filler).await;
                 }
-                let speed = WALK_SPEED / dx.hypot(dz).max(WALK_SPEED);
-                turn(Step { push: Some((dx * speed, dz * speed)), jump: true, ..Default::default() }).await;
+                if !self.dig(p).await {
+                    return false;
+                }
+                wait(FLOWS).await;
             }
-            if self.kind(up(n)).is_none_or(|k| k.open && !k.water) {
+            // Up into it, or right under what's next: holding on to nothing, digging takes long enough.
+            self.swim_to(p).await;
+            if is_air(p) {
                 return true;
-            }
-            if !self.kind(up(n)).is_some_and(|k| k.water) && !self.dig(up(n)).await {
-                return false;
             }
         }
         true

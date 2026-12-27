@@ -234,7 +234,7 @@ impl Bot {
 
     /// The same for whoever is under water already: then it doesn't matter if more of it comes in.
     pub(super) fn may_dig_in_water(&self, p: Pos) -> bool {
-        let options = Options { keep: self.kept(), flood: true, ..Default::default() };
+        let options = Options { keep: self.kept(), opens: self.work.opens.borrow().clone(), flood: true, ..Default::default() };
         can_dig(&self.world.borrow(), &self.life.own.borrow(), &options, &self.dig_table(), p)
     }
 
@@ -327,7 +327,8 @@ impl Bot {
             if !self.on_ground() {
                 ticks *= 5.0;
             }
-            ticks += f64::from(attempt * 4); // the server counts a little differently now and then
+            // The server counts a little differently now and then, and a slow one takes a good deal longer.
+            ticks += f64::from(attempt) * (ticks / 2.0).max(4.0);
             let View { side, at } = self.view(p).unwrap_or(View { side: side_facing(p, me), at: middle(p) });
             let look = self.face(at);
             let still = Step { dive, sneak: hangs, gently: true, ..Step::look(look) };
