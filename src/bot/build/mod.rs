@@ -671,13 +671,13 @@ impl Bot {
                 let jobs = self.jobs_for_us(making, share);
                 let is_full = || {
                     // A bot with nothing in its hands to put away is as good as any for a job that's open.
-                    share.is_job_open(&jobs) || if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }
+                    share.is_job_open(&jobs) || if picks_up { self.has_a_load(yard::FILLING_UP) } else { may_try > 0 && self.tick.get() >= may_try }
                 };
                 let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells) || is_layered && self.are_all_props(cells);
                 in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
                 if !in_the_way.is_empty() {
                     let has_helped = self.help_out(making, site, share).await;
-                    if self.bag.free_slots() <= yard::FILLING_UP || !picks_up {
+                    if self.has_a_load(yard::FILLING_UP) || !picks_up {
                         picks_up = self.make_space(making, site).await;
                     } else if !has_helped {
                         continue; // somebody else took that job
@@ -1114,7 +1114,7 @@ impl Bot {
         self.get_out(area).await;
         // What we dig on a trip needs room, or it's left lying.
         let room = if stays || share.is_none() { yard::FILLING_UP } else { ROOM_FOR_A_TRIP };
-        if self.bag.free_slots() <= room {
+        if self.has_a_load(room) {
             self.make_space(making, site).await;
         }
         if stays {
