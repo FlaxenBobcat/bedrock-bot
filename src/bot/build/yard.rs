@@ -648,7 +648,7 @@ impl Bot {
     }
 
     /// What there is in the chests by the site where we build, besides gear: that may be worn.
-    fn site_stock(&self) -> Vec<(&'static str, i32)> {
+    pub(super) fn site_stock(&self) -> Vec<(&'static str, i32)> {
         let Some(yard) = self.yard_near().filter(|_| self.life.settings.auto_store) else { return Vec::new() };
         let mut stock: BTreeMap<&'static str, i32> = BTreeMap::new();
         for chest in self.chests_by_site(yard.pos()) {

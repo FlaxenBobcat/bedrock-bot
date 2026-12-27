@@ -46,9 +46,9 @@ pub fn looks_built(k: &Kind) -> bool {
 }
 
 /// What a big dig comes across without anybody having built there: a dungeon, a vein, where lava met water, and the
-/// torches and crafting tables that bots leave behind. Where somebody lives there's more than just a table.
+/// torches, ladders and crafting tables that bots leave behind. Where somebody lives there's more than just a table.
 pub fn is_found_in_rock(name: &str) -> bool {
-    matches!(name, "cobblestone" | "mossy_cobblestone" | "torch" | "wall_torch" | "crafting_table" | "raw_iron_block" | "raw_copper_block")
+    matches!(name, "cobblestone" | "mossy_cobblestone" | "torch" | "wall_torch" | "ladder" | "crafting_table" | "raw_iron_block" | "raw_copper_block")
 }
 
 /// The first block in a box that looks built, unless it's one we may take away.

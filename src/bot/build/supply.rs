@@ -96,7 +96,7 @@ impl Bot {
             Job::Chests => settings.auto_store && (self.count("chest") > 0 || !share.has_chests_to_hand()),
             Job::Tools => settings.auto_store,
             Job::Stairs => making.below >= pit::DEEP,
-            Job::Order => true,
+            Job::Order => !share::is_building(&settings.username),
             Job::Floor => settings.auto_store && self.yard_near().is_some_and(|y| y.walls),
         };
         if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
