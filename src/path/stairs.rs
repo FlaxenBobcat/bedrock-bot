@@ -25,7 +25,9 @@ const AROUND: i32 = 10;
 /// A space smaller than this isn't a pit.
 const SMALLEST: usize = 16;
 /// Blocks further from the pit we'd rather go for each block nearer to the chests.
-const TO_CHESTS: f64 = 0.15;
+const TO_CHESTS: f64 = 0.02;
+/// A layer with less than one part in so many of the widest one isn't worth going down to.
+const NARROW: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stairs {
@@ -164,8 +166,8 @@ pub fn choose(plan: &Blueprint, ground: i32, avoid: impl Fn(i32, i32) -> bool, n
     let is_air = |x: i32, y: i32, z: i32| plan.at(pos(x, y, z)).map(|s| kind_of(s).name == "air");
     let space = |y: i32, over: Option<&[bool]>| grid.biggest(|x, z| is_air(x, y, z) == Some(true), over);
     let top = ground.min(plan.size.y);
-    let (_, widest) = (0..top).filter_map(|y| space(y, None)).max_by_key(|s| s.0)?;
-    let pit: Vec<Option<Vec<bool>>> = (0..top).map(|y| space(y, Some(&widest)).map(|s| s.1)).collect();
+    let (widest_has, widest) = (0..top).filter_map(|y| space(y, None)).max_by_key(|s| s.0)?;
+    let pit: Vec<Option<Vec<bool>>> = (0..top).map(|y| space(y, Some(&widest)).filter(|s| s.0 * NARROW >= widest_has).map(|s| s.1)).collect();
     let low = pit.iter().position(Option::is_some)? as i32;
     let taken: Vec<bool> = (0..grid.len())
         .map(|i| {
