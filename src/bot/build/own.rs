@@ -8,10 +8,12 @@ use super::todo;
 use crate::bot::Bot;
 use crate::bot::hands::{REACH, beyond};
 use crate::bot::mover::underfoot;
+use crate::bot::walk::{flat, middle};
+use crate::game::physics::EYE;
 use crate::bot::script::wait;
-use crate::game::kind::{is_filler, kind_of};
+use crate::game::kind::{Kind, is_prop, kind_of};
 use crate::path::router::Goal;
-use crate::proto::{Pos, pos};
+use crate::proto::{Pos, Vec3, pos};
 
 /// We remember so many of them, and take back those that are this close. The rest are too far off to go back for.
 const MOST: usize = 128;
@@ -62,8 +64,8 @@ impl Bot {
         let is_close = |p: &Pos| is_within(*p, here, CLOSE) && !of_use.contains(p);
         let mut left: Vec<Pos> = {
             let mut steps = self.work.steps.borrow_mut();
-            steps.retain(|&p| self.kind(p).is_none_or(|k| is_filler(k.name)));
-            steps.iter().copied().filter(|p| is_close(p) && !self.is_needed(*p)).collect()
+            steps.retain(|&p| self.kind(p).is_none_or(|k| is_prop(k.name)));
+            steps.iter().copied().filter(|p| is_close(p) && !self.is_upper_frame(*p) && !self.is_needed(*p)).collect()
         };
         if left.is_empty() {
             return;
@@ -103,7 +105,7 @@ impl Bot {
         }
         if went > 0 {
             self.log(format!("Took back {went} blocks of mine, {} are left", left.len()));
-            self.collect(&|n| is_filler(n), 4.0).await;
+            self.collect(&|n| is_prop(n), 4.0).await;
         }
         // Those who clear up see to these.
         self.work.steps.borrow_mut().retain(|p| !left.contains(p));
@@ -133,13 +135,70 @@ impl Bot {
         is_gone
     }
 
+    // ---- Scaffolding ----
+
+    /// Scaffolding that stands on more of it, and so comes down with that.
+    pub(in crate::bot) fn is_upper_frame(&self, p: Pos) -> bool {
+        let is_frame = |p: Pos| self.kind(p).is_some_and(|k| k.frame);
+        is_frame(p) && is_frame(pos(p.x, p.y - 1, p.z))
+    }
+
+    /// The scaffolding straight above a block, which comes down when that goes.
+    pub(in crate::bot) fn tower_on(&self, p: Pos) -> Vec<Pos> {
+        (p.y + 1..).map(|y| pos(p.x, y, p.z)).take_while(|&q| self.kind(q).is_some_and(|k| k.frame)).collect()
+    }
+
+    /// How far above a block somebody is who's in the tower on it, or on top of that. `eyes`: where theirs are.
+    fn height_in_tower(&self, p: Pos, eyes: Vec3) -> Option<f64> {
+        const HALF: f64 = 0.8;
+        let is_frame = self.kind(p).is_some_and(|k| k.frame);
+        let high = self.tower_on(p).len() as i32;
+        let up = eyes.y - EYE - f64::from(p.y);
+        let is_in = (is_frame || high > 0) && flat(eyes, middle(p)) < HALF && (-0.5..f64::from(high) + 2.5).contains(&up);
+        is_in.then_some(up)
+    }
+
+    /// Whether we'd fall and get hurt if the tower on a block came down.
+    pub(super) fn hurts_without_tower(&self, p: Pos) -> bool {
+        const HARMLESS: f64 = 3.2;
+        self.height_in_tower(p, self.position.get()).is_some_and(|up| up > HARMLESS)
+    }
+
+    /// Whether somebody else is going up or down in the tower on a block, or stands on it.
+    pub(in crate::bot) fn is_tower_in_use(&self, p: Pos) -> bool {
+        self.players.borrow().iter().any(|o| !o.gone && self.height_in_tower(p, o.pos).is_some())
+    }
+
+    /// Whether this is the lowest block of a tower that we put up, and nobody else is in it. In a building they all stay for
+    /// the others to climb on, until it's time to clear up.
+    pub(in crate::bot) fn is_done_with_tower(&self, p: Pos) -> bool {
+        let is_building = self.work.plan.borrow().0.upgrade().is_some();
+        !is_building && self.kind(p).is_some_and(|k| k.frame) && !self.is_upper_frame(p) && self.work.steps.borrow().contains(&p) && !self.is_tower_in_use(p)
+    }
+
+    /// The tower on a block isn't ours any more, as it's gone. Returns the ticks it takes until all of it lies on the ground.
+    pub(in crate::bot) fn forget_tower(&self, tower: &[Pos]) -> u32 {
+        self.life.own.borrow_mut().retain(|p| !tower.contains(p));
+        self.work.steps.borrow_mut().retain(|p| !tower.contains(p));
+        (tower.len() as f64 * 60.0).sqrt().ceil() as u32
+    }
+
+    /// Waits for the tower that stood here to come down, and picks it up: that's a lot to leave lying.
+    pub(super) async fn gather_tower(self: &Rc<Self>, tower: &[Pos]) {
+        wait(self.forget_tower(tower)).await;
+        self.collect(&|n| n == "scaffolding", 5.0).await;
+    }
+
     /// Whether a block has to stay: it's part of the plan or of the stairs, something hangs on it, or it keeps water out.
     pub(super) fn is_needed(&self, p: Pos) -> bool {
         let (plan, origin) = self.work.plan.borrow().clone();
         let wanted = plan.upgrade().and_then(|plan| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)));
         let is_planned = wanted.zip(self.state_at(p)).is_some_and(|(w, s)| kind_of(w).name != "air" && todo::is_done(w, s));
+        // Scaffolding stands on it, unless it's scaffolding itself, which comes down as a whole.
+        let is_frame = self.kind(p).is_some_and(|k| k.frame);
         let holds = |side: u8| {
-            self.kind(beyond(p, side)).is_none_or(|k| k.water || k.lava || k.climb || k.name.contains("torch") || side == 1 && k.falling)
+            let rests = |k: &Kind| side == 1 && (k.falling || k.frame && !is_frame);
+            self.kind(beyond(p, side)).is_none_or(|k| k.water || k.lava || k.climb && !k.frame || k.name.contains("torch") || rests(k))
         };
         is_planned || self.shared_stairs().iter().any(|s| s.is_part(p)) || (0..6).any(holds)
     }

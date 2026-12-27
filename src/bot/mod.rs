@@ -121,6 +121,9 @@ use crate::proto::{Outbox, Pos, Vec3, Writer, pos, vec3};
 /// Said by a bot that's handing something over, so that the others make room.
 pub const STAND_BACK: &str = "Stand back, I am";
 
+/// The buttons for going up and down in scaffolding.
+const ASCEND_BLOCK: u32 = 21;
+const DESCEND_BLOCK: u32 = 22;
 /// Ticks without a word from the server before we ask for one, and before we take it that it has dropped us.
 const ODDLY_QUIET: i64 = 200;
 const DROPPED: i64 = 1200;
@@ -710,12 +713,21 @@ impl Bot {
             (button::SNEAKING, sneak),
             (button::START_SNEAKING, sneak && !was_sneaking),
             (button::STOP_SNEAKING, !sneak && was_sneaking),
+            (ASCEND_BLOCK, step.jump && self.is_at_frame()),
+            (DESCEND_BLOCK, step.sneak && self.is_at_frame()),
             (button::STOP_SWIMMING, self.survival.escapes.is_swimming.get()),
         ];
         let buttons = held.iter().filter(|b| b.1).fold(0u128, |all, b| all | 1 << b.0);
         let (position, delta) = (self.position.get(), self.velocity());
         let push = if drive.is_none() { (push.0 * strength, push.1 * strength) } else { push };
         self.send(send::input(Input { pitch, yaw, position, push, buttons, tick: self.tick.get() as u64, delta, actions: &step.actions }));
+    }
+
+    /// Whether we're in scaffolding or on top of it.
+    pub(super) fn is_at_frame(&self) -> bool {
+        let p = self.position.get();
+        let feet = p.y - EYE;
+        [0.0, -0.1].into_iter().any(|up| self.kind(pos(p.x.floor() as i32, (feet + up).floor() as i32, p.z.floor() as i32)).is_some_and(|k| k.frame))
     }
 
     // ---- Lost connections ----

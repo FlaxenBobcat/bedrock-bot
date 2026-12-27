@@ -40,7 +40,7 @@ use super::work::{GiveUp, Outcome};
 use crate::game::blueprint::Blueprint;
 use crate::game::cuboid::Cuboid;
 use crate::game::data::data;
-use crate::game::kind::{Kind, is_filler, kind_of};
+use crate::game::kind::{Kind, is_filler, is_prop, kind_of};
 use crate::game::physics::EYE;
 use crate::path::router::{Goal, Opens, Place};
 use crate::proto::send::UseOn;
@@ -610,6 +610,11 @@ impl Bot {
                     plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_some_and(|s| kind_of(s).name != "air")
                 };
                 todo.dig.retain(|&p| is_planned(p) || !props.contains_key(&p) && !self.stands_free(p));
+            }
+            // A tower of scaffolding comes down with its lowest block, so nobody goes for the rest of it.
+            if todo.place.is_empty() {
+                let all: FxHashSet<Pos> = todo.dig.iter().copied().collect();
+                todo.dig.retain(|&p| !(self.is_upper_frame(p) && all.contains(&pos(p.x, p.y - 1, p.z))));
             }
             // When several build, a wall sometimes goes up over a bit of floor that isn't right yet. Nobody can get at it then,
             // and nobody can see it either.
@@ -1638,7 +1643,7 @@ impl Bot {
         const ACROSS: u32 = 20;
         let hurts = || {
             let held_by: Vec<Pos> = underfoot(self.position.get()).collect();
-            !self.in_water() && hurts_without(p, &held_by, |q| self.is_solid(q))
+            !self.in_water() && (hurts_without(p, &held_by, |q| self.is_solid(q)) || self.hurts_without_tower(p))
         };
         // At the edge of the next block we only have to step onto it.
         let f = self.feet();
@@ -1650,18 +1655,23 @@ impl Bot {
             return false;
         }
         // If they don't get off it, it stays for another time.
-        until(ACROSS, || !self.carries_others(p)).await && !hurts() && !self.lets_others_fall(p) && self.dig_one(p).await
+        let tower = self.tower_on(p);
+        let is_gone = until(ACROSS, || !self.carries_others(p)).await && !hurts() && !self.lets_others_fall(p) && self.dig_one(p).await;
+        if is_gone && !tower.is_empty() {
+            self.gather_tower(&tower).await;
+        }
+        is_gone
     }
 
     /// Whether somebody else stands on a block, and would fall and get hurt without it.
     fn lets_others_fall(&self, p: Pos) -> bool {
         let others: Vec<Vec3> = self.players.borrow().iter().filter(|o| !o.gone).map(|o| o.pos).collect();
-        hurts_others_without(p, &others, |q| self.is_solid(q))
+        self.is_tower_in_use(p) || hurts_others_without(p, &others, |q| self.is_solid(q))
     }
 
     /// Whether a block with nothing under it is one that somebody else is walking over.
     fn carries_others(&self, p: Pos) -> bool {
-        !self.is_solid(pos(p.x, p.y - 1, p.z)) && self.players.borrow().iter().any(|o| !o.gone && is_crossing(o.pos, p))
+        self.is_tower_in_use(p) || !self.is_solid(pos(p.x, p.y - 1, p.z)) && self.players.borrow().iter().any(|o| !o.gone && is_crossing(o.pos, p))
     }
 
     /// Fills the lava and the standing water that touch a block, before that block goes and it runs out over us. What's in
@@ -2203,7 +2213,7 @@ impl Bot {
             let is_planned = |p: Pos| plan.at(pos(p.x - site.at[0], p.y - site.at[1], p.z - site.at[2])).is_some_and(|w| kind_of(w).name == "ladder");
             temps.extend(self.climbs().iter().flat_map(|l| l.cells()).filter(|p| props.contains_key(p) && !is_planned(*p)));
         }
-        temps.retain(|&p| within.contains(p) && self.block_name(p) != "air" && (is_last || self.block_name(p) != "ladder"));
+        temps.retain(|&p| within.contains(p) && self.block_name(p) != "air" && (is_last || self.block_name(p) != "ladder") && !self.is_upper_frame(p));
         let mut went = false;
         if !temps.is_empty() {
             self.now("Taking away my scaffolding");
@@ -2226,7 +2236,7 @@ impl Bot {
                 // What we couldn't get at counts as a block in the way from now on, or it would be forgotten in there.
                 self.life.own.borrow_mut().remove(&p);
             }
-            self.collect(&|n| is_filler(n), 6.0).await;
+            self.collect(&|n| is_prop(n), 6.0).await;
         }
         self.note_temps(site, plan);
         went

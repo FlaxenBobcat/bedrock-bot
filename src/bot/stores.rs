@@ -152,7 +152,7 @@ pub fn family_of(name: &str) -> Family {
         || name == "stick"
         || name_is!(
             name,
-            r"_sapling$|^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo|crimson|warped|wooden)_|_wood$|^chest$|^crafting_table$|^barrel$|^ladder$"
+            r"_sapling$|^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo|crimson|warped|wooden)_|_wood$|^chest$|^crafting_table$|^barrel$|^ladder$|^scaffolding$"
         )
     {
         Family::Wood

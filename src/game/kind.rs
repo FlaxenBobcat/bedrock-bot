@@ -41,6 +41,8 @@ pub struct Kind {
     pub danger: bool,
     pub lava: bool,
     pub climb: bool,
+    /// The scaffolding block: we climb it from the inside, and stand on top of it.
+    pub frame: bool,
     /// Nothing in the way of a body.
     pub open: bool,
     /// A floor for the cell above it.
@@ -101,6 +103,11 @@ pub fn is_filler(name: &str) -> bool {
     )
 }
 
+/// What we put down to get somewhere, and pick up again.
+pub fn is_prop(name: &str) -> bool {
+    is_filler(name) || name == "scaffolding"
+}
+
 pub fn is_natural(name: &str) -> bool {
     name_is!(
         name,
@@ -142,7 +149,7 @@ impl Names {
         Names {
             water: is_water(name),
             danger: is_danger(name),
-            climb: name_is!(name, r"^(ladder|vine|cave_vines\w*|twisting_vines|weeping_vines)$"),
+            climb: name_is!(name, r"^(ladder|vine|cave_vines\w*|twisting_vines|weeping_vines|scaffolding)$"),
             half: if name.ends_with("_door") {
                 Some(Half::Door)
             } else if name.ends_with("fence_gate") {
@@ -207,6 +214,7 @@ fn learn(state: u16, n: &Names) -> Kind {
         danger: n.danger,
         lava: name.contains("lava"),
         climb: n.climb,
+        frame: name == "scaffolding",
         open: !n.water && !n.danger && !n.web && n.half.is_none() && boxes.is_empty(),
         solid: floor && !n.climb && (wide || stairs) && top > 0.8,
         under,

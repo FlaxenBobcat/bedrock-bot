@@ -20,6 +20,10 @@ const GRAVITY: f64 = 0.08;
 const SINKING: f64 = 0.005;
 const JUMP: f64 = 0.42;
 const SPRINT_JUMP_BOOST: f64 = 0.2;
+/// How thick the top of scaffolding is, and how fast we go up and down in it.
+const FRAME_TOP: f64 = 0.125;
+const FRAME_UP: f64 = 0.15;
+const FRAME_DOWN: f64 = 0.15;
 const STEP_HEIGHT: f64 = 0.5625;
 const WALK: f64 = 0.1;
 const SPRINT: f64 = 0.13;
@@ -98,14 +102,22 @@ impl Default for Body {
 }
 
 impl Body {
-    /// Solid boxes touching an area.
-    fn boxes(ground: &impl Ground, a: &Area, found: &mut Vec<Area>) {
+    /// Solid boxes touching an area. `on`: how high our feet are, if we stand on scaffolding rather than go down through it.
+    fn boxes(ground: &impl Ground, a: &Area, on: Option<f64>, found: &mut Vec<Area>) {
         found.clear();
         for x in floor(a.from[0])..=floor(a.to[0]) {
             for z in floor(a.from[2])..=floor(a.to[2]) {
                 // Fences reach up from the block below.
                 for y in floor(a.from[1]) - 1..=floor(a.to[1]) {
                     let Some(k) = ground.kind(x, y, z) else { continue };
+                    if k.frame {
+                        // Only its top is there, and only from above.
+                        let (x, top, z) = (f64::from(x), f64::from(y + 1), f64::from(z));
+                        if on.is_some_and(|feet| feet >= top - EPS) {
+                            found.push(Area { from: [x, top - FRAME_TOP, z], to: [x + 1.0, top, z + 1.0] });
+                        }
+                        continue;
+                    }
                     if k.door.is_none() && !(k.bulk || k.name == "ladder") {
                         continue;
                     }
@@ -124,13 +136,13 @@ impl Body {
     }
 
     /// Moves the feet by `d`, stopping at blocks. Returns where they end up.
-    fn slide(ground: &impl Ground, p: [f64; 3], height: f64, d: [f64; 3], boxes: &mut Vec<Area>) -> [f64; 3] {
+    fn slide(ground: &impl Ground, p: [f64; 3], height: f64, d: [f64; 3], sinks: bool, boxes: &mut Vec<Area>) -> [f64; 3] {
         let mut a = area(p, height);
         for i in 0..3 {
             a.from[i] += d[i].min(0.0);
             a.to[i] += d[i].max(0.0);
         }
-        Body::boxes(ground, &a, boxes);
+        Body::boxes(ground, &a, (!sinks).then_some(p[1]), boxes);
         let mut at = p;
         for axis in [1, 0, 2] {
             let mut by = d[axis];
@@ -208,6 +220,7 @@ impl Body {
             (if how.sprint { 0.026 } else { 0.02 }) * 0.98 * how.slow
         };
 
+        let in_frame = ground.kind(floor(p[0]), floor(p[1]), floor(p[2])).is_some_and(|k| k.frame);
         let mut v = [self.vel.x, self.vel.y, self.vel.z];
         if wet {
             if how.jump || how.floating {
@@ -215,7 +228,7 @@ impl Body {
             } else if how.diving {
                 v[1] -= 0.04;
             }
-        } else if how.jump && grounded {
+        } else if how.jump && grounded && !in_frame {
             v[1] = JUMP;
             if how.sprint {
                 v[0] += ux * SPRINT_JUMP_BOOST;
@@ -232,15 +245,21 @@ impl Body {
             v[2] = v[2].clamp(-0.15, 0.15);
             v[1] = v[1].max(if how.holding { 0.0 } else { -0.15 });
         }
+        // In scaffolding jumping takes us up and sneaking down.
+        let at = |up: f64| ground.kind(floor(p[0]), floor(p[1] + up), floor(p[2])).is_some_and(|k| k.frame);
+        let framed = at(0.0) || how.holding && at(-0.1);
+        if framed {
+            v[1] = if how.jump { FRAME_UP } else if how.holding { -FRAME_DOWN } else { v[1].max(-0.15) };
+        }
         let height = if how.flat { FLAT_HEIGHT } else { HEIGHT };
         let mut boxes = Vec::new();
-        let mut at = Body::slide(ground, p, height, v, &mut boxes);
+        let mut at = Body::slide(ground, p, height, v, how.holding, &mut boxes);
         // Walk up slabs and stairs without jumping.
         let short = |at: [f64; 3], v: [f64; 3], i: usize| (at[i] - p[i] - v[i]).abs() > EPS;
         if (short(at, v, 0) || short(at, v, 2)) && grounded && v[1] <= 0.0 {
-            let up = Body::slide(ground, p, height, [0.0, STEP_HEIGHT, 0.0], &mut boxes);
-            let over = Body::slide(ground, up, height, [v[0], 0.0, v[2]], &mut boxes);
-            let down = Body::slide(ground, over, height, [0.0, p[1] - over[1], 0.0], &mut boxes);
+            let up = Body::slide(ground, p, height, [0.0, STEP_HEIGHT, 0.0], how.holding, &mut boxes);
+            let over = Body::slide(ground, up, height, [v[0], 0.0, v[2]], how.holding, &mut boxes);
+            let down = Body::slide(ground, over, height, [0.0, p[1] - over[1], 0.0], how.holding, &mut boxes);
             let far = |q: [f64; 3]| (q[0] - p[0]).hypot(q[2] - p[2]);
             if far(down) > far(at) + EPS {
                 at = down;
@@ -250,7 +269,7 @@ impl Body {
         // Pushing against the bank lifts a swimmer out of the water.
         let hop = (bumped_x || bumped_z) && wet && {
             let lifted = area([p[0] + v[0], at[1] + 0.6, p[2] + v[2]], height);
-            Body::boxes(ground, &lifted, &mut boxes);
+            Body::boxes(ground, &lifted, None, &mut boxes);
             !boxes.iter().any(|b| (0..3).all(|i| b.from[i] < lifted.to[i] && b.to[i] > lifted.from[i]))
         };
         if bumped_x {
@@ -263,7 +282,7 @@ impl Body {
         if stopped {
             v[1] = 0.0;
         }
-        if rung && (bumped_x || bumped_z || how.jump) {
+        if rung && !framed && (bumped_x || bumped_z || how.jump) {
             v[1] = 0.2;
         }
         v[1] = if hot {
@@ -326,5 +345,32 @@ mod tests {
         };
         assert_eq!(after_two_seconds(true), top.y);
         assert!(after_two_seconds(false) < top.y - 5.0);
+    }
+
+    /// Scaffolding 10 high on a floor of rock.
+    struct Tower;
+
+    impl Ground for Tower {
+        fn kind(&self, x: i32, y: i32, z: i32) -> Option<&'static Kind> {
+            let name = if y < 50 { "stone" } else if (x, z) == (0, 0) && y < 60 { "scaffolding" } else { "air" };
+            Some(kind_of(data().block(name)?.state))
+        }
+    }
+
+    #[test]
+    fn scaffolding_is_climbed_by_jumping_and_left_by_sneaking() {
+        let mut body = Body::default();
+        let mut go = |p: Vec3, ticks: usize, how: Effort| (0..ticks).fold(p, |p, _| body.step(&Tower, p, None, how));
+        let feet = |p: Vec3| p.y - EYE;
+        let (up, still, down) = (Effort { jump: true, ..Default::default() }, Effort::default(), Effort { holding: true, ..Default::default() });
+        // As measured on a real server: 0.15 of a block a tick, both ways.
+        let p = go(vec3(0.5, 50.0 + EYE, 0.5), 10, up);
+        assert!((feet(p) - 51.5).abs() < 0.01);
+        let p = go(p, 20, still);
+        assert!((feet(p) - 51.0).abs() < 0.01, "on the one below");
+        let p = go(p, 60, up);
+        let p = go(p, 20, still);
+        assert!((feet(p) - 60.0).abs() < 0.01, "on top");
+        assert!((feet(go(p, 20, down)) - 57.0).abs() < 0.01);
     }
 }
