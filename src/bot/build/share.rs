@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::parts::Part;
 use super::supply::{self, Job};
@@ -215,6 +215,21 @@ pub fn note_dug(p: Pos, name: &str) {
         dug.pop_front();
     }
     dug.push_back((p, name.into(), Instant::now()));
+}
+
+/// Blocks in the way that one of us couldn't get at, and when.
+static MISSED: Mutex<Vec<(Pos, Instant)>> = Mutex::new(Vec::new());
+const TRIED: Duration = Duration::from_secs(300);
+
+pub fn note_missed(p: Pos) {
+    MISSED.lock().unwrap_or_else(|e| e.into_inner()).push((p, Instant::now()));
+}
+
+/// Those that aren't worth another try yet.
+pub fn missed() -> FxHashSet<Pos> {
+    let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+    missed.retain(|m| m.1.elapsed() < TRIED);
+    missed.iter().map(|m| m.0).collect()
 }
 
 /// Blocks of a building that one of us broke to get out of it, and that have to be put back.

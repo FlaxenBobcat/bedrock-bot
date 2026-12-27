@@ -82,6 +82,8 @@ const MOST_MISSED: u32 = 8;
 const NOT_AGAIN: i64 = 2400;
 /// Pieces of a wide building that one of us looks over before going on.
 const MOST_LOOKED_AT: usize = 20;
+/// With more than this to put down, a block in the way that we can't get at isn't worth much time.
+const MUCH: usize = 100;
 /// Ticks we'd rather walk than dig through a block that isn't in the way of the building.
 const AROUND_ROOMS: f64 = 20.0;
 /// Pieces of a plan looked through in a tick, to count what's to do in them.
@@ -580,6 +582,12 @@ impl Bot {
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
+            // The first layers come with all there is to dig above them, and the last ones with what's below. When it's
+            // about these layers alone, that's for whoever is at the others.
+            if share.is_rest(number) || storey > 1 && !goes_on && !todo.place.is_empty() {
+                let layers = Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) };
+                todo.dig.retain(|&p| layers.contains(p));
+            }
             // Scaffolding stays for whoever builds above, unless it stands where something else is to be.
             if goes_on {
                 let props = share::props();
@@ -725,10 +733,16 @@ impl Bot {
                 }
             }
             let mut in_the_way = [todo.dig, standing, self.leaves_above(area)].concat();
-            // What we couldn't get at a moment ago waits until there's nothing else.
-            if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
+            // What we couldn't get at a moment ago waits until there's nothing else. Neither do we go on trying, or try what
+            // another bot just did, while there's a lot to put down.
+            let has_much_to_place = making.tiles > 1 && to_place > MUCH;
+            if has_much_to_place {
+                let missed = share::missed();
+                in_the_way.retain(|p| !missed.contains(p));
+            } else if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
                 in_the_way.retain(|&p| !self.is_skipped(p));
             }
+            let tried = if has_much_to_place { in_the_way.clone() } else { Vec::new() };
             // Wet blocks are dug last, and by then the water runs over everything below. So one of us shuts it off first.
             if part == 0 && self.filler_count() > 0 {
                 let is_wet = |p: &Pos| !followed.contains(p) && self.trouble_with(*p) == Trouble::Wet;
@@ -752,7 +766,7 @@ impl Bot {
                     // A bot with nothing in its hands to put away is as good as any for a job that's open.
                     share.is_job_open(&jobs) || if picks_up { self.has_a_load(yard::FILLING_UP) } else { may_try > 0 && self.tick.get() >= may_try }
                 };
-                let is_left = |cells: &[Pos]| share.is_spare() || leaves_rest && self.are_all_theirs(cells) || is_layered && self.are_all_props(cells);
+                let is_left = |cells: &[Pos]| share.is_spare() || tried.iter().any(|&p| self.is_skipped(p)) || leaves_rest && self.are_all_theirs(cells) || is_layered && self.are_all_props(cells);
                 {
                     let _on_the_way = self.turns_round();
                     in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
@@ -1449,6 +1463,7 @@ impl Bot {
             if !self.dig_cell(p, &also).await {
                 self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
                 self.skip(p, NOT_AGAIN);
+                share::note_missed(p);
                 missed += 1;
                 // The rest are likely behind the same rock. Time to look at it all again.
                 if missed >= MOST_MISSED {
