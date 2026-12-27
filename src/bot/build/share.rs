@@ -398,7 +398,8 @@ impl Site {
     fn is_building(&self, apart_from: Option<usize>) -> bool {
         let now = Instant::now();
         let is_open = |i: usize| Some(i) != apart_from && !self.pieces[i].done && !self.waits(i, now);
-        self.pieces.len() > 1 && (0..self.pieces.len()).any(|i| is_open(i) && self.pieces[i].left > 0)
+        // A few that nobody gets at don't keep us from the rest.
+        self.pieces.len() > 1 && (0..self.pieces.len()).filter(|&i| is_open(i)).map(|i| self.pieces[i].left).sum::<usize>() > MUCH_LEFT
     }
 
     fn is_spare(&self, name: &str) -> bool {
@@ -1059,10 +1060,10 @@ mod tests {
 
     #[test]
     fn what_they_climbed_on_stays_while_there_is_something_to_build() {
-        let all: Vec<Share> = ["Eve", "Fay"].map(|n| join("tidied last".into(), n, &pieces(1), &[9, 9])).into();
+        let all: Vec<Share> = ["Eve", "Fay"].map(|n| join("tidied last".into(), n, &pieces(1), &[90, 90])).into();
         all[0].note_done(0);
         assert!(is_building("Eve") && !is_building("Gus") && !all[0].is_building_apart_from(1));
-        all[1].note_left(1, 0);
+        all[1].note_left(1, 3);
         assert!(!is_building("Fay"), "now it goes");
     }
 
