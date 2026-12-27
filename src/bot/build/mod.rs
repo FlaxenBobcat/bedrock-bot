@@ -261,6 +261,14 @@ fn drops_without(p: Pos, held_by: &[Pos], is_solid: impl Fn(Pos) -> bool) -> boo
     held_by.contains(&p) && !held_by.iter().any(|&q| q != p && is_solid(q) || is_solid(pos(q.x, q.y - 1, q.z)))
 }
 
+/// Whether we'd fall far enough to get hurt without `p`. `held_by`: the cells under all of our body.
+fn hurts_without(p: Pos, held_by: &[Pos], is_solid: impl Fn(Pos) -> bool) -> bool {
+    /// How far we can fall and not feel it.
+    const HARMLESS: i32 = 3;
+    let mut below = held_by.iter().flat_map(|q| (0..=HARMLESS).map(|down| pos(q.x, q.y - down, q.z)));
+    held_by.contains(&p) && !below.any(|q| q != p && is_solid(q))
+}
+
 /// Whether someone with their eyes here stands on a block, or is about to walk over it.
 fn is_crossing(eyes: Vec3, p: Pos) -> bool {
     const NEAR: f64 = 4.0;
@@ -1173,7 +1181,7 @@ impl Bot {
                 && !is_theirs(middle(p), me, &others)
                 && self.trouble_with(p) == Trouble::None
                 && self.stays_up_without(p)
-                && !(props.contains_key(&p) && self.carries_others(p))
+                && !self.carries_others(p)
                 && self.view(p).is_ok()
         };
         let best = |only_reachable: bool| {
@@ -1336,6 +1344,26 @@ impl Bot {
         self.keeps_footing(self.feet(), p) && !drops_without(p, &held_by, |q| self.is_solid(q))
     }
 
+    /// Digs a block in view, unless we'd fall and get hurt without it. For somebody who's walking over it we wait a moment.
+    async fn dig_with_care(self: &Rc<Self>, p: Pos) -> bool {
+        const ACROSS: u32 = 20;
+        let hurts = || {
+            let held_by: Vec<Pos> = underfoot(self.position.get()).collect();
+            !self.in_water() && hurts_without(p, &held_by, |q| self.is_solid(q))
+        };
+        // At the edge of the next block we only have to step onto it.
+        let f = self.feet();
+        let under = pos(f.x, f.y - 1, f.z);
+        if hurts() && under != p && self.is_solid(under) {
+            self.to_the_middle().await;
+        }
+        if hurts() || !self.shut_out(p).await {
+            return false;
+        }
+        until(ACROSS, || !self.carries_others(p)).await;
+        !hurts() && self.dig_one(p).await
+    }
+
     /// Whether a block with nothing under it is one that somebody else is walking over.
     fn carries_others(&self, p: Pos) -> bool {
         !self.is_solid(pos(p.x, p.y - 1, p.z)) && self.players.borrow().iter().any(|o| !o.gone && is_crossing(o.pos, p))
@@ -1426,9 +1454,9 @@ impl Bot {
             }
         }
         for _ in 0..4 {
-            let Err(before) = self.view(p) else { return self.shut_out(p).await && self.dig_one(p).await };
+            let Err(before) = self.view(p) else { return self.dig_with_care(p).await };
             let Some(&first) = before.iter().find(|&&b| also.contains(&b) || self.work.gather.may_dig_at(b) && self.may_dig(b)) else { return false };
-            if !self.shut_out(first).await || !self.dig_one(first).await {
+            if !self.dig_with_care(first).await {
                 return false;
             }
         }
@@ -1873,6 +1901,18 @@ mod tests {
         assert!(!drops_without(edge, &held_by, |q| q == edge || q == pos(1, 64, 0)), "the next one holds us too");
         assert!(!drops_without(edge, &held_by, |q| q == edge || q == pos(0, 63, 0)), "one block down");
         assert!(!drops_without(pos(-1, 64, 0), &held_by, |q| q == edge), "not under us");
+    }
+
+    #[test]
+    fn we_dont_dig_away_what_keeps_us_from_a_long_fall() {
+        let ledge = pos(0, 64, 0);
+        let held_by: Vec<Pos> = underfoot(vec3(0.5, 65.0 + EYE, 0.5)).collect();
+        assert!(hurts_without(ledge, &held_by, |q| q == ledge || q.y == 60), "four blocks down");
+        assert!(!hurts_without(ledge, &held_by, |q| q == ledge || q.y == 61), "three don't hurt");
+        assert!(!hurts_without(pos(1, 64, 0), &held_by, |q| q.y == 64), "not under us");
+        let at_the_edge: Vec<Pos> = underfoot(vec3(1.2, 65.0 + EYE, 0.5)).collect();
+        assert!(hurts_without(ledge, &at_the_edge, |q| q == ledge));
+        assert!(!hurts_without(ledge, &at_the_edge, |q| q == ledge || q == pos(1, 64, 0)), "the next one holds us too");
     }
 
     #[test]
