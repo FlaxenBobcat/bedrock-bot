@@ -373,7 +373,7 @@ impl Bot {
     }
 
     /// Up to open sky, digging a staircase if need be. Returns whether we got there.
-    async fn go_up(self: &Rc<Self>) -> bool {
+    pub(super) async fn go_up(self: &Rc<Self>) -> bool {
         let tops: std::cell::RefCell<FxHashMap<(i32, i32), Option<i32>>> = Default::default();
         let bot = self.clone();
         // The height of the ground in a column. None: it's under water.

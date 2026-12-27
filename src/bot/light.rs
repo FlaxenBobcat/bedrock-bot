@@ -92,6 +92,12 @@ pub fn is_underground(p: Pos, kind: impl Fn(Pos) -> Option<&'static Kind>) -> bo
     (p.y + 2..p.y + UP).filter(|&y| kind(pos(p.x, y, p.z)).is_some_and(is_ground)).nth(1).is_some()
 }
 
+/// Whether to come up before exploring. What we explore for stands on the land, and from below we'd dig through rock for
+/// a long way without ever seeing it. The other dimensions have no land to come up to.
+pub fn explores_from_above(p: Pos, dimension: i32, kind: impl Fn(Pos) -> Option<&'static Kind>) -> bool {
+    dimension == 0 && is_underground(p, kind)
+}
+
 /// How many times to craft four torches with what we have, given how often we could do each thing that goes into them.
 fn batches(coal: i32, sticks: i32) -> i32 {
     // Half of the coal stays for the furnace.
@@ -195,6 +201,14 @@ mod tests {
             let name = with.iter().find(|w| w.0 == p).map_or(if p.z == 0 && (0..2).contains(&p.y) { "air" } else { "stone" }, |w| w.1);
             Some(named(name))
         }
+    }
+
+    #[test]
+    fn we_come_up_from_a_mine_before_we_explore() {
+        assert!(explores_from_above(pos(0, 0, 0), 0, tunnel(&[])));
+        assert!(!explores_from_above(pos(0, 0, 0), 1, tunnel(&[])), "the Nether has a roof");
+        let land = |p: Pos| Some(named(if p.y < 0 { "stone" } else { "air" }));
+        assert!(!explores_from_above(pos(0, 0, 0), 0, land));
     }
 
     #[test]

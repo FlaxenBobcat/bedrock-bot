@@ -15,7 +15,7 @@ use super::entities::{Entity, LONG_AGO};
 use super::fish::Tally;
 use super::food::{Trip, spare_pairs};
 use super::hands::{PLACE_SLOT, REACH, side_facing};
-use super::light::is_underground;
+use super::light::{explores_from_above, is_underground};
 use super::mine::{Shaft, is_buried};
 use super::planner::{self, Act, Blocked, CROPS, Means, PlanStep, Sight, Token, Way, crop, fits, is_animal, is_log, is_planks, tries_for};
 use super::script::{Step, turn, until, wait};
@@ -1097,9 +1097,16 @@ impl Bot {
     pub(super) async fn roam(self: &Rc<Self>, names: &str, jobs: &[PlanStep], is_found: impl Fn() -> bool) -> Result<bool, GiveUp> {
         let memory = &self.work.gather;
         self.pack_up().await;
+        if explores_from_above(self.feet(), self.world.borrow().dimension, |p| self.kind(p)) {
+            self.now(format!("Going up to the land to explore for {names}"));
+            self.go_up().await;
+        }
+        let sought: Vec<Token> = jobs.iter().map(|j| j.token).collect();
         let start = self.feet();
         let mut turns = 0;
         for hop in 0..24 {
+            // With a full bag, all that we dig on the way would be left lying.
+            let _ = self.make_room(&sought).await;
             let f = self.feet();
             // Animals show up from about this far, so there's no use coming back soon.
             for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {

@@ -59,6 +59,8 @@ const BIGGEST_ROOM: usize = 8000;
 /// Stacks of materials fetched at a time. The rest of the bag is for tools, food and what digging gives.
 const STACKS: u32 = 20;
 const FEWEST_STACKS: u32 = 3;
+/// With no more free slots than this, we empty the bag before a trip for materials.
+const ROOM_FOR_A_TRIP: usize = 18;
 /// Dirt to climb about on, for anything taller than we can reach from the ground.
 const SCAFFOLD: i32 = 24;
 /// The same for something only a little too tall.
@@ -157,6 +159,8 @@ enum Left {
     Ahead,
     /// Our strip of it is done, or we can't get to it, and there's other ground to work on.
     ToOthers,
+    /// Others are out for all that it still takes.
+    ToFetchers,
 }
 
 /// What the placing of one block came to.
@@ -440,6 +444,10 @@ impl Bot {
                 // It isn't chosen again before it may go on.
                 Left::Ahead => {}
                 Left::ToOthers => aside.push(piece.tile),
+                Left::ToFetchers => {
+                    aside.push(piece.tile);
+                    got_further = true; // that's no reason to give up
+                }
                 Left::Stuck { better } => {
                     if pieces.len() == 1 {
                         return GiveUp::because(self.what_is_left(&making, piece));
@@ -682,13 +690,24 @@ impl Bot {
             if is_more {
                 continue;
             }
-            self.fetch_materials(&todo.place, area, making, site, Some(share)).await;
+            let is_left_to_others = self.fetch_materials(&todo.place, area, making, site, Some(share)).await;
             self.go_to_site(area).await?;
             let next = self.next_to_place(&todo.place, making, strips == 1);
             // The rest is fetched once there's nothing left to dig.
             if next.is_empty() && share.is_digging() && share.is_work_beside(piece.tile) {
                 self.tidy(site, plan, tidied).await;
                 return Ok(Left::ToOthers);
+            }
+            if next.is_empty() && is_left_to_others {
+                self.tidy(site, plan, tidied).await;
+                if share.is_work_beside(piece.tile) {
+                    return Ok(Left::ToFetchers);
+                }
+                self.now(format!("Waiting for the others to fetch what {} takes", making.name));
+                stalls = 0;
+                let _patient = self.work.watch.patiently();
+                wait(100).await;
+                continue;
             }
             let began = self.tick.get();
             self.place_cells(&next, &making.without).await;
@@ -1066,7 +1085,8 @@ impl Bot {
     }
 
     /// Fetches the next materials. A bag that's too full for them is no reason to stop: placing what we have makes room.
-    /// `share`: with those we build with. While they dig, we only get what's in the chests by the site.
+    /// `share`: with those we build with. While they dig, we only get what's in the chests by the site. Returns whether we
+    /// went for nothing because enough others are after all of it.
     async fn fetch_materials(
         self: &Rc<Self>,
         place: &[(Pos, u16)],
@@ -1074,7 +1094,7 @@ impl Bot {
         making: &mut Making<'_>,
         site: &Building,
         share: Option<&share::Share>,
-    ) {
+    ) -> bool {
         let batch = self.next_batch(place, area, making);
         // Dirt that's only for climbing isn't fetched again for every block of it we've used.
         let is_built_with = |item: &str| place.iter().any(|c| todo::needs(c.1).is_some_and(|n| n.0 == item));
@@ -1082,21 +1102,40 @@ impl Bot {
         let targets: Vec<(Token, i32)> = batch.iter().copied().filter(|c| !is_enough(c)).collect();
         self.work.needed.replace(batch);
         if targets.is_empty() {
-            return;
+            return false;
         }
         let stays = share.is_some_and(share::Share::is_digging);
         if stays && self.on_hand_at_site(targets.iter().map(|t| t.0).collect()).await.is_empty() {
-            return;
+            return false;
         }
         self.get_out(area).await;
-        if self.bag.free_slots() <= yard::FILLING_UP {
+        // What we dig on a trip needs room, or it's left lying.
+        let room = if stays || share.is_none() { yard::FILLING_UP } else { ROOM_FOR_A_TRIP };
+        if self.bag.free_slots() <= room {
             self.make_space(making, site).await;
         }
         if stays {
             self.fetch_near(&targets).await;
-            return;
+            return false;
         }
         self.take_materials(&targets).await;
+        let mut targets = targets;
+        let mut errand = None;
+        if let Some(share) = share {
+            targets.retain(|&(item, n)| self.count(item) < n);
+            // Somebody may have looked for it since we began here.
+            let missing = share.missing();
+            making.without.extend(targets.iter().map(|t| t.0).filter(|item| missing.contains(item) && self.count(item) == 0));
+            targets.retain(|t| !making.without.contains(t.0));
+            if targets.is_empty() {
+                return false;
+            }
+            let ours = errand.insert(share.go_for(targets.iter().map(|t| t.0)));
+            targets.retain(|t| ours.items.contains(&t.0));
+            if targets.is_empty() {
+                return true;
+            }
+        }
         let before = making.without.clone();
         if let Err(GiveUp::Full) = self.fetch_all(targets, &mut making.without).await {
             self.log("My bag is full, so I build with what I have first");
@@ -1107,6 +1146,8 @@ impl Bot {
         if let Some(share) = share {
             making.without.difference(&before).for_each(|item| share.note_missing(item));
         }
+        drop(errand);
+        false
     }
 
     async fn fetch_all(self: &Rc<Self>, targets: Vec<(Token, i32)>, without: &mut FxHashSet<&'static str>) -> Outcome {

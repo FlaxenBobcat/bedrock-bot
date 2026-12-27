@@ -24,6 +24,8 @@ struct Site {
     dug: Vec<usize>,
     /// What one of us went to look for and couldn't get, and until when nobody else goes for it.
     missing: Vec<(&'static str, Instant)>,
+    /// Who is out for which material, and until when that counts.
+    errands: Vec<(String, &'static str, Instant)>,
     /// Ground where something of somebody's stands.
     taken: Vec<usize>,
     /// Who does something else for the others just now, and until when nobody needs to look into a job.
@@ -77,6 +79,9 @@ const UNSEEN: usize = 6000;
 const ENOUGH: f64 = 20.0;
 /// So long nobody looks again for what one of us couldn't find.
 const NOT_FOUND: Duration = Duration::from_secs(1200);
+/// So many of us go for one material at a time, and for so long that counts.
+const MOST_AFTER_ONE: usize = 3;
+const ON_ERRAND: Duration = Duration::from_secs(900);
 
 impl Dig {
     fn is_held_up(&self, now: Instant) -> bool {
@@ -154,7 +159,7 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
     } else {
         let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, ground: p.clear, left: left.get(i).copied().unwrap_or(1), done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
+        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
     share
 }
@@ -336,6 +341,19 @@ impl Share {
         });
     }
 
+    /// Goes for these materials, except those that enough of us are after already. Until the result is dropped, the others
+    /// count on us for them. There's plenty of wood, rock and earth for everybody.
+    pub fn go_for(&self, items: impl IntoIterator<Item = &'static str>) -> Errand {
+        let now = Instant::now();
+        self.with(|site| {
+            site.errands.retain(|e| now < e.2 && e.0 != self.name);
+            let is_free = |item: &&'static str| is_plentiful(item) || site.errands.iter().filter(|e| e.1 == *item).count() < MOST_AFTER_ONE;
+            let items: Vec<&'static str> = items.into_iter().filter(is_free).collect();
+            site.errands.extend(items.iter().map(|&item| (self.name.clone(), item, now + ON_ERRAND)));
+            Errand { what: self.what.clone(), name: self.name.clone(), items }
+        })
+    }
+
     /// What the others couldn't get a while ago.
     pub fn missing(&self) -> Vec<&'static str> {
         let now = Instant::now();
@@ -419,6 +437,26 @@ impl Share {
     }
 }
 
+fn is_plentiful(item: &str) -> bool {
+    item == "log" || item.ends_with("_log") || matches!(item, "dirt" | "cobblestone" | "cobbled_deepslate" | "stone" | "sand" | "gravel")
+}
+
+/// One of us out for materials.
+pub struct Errand {
+    what: String,
+    name: String,
+    /// What it's for.
+    pub items: Vec<&'static str>,
+}
+
+impl Drop for Errand {
+    fn drop(&mut self) {
+        if let Some(site) = at_work().iter_mut().find(|s| s.what == self.what) {
+            site.errands.retain(|e| e.0 != self.name);
+        }
+    }
+}
+
 /// One of us at a job for the others.
 pub struct Shift {
     what: String,
@@ -476,6 +514,7 @@ impl Drop for Share {
         if let Some(me) = all[i].builders.iter().position(|b| b.0 == self.name) {
             all[i].builders.remove(me);
             all[i].bags.retain(|b| b.0 != self.name);
+            all[i].errands.retain(|e| e.0 != self.name);
         }
         if all[i].builders.is_empty() {
             all.remove(i);
@@ -546,6 +585,16 @@ mod tests {
         assert!(!all[0].is_digging());
         all[0].note_missing("mud");
         assert_eq!(all[1].missing(), ["mud"]);
+    }
+
+    #[test]
+    fn only_a_few_go_for_the_same_material() {
+        let all: Vec<Share> = ["Ann", "Bob", "Cid", "Dee"].map(|n| join("much mud".into(), n, &pieces(1), &[])).into();
+        let mut out: Vec<Errand> = all[..3].iter().map(|s| s.go_for(["mud"])).collect();
+        assert!(out.iter().all(|e| e.items == ["mud"]));
+        assert_eq!(all[3].go_for(["mud", "leather", "oak_log"]).items, ["leather", "oak_log"], "three are after mud");
+        out.pop();
+        assert_eq!(all[3].go_for(["mud"]).items, ["mud"], "one of them is back");
     }
 
     #[test]
