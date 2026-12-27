@@ -454,16 +454,6 @@ impl Bot {
                     making.built.push(self.count_done(&plan, origin, piece.fill));
                     share.note_done(i);
                     got_further = true;
-                    // What stands above it already needn't be looked at once more when we get there.
-                    for above in share.above(i) {
-                        wait(1).await;
-                        let todo = self.still_to_do(&plan, origin, &making.without, pieces[above]);
-                        if todo.unknown + todo.dig.len() + todo.place.len() > 0 {
-                            break;
-                        }
-                        making.built.push(self.count_done(&plan, origin, pieces[above].fill));
-                        share.note_done(above);
-                    }
                 }
                 Left::Taken => {
                     share.note_taken(piece.tile);
@@ -471,9 +461,9 @@ impl Bot {
                 }
                 // It isn't chosen again before it may go on.
                 Left::Ahead => {}
-                Left::ToOthers => aside.push(piece.tile),
+                Left::ToOthers => aside.push(i),
                 Left::ToFetchers => {
-                    aside.push(piece.tile);
+                    aside.push(i);
                     got_further = true; // that's no reason to give up
                 }
                 Left::Stuck { better } => {
@@ -484,7 +474,7 @@ impl Bot {
                         got_further = true;
                         continue;
                     }
-                    aside.push(piece.tile);
+                    aside.push(i);
                     stuck = Some(piece);
                     got_further |= better;
                 }
@@ -563,6 +553,21 @@ impl Bot {
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
+            // After a restart nobody knows yet how much of what's above is there already.
+            if making.tiles > 1 && todo.unknown == 0 && share.is_uncounted(piece.tile) {
+                for above in share.above(number) {
+                    let part = parts::split(plan.size)[above];
+                    let todo = self.still_to_do(plan, origin, &making.without, part);
+                    match todo.dig.len() + todo.place.len() {
+                        0 if todo.unknown == 0 => {
+                            making.built.push(self.count_done(plan, origin, part.fill));
+                            share.note_done(above);
+                        }
+                        left => share.note_left(above, left + todo.unknown),
+                    }
+                    wait(1).await;
+                }
+            }
             // Scaffolding stays for whoever builds above, unless it stands where something else is to be.
             if goes_on {
                 let props = share::props();
@@ -577,7 +582,12 @@ impl Bot {
             if todo.unknown == 0 && wrong <= MOST_SHUT_IN && self.are_out_of_sight(plan, origin, &todo) {
                 wrong = 0;
             }
-            share.note_left(number, wrong);
+            // The pillars and bridges of the others don't count, or we'd climb up to take them down on pillars of our own.
+            let props = share::props();
+            let is_prop = |p: &Pos| props.contains_key(p) || self.stands_free(*p);
+            let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !is_prop(p)).collect();
+            let (to_place, loose) = (todo.place.len(), todo.dig.len() - rock.len());
+            share.note_left(number, wrong.saturating_sub(loose));
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
                 if !goes_on && self.tidy(site, plan, tidied, true).await {
@@ -586,14 +596,10 @@ impl Bot {
                 return Ok(Left::Nothing);
             }
             // Nobody goes deeper than the layer that's open here or right beside.
-            // The pillars and bridges of the others don't count, or we'd climb up to take them down on pillars of our own.
-            let props = share::props();
-            let is_prop = |p: &Pos| props.contains_key(p) || self.stands_free(*p);
-            let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !is_prop(p)).collect();
-            let (to_place, loose) = (todo.place.len(), todo.dig.len() - rock.len());
             let parts = format!("{} to dig, {to_place} to put down, {loose} of scaffolding", rock.len());
             let (top, lowest) = open_layer(&rock, |p| self.trouble_with(p) == Trouble::None && !self.is_skipped(p));
-            let (floor, is_ahead) = share.note_dig(piece.tile, top, lowest);
+            // The rest of a lower band is little, and nobody has to wait for it, nor it for them.
+            let (floor, is_ahead) = if share.is_rest(number) { (None, false) } else { share.note_dig(piece.tile, top, lowest) };
             if is_ahead {
                 // Our scaffolding here goes with the next layer, whoever digs it.
                 self.life.own.borrow_mut().retain(|&p| !area.contains(p));
@@ -607,7 +613,7 @@ impl Bot {
             if is_layered && lowest.is_some() {
                 (standing, todo.dig) = todo.dig.into_iter().partition(is_prop);
             }
-            let (part, strips) = share.team(piece.tile);
+            let (part, strips) = share.team(number);
             // Whoever is done with their strip of a layer helps with the rest of it, as there's more to come below.
             let lends_a_hand = is_layered && !todo.dig.iter().any(|&p| share::strip(p, area, strips) == part);
             // When the others are nearer to all that's left, we'd only be walking behind them. Then we begin on the next one.
