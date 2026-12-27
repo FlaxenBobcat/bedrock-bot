@@ -711,9 +711,11 @@ impl Bot {
     }
 
     pub(super) async fn go_to_yard(self: &Rc<Self>, yard: &Yard) -> bool {
-        let [x, _, z] = yard.at;
+        let [x, y, z] = yard.at;
         let there = pos(x, 0, z);
-        self.travel(Goal { reached: Rc::new(move |f| apart(f, there) <= 8.0), guess: guess_to(x, None, z) }, 8).await
+        // While we're looking for a place its height isn't known yet.
+        let height = Some(y).filter(|&y| y != 0);
+        self.travel(Goal { reached: Rc::new(move |f| apart(f, there) <= 8.0), guess: guess_to(x, height, z) }, 8).await
     }
 
     /// Where the chests of a site are, or are to go: outside of it, on open ground, as close to us as can be.

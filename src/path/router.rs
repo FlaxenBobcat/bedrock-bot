@@ -24,6 +24,8 @@ const SLOWED: f64 = 5.0;
 const CLIMB: f64 = 8.5;
 /// Ticks to put up a ladder.
 const RUNG: f64 = 5.0;
+/// Ticks we'd rather walk to a ladder that's there already than begin a new one: that's some 14 blocks.
+const NEW_LADDER: f64 = 50.0;
 /// To open a door and shut it behind us.
 const DOOR: f64 = 12.0;
 /// The widest gap to jump.
@@ -631,7 +633,7 @@ impl Digging<'_> {
                     _ => 3,
                 };
                 let place = Some(Place { on: pos(x + dx, y + 1, z + dz), at: up, side });
-                let first = if hanging { 0.0 } else { RUNG };
+                let first = if hanging { 0.0 } else { RUNG + NEW_LADDER };
                 reach(Move::Rung, up, CLIMB + RUNG + first + t, Need::of(&[head]), More { place, ..Default::default() });
             }
         }
@@ -1224,7 +1226,7 @@ mod tests {
         let world = rock(&[("air", [8, 52, 8], [20, 60, 20])]);
         let steps = |options: Options| route(&world, pos(14, 52, 14), options, |p| p.y == 61);
         let kinds = |steps: &[RouteStep], kind: Move| steps.iter().filter(|s| s.kind == kind).count();
-        let on_ladders = steps(Options { ladders: 20, blocks: 60, ..Default::default() });
+        let on_ladders = steps(Options { ladders: 20, blocks: 60, place_penalty: 20.0, ..Default::default() });
         assert!(kinds(&on_ladders, Move::Rung) >= 8 && kinds(&on_ladders, Move::Pillar) == 0, "{on_ladders:?}");
         for s in on_ladders.iter().filter(|s| s.kind == Move::Rung) {
             let place = s.more.place.unwrap();
@@ -1234,6 +1236,11 @@ mod tests {
         let world = rock(&[("cobblestone", [14, 61, 14], [14, 70, 14]), ("ladder", [15, 61, 14], [15, 70, 14])]);
         let up = route(&world, pos(15, 61, 16), Options { blocks: 60, place_penalty: 20.0, ..Default::default() }, |p| p.y == 63);
         assert_eq!((kinds(&up, Move::Climb), kinds(&up, Move::Pillar)), (2, 0), "{up:?}");
+        // Nor is a new one put up when there's one a little further on.
+        let world = rock(&[("air", [2, 50, 8], [28, 60, 20]), ("ladder", [2, 50, 14], [2, 60, 14])]);
+        let options = Options { ladders: 60, blocks: 60, ..Default::default() };
+        let up = route(&world, pos(14, 50, 9), options, |p| p.y == 61);
+        assert_eq!((kinds(&up, Move::Rung), kinds(&up, Move::Pillar)), (0, 0), "{up:?}");
         let world = rock(&[]);
         let stairs = Stairs { at: [22, 45, 8], high: 16, doors: Vec::new(), done: true };
         let step = stairs.cells().1[0];

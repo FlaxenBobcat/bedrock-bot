@@ -32,6 +32,8 @@ const VAIN: u32 = 5;
 /// So much higher or lower, and it's worth going by the stairs. Ticks it takes for each block of height on our own.
 const HIGH: i32 = 7;
 const ON_OUR_OWN: f64 = 18.0;
+/// Ticks to a place that's surely out of the pit: some 40 blocks.
+const FAR_OFF: f64 = 150.0;
 /// Ticks for a block of height on the stairs.
 const ON_STAIRS: f64 = 7.0;
 /// Ticks before we try the stairs again after we couldn't get there.
@@ -264,7 +266,10 @@ fn way_by(stairs: &Stairs, goal: &Goal, f: Pos) -> Option<(i32, f64)> {
     let (low, high) = (stairs.at[1], stairs.at[1] + stairs.high);
     let guess = |x: i32, y: i32, z: i32| (goal.guess)(pos(x, y, z));
     // The height of the goal is where the guess is lowest right over or under us.
-    let level = (low..=high + 8).min_by(|&a, &b| guess(f.x, a, f.z).total_cmp(&guess(f.x, b, f.z)).then((a - f.y).abs().cmp(&(b - f.y).abs())))?;
+    // Without a height of its own, one that's far off is likely out of the pit.
+    let is_flat = (guess(f.x, low, f.z) - guess(f.x, high, f.z)).abs() < 1.0;
+    let nearest = (low..=high + 8).min_by(|&a, &b| guess(f.x, a, f.z).total_cmp(&guess(f.x, b, f.z)).then((a - f.y).abs().cmp(&(b - f.y).abs())))?;
+    let level = if is_flat && guess(f.x, f.y, f.z) > FAR_OFF { high } else { nearest };
     let climb = f64::from((level - f.y).abs());
     if (level - f.y).abs() < HIGH || f.y < low - HIGH {
         return None;
@@ -287,6 +292,8 @@ mod tests {
         let goal = |x, y| Goal { reached: goal_near(x, Some(y), 3, 1), guess: guess_to(x, Some(y), 3) };
         assert_eq!(way_by(&stairs, &goal(20, 40), pos(20, 4, 3)).map(|w| w.0), Some(40), "up");
         assert_eq!(way_by(&stairs, &goal(20, 4), pos(20, 60, 3)).map(|w| w.0), Some(4), "down");
+        let anywhere = Goal { reached: goal_near(90, None, 3, 1), guess: guess_to(90, None, 3) };
+        assert_eq!(way_by(&stairs, &anywhere, pos(20, 4, 3)).map(|w| w.0), Some(60), "out for something");
         assert_eq!(way_by(&stairs, &goal(20, 8), pos(20, 4, 3)), None, "that's no height");
         assert_eq!(way_by(&stairs, &goal(300, 14), pos(300, 4, 3)), None, "too far off");
     }

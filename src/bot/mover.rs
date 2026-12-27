@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
+use super::build::share;
 use super::entities::Player;
 use super::hands::REACH;
 use super::script::{Look, Next, Script, Step, turn, wait};
@@ -644,8 +645,14 @@ impl Mover {
                     continue;
                 }
                 Move::Rung => {
-                    if !self.put_ladders(&bot, &n, from).await {
-                        return self.lost(&bot, Why::Other("could not put up a ladder"));
+                    let went_well = self.put_ladders(&bot, &n, from).await;
+                    if went_well != Some(true) || self.path.borrow().get(index + 1).is_none_or(|s| s.kind != Move::Rung) {
+                        share::end_ladder(&bot.life.settings.username);
+                    }
+                    match went_well {
+                        Some(true) => {}
+                        Some(false) => return self.lost(&bot, Why::Other("could not put up a ladder")),
+                        None => return self.lost(&bot, Why::WorldChanged),
                     }
                 }
                 Move::Bridge => {
@@ -683,11 +690,26 @@ impl Mover {
         }
     }
 
-    /// Puts up the ladders for one step up a wall: where we are, if there's none, and above.
-    async fn put_ladders(&self, bot: &Rc<Bot>, n: &RouteStep, from: Pos) -> bool {
+    /// Puts up the ladders for one step up a wall: where we are, if there's none, and above. None: somebody else is
+    /// putting one up here, and it's time to look for the way again.
+    async fn put_ladders(&self, bot: &Rc<Bot>, n: &RouteStep, from: Pos) -> Option<bool> {
         const TRIES: u32 = 4;
         const ANSWER: u32 = 12;
-        let Some(place) = n.more.place else { return false };
+        const THEIRS: u32 = 200;
+        let Some(place) = n.more.place else { return Some(false) };
+        // When somebody else is at it here, theirs will do for us too.
+        let name = &bot.life.settings.username;
+        if from == bot.footing() && bot.on_ground() && !share::begin_ladder(from, name) {
+            bot.log("Somebody is putting up a ladder close by, so I wait for that one");
+            for _ in 0..THEIRS {
+                if share::begin_ladder(from, name) {
+                    share::end_ladder(name);
+                    break;
+                }
+                turn(self.settle(bot, from, Step::default())).await;
+            }
+            return None;
+        }
         for cell in [from, n.at] {
             let is_up = || bot.kind(cell).is_some_and(|k| k.climb);
             let place = Place { on: pos(place.on.x, cell.y, place.on.z), at: cell, ..place };
@@ -696,7 +718,7 @@ impl Mover {
                     break;
                 }
                 if !bot.hold_ladder().await || !bot.is_solid(place.on) {
-                    return false;
+                    return Some(false);
                 }
                 // On the ladder below we hold on, and on the ground we stay clear of the wall.
                 let sneak = !bot.on_ground();
@@ -712,10 +734,10 @@ impl Mover {
                 }
             }
             if !is_up() {
-                return false;
+                return Some(false);
             }
         }
-        true
+        Some(true)
     }
 
     /// Puts down the block of a bridge that the next step stands on.
