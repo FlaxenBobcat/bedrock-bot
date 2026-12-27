@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::life::Watched;
 use crate::game::cuboid::Cuboid;
+use crate::path::stairs::Stairs;
 use crate::proto::{Pos, pos};
 
 /// How far off a build that was broken off may be, and a finished one that's to be looked over.
@@ -42,6 +43,9 @@ pub struct Building {
     /// Where the chests with what's been dug out are, once there are any.
     #[serde(default)]
     pub yard: Option<Yard>,
+    /// The stairs down into the pit that everybody uses, once there are any.
+    #[serde(default)]
+    pub stairs: Option<Stairs>,
 }
 
 /// The chests beside a site: rows of them that go out from the building.
@@ -80,6 +84,7 @@ impl Building {
 fn put(list: &mut Vec<Building>, mut new: Building) {
     if let Some(old) = list.iter().find(|b| b.is_the_same(&new)) {
         new.yard = old.yard.or(new.yard);
+        new.stairs = old.stairs.clone().or(new.stairs);
         new.checked.extend(old.checked.iter().copied());
         new.checked.sort_unstable();
         new.checked.dedup();
@@ -154,6 +159,22 @@ impl Register {
         Ok(settled)
     }
 
+    /// The same for its stairs.
+    pub fn settle_stairs(&self, building: &Building, stairs: Stairs) -> std::io::Result<Stairs> {
+        let mut settled = stairs;
+        self.change(|list| {
+            if let Some(known) = list.iter_mut().find(|b| b.is_the_same(building)) {
+                settled = known.stairs.get_or_insert_with(|| settled.clone()).clone();
+            }
+        })?;
+        Ok(settled)
+    }
+
+    /// Writes down that its stairs can be used.
+    pub fn open_stairs(&self, building: &Building) -> std::io::Result<()> {
+        self.change(|list| list.iter_mut().filter(|b| b.is_the_same(building)).filter_map(|b| b.stairs.as_mut()).for_each(|s| s.done = true))
+    }
+
     /// What's written down of a building now, by us or by another bot.
     pub fn latest(&self, building: &Building) -> Option<Building> {
         self.all().iter().find(|b| b.is_the_same(building)).cloned()
@@ -185,7 +206,7 @@ mod tests {
 
     fn hut(at: [i32; 3], done: bool) -> Building {
         let (plan, server) = ("hut.schem".into(), "127.0.0.1:19132".into());
-        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None }
+        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None, stairs: None }
     }
 
     #[test]

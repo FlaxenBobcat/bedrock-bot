@@ -1,4 +1,5 @@
 pub mod router;
+pub mod stairs;
 pub mod vehicle;
 
 use std::rc::Rc;

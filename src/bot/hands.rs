@@ -228,13 +228,13 @@ impl Bot {
 
     /// Whether we'd dig here on a job.
     pub fn may_dig(&self, p: Pos) -> bool {
-        let options = Options { keep: self.kept(), opens: self.work.opens.borrow().clone(), ..Default::default() };
+        let options = Options { keep: self.kept(), opens: self.work.opens.borrow().clone(), stairs: self.shared_stairs(), ..Default::default() };
         can_dig(&self.world.borrow(), &self.life.own.borrow(), &options, &self.dig_table(), p)
     }
 
     /// The same for whoever is under water already: then it doesn't matter if more of it comes in.
     pub(super) fn may_dig_in_water(&self, p: Pos) -> bool {
-        let options = Options { keep: self.kept(), opens: self.work.opens.borrow().clone(), flood: true, ..Default::default() };
+        let options = Options { keep: self.kept(), opens: self.work.opens.borrow().clone(), stairs: self.shared_stairs(), flood: true, ..Default::default() };
         can_dig(&self.world.borrow(), &self.life.own.borrow(), &options, &self.dig_table(), p)
     }
 
@@ -426,6 +426,10 @@ impl Bot {
     pub fn keep_blocks(&self, count: u32) -> Kept<'_> {
         self.work.keep.set(count);
         Kept(&self.work.keep)
+    }
+
+    pub async fn hold_ladder(&self) -> bool {
+        self.hold_block(|n| n == "ladder").await
     }
 
     pub async fn hold_filler(&self) -> bool {

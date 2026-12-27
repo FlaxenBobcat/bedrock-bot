@@ -376,7 +376,7 @@ async fn read_plan(folder: PathBuf, name: String) -> Result<(String, Arc<Bluepri
 }
 
 /// Works on a plan on a thread of its own: a big one takes far longer than a tick.
-async fn away<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(super) async fn away<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || _ = send.send(work()));
     let mut answer = None;

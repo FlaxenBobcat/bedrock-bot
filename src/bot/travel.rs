@@ -152,6 +152,7 @@ impl Bot {
     }
 
     pub(super) async fn travel_with(self: &Rc<Self>, goal: Goal, tries: u32, choose: impl Fn(&mut Trip)) -> bool {
+        Box::pin(self.ride_stairs(&goal)).await;
         let mut left = tries;
         let mut has_pickaxe = self.pick_level() > 0;
         while left > 0 {
