@@ -13,7 +13,7 @@ use super::boss::Hunt;
 use super::bag::{Best, Slot, spaced, weapon_score};
 use super::duel::Duel;
 use super::entities::LONG_AGO;
-use super::escape::Escapes;
+use super::escape::{Escapes, is_wet};
 use super::fight::{Fight, REACH};
 use super::planner::fits;
 use super::potions::Throw;
@@ -411,7 +411,10 @@ impl Bot {
     fn breathe(self: &Rc<Self>) -> Option<Step> {
         let survival = &self.survival;
         let (me, head) = (self.position.get(), self.head());
-        if !self.is_water(head) {
+        // In lichen that stands in water, our map shows no water. The server's count of our air does.
+        let air = survival.air.get();
+        let is_in_wet_plant = || air.is_running_out(self.tick.get()) && air.left <= AIR_ALARM && is_wet(head, |p| self.kind(p));
+        if !self.is_water(head) && !is_in_wet_plant() {
             if let Some(step) = self.surface_blind() {
                 return Some(step);
             }
@@ -448,7 +451,7 @@ impl Bot {
     /// How many blocks it is through the water to where our head is out of it, and the first of them.
     fn way_to_air(&self, head: Pos) -> Option<(i64, Pos)> {
         let world = self.world.borrow();
-        let is_water = |p: Pos| world.at(p).is_some_and(|k| k.water);
+        let is_water = |p: Pos| is_wet(p, |p| world.at(p));
         let mut seen = FxHashSet::from_iter([head]);
         let mut queue = VecDeque::from([(head, 0, head)]);
         while let Some((at, far, first)) = queue.pop_front() {
