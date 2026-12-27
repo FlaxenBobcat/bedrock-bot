@@ -596,6 +596,11 @@ impl Bot {
                 };
                 todo.dig.retain(|&p| is_planned(p) || !props.contains_key(&p) && !self.stands_free(p));
             }
+            // A tower of scaffolding comes down with its lowest block, so nobody goes for the rest of it.
+            if todo.place.is_empty() {
+                let all: FxHashSet<Pos> = todo.dig.iter().copied().collect();
+                todo.dig.retain(|&p| !(self.is_upper_frame(p) && all.contains(&pos(p.x, p.y - 1, p.z))));
+            }
             // When several build, a wall sometimes goes up over a bit of floor that isn't right yet. Nobody can get at it then,
             // and nobody can see it either.
             let mut wrong = todo.dig.len() + todo.place.len() + todo.unknown;
