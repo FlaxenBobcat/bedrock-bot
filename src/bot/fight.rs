@@ -130,10 +130,11 @@ pub(super) fn is_neutral(kind: &str) -> bool {
 
 /// For how long we've been after one that's out of reach, and how close we've got. With one that shoots, getting a block
 /// closer starts the count again. A fight that breaks off for a moment, as when it's out of sight, goes on counting
-/// where it was: `away` is for how long we haven't been at it.
-fn chase(away: i64, chased: i64, closest: f64, far: f64, is_shooter: bool) -> (i64, f64) {
+/// where it was: `away` is for how long we haven't been at it. `is_open`: nothing is between us. One
+/// below the floor can be near enough to hit and still not be got at.
+fn chase(away: i64, chased: i64, closest: f64, far: f64, is_shooter: bool, is_open: bool) -> (i64, f64) {
     let closest = if away > NEW_TRY { f64::INFINITY } else { closest };
-    if far <= REACH {
+    if far <= REACH && is_open {
         (0, f64::INFINITY)
     } else if is_shooter && far < closest - 1.0 {
         (0, far)
@@ -518,10 +519,11 @@ impl Bot {
         }
         self.ready_weapon();
         self.hold_weapon();
+        let is_open = self.can_see(foe.at);
         if let Some(e) = self.entities.borrow_mut().get_mut(&foe.id) {
             let is_shooter = shoots(e.kind) || foe.held == "trident";
             let tick = self.tick.get();
-            (e.chased, e.closest) = chase(tick - e.fought, e.chased, e.closest, foe.far, is_shooter);
+            (e.chased, e.closest) = chase(tick - e.fought, e.chased, e.closest, foe.far, is_shooter, is_open);
             e.fought = tick;
             if e.chased > if is_shooter { SHOOTER_TICKS } else { CHASE_TICKS } {
                 (e.chased, e.dull) = (0, self.tick.get() + DULL_TICKS);
@@ -882,13 +884,14 @@ mod tests {
 
     #[test]
     fn a_shooter_we_get_no_closer_to_is_given_up_sooner() {
-        assert_eq!(chase(1, 30, f64::INFINITY, 12.0, true), (0, 12.0), "the first look");
-        assert_eq!(chase(1, 30, 12.0, 10.5, true), (0, 10.5), "a block closer");
-        assert_eq!(chase(1, 30, 10.5, 10.0, true), (31, 10.5), "not a whole block");
-        assert_eq!(chase(40, 30, 10.5, 10.0, true), (31, 10.5), "it was out of sight for two seconds");
-        assert_eq!(chase(600, 30, 10.5, 10.0, true), (0, 10.0), "a new try");
-        assert_eq!(chase(1, 30, 10.5, 2.0, true), (0, f64::INFINITY), "in reach");
-        assert_eq!(chase(1, 30, f64::INFINITY, 12.0, false).0, 31, "one that doesn't shoot costs nothing while it's out of reach");
+        assert_eq!(chase(1, 30, f64::INFINITY, 12.0, true, true), (0, 12.0), "the first look");
+        assert_eq!(chase(1, 30, 12.0, 10.5, true, true), (0, 10.5), "a block closer");
+        assert_eq!(chase(1, 30, 10.5, 10.0, true, true), (31, 10.5), "not a whole block");
+        assert_eq!(chase(40, 30, 10.5, 10.0, true, true), (31, 10.5), "it was out of sight for two seconds");
+        assert_eq!(chase(600, 30, 10.5, 10.0, true, true), (0, 10.0), "a new try");
+        assert_eq!(chase(1, 30, 10.5, 2.0, true, true), (0, f64::INFINITY), "in reach");
+        assert_eq!(chase(1, 30, 3.3, 2.5, true, false), (31, 3.3), "in reach, but with rock in between");
+        assert_eq!(chase(1, 30, f64::INFINITY, 12.0, false, true).0, 31, "one that doesn't shoot costs nothing while it's out of reach");
     }
 
     #[test]
