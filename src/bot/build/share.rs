@@ -454,6 +454,12 @@ pub fn has_chests_made(name: &str) -> bool {
     all.iter().find(is_ours).is_some_and(|s| s.helpers.iter().any(|h| h.1 == Job::Chests) && !s.helpers.iter().any(|h| h.0 == name))
 }
 
+/// Whether a chest will soon be put down at the site where this bot builds: somebody is at it, or the others have enough along.
+pub fn has_chests_coming(name: &str) -> bool {
+    let has_some = |s: &Site| s.builders.iter().any(|b| b.0 == name) && s.carried(0) >= s.builders.len() as i32 && s.left() >= supply::BIG;
+    has_chests_made(name) || at_work().iter().any(has_some)
+}
+
 /// Whether others see to the food at the big site where this bot builds.
 pub fn has_food_brought(name: &str) -> bool {
     let all = at_work();

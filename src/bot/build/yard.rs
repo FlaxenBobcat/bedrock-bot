@@ -21,8 +21,9 @@ use crate::path::guess_to;
 use crate::path::router::Goal;
 use crate::proto::{Pos, pos};
 
-/// With this few free slots we take things to the chests. Making more of those takes some room too.
-pub const FILLING_UP: usize = 6;
+/// With this few free slots we take things to the chests. It's more than `TO_CRAFT`, or we'd have to throw things down to make
+/// another chest.
+pub const FILLING_UP: usize = 8;
 /// Rows to each side of the one in the middle, and chests in a row. There's a block between any two, to walk through and
 /// so that they don't join. All of them are close enough to the first to be on our list of chests. A row only gets longer
 /// as it fills up, and a dig of 700,000 blocks takes 400 chests.
@@ -54,7 +55,7 @@ const MOST_READY: usize = 12;
 const WAITS: u32 = 400;
 /// Ticks before we try again after that came to nothing.
 const LATER: i64 = 1200;
-const NO_TRIPS: i64 = 3600;
+const NO_TRIPS: i64 = 1200;
 
 /// What a spot for a chest has.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -254,6 +255,7 @@ impl Bot {
             let (names, before) = (self.bag.slot_names(), self.bag.free_slots());
             let is_common = |s: &usize| is_common(names[*s]);
             let Some(slot) = self.surplus().into_iter().find(is_common) else { break };
+            self.log(format!("No room in the chests by the site: throwing away {}", spaced(names[slot])));
             self.throw_away(slot, self.bag.item(Slot::Bag(slot)).count, names[slot]).await;
             if self.bag.free_slots() <= before {
                 break;
@@ -278,7 +280,8 @@ impl Bot {
             None => self.yard_of(site).await,
         };
         let is_done = match yard {
-            Some(yard) => self.fill_chests(&yard).await,
+            // In with other things is better than on the ground.
+            Some(yard) => self.fill_chests(&yard).await || self.fill_any_chest(&yard).await,
             None => {
                 self.log("I found no place for chests by the site");
                 false
@@ -346,6 +349,28 @@ impl Bot {
         self.surplus().is_empty()
     }
 
+    /// Puts what we have too much of wherever there's room for it in the chests of a site, never mind what else is in there.
+    /// Returns whether it all went in.
+    async fn fill_any_chest(self: &Rc<Self>, yard: &Yard) -> bool {
+        const MOST: usize = 12;
+        let mut seen: Vec<Pos> = Vec::new();
+        for _ in 0..MOST {
+            let (loot, names, here) = (self.surplus(), self.bag.slot_names(), self.feet());
+            let has_room = |c: &Chest| !seen.contains(&c.pos()) && loot.iter().any(|&s| c.room_for(names[s]) > 0);
+            let near = self.chests_in_rows(yard).iter().filter(|c| has_room(c)).map(Chest::pos).min_by(|&a, &b| away(a, here).total_cmp(&away(b, here)));
+            let Some(p) = near else { break };
+            seen.push(p);
+            if let Ok(kind) = self.open_chest(p).await {
+                let put = self.store(kind, |slot| !loot.contains(&slot)).await.stacks;
+                self.log(format!("Put {put} stacks in with other things by the site"));
+                self.leave_chest(p);
+            } else {
+                self.close_screen();
+            }
+        }
+        self.surplus().is_empty()
+    }
+
     /// With a full bag we can't even make a chest. So we lay a few things down where we are first. What a chest is made of
     /// goes last.
     async fn lay_aside(self: &Rc<Self>, aside: &mut Aside) {
@@ -387,17 +412,26 @@ impl Bot {
             if apart(self.feet(), yard.pos()) > 32.0 {
                 self.go_to_yard(yard).await;
             }
-            let look = |row: i32, n: i32| self.look_at_spot(yard, row, n).filter(|s| !matches!(s, Spot::Chest(p) if useless.contains(p)));
+            let is_no_good = |s: &Spot| match s {
+                Spot::Chest(p) => useless.contains(p),
+                Spot::Free(p) => self.is_skipped(*p),
+            };
+            let look = |row: i32, n: i32| self.look_at_spot(yard, row, n).filter(|s| !is_no_good(s));
             let p = match next_spot(yard, chests, family, look)? {
                 Spot::Chest(p) => return Some(p),
                 Spot::Free(p) => p,
             };
-            if self.count("chest") == 0 && !has_waited && share::has_chests_made(&self.life.settings.username) {
+            if self.count("chest") == 0 && !has_waited && share::has_chests_coming(&self.life.settings.username) {
                 has_waited = true;
                 self.now("Waiting for the next chest by the site");
                 let _patient = self.work.watch.patiently();
                 until(WAITS, || matches!(next_spot(yard, chests, family, look), Some(Spot::Chest(_)))).await;
                 continue;
+            }
+            let wanted = most.clamp(1, MADE_AT_ONCE) as i32;
+            if self.count("chest") == 0 {
+                // There may be wood in the other chests.
+                self.fetch_near(&[("chest", wanted)]).await;
             }
             if self.count("chest") == 0 {
                 if self.bag.free_slots() < TO_CRAFT && aside.is_empty() {
@@ -408,7 +442,7 @@ impl Bot {
                     if self.bag.free_slots() < TO_CRAFT {
                         self.lay_aside(aside).await;
                     }
-                    self.try_for("chest", most.clamp(1, MADE_AT_ONCE) as i32).await;
+                    self.try_for("chest", wanted).await;
                     if self.count("chest") > 0 || self.bag.free_slots() >= TO_CRAFT {
                         break;
                     }

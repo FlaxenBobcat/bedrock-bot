@@ -25,8 +25,8 @@ pub const BIG: usize = 3000;
 /// Seconds until somebody looks again whether there's enough, and after it came to nothing.
 const ENOUGH_FOR: u64 = 45;
 const FAILED_FOR: u64 = 180;
-/// Chests made in one go: that's sixteen logs.
-const AT_ONCE: usize = 8;
+/// Chests made in one go: that's 32 logs.
+const AT_ONCE: usize = 16;
 /// With this much hunger left, a builder looks for food itself, whoever else does.
 const FAINT: f64 = 2.0;
 /// Searches for food, each of up to some hundred blocks, before we come back with nothing.
@@ -139,7 +139,7 @@ impl Bot {
             }
             self.now("Making chests for those who build");
             // The first few quickly, as somebody may be waiting.
-            let wanted = lacking.len().min(if trip == 0 { AT_ONCE / 2 } else { AT_ONCE });
+            let wanted = lacking.len().min(if trip == 0 { AT_ONCE / 4 } else { AT_ONCE });
             if self.count("chest") == 0 && share.has_chests_to_hand() {
                 return true; // whoever has some puts them down
             }
