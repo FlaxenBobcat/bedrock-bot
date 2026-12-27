@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::Bot;
 use super::script::{Look, Step};
-use crate::game::physics::EYE;
+use crate::game::physics::{EYE, Ground};
 use crate::path::router::{Gap, Goal, Options, Route, Search, Turn};
 use crate::path::{goal_near, guess_to};
 use crate::proto::{Pos, Vec3, pos, vec3};
@@ -21,6 +21,8 @@ const GAP_JUMP_AT: f64 = 0.4;
 /// How long a short route may take to work out. The bot can't do anything else meanwhile.
 const AT_ONCE: Duration = Duration::from_millis(3);
 const MAX_DROP: i32 = 3;
+/// At twice the usual pace we drift on for up to so many blocks after we stop pushing.
+const DRIFT: i32 = 2;
 
 /// The yaw to look along a direction on the level.
 pub fn heading(dx: f64, dz: f64) -> f64 {
@@ -55,7 +57,25 @@ pub fn to_edge(from: Vec3, block: Pos) -> f64 {
     outside(from.x, block.x).hypot(outside(from.z, block.z))
 }
 
+/// Whether there's a fall that hurts so near to these feet that somebody who's fast may drift into it.
+fn is_by_a_drop(ground: &impl Ground, feet: Pos) -> bool {
+    let holds = |x, y, z| ground.kind(x, y, z).is_none_or(|k| k.bulk || k.water || k.climb);
+    let is_deep = |x, z| (0..=MAX_DROP + 1).all(|down| !holds(x, feet.y - down, z));
+    (feet.x - DRIFT..=feet.x + DRIFT).any(|x| (feet.z - DRIFT..=feet.z + DRIFT).any(|z| is_deep(x, z)))
+}
+
+/// How much of our strength to walk with. All our steps and jumps are made for the usual pace, so with an effect that makes
+/// us faster we only use that where there's nothing to fall into.
+fn strength(pace: f64, is_by_a_drop: impl Fn() -> bool) -> f64 {
+    if pace > 1.0 && is_by_a_drop() { 1.0 / pace } else { 1.0 }
+}
+
 impl Bot {
+    /// How hard to push, from 0 to 1, so that an effect that makes us faster doesn't carry us over an edge.
+    pub(super) fn strength(&self) -> f64 {
+        strength(self.pace(), || is_by_a_drop(&*self.world.borrow(), feet_of(self.position.get())))
+    }
+
     /// The direction to look at a point from where we are.
     pub fn face(&self, p: Vec3) -> Look {
         let me = self.position.get();
@@ -149,5 +169,63 @@ impl Bot {
                 return route;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::data::data;
+    use crate::game::kind::{Kind, kind_of};
+    use crate::game::physics::{Body, Effort};
+
+    /// A bridge, one block wide, 20 blocks above the ground.
+    struct Bridge;
+
+    impl Ground for Bridge {
+        fn kind(&self, x: i32, y: i32, _: i32) -> Option<&'static Kind> {
+            let is_there = y == 69 && x == 0 || y < 50;
+            Some(kind_of(data().block(if is_there { "stone" } else { "air" })?.state))
+        }
+    }
+
+    /// Steps down of so many blocks at a time.
+    struct Terrace(i32);
+
+    impl Ground for Terrace {
+        fn kind(&self, x: i32, y: i32, _: i32) -> Option<&'static Kind> {
+            Some(kind_of(data().block(if y < 70 - x.max(0) * self.0 { "stone" } else { "air" })?.state))
+        }
+    }
+
+    #[test]
+    fn only_a_fall_that_hurts_counts_as_a_drop() {
+        assert!(is_by_a_drop(&Bridge, pos(0, 70, 0)));
+        assert!(!is_by_a_drop(&Bridge, pos(0, 50, 0)), "on the ground below it");
+        assert!(!is_by_a_drop(&Terrace(1), pos(-1, 70, 0)));
+        assert!(is_by_a_drop(&Terrace(9), pos(-1, 70, 0)), "it begins two blocks away");
+        assert!(!is_by_a_drop(&Terrace(9), pos(-2, 70, 0)));
+    }
+
+    #[test]
+    fn the_speed_effect_is_only_used_where_there_is_nothing_to_fall_into() {
+        assert_eq!(strength(2.0, || true), 0.5);
+        assert_eq!(strength(2.0, || false), 1.0);
+        assert_eq!(strength(1.0, || true), 1.0, "nothing changes without the effect");
+        assert_eq!(strength(0.7, || true), 1.0);
+    }
+
+    #[test]
+    fn a_short_push_on_a_bridge_does_not_carry_us_off_it() {
+        const FAST: f64 = 2.0;
+        let after = |strength: f64| {
+            let (mut body, mut p) = (Body::default(), vec3(0.5, 70.0 + EYE, 0.5));
+            for tick in 0..40 {
+                p = body.step(&Bridge, p, (tick < 3).then_some((1.0, 0.0)), Effort { slow: FAST * strength, ..Default::default() });
+            }
+            p.y
+        };
+        assert!(after(1.0) < 60.0, "at full strength we'd fall");
+        assert_eq!(after(strength(FAST, || is_by_a_drop(&Bridge, pos(0, 70, 0)))), 70.0 + EYE);
     }
 }

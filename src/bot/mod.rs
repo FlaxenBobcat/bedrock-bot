@@ -633,7 +633,10 @@ impl Bot {
             None => self.turn_head(&mut step, urgent),
         }
         let floating = !self.is_dead.get() && !step.dive && self.in_water();
-        let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, holding: step.sneak, flat: self.is_flat(), slow: step.slow * self.pace() };
+        // Staying alive goes before a safe step.
+        let strength = if urgent { 1.0 } else { self.strength() };
+        let slow = step.slow * self.pace() * strength;
+        let how = Effort { jump: step.jump, sprint: step.sprint, floating, diving: step.dive, holding: step.sneak, flat: self.is_flat(), slow };
         if !self.is_dead.get() && drive.is_none() {
             let p = self.body.borrow_mut().step(&*self.world.borrow(), self.position.get(), step.push, how);
             self.position.set(p);
@@ -643,7 +646,7 @@ impl Bot {
             }
             moved.push_back(Moved { tick: self.tick.get(), push: step.push, how });
         }
-        self.send_input(&step, floating, drive);
+        self.send_input(&step, strength, floating, drive);
     }
 
     /// Staying alive comes first, then whatever we were told to do. But nothing interrupts a jump over a gap, or a move
@@ -673,8 +676,8 @@ impl Bot {
     }
 
     /// Tells the server what we do this tick. Newer servers work out movement themselves, and a player that sends none of
-    /// this is never moved at all, so it goes out every tick, also while we stand still.
-    fn send_input(&self, step: &Step, floating: bool, drive: Option<ride::Drive>) {
+    /// this is never moved at all, so it goes out every tick, also while we stand still. `strength`: how far we push the stick.
+    fn send_input(&self, step: &Step, strength: f64, floating: bool, drive: Option<ride::Drive>) {
         let Look { yaw, pitch } = self.look.get();
         // Which way we push, relative to where we look: left and forward.
         let (sin, cos) = yaw.to_radians().sin_cos();
@@ -711,6 +714,7 @@ impl Bot {
         ];
         let buttons = held.iter().filter(|b| b.1).fold(0u128, |all, b| all | 1 << b.0);
         let (position, delta) = (self.position.get(), self.velocity());
+        let push = if drive.is_none() { (push.0 * strength, push.1 * strength) } else { push };
         self.send(send::input(Input { pitch, yaw, position, push, buttons, tick: self.tick.get() as u64, delta, actions: &step.actions }));
     }
 
