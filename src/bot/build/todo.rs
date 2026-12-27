@@ -81,19 +81,6 @@ pub struct Todo {
     pub unknown: usize,
 }
 
-/// With so many blocks to put down in one section of the map, it may be the map that's wrong.
-pub const BARE: usize = 40;
-
-/// The middles of the sections of the map, 16 blocks wide and high, that lack so many blocks.
-pub fn bare_sections(place: &[(Pos, u16)]) -> Vec<Pos> {
-    let mut lacks: BTreeMap<(i32, i32, i32), usize> = BTreeMap::new();
-    for (p, _) in place {
-        *lacks.entry((p.x >> 4, p.y >> 4, p.z >> 4)).or_default() += 1;
-    }
-    let middle = |s: (i32, i32, i32)| pos((s.0 << 4) + 8, (s.1 << 4) + 8, (s.2 << 4) + 8);
-    lacks.into_iter().filter(|l| l.1 >= BARE).map(|l| middle(l.0)).collect()
-}
-
 /// Holds a plan against what's there.
 pub fn compare(plan: &Blueprint, origin: Pos, at: impl Fn(Pos) -> Option<u16>) -> Todo {
     let whole = Cuboid::new(pos(0, 0, 0), plan.size);
@@ -233,16 +220,6 @@ mod tests {
 
     fn named(name: &str) -> u16 {
         data().block(name).expect("a block").state
-    }
-
-    #[test]
-    fn a_section_that_lacks_a_lot_is_asked_for_again() {
-        let stone = named("cobblestone");
-        // A whole floor on both sides of x 0, and a few blocks far below.
-        let floor = (-16..16).flat_map(|x| (0..16).map(move |z| (pos(x, 5, z), stone)));
-        let few = (0..BARE as i32 - 1).map(|n| (pos(n & 15, -20, n >> 4), stone));
-        assert_eq!(bare_sections(&floor.chain(few).collect::<Vec<_>>()), [pos(-8, 8, 8), pos(8, 8, 8)]);
-        assert!(bare_sections(&[]).is_empty());
     }
 
     #[test]

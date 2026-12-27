@@ -26,6 +26,8 @@ struct Site {
     missing: Vec<(&'static str, Instant)>,
     /// Who is out for which material, and until when that counts.
     errands: Vec<(String, &'static str, Instant)>,
+    /// Pieces we didn't get on with, and until when what's above them comes first.
+    waits: Vec<(usize, Instant)>,
     /// Ground where something of somebody's stands.
     taken: Vec<usize>,
     /// Who does something else for the others just now, and until when nobody needs to look into a job.
@@ -79,6 +81,8 @@ const UNSEEN: usize = 6000;
 const ENOUGH: f64 = 20.0;
 /// So long nobody looks again for what one of us couldn't find.
 const NOT_FOUND: Duration = Duration::from_secs(1200);
+/// So long we leave a piece that we don't get on with, while there's something to build above it.
+const NEXT_TRY: Duration = Duration::from_secs(900);
 /// So many of us go for one material at a time, and for so long that counts.
 const MOST_AFTER_ONE: usize = 3;
 const ON_ERRAND: Duration = Duration::from_secs(900);
@@ -159,7 +163,7 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
     } else {
         let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, ground: p.clear, left: left.get(i).copied().unwrap_or(1), done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
+        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
     share
 }
@@ -179,9 +183,13 @@ impl Site {
         at_it < supply::hands_for(job, self.builders.len(), self.left()) && !self.rests.iter().any(|r| r.0 == job && now < r.1)
     }
 
-    /// The first piece on some ground that isn't done.
-    fn next_on(&self, tile: usize) -> Option<usize> {
-        self.pieces.iter().position(|p| p.tile == tile && !p.done)
+    fn waits(&self, piece: usize, now: Instant) -> bool {
+        self.waits.iter().any(|w| w.0 == piece && now < w.1)
+    }
+
+    /// The first piece on some ground that isn't done, besides those that wait.
+    fn next_on(&self, tile: usize, now: Instant) -> Option<usize> {
+        (0..self.pieces.len()).find(|&i| self.pieces[i].tile == tile && !self.pieces[i].done && !self.waits(i, now))
     }
 
     /// Whether two pieces of ground lie side by side, or are the same one.
@@ -228,7 +236,7 @@ impl Site {
     }
 
     fn choose(&self, name: &str, aside: &[usize], now: Instant) -> Option<usize> {
-        let mut open = (0..self.pieces.len()).filter(|&i| !self.pieces[i].done && !aside.contains(&self.pieces[i].tile));
+        let mut open = (0..self.pieces.len()).filter(|&i| !self.pieces[i].done && !self.waits(i, now) && !aside.contains(&self.pieces[i].tile));
         // On its own a bot goes over all of the ground, layers at a time.
         if self.builders.len() == 1 {
             return open.next();
@@ -236,7 +244,7 @@ impl Site {
         let mut best: Option<((bool, f64), usize)> = None;
         for i in open {
             let tile = self.pieces[i].tile;
-            if self.next_on(tile) != Some(i) || self.is_ahead(tile, now) {
+            if self.next_on(tile, now) != Some(i) || self.is_ahead(tile, now) {
                 continue;
             }
             let all: usize = self.pieces.iter().filter(|p| p.tile == tile && !p.done).map(|p| p.left.max(1)).sum();
@@ -306,6 +314,28 @@ impl Share {
     }
 
     /// What we've found to be left of a piece.
+    /// Which layers of its ground a piece is, counted from 1, and how many there are.
+    pub fn storey(&self, piece: usize) -> (usize, usize) {
+        self.with(|site| {
+            let on_it = |p: &&Piece| p.tile == site.pieces[piece].tile;
+            (site.pieces[..=piece].iter().filter(on_it).count(), site.pieces.iter().filter(on_it).count())
+        })
+    }
+
+    /// There's no getting on with a piece just now, so what's above it is begun meanwhile. Returns whether there is anything.
+    pub fn leave_for_later(&self, piece: usize) -> bool {
+        self.with(|site| {
+            let now = Instant::now();
+            let tile = site.pieces[piece].tile;
+            let is_open = site.pieces.iter().skip(piece + 1).any(|p| p.tile == tile && !p.done);
+            site.waits.retain(|w| w.0 != piece && now < w.1);
+            if is_open {
+                site.waits.push((piece, now + NEXT_TRY));
+            }
+            is_open
+        })
+    }
+
     pub fn note_left(&self, piece: usize, left: usize) {
         self.with(|site| site.pieces[piece].left = left);
     }
@@ -585,6 +615,18 @@ mod tests {
         assert!(!all[0].is_digging());
         all[0].note_missing("mud");
         assert_eq!(all[1].missing(), ["mud"]);
+    }
+
+    #[test]
+    fn what_waits_for_materials_does_not_hold_up_what_is_above() {
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("two storeys".into(), n, &pieces(1), &[])).into();
+        assert_eq!((all[0].choose(&[]), all[0].storey(0), all[0].storey(1)), (Some(0), (1, 2), (2, 2)));
+        assert!(all[0].leave_for_later(0));
+        assert_eq!((all[0].choose(&[]), all[1].choose(&[])), (Some(1), Some(1)), "for everybody");
+        assert!(!all[0].leave_for_later(1), "there's nothing above it");
+        all[0].note_done(1);
+        assert!(!all[0].leave_for_later(0) && !all[0].is_all_done());
+        assert_eq!(all[0].choose(&[]), Some(0));
     }
 
     #[test]

@@ -445,12 +445,18 @@ impl Bot {
                 Left::Ahead => {}
                 Left::ToOthers => aside.push(piece.tile),
                 Left::ToFetchers => {
-                    aside.push(piece.tile);
+                    if !share.leave_for_later(i) {
+                        aside.push(piece.tile);
+                    }
                     got_further = true; // that's no reason to give up
                 }
                 Left::Stuck { better } => {
                     if pieces.len() == 1 {
                         return GiveUp::because(self.what_is_left(&making, piece));
+                    }
+                    if share.leave_for_later(i) {
+                        got_further = true;
+                        continue;
                     }
                     aside.push(piece.tile);
                     stuck = Some(piece);
@@ -501,7 +507,8 @@ impl Bot {
         let mut followed: FxHashSet<Pos> = FxHashSet::default();
         // The rounds in a row that we've stood aside because nothing got better.
         let mut rests = 0;
-        let mut has_asked = false;
+        let (storey, storeys) = share.storey(number);
+        let goes_on = storey < storeys;
         loop {
             // A round that finds nothing to do mustn't go on to the next within the same tick.
             wait(1).await;
@@ -522,16 +529,13 @@ impl Bot {
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
-            if !has_asked {
-                has_asked = true;
-                if self.ask_about_bare(&todo.place).await {
-                    let before = todo.place.len();
-                    todo = self.still_to_do(plan, origin, &making.without, piece);
-                    if todo.place.len() + todo::BARE <= before {
-                        self.log(format!("My map was wrong: {before} blocks to put down here, and after asking the server {}", todo.place.len()));
-                    }
-                    wait(1).await;
-                }
+            // Scaffolding stays for whoever builds above, unless it stands where something else is to be.
+            if goes_on {
+                let props = share::props();
+                let is_planned = |p: Pos| {
+                    plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_some_and(|s| kind_of(s).name != "air")
+                };
+                todo.dig.retain(|&p| is_planned(p) || !props.contains_key(&p) && !self.stands_free(p));
             }
             // When several build, a wall sometimes goes up over a bit of floor that isn't right yet. Nobody can get at it then,
             // and nobody can see it either.
@@ -542,7 +546,7 @@ impl Bot {
             share.note_left(number, wrong);
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
-                if self.tidy(site, plan, tidied).await {
+                if !goes_on && self.tidy(site, plan, tidied).await {
                     continue;
                 }
                 return Ok(Left::Nothing);
@@ -629,7 +633,7 @@ impl Bot {
                 self.tidy(site, plan, tidied).await;
                 return Ok(Left::Stuck { better: fewest < at_first });
             }
-            let which = if making.tiles > 1 { format!(", piece {} of {}", piece.tile + 1, making.tiles) } else { String::new() };
+            let which = if making.tiles > 1 { format!(", storey {storey} of {storeys}, piece {} of {}", piece.tile + 1, making.tiles) } else { String::new() };
             let status = format!("Building {}{which}: {wrong} blocks to go ({parts})", making.name);
             self.now(&*status);
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
@@ -920,19 +924,6 @@ impl Bot {
             until(100, || self.is_mapped(area)).await;
         }
         if self.is_mapped(area) { Ok(()) } else { GiveUp::because("I can't get to the building site") }
-    }
-
-    /// Parts of the map that a busy server didn't send in time look like air. Before we fetch thousands of blocks for what
-    /// may be standing there already, we ask for them again. Returns whether there were any.
-    async fn ask_about_bare(&self, place: &[(Pos, u16)]) -> bool {
-        /// Ticks the server gets to answer.
-        const ANSWER: u32 = 60;
-        let bare = todo::bare_sections(place);
-        bare.iter().for_each(|&p| self.doubt_map(p));
-        if !bare.is_empty() {
-            wait(ANSWER).await;
-        }
-        !bare.is_empty()
     }
 
     /// What a piece of the plan lacks against what's there, without what we leave out.

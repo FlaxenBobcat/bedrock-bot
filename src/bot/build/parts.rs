@@ -16,7 +16,8 @@ const BAND: i32 = 16;
 pub struct Part {
     /// Where blocks are put down.
     pub fill: Cuboid,
-    /// Where blocks in the way are taken out: with the first layers of a piece of ground, everything above them too.
+    /// Where blocks in the way are taken out: with the first layers of a piece of ground, everything above them too. With
+    /// the last ones all of it once more, for the scaffolding that's still there.
     pub clear: Cuboid,
     /// Which piece of ground it's on.
     pub tile: usize,
@@ -43,7 +44,7 @@ pub fn split(size: Pos) -> Vec<Part> {
     for (level, &(y, high)) in bands.iter().enumerate() {
         for (tile, &(x, wide, z, deep)) in tiles.iter().enumerate() {
             let fill = Cuboid::new(pos(x, y, z), pos(wide, high, deep));
-            let clear = if level == 0 { Cuboid::new(pos(x, 0, z), pos(wide, size.y, deep)) } else { fill };
+            let clear = if level == 0 || level + 1 == bands.len() { Cuboid::new(pos(x, 0, z), pos(wide, size.y, deep)) } else { fill };
             parts.push(Part { fill, clear, tile });
         }
     }
@@ -78,7 +79,8 @@ mod tests {
         assert!(parts.iter().all(|p| p.fill.max.x - p.fill.min.x < WIDE && p.fill.max.z - p.fill.min.z < WIDE));
         // All the ground first, a band high, then the next band.
         assert!(parts[..9].iter().all(|p| p.fill.min.y == 0 && p.clear.max.y == 59));
-        assert!(parts[9..].iter().all(|p| p.fill.min.y > 0 && p.clear == p.fill));
+        assert!(parts[9..27].iter().all(|p| p.fill.min.y > 0 && p.clear == p.fill));
+        assert!(parts[27..].iter().all(|p| p.fill.max.y == 59 && p.clear.min.y == 0), "the scaffolding goes at the end");
         // Back and forth: the second row starts where the first ended.
         assert_eq!(parts[3].fill.min.x, parts[2].fill.min.x);
     }
