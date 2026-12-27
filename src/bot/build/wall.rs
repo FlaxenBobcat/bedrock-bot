@@ -1,6 +1,7 @@
 //! Walls of chests beside a building site: six wide and three high, all facing the same way, with an aisle in front to
 //! walk in. Each wall is for one kind of thing. The land is levelled wall by wall, as they're needed.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use super::yard::places;
@@ -22,6 +23,9 @@ pub(super) const HIGH: i32 = 3;
 pub(super) const IN_WALL: i32 = WIDE * HIGH;
 /// Walls behind each other on the way out from the building, with a gap between them to walk through.
 const DEEP: i32 = 3;
+/// Once those are full they go on so far out, and then so far to the sides. The land there isn't looked at beforehand.
+const DEEPEST: i32 = 6;
+const WIDEST: i32 = 7;
 const EACH: i32 = WIDE + 1;
 /// Lines of walls to each side of the one in the middle, and how far apart they are: the wall and its aisle.
 const LINES: i32 = 4;
@@ -42,10 +46,17 @@ const HIGHEST: i32 = 8;
 /// More than this for each column isn't worth levelling.
 const TOO_MUCH: i32 = 4;
 
-/// The walls, from the building outwards.
+/// A wall by how many are between it and the building, and the line it's in: those to one side of the middle are below 0.
+fn wall_at(deep: i32, line: i32) -> i32 {
+    deep * 100 + 50 + line
+}
+
+/// The walls, from the building outwards. The ones on land that was looked at come first.
 pub(super) fn walls() -> Vec<i32> {
     let line = |n: i32| if n % 2 == 1 { n / 2 + 1 } else { -n / 2 };
-    (0..DEEP).flat_map(|deep| (0..=2 * LINES).map(move |n| deep * 100 + LINES + line(n))).collect()
+    let some = |deep: Range<i32>, lines: Range<i32>| deep.flat_map(move |deep| lines.clone().map(move |n| wall_at(deep, line(n))));
+    let (near, all) = (2 * LINES + 1, 2 * WIDEST + 1);
+    some(0..DEEP, 0..near).chain(some(DEEP..DEEPEST, 0..near)).chain(some(0..DEEPEST, near..all)).collect()
 }
 
 /// A place in the yard: so far out from the building, and so far to the side.
@@ -56,7 +67,7 @@ fn at(yard: &Yard, out: i32, side: i32, up: i32) -> Pos {
 
 /// How far out a wall begins, and how far to the side it is.
 fn corner(wall: i32) -> (i32, i32) {
-    (wall / 100 * EACH, (wall % 100 - LINES) * APART)
+    (wall / 100 * EACH, (wall % 100 - 50) * APART)
 }
 
 /// Where a chest of a wall goes: along the bottom first.
@@ -65,8 +76,23 @@ pub(super) fn place_in(yard: &Yard, wall: i32, n: i32) -> Pos {
     at(yard, out + n % WIDE, side, n / WIDE)
 }
 
+/// The other way round: how far out a place is, how far to the side, and how high up.
+fn from(yard: &Yard, p: Pos) -> (i32, i32, i32) {
+    let ([x, y, z], [dx, dz]) = (yard.at, yard.out);
+    let (x, z) = (p.x - x, p.z - z);
+    (x * dx + z * dz, x * dz + z * dx, p.y - y)
+}
+
+/// The wall a chest is in, and which one in it.
+fn number_of(yard: &Yard, p: Pos) -> Option<(i32, i32)> {
+    let (out, side, up) = from(yard, p);
+    let (deep, along, line) = (out.div_euclid(EACH), out.rem_euclid(EACH), side.div_euclid(APART));
+    let is_in = (0..DEEPEST).contains(&deep) && along < WIDE && side % APART == 0 && (-WIDEST..=WIDEST).contains(&line) && (0..HIGH).contains(&up);
+    is_in.then_some((wall_at(deep, line), up * WIDE + along))
+}
+
 pub(super) fn wall_of(yard: &Yard, p: Pos) -> Option<i32> {
-    walls().into_iter().find(|&wall| (0..IN_WALL).any(|n| place_in(yard, wall, n) == p))
+    number_of(yard, p).map(|n| n.0)
 }
 
 /// All columns of a wall, with its aisle and the gap beside it.
@@ -75,16 +101,17 @@ fn ground_of(yard: &Yard, wall: i32) -> impl Iterator<Item = Pos> {
     (0..EACH).flat_map(move |o| (0..APART).map(move |s| at(&yard, out + o, side + s, 0)))
 }
 
-/// Everything the walls take up.
-fn all_ground(yard: &Yard) -> impl Iterator<Item = Pos> {
+/// Everything the walls take up, with so many behind each other and so many lines to each side.
+fn all_ground(yard: &Yard, deep: i32, lines: i32) -> impl Iterator<Item = Pos> {
     let yard = *yard;
-    (0..DEEP * EACH).flat_map(move |o| (-LINES * APART..(LINES + 1) * APART).map(move |s| at(&yard, o, s, 0)))
+    (0..deep * EACH).flat_map(move |o| (-lines * APART..(lines + 1) * APART).map(move |s| at(&yard, o, s, 0)))
 }
 
 impl Yard {
     /// Whether a place is among the walls of chests, or in the air above them.
     fn is_among_walls(&self, p: Pos) -> bool {
-        self.walls && p.y >= self.at[1] - 1 && all_ground(self).any(|g| (g.x, g.z) == (p.x, p.z))
+        let (out, side, up) = from(self, p);
+        self.walls && up >= -1 && (0..DEEPEST * EACH).contains(&out) && (-WIDEST * APART..(WIDEST + 1) * APART).contains(&side)
     }
 
     /// Where to stand for a chest in a wall: in the aisle, right in front of it.
@@ -109,8 +136,7 @@ impl Bot {
     /// The chest in a wall that one joins into a double one. They're put down from one end on, so it's always the same two.
     pub(in crate::bot) fn mate_in_wall(&self, chest: Pos) -> Option<Pos> {
         let yard = self.yard_near().filter(|y| y.walls)?;
-        let wall = wall_of(&yard, chest)?;
-        let n = (0..IN_WALL).find(|&n| place_in(&yard, wall, n) == chest)?;
+        let (wall, n) = number_of(&yard, chest)?;
         Some(place_in(&yard, wall, n ^ 1))
     }
 
@@ -128,7 +154,7 @@ impl Bot {
         let mut best: Option<(i32, Yard)> = None;
         for mut yard in all.into_iter().take(PLACES) {
             wait(1).await;
-            let columns: Vec<Pos> = all_ground(&yard).step_by(STEP).collect();
+            let columns: Vec<Pos> = all_ground(&yard, DEEP, LINES).step_by(STEP).collect();
             if columns.iter().any(|&p| self.is_in_building(pos(p.x, here.y, p.z)) || !self.may_go(pos(p.x, here.y, p.z))) {
                 continue;
             }
@@ -253,21 +279,23 @@ mod tests {
         for out in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
             let yard = Yard { at: [10, 64, -5], out, walls: true };
             let chests: HashSet<Pos> = walls().into_iter().flat_map(|w| (0..IN_WALL).map(move |n| place_in(&yard, w, n))).collect();
-            assert_eq!(chests.len(), 486, "room for a dig of 700,000 blocks");
+            assert_eq!(chests.len(), 1620, "room for a dig of 2,700,000 blocks");
+            // Those of an older site, which had no others, are still the first.
+            assert!(walls()[..27].iter().all(|&w| corner(w).0 < DEEP * EACH && corner(w).1.abs() <= LINES * APART));
             for wall in walls() {
                 for n in 0..IN_WALL {
                     let p = place_in(&yard, wall, n);
-                    assert_eq!(wall_of(&yard, p), Some(wall));
+                    assert_eq!(number_of(&yard, p), Some((wall, n)));
                     let (mate, apart) = (place_in(&yard, wall, n ^ 1), |a: Pos, b: Pos| (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs());
                     assert_eq!(apart(p, mate), 1);
                     let front = yard.front_of(p);
-                    let stands: Vec<Pos> = all_ground(&yard).filter(|&f| (front.reached)(f)).collect();
+                    let stands: Vec<Pos> = all_ground(&yard, DEEPEST, WIDEST).filter(|&f| (front.reached)(f)).collect();
                     assert!(stands.len() >= 4 && stands.iter().all(|f| !chests.contains(f)), "{p:?}: {stands:?}");
                     assert!(yard.is_among_walls(p));
                 }
             }
             let ground: HashSet<Pos> = walls().into_iter().flat_map(|w| ground_of(&yard, w)).collect();
-            assert_eq!(ground, all_ground(&yard).collect());
+            assert_eq!(ground, all_ground(&yard, DEEPEST, WIDEST).collect());
         }
     }
 }
