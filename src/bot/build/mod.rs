@@ -206,9 +206,11 @@ fn will_do(have: i32, needed: i32, is_exact: bool) -> bool {
     have >= needed || have > 0 && !is_exact
 }
 
-/// Which layer of a dig a block is in. As high as we can dig a whole face of while standing on its floor.
+/// How high a layer of a dig is: as high as we can dig a whole face of while standing on its floor.
+const LAYER: i32 = 3;
+
+/// Which layer of a dig a block is in.
 fn layer(p: Pos) -> i32 {
-    const LAYER: i32 = 3;
     p.y.div_euclid(LAYER)
 }
 
