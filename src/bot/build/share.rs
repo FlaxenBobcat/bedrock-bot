@@ -4,6 +4,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use rustc_hash::FxHashMap;
+
 use super::parts::Part;
 use super::supply::{self, Job};
 use crate::game::cuboid::Cuboid;
@@ -58,6 +60,16 @@ const LOOKS: u32 = 8;
 /// Ground this many layers deeper than what's beside it no longer waits: somebody dug a pit there before, and it would
 /// take hours to come level with it.
 const FAR_BELOW: i32 = 5;
+/// Ground may be so many layers deeper than what's beside it. With none at all, most of a crowd stood on the one piece that
+/// was last with its layer.
+const STAIR: i32 = 1;
+/// The same once the higher ground has all the hands it can use, or little of its layer is left. Over a cave that's hard to
+/// get at.
+const STAIRS: i32 = 3;
+/// That's less than one part in so many of a layer.
+const LITTLE: usize = 4;
+/// With fewer blocks of a layer than this for each, they're enough.
+const FOR_EACH: usize = 100;
 /// Counts for the ground that nobody has looked at yet. Its layers aren't known, only how much there is in all of them.
 const UNSEEN: usize = 6000;
 /// Digging with this many blocks for each of us comes before all building.
@@ -69,6 +81,29 @@ impl Dig {
     fn is_held_up(&self, now: Instant) -> bool {
         self.looks >= LOOKS && now.saturating_duration_since(self.since) >= HELD_UP
     }
+}
+
+/// The blocks that any of us put down, and when. To the others they're in the way of the plan like the rock is, but they
+/// aren't a reason to climb back up.
+static PROPS: Mutex<Vec<(Pos, Instant)>> = Mutex::new(Vec::new());
+const MOST_PROPS: usize = 12_000;
+/// For so long whoever put it there may still be standing on it, or on the way over it.
+const IN_USE: Duration = Duration::from_secs(60);
+
+pub fn note_prop(p: Pos) {
+    let mut props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
+    props.retain(|q| q.0 != p);
+    if props.len() >= MOST_PROPS {
+        props.remove(0);
+    }
+    props.push((p, Instant::now()));
+}
+
+/// Our blocks, and whether each may go again.
+pub fn props() -> FxHashMap<Pos, bool> {
+    let now = Instant::now();
+    let props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
+    props.iter().map(|&(p, since)| (p, now.saturating_duration_since(since) >= IN_USE)).collect()
 }
 
 static AT_WORK: Mutex<Vec<Site>> = Mutex::new(Vec::new());
@@ -132,8 +167,16 @@ impl Site {
         ground(tile).zip(ground(other)).is_some_and(meets)
     }
 
-    /// The layer to dig at on some ground: the highest that's open there or right beside it. So a pit goes down all together,
-    /// or it'd be full of shafts that nobody gets out of. None: everything may go.
+    /// How many blocks there are in a whole layer of some ground.
+    fn whole_layer(&self, tile: usize) -> usize {
+        self.pieces.iter().find(|p| p.tile == tile).map_or(0, |p| {
+            let (min, max) = (p.ground.min, p.ground.max);
+            ((max.x - min.x + 1) * (max.z - min.z + 1) * super::LAYER) as usize
+        })
+    }
+
+    /// The layer to dig at on some ground: the highest that's open there, but not much below what's right beside it. So a pit
+    /// goes down all together, or it'd be full of shafts that nobody gets out of. None: everything may go.
     fn floor(&self, tile: usize, now: Instant) -> Option<i32> {
         // On its own a bot would only be walking to and fro.
         if self.builders.len() < 2 {
@@ -141,7 +184,14 @@ impl Site {
         }
         let ours = self.digs.iter().find(|d| d.tile == tile).and_then(|d| d.top).map(|t| t.0);
         let is_near = |top: &i32| ours.is_none_or(|ours| top - ours < FAR_BELOW);
-        self.digs.iter().filter(|d| !d.is_held_up(now) && self.is_beside(tile, d.tile)).filter_map(|d| d.top).map(|t| t.0).filter(is_near).max()
+        let going = |d: &&Dig| !d.is_held_up(now);
+        let here = self.digs.iter().filter(going).find(|d| d.tile == tile).and_then(|d| d.top).map(|t| t.0);
+        let beside = self.digs.iter().filter(going).filter(|d| d.tile != tile && self.is_beside(tile, d.tile));
+        let holds = |(tile, (top, left)): (usize, (i32, usize))| {
+            let hands = self.builders.iter().filter(|b| b.1 == Some(tile)).count();
+            top - if left < hands * FOR_EACH || left * LITTLE < self.whole_layer(tile) { STAIRS } else { STAIR }
+        };
+        here.max(beside.filter_map(|d| Some((d.tile, d.top?))).filter(|d| is_near(&d.1.0)).map(holds).max())
     }
 
     /// Whether there's nothing to do on some ground until the others are as deep.
@@ -446,6 +496,15 @@ mod tests {
     }
 
     #[test]
+    fn what_we_put_down_stays_for_a_while() {
+        let p = pos(-7, 300, 12345);
+        note_prop(p);
+        note_prop(p);
+        assert_eq!(props().get(&p), Some(&false));
+        assert_eq!(props().get(&pos(-7, 301, 12345)), None);
+    }
+
+    #[test]
     fn digging_comes_before_building() {
         let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("first the hole".into(), n, &pieces(3), &[5000; 6])).into();
         all[0].note_dig(0, None, None);
@@ -493,19 +552,20 @@ mod tests {
         let all: Vec<Share> = ["Ann", "Bob"].iter().map(|n| join("pit".into(), n, &pieces(3), &[])).collect();
         let ann = &all[0];
         assert_eq!(ann.note_dig(0, Some((20, 500)), Some(3)), (Some(20), false));
-        assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(20), true), "it's a layer ahead");
+        assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(19), false), "like a stair");
+        assert_eq!(ann.note_dig(1, Some((18, 900)), Some(3)), (Some(19), true), "it's too far ahead");
         assert!(ann.is_any_ahead());
         assert_eq!(ann.choose(&[2]), Some(0), "and nobody else goes there");
         assert_eq!(ann.note_dig(0, Some((19, 400)), Some(3)), (Some(19), false));
         assert_eq!(ann.choose(&[2]), Some(1), "now most is left there");
         // Only a few blocks are left higher up, and there's more below.
-        assert_eq!(ann.note_dig(0, None, Some(3)), (Some(19), true));
-        assert_eq!(ann.note_dig(0, None, None), (Some(19), false), "with nothing to dig there's building to do");
+        assert_eq!(ann.note_dig(0, None, Some(3)), (Some(17), true));
+        assert_eq!(ann.note_dig(0, None, None), (Some(17), false), "with nothing to dig there's building to do");
         // Finished ground is off the list, however it was when we last looked.
         ann.note_dig(2, Some((20, 90)), Some(3));
-        assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(20), true));
+        assert_eq!(ann.note_dig(1, Some((18, 900)), Some(3)), (Some(19), true));
         ann.note_done(2);
-        assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(19), false));
+        assert_eq!(ann.note_dig(1, Some((18, 900)), Some(3)), (Some(18), false));
     }
 
     #[test]
@@ -517,9 +577,18 @@ mod tests {
         let row: Vec<Part> = (0..3).map(part).collect();
         let (one, _two) = (join("row".into(), "Ann", &row, &[]), join("row".into(), "Bob", &row, &[]));
         one.note_dig(0, Some((9, 100)), Some(0));
-        assert_eq!(one.note_dig(1, Some((8, 100)), Some(0)), (Some(9), true));
-        assert_eq!(one.note_dig(2, Some((8, 100)), Some(0)), (Some(8), false), "that's two pieces away");
-        assert_eq!(one.note_dig(2, Some((7, 100)), Some(0)), (Some(8), true));
+        assert_eq!(one.note_dig(1, Some((7, 100)), Some(0)), (Some(8), true));
+        assert_eq!(one.note_dig(2, Some((7, 100)), Some(0)), (Some(7), false), "that's two pieces away");
+        assert_eq!(one.note_dig(2, Some((5, 100)), Some(0)), (Some(6), true));
+        // The last of a layer, as over a cave.
+        one.note_dig(0, Some((9, 70)), Some(0));
+        assert_eq!(one.note_dig(1, Some((6, 100)), Some(0)), (Some(6), false));
+        assert_eq!(one.note_dig(1, Some((5, 100)), Some(0)), (Some(6), true));
+        // Or two are at it, and that's enough for what there is.
+        one.note_dig(0, Some((9, 150)), Some(0));
+        assert_eq!(one.note_dig(1, Some((6, 100)), Some(0)), (Some(8), true));
+        one.with(|site| site.builders.iter_mut().for_each(|b| b.1 = Some(0)));
+        assert_eq!(one.note_dig(1, Some((6, 100)), Some(0)), (Some(6), false));
     }
 
     #[test]
@@ -527,9 +596,9 @@ mod tests {
         let one = join("an old pit".into(), "One", &pieces(3), &[]);
         let _two = join("an old pit".into(), "Two", &pieces(3), &[]);
         one.note_dig(0, Some((20, 100)), Some(0));
-        assert_eq!(one.note_dig(1, Some((16, 100)), Some(0)), (Some(20), true), "that will soon be level");
+        assert_eq!(one.note_dig(1, Some((16, 100)), Some(0)), (Some(19), true), "that will soon be level");
         assert_eq!(one.note_dig(1, Some((15, 100)), Some(0)), (Some(15), false));
-        assert_eq!(one.note_dig(2, Some((14, 100)), Some(0)), (Some(15), true), "it still keeps level with the rest of the pit");
+        assert_eq!(one.note_dig(2, Some((13, 100)), Some(0)), (Some(14), true), "it still keeps level with the rest of the pit");
         assert_eq!(one.note_dig(0, Some((19, 100)), Some(0)), (Some(19), false), "and the high ground goes down as before");
     }
 
@@ -540,11 +609,11 @@ mod tests {
         let note = |tile, top, after| one.with(|s| s.note_dig(tile, Some(top), Some(0), start + Duration::from_secs(after)));
         note(0, (9, 100), 0);
         (1..=LOOKS).for_each(|i| _ = note(0, (9, 100), 5 * u64::from(i)));
-        assert_eq!(note(1, (8, 700), 44), (Some(9), true));
-        assert_eq!(note(1, (8, 700), 46), (Some(8), false));
+        assert_eq!(note(1, (7, 700), 44), (Some(8), true));
+        assert_eq!(note(1, (7, 700), 46), (Some(7), false));
         assert_eq!(note(0, (9, 90), 47), (Some(9), false), "until it does");
         // Where nobody has been for a while it's just waiting for somebody to come.
-        assert_eq!(note(1, (8, 700), 500), (Some(9), true));
+        assert_eq!(note(1, (7, 700), 500), (Some(8), true));
     }
 
     #[test]

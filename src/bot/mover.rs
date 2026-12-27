@@ -1141,6 +1141,7 @@ impl Bot {
         self.work.watch.changed(place.at, self.block_name(place.at), self.tick.get());
         self.click_beside(place.on, place.side);
         self.life.own.borrow_mut().insert(place.at);
+        super::build::share::note_prop(place.at);
     }
 }
 
