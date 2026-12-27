@@ -95,7 +95,7 @@ impl Vain {
 }
 
 /// Nothing that's finished is broken any more once this is dropped.
-struct Shut<'a>(&'a Bot);
+pub(super) struct Shut<'a>(&'a Bot);
 
 impl Drop for Shut<'_> {
     fn drop(&mut self) {
@@ -148,12 +148,22 @@ impl Bot {
                     // While others build, a room may be closed around us. The hole we make in it is built up again.
                     if self.work.opens.borrow().is_some() && self.is_in_building(self.feet()) {
                         self.log("I'm walled in here, so I break through");
-                        let can_break = |_, state| (kind_of(state).solid && !opens(kind_of(state).name)).then_some(BREAK_OUT);
-                        self.work.breaks.replace(Some(Rc::new(can_break)));
+                        self.may_break_out();
                     }
                 }
             }
         }
+    }
+
+    fn may_break_out(&self) {
+        let can_break = |_, state| (kind_of(state).solid && !opens(kind_of(state).name)).then_some(BREAK_OUT);
+        self.work.breaks.replace(Some(Rc::new(can_break)));
+    }
+
+    /// Ways may go through what's built until the result is dropped, where they'd be much longer otherwise.
+    pub(super) fn break_through(&self) -> Shut<'_> {
+        self.may_break_out();
+        Shut(self)
     }
 
     /// The same for a small errand: it isn't worth thinking about for long.

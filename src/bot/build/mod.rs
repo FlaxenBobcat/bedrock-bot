@@ -66,6 +66,8 @@ const FEWEST_STACKS: u32 = 3;
 const ROOM_FOR_A_TRIP: usize = 18;
 /// Dirt to climb about on, for anything taller than we can reach from the ground.
 const SCAFFOLD: i32 = 24;
+/// The same at a big site, where it stays until the end.
+const SCAFFOLD_THERE: i32 = 64;
 /// The same for something only a little too tall.
 const FEW: i32 = 4;
 /// Rows of dirt put up to hold floating blocks, in one round.
@@ -79,7 +81,11 @@ const SPOTS_PER_TICK: usize = 200;
 
 /// Blocks in a row that we can't get at before we look at the whole site again, and the ticks we leave those alone.
 const MOST_MISSED: u32 = 8;
+/// The same for our own scaffolding.
+const OUT_OF_REACH: u32 = 3;
 const NOT_AGAIN: i64 = 2400;
+/// So few blocks left of a piece aren't worth long ways round.
+const FEW_LEFT: usize = 40;
 /// Pieces of a wide building that one of us looks over before going on.
 const MOST_LOOKED_AT: usize = 20;
 /// With more than this to put down, a block in the way that we can't get at isn't worth much time.
@@ -488,6 +494,13 @@ impl Bot {
                     if pieces.len() == 1 {
                         return GiveUp::because(self.what_is_left(&making, piece));
                     }
+                    // Somebody else gets on with it.
+                    if share.is_moving(i) {
+                        aside.push(i);
+                        got_further = true;
+                        continue;
+                    }
+                    self.log(format!("Left for later: {}", self.what_is_left(&making, piece)));
                     if share.leave_for_later(i) {
                         got_further = true;
                         continue;
@@ -553,7 +566,8 @@ impl Bot {
                 return Ok(Left::Nothing);
             }
             if share.is_spare() {
-                self.tidy(site, plan, tidied, false).await;
+                // Whoever stays here takes our scaffolding away too. The next layers are waiting for us.
+                self.note_temps(site, plan);
                 return Ok(Left::Ahead);
             }
             let went = {
@@ -588,8 +602,9 @@ impl Bot {
                 let layers = Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) };
                 todo.dig.retain(|&p| layers.contains(p));
             }
-            // Scaffolding stays for whoever builds above, unless it stands where something else is to be.
-            if goes_on {
+            // Scaffolding stays until everything is built, unless it stands where something else is to be.
+            let is_last_of_all = !goes_on && todo.place.is_empty() && !share.is_building_apart_from(number);
+            if !is_last_of_all {
                 let props = share::props();
                 let is_planned = |p: Pos| {
                     plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_some_and(|s| kind_of(s).name != "air")
@@ -608,6 +623,14 @@ impl Bot {
             let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !is_prop(p)).collect();
             let (to_place, loose) = (todo.place.len(), todo.dig.len() - rock.len());
             share.note_left(number, wrong.saturating_sub(loose));
+            share.note_loose(number, if is_last_of_all { loose } else { 0 });
+            if wrong == 0 && !goes_on && !is_last_of_all && making.tiles > 1 {
+                share.note_left(number, 0);
+                if share.is_building_apart_from(number) {
+                    return Ok(Left::ToOthers);
+                }
+                continue;
+            }
             if wrong == 0 {
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
                 if !goes_on && self.tidy(site, plan, tidied, true).await {
@@ -705,6 +728,9 @@ impl Bot {
                 return Ok(Left::Stuck { better: fewest < at_first });
             }
             let which = if making.tiles > 1 { format!(", layers {} to {}, piece {} of {}", piece.fill.min.y + 1, piece.fill.max.y + 1, piece.tile + 1, making.tiles) } else { String::new() };
+            // The last of it may be behind walls and floors that are done. We go in by the shortest way, and what we break for
+            // that is put back like anything else that's missing.
+            let _shut = (making.tiles > 1 && wrong <= FEW_LEFT && !share.is_digging()).then(|| self.break_through());
             let status = format!("Building {}{which}: {wrong} blocks to go ({parts})", making.name);
             self.now(&*status);
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
@@ -789,6 +815,7 @@ impl Bot {
             }
             let is_left_to_others = self.fetch_materials(&todo.place, area, making, site, Some(share)).await;
             self.go_to_site(area).await?;
+            self.now(&*status);
             let next = self.next_to_place(&todo.place, making, strips == 1);
             // The rest is fetched once there's nothing left to dig.
             if next.is_empty() && share.is_digging() && share.is_work_beside(piece.tile) {
@@ -1046,7 +1073,15 @@ impl Bot {
         // Our own scaffolding stays until the end. Some blocks can't be broken at all.
         // Water and lava can't be dug away, and neither can blocks like bedrock.
         let can_go = |k: &Kind| !k.water && !k.lava && k.block.hardness.is_some_and(|h| h >= 0.0);
-        todo.dig.retain(|&p| !(own.contains(&p) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
+        // A ladder that none of us put up is somebody's way in, and ours too. So what it hangs on stays as well.
+        let props = share::props();
+        let is_ladder = |p: Pos| self.block_name(p) == "ladder" && !props.contains_key(&p) && !own.contains(&p);
+        let hangs_there = |p: Pos, side: u8| {
+            let q = beyond(p, side);
+            is_ladder(q) && self.state_at(q).is_some_and(|s| data().property(s, "facing_direction").and_then(|v| v.as_u64()) == Some(side.into()))
+        };
+        let is_somebodys = |p: Pos| is_ladder(p) || (2..6).any(|side| hangs_there(p, side));
+        todo.dig.retain(|&p| !((own.contains(&p) || is_somebodys(p)) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
         todo
     }
 
@@ -1197,12 +1232,32 @@ impl Bot {
         without.len() > before
     }
 
-    /// What the lowest cells take, as much as we fetch in one go, and some dirt to climb about on.
+    /// The blocks to get about on at a big site: those we have most of apart from what we're about to build with, or else
+    /// those there are most of in the chests by the site.
+    fn to_climb_on(&self, batch: &[(Token, i32)]) -> Token {
+        const GOOD: [Token; 3] = ["cobblestone", "cobbled_deepslate", "dirt"];
+        let to_spare = |item: Token| self.count(item) - batch.iter().find(|t| t.0 == item).map_or(0, |t| t.1);
+        let most = |have: &dyn Fn(Token) -> i32| GOOD.into_iter().rev().map(|item| (have(item), item)).max_by_key(|h| h.0).filter(|h| h.0 > 0);
+        if let Some((_, item)) = most(&to_spare).filter(|h| h.0 >= SCAFFOLD_THERE / 2) {
+            return item;
+        }
+        let stock = self.site_stock();
+        most(&|item| stock.iter().find(|s| s.0 == item).map_or(0, |s| s.1)).or_else(|| most(&to_spare)).map_or("dirt", |h| h.1)
+    }
+
+    /// What the lowest cells take, as much as we fetch in one go, and some blocks to climb about on.
     fn next_batch(&self, place: &[(Pos, u16)], area: Cuboid, making: &Making<'_>) -> Vec<(Token, i32)> {
         let mut batch = todo::batch(place, |item| u32::from(stack_size(item)), making.stacks);
         batch.retain(|c| !making.without.contains(c.0));
         let has_dirt = self.world.borrow().dimension == 0; // elsewhere it uses whatever blocks it carries
-        if has_dirt && area.max.y - area.min.y > 2 && !batch.iter().any(|t| t.0 == "dirt") {
+        if has_dirt && making.tiles > 1 {
+            // On a big site what we climb on stays there until the end, and the chests are full of rock.
+            let climbed_on = self.to_climb_on(&batch);
+            match batch.iter_mut().find(|t| t.0 == climbed_on) {
+                Some(t) => t.1 += SCAFFOLD_THERE,
+                None => batch.push((climbed_on, SCAFFOLD_THERE)),
+            }
+        } else if has_dirt && area.max.y - area.min.y > 2 && !batch.iter().any(|t| t.0 == "dirt") {
             batch.push(("dirt", SCAFFOLD));
         } else if has_dirt && area.max.y - area.min.y == 2 && !batch.iter().any(|t| t.0 == "dirt") && !self.has_pickaxe() {
             // Its top is just too high to click from the ground, and rock we stand on is lost when it's dug by hand.
@@ -1223,9 +1278,9 @@ impl Bot {
         share: Option<&share::Share>,
     ) -> bool {
         let batch = self.next_batch(place, area, making);
-        // Dirt that's only for climbing isn't fetched again for every block of it we've used.
+        // What's only for climbing isn't fetched again for every block of it we've used.
         let is_built_with = |item: &str| place.iter().any(|c| todo::needs(c.1).is_some_and(|n| n.0 == item));
-        let is_enough = |&(item, n): &(Token, i32)| self.count(item) >= if item == "dirt" && !is_built_with(item) { n / 2 } else { n };
+        let is_enough = |&(item, n): &(Token, i32)| self.count(item) >= if is_filler(item) && !is_built_with(item) { n / 2 } else { n };
         let targets: Vec<(Token, i32)> = batch.iter().copied().filter(|c| !is_enough(c)).collect();
         self.work.needed.replace(batch);
         if targets.is_empty() {
@@ -1250,6 +1305,10 @@ impl Bot {
         let mut errand = None;
         if let Some(share) = share {
             targets.retain(|&(item, n)| self.count(item) < n);
+            // There's no need to go far for something to climb on.
+            if self.filler_count() > 0 {
+                targets.retain(|t| !is_filler(t.0) || is_built_with(t.0));
+            }
             // Somebody may have looked for it since we began here.
             let missing = share.missing();
             making.without.extend(targets.iter().map(|t| t.0).filter(|item| missing.contains(item) && self.count(item) == 0));
@@ -1257,7 +1316,12 @@ impl Bot {
             if targets.is_empty() {
                 return false;
             }
-            let ours = errand.insert(share.go_for(targets.iter().map(|t| t.0)));
+            // What has to be found for it is what the others may be after as well.
+            let made_from = |t: &(Token, i32)| {
+                let plan = self.plan_for(&[*t], &Blocked::default()).unwrap_or_default();
+                plan.iter().filter(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. })).map(|s| s.token).collect()
+            };
+            let ours = errand.insert(share.go_for(targets.iter().map(|t| (t.0, made_from(t)))));
             targets.retain(|t| ours.items.contains(&t.0));
             if targets.is_empty() {
                 return true;
@@ -2128,6 +2192,10 @@ impl Bot {
     /// Takes our scaffolding within a box away, from the top down. Returns whether any of it went. `is_last`: the ladders
     /// go too, whoever put them up, as nobody needs them any more.
     async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint, within: Cuboid, is_last: bool) -> bool {
+        if share::is_building(&self.life.settings.username) {
+            self.note_temps(site, plan);
+            return false;
+        }
         let mut temps = self.scaffolding(site.area(), plan);
         const ACROSS: u32 = 60;
         if is_last {
@@ -2141,14 +2209,20 @@ impl Bot {
             self.now("Taking away my scaffolding");
             temps.sort_unstable_by_key(|p| (Reverse(p.y), p.x, p.z));
             let also: FxHashSet<Pos> = temps.iter().copied().collect();
-            let mut patience = ACROSS;
+            let (mut patience, mut missed) = (ACROSS, 0);
             for p in temps {
+                // With this much out of reach we'd only be looking for ways to the rest. It goes later, or somebody else takes it.
+                if !is_last && (missed >= OUT_OF_REACH || share::is_spare(&self.life.settings.username)) {
+                    break;
+                }
                 // The others walk over it too. If they don't get off it soon, it stays for the next time.
                 if !until(patience, || !self.carries_others(p)).await {
                     patience = 0;
                     continue;
                 }
-                went |= self.dig_cell(p, &also).await;
+                let is_gone = self.dig_cell(p, &also).await;
+                missed = if is_gone { 0 } else { missed + 1 };
+                went |= is_gone;
                 // What we couldn't get at counts as a block in the way from now on, or it would be forgotten in there.
                 self.life.own.borrow_mut().remove(&p);
             }

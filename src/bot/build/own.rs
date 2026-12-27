@@ -53,7 +53,8 @@ impl Bot {
     /// Takes back the blocks around us that we've put down for ourselves, once we're done with them. `next`: what we're
     /// about to see to, if we aren't leaving.
     pub(super) async fn take_back(self: &Rc<Self>, next: Option<Pos>) {
-        if self.work.steps.borrow().is_empty() {
+        // On a big site all of that goes at the end, or it takes up a good part of the time.
+        if self.work.steps.borrow().is_empty() || super::share::is_building(&self.life.settings.username) {
             return;
         }
         let here = self.feet();
