@@ -79,6 +79,8 @@ const SPOTS_PER_TICK: usize = 200;
 
 /// Blocks in a row that we can't get at before we look at the whole site again, and the ticks we leave those alone.
 const MOST_MISSED: u32 = 8;
+/// The same for our own scaffolding.
+const OUT_OF_REACH: u32 = 3;
 const NOT_AGAIN: i64 = 2400;
 /// Pieces of a wide building that one of us looks over before going on.
 const MOST_LOOKED_AT: usize = 20;
@@ -559,7 +561,8 @@ impl Bot {
                 return Ok(Left::Nothing);
             }
             if share.is_spare() {
-                self.tidy(site, plan, tidied, false).await;
+                // Whoever stays here takes our scaffolding away too. The next layers are waiting for us.
+                self.note_temps(site, plan);
                 return Ok(Left::Ahead);
             }
             let went = {
@@ -2147,14 +2150,20 @@ impl Bot {
             self.now("Taking away my scaffolding");
             temps.sort_unstable_by_key(|p| (Reverse(p.y), p.x, p.z));
             let also: FxHashSet<Pos> = temps.iter().copied().collect();
-            let mut patience = ACROSS;
+            let (mut patience, mut missed) = (ACROSS, 0);
             for p in temps {
+                // With this much out of reach we'd only be looking for ways to the rest. It goes later, or somebody else takes it.
+                if !is_last && (missed >= OUT_OF_REACH || share::is_spare(&self.life.settings.username)) {
+                    break;
+                }
                 // The others walk over it too. If they don't get off it soon, it stays for the next time.
                 if !until(patience, || !self.carries_others(p)).await {
                     patience = 0;
                     continue;
                 }
-                went |= self.dig_cell(p, &also).await;
+                let is_gone = self.dig_cell(p, &also).await;
+                missed = if is_gone { 0 } else { missed + 1 };
+                went |= is_gone;
                 // What we couldn't get at counts as a block in the way from now on, or it would be forgotten in there.
                 self.life.own.borrow_mut().remove(&p);
             }
