@@ -29,6 +29,7 @@ use super::buildings::Building;
 use super::craft::stack_size;
 use super::gather::Parts;
 use super::hands::{PLACE_SLOT, REACH, beyond};
+use super::mover::underfoot;
 use super::planner::{Act, Blocked, Token};
 use super::script::{Step, turn, until, wait};
 use super::travel::apart;
@@ -252,6 +253,18 @@ fn are_all_props(cells: &[Pos]) -> bool {
 fn is_theirs(at: Vec3, me: Vec3, others: &[Vec3]) -> bool {
     let ours = distance(me, at);
     others.iter().any(|&other| distance(other, at) < ours)
+}
+
+/// Whether we'd fall further than one block without `p`. `held_by`: the cells under all of our body, as at an edge what
+/// holds us isn't under the middle of it.
+fn drops_without(p: Pos, held_by: &[Pos], is_solid: impl Fn(Pos) -> bool) -> bool {
+    held_by.contains(&p) && !held_by.iter().any(|&q| q != p && is_solid(q) || is_solid(pos(q.x, q.y - 1, q.z)))
+}
+
+/// Whether someone with their eyes here stands on a block, or is about to walk over it.
+fn is_crossing(eyes: Vec3, p: Pos) -> bool {
+    const NEAR: f64 = 4.0;
+    flat(eyes, middle(p)) < NEAR && (0.4..2.6).contains(&(eyes.y - EYE - f64::from(p.y)))
 }
 
 /// Whether whoever was nearer to a drop isn't coming for it: their bag may be full, or they're only passing by. `age`: the
@@ -1156,7 +1169,12 @@ impl Bot {
         let in_reach = |p: Pos| {
             let is_next = props.get(&p).copied().unwrap_or_else(|| top.is_none_or(|top| layer(p) >= top));
             let is_close = !is_afloat && !held.contains(&p) && is_next && self.distance_to(p) <= REACH - 0.4;
-            is_close && !is_theirs(middle(p), me, &others) && self.trouble_with(p) == Trouble::None && self.keeps_footing(self.feet(), p) && self.view(p).is_ok()
+            is_close
+                && !is_theirs(middle(p), me, &others)
+                && self.trouble_with(p) == Trouble::None
+                && self.stays_up_without(p)
+                && !(props.contains_key(&p) && self.carries_others(p))
+                && self.view(p).is_ok()
         };
         let best = |only_reachable: bool| {
             let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
@@ -1312,6 +1330,17 @@ impl Bot {
         p != pos(feet.x, feet.y - 1, feet.z) || self.is_solid(pos(p.x, p.y - 1, p.z))
     }
 
+    /// The same from where we are now.
+    fn stays_up_without(&self, p: Pos) -> bool {
+        let held_by: Vec<Pos> = underfoot(self.position.get()).collect();
+        self.keeps_footing(self.feet(), p) && !drops_without(p, &held_by, |q| self.is_solid(q))
+    }
+
+    /// Whether a block with nothing under it is one that somebody else is walking over.
+    fn carries_others(&self, p: Pos) -> bool {
+        !self.is_solid(pos(p.x, p.y - 1, p.z)) && self.players.borrow().iter().any(|o| !o.gone && is_crossing(o.pos, p))
+    }
+
     /// Fills the lava and the standing water that touch a block, before that block goes and it runs out over us. What's in
     /// the way of the plan is dug out again later. Returns whether there's no lava left.
     async fn shut_out(self: &Rc<Self>, p: Pos) -> bool {
@@ -1376,7 +1405,7 @@ impl Bot {
         if self.block_name(p) == "air" {
             return true;
         }
-        let is_in_reach = self.distance_to(p) <= REACH && self.view(p).is_ok() && self.keeps_footing(self.feet(), p);
+        let is_in_reach = self.distance_to(p) <= REACH && self.view(p).is_ok() && self.stays_up_without(p);
         if self.digs_slowly() || !is_in_reach {
             let bot = self.clone();
             let good = move |f: Pos| {
@@ -1797,13 +1826,20 @@ impl Bot {
     /// Takes our scaffolding within a box away, from the top down. Returns whether any of it went.
     async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint, within: Cuboid) -> bool {
         let mut temps = self.scaffolding(site.area(), plan);
+        const ACROSS: u32 = 60;
         temps.retain(|&p| within.contains(p) && self.block_name(p) != "air");
         let mut went = false;
         if !temps.is_empty() {
             self.now("Taking away my scaffolding");
             temps.sort_unstable_by_key(|p| (Reverse(p.y), p.x, p.z));
             let also: FxHashSet<Pos> = temps.iter().copied().collect();
+            let mut patience = ACROSS;
             for p in temps {
+                // The others walk over it too. If they don't get off it soon, it stays for the next time.
+                if !until(patience, || !self.carries_others(p)).await {
+                    patience = 0;
+                    continue;
+                }
                 went |= self.dig_cell(p, &also).await;
                 // What we couldn't get at counts as a block in the way from now on, or it would be forgotten in there.
                 self.life.own.borrow_mut().remove(&p);
@@ -1825,6 +1861,26 @@ mod tests {
         let many: Vec<(&str, u32)> = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].into_iter().map(|n| (n, 1)).collect();
         assert!(list(many).ends_with(", 1 h, 2 more kinds"));
         assert_eq!(list([]), "nothing");
+    }
+
+    #[test]
+    fn at_an_edge_the_block_that_holds_us_stays() {
+        // Our middle is past the edge of the block at 0, 64, 0, with nothing under it.
+        let held_by: Vec<Pos> = underfoot(vec3(1.2, 65.0 + EYE, 0.5)).collect();
+        let edge = pos(0, 64, 0);
+        assert!(held_by.contains(&edge));
+        assert!(drops_without(edge, &held_by, |q| q == edge));
+        assert!(!drops_without(edge, &held_by, |q| q == edge || q == pos(1, 64, 0)), "the next one holds us too");
+        assert!(!drops_without(edge, &held_by, |q| q == edge || q == pos(0, 63, 0)), "one block down");
+        assert!(!drops_without(pos(-1, 64, 0), &held_by, |q| q == edge), "not under us");
+    }
+
+    #[test]
+    fn a_bridge_stays_while_someone_is_on_it() {
+        let bridge = pos(5, 64, 0);
+        assert!(is_crossing(vec3(3.5, 65.0 + EYE, 0.5), bridge));
+        assert!(!is_crossing(vec3(-3.5, 65.0 + EYE, 0.5), bridge), "far off");
+        assert!(!is_crossing(vec3(5.5, 61.0 + EYE, 0.5), bridge), "under it");
     }
 
     #[test]

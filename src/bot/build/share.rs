@@ -1,6 +1,7 @@
 //! Bots of one program that build the same thing share the ground: each goes where the most work is left for every
 //! builder there, and those on one piece of ground take a strip of it each.
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -97,6 +98,24 @@ pub fn note_prop(p: Pos) {
         props.remove(0);
     }
     props.push((p, Instant::now()));
+}
+
+/// The last blocks that any of us dug, who it was, and when. For telling why somebody fell.
+static DUG: Mutex<VecDeque<(Pos, String, Instant)>> = Mutex::new(VecDeque::new());
+const MOST_DUG: usize = 2000;
+
+pub fn note_dug(p: Pos, name: &str) {
+    let mut dug = DUG.lock().unwrap_or_else(|e| e.into_inner());
+    if dug.len() >= MOST_DUG {
+        dug.pop_front();
+    }
+    dug.push_back((p, name.into(), Instant::now()));
+}
+
+/// Who dug a block last, and how long ago.
+pub fn who_dug(p: Pos) -> Option<(String, Duration)> {
+    let dug = DUG.lock().unwrap_or_else(|e| e.into_inner());
+    dug.iter().rev().find(|d| d.0 == p).map(|d| (d.1.clone(), d.2.elapsed()))
 }
 
 /// Our blocks, and whether each may go again.

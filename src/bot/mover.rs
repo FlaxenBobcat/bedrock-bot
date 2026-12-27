@@ -558,7 +558,8 @@ impl Mover {
                     continue;
                 }
             }
-            if since & 3 == 1 && !self.leaping.get() && !self.holds(&bot) {
+            // Every tick: a bridge may go from under our next step.
+            if (ground || since & 3 == 1) && !self.leaping.get() && !self.holds(&bot) {
                 return self.lost(&bot, Why::WorldChanged);
             }
 
@@ -1151,7 +1152,7 @@ impl Bot {
 }
 
 /// The blocks someone with their eyes here stands on: taking one of those away drops them.
-fn underfoot(eyes: Vec3) -> impl Iterator<Item = Pos> {
+pub(super) fn underfoot(eyes: Vec3) -> impl Iterator<Item = Pos> {
     const HALF: f64 = 0.3;
     let y = (eyes.y - EYE - 0.1).floor() as i32;
     let across = |at: f64| (at - HALF).floor() as i32..=(at + HALF).floor() as i32;
