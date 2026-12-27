@@ -82,6 +82,8 @@ const MOST_MISSED: u32 = 8;
 /// The same for our own scaffolding.
 const OUT_OF_REACH: u32 = 3;
 const NOT_AGAIN: i64 = 2400;
+/// So few blocks left of a piece aren't worth long ways round.
+const FEW_LEFT: usize = 40;
 /// Pieces of a wide building that one of us looks over before going on.
 const MOST_LOOKED_AT: usize = 20;
 /// With more than this to put down, a block in the way that we can't get at isn't worth much time.
@@ -496,6 +498,7 @@ impl Bot {
                         got_further = true;
                         continue;
                     }
+                    self.log(format!("Left for later: {}", self.what_is_left(&making, piece)));
                     if share.leave_for_later(i) {
                         got_further = true;
                         continue;
@@ -714,6 +717,9 @@ impl Bot {
                 return Ok(Left::Stuck { better: fewest < at_first });
             }
             let which = if making.tiles > 1 { format!(", layers {} to {}, piece {} of {}", piece.fill.min.y + 1, piece.fill.max.y + 1, piece.tile + 1, making.tiles) } else { String::new() };
+            // The last of it may be behind walls and floors that are done. We go in by the shortest way, and what we break for
+            // that is put back like anything else that's missing.
+            let _shut = (making.tiles > 1 && wrong <= FEW_LEFT && !share.is_digging()).then(|| self.break_through());
             let status = format!("Building {}{which}: {wrong} blocks to go ({parts})", making.name);
             self.now(&*status);
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
