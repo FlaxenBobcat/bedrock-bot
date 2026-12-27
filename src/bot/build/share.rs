@@ -32,6 +32,8 @@ struct Site {
     band: usize,
     further: Instant,
     told: Option<(usize, Instant)>,
+    /// The ground each of us was on last.
+    last: Vec<(String, usize)>,
     /// How much was left of them then.
     was_left: usize,
     /// When somebody first looked at how much is left of a piece.
@@ -57,6 +59,9 @@ struct Piece {
     is_seen: bool,
     /// Somebody is about to.
     is_looked_at: bool,
+    /// The least there ever was left, and when it last became less.
+    fewest: Option<usize>,
+    further: Option<Instant>,
     done: bool,
 }
 
@@ -95,10 +100,12 @@ const UNSEEN: usize = 6000;
 const ENOUGH: f64 = 20.0;
 /// So long nobody looks again for what one of us couldn't find.
 const NOT_FOUND: Duration = Duration::from_secs(1200);
+/// Somebody still gets on with a piece if it's no longer ago than this that there was less left of it than ever.
+const MOVING: Duration = Duration::from_secs(120);
 /// So long we leave a piece that we don't get on with, while there's something to build above it.
 const NEXT_TRY: Duration = Duration::from_secs(900);
 /// When nothing of a band gets done in so long, what's left of it is left for later in the same way.
-const NO_FURTHER: Duration = Duration::from_secs(180);
+const NO_FURTHER: Duration = Duration::from_secs(600);
 /// So often one of us writes down how far we are.
 const TOLD_EVERY: Duration = Duration::from_secs(60);
 /// Ground that nobody has seen so long after the first of it counts as finished until somebody does.
@@ -109,6 +116,10 @@ const ROOM_FOR_ONE: usize = 4;
 const BUSY: usize = 8;
 /// One in so many of us at most sees to what's left below the band we're at.
 const FEW: usize = 4;
+/// So many bands ahead at most may somebody begin who finds nothing to do in the open ones.
+const ONE_AHEAD: usize = 1;
+/// Ground with so many times less to do than the best will do, if it's closer.
+const NEARLY: f64 = 2.0;
 /// So many of us go for one material at a time, and for so long that counts.
 const MOST_AFTER_ONE: usize = 3;
 const ON_ERRAND: Duration = Duration::from_secs(900);
@@ -288,9 +299,9 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
         site.builders.push(builder);
     } else {
         let band = |i: usize| pieces[..i].iter().filter(|q| q.tile == pieces[i].tile).count();
-        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, done: false };
+        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, fewest: None, further: None, done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), band: 0, further: Instant::now(), told: None, first_seen: None, was_left: usize::MAX, taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
+        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), band: 0, further: Instant::now(), told: None, last: Vec::new(), first_seen: None, was_left: usize::MAX, taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
     share
 }
@@ -328,12 +339,14 @@ impl Site {
         while self.band < last {
             // Nobody may ever get to see some ground. That doesn't hold up everybody else for long.
             let is_waited_for = self.first_seen.is_none_or(|t| now.saturating_duration_since(t) < UNSEEN_FOR);
-            let left: usize = self.open_in(self.band, now).map(|i| &self.pieces[i]).filter(|p| p.is_seen || is_waited_for).map(|p| p.left).sum();
+            // What we left for later isn't done either.
+            let here = || self.pieces.iter().filter(|p| p.band == self.band && !p.done && (p.is_seen || is_waited_for));
+            let left: usize = here().map(|p| p.left).sum();
             let to_dig: usize = self.digs.iter().filter_map(|d| d.top).map(|t| t.1).sum();
             let left = left.max(to_dig);
             if left >= busy {
-                // A block here and there isn't getting further.
-                if self.was_left.saturating_sub(left) >= self.builders.len().min(self.was_left / 10).max(1) {
+                let is_moving = here().filter_map(|p| p.further).any(|t| t > self.further);
+                if left < self.was_left || is_moving {
                     (self.further, self.was_left) = (now, left);
                 }
                 if now.saturating_duration_since(self.further) < NO_FURTHER {
@@ -379,6 +392,13 @@ impl Site {
         before().filter(|&i| i == ours).count() > self.pieces[ours].left / BUSY || before().count() * FEW >= self.builders.len()
     }
 
+    /// How far apart two pieces of ground are, on the level.
+    fn between(&self, tile: usize, other: usize) -> i32 {
+        let middle = |tile: usize| self.pieces.iter().find(|p| p.tile == tile).map_or((0, 0), |p| (p.ground.min.x + p.ground.max.x, p.ground.min.z + p.ground.max.z));
+        let ((x, z), (to_x, to_z)) = (middle(tile), middle(other));
+        ((x - to_x).pow(2) + (z - to_z).pow(2)).isqrt()
+    }
+
     /// How many blocks there are in a whole layer of some ground.
     fn whole_layer(&self, tile: usize) -> usize {
         self.pieces.iter().find(|p| p.tile == tile).map_or(0, |p| {
@@ -415,31 +435,37 @@ impl Site {
 
     fn choose(&mut self, name: &str, aside: &[usize], now: Instant) -> Option<usize> {
         self.go_up(now);
-        loop {
-            let (chosen, is_full) = self.pick(name, aside, now);
-            // Whoever there's no room for any more begins higher up.
-            if chosen.is_some() || !is_full || self.band >= self.last_band() {
-                return chosen;
-            }
-            self.open_next(now);
+        let to_dig: usize = self.digs.iter().filter_map(|d| d.top).map(|t| t.1).sum();
+        // Whoever there's nothing for in the open layers begins on the next ones. They aren't open to everybody because of that.
+        let highest = if to_dig < self.builders.len() * BUSY { self.last_band().min(self.band + ONE_AHEAD) } else { self.band };
+        let chosen = (self.band..=highest).map_while(|band| match self.pick(name, aside, band, now) {
+            (None, true) => None, // it has to wait for the digging
+            (chosen, _) => Some(chosen),
+        });
+        let chosen = chosen.flatten().next();
+        if let Some(i) = chosen {
+            self.last.retain(|l| l.0 != name);
+            self.last.push((name.into(), self.pieces[i].tile));
         }
+        chosen
     }
 
-    /// The best piece for one of us in the bands that are open. If there's none: whether that's only for lack of room.
-    fn pick(&self, name: &str, aside: &[usize], now: Instant) -> (Option<usize>, bool) {
-        let mut open = (0..=self.band).flat_map(|band| self.open_in(band, now)).filter(|i| !aside.contains(i));
+    /// The best piece for one of us in the bands up to this one. If there's none: whether that's because of ground that has
+    /// to wait for the digging beside it.
+    fn pick(&self, name: &str, aside: &[usize], highest: usize, now: Instant) -> (Option<usize>, bool) {
+        let mut open = (0..=highest).flat_map(|band| self.open_in(band, now)).filter(|i| !aside.contains(i));
         // On its own a bot goes over all of the ground, layers at a time.
         if self.builders.len() == 1 {
             return (open.next(), false);
         }
         // What's left of the lower bands comes first, as long as there's room for one more at it.
-        let mut best: Option<((bool, f64), usize)> = None;
-        let (mut is_full, mut is_held) = (false, !aside.is_empty());
+        let mut found: Vec<((bool, f64), usize)> = Vec::new();
+        let mut is_held = false;
         // Most of us are where most of the work is.
         let is_at_rest = |b: &&(String, Option<usize>)| b.0 != name && b.1.is_some_and(|i| self.pieces[i].band < self.band);
         let has_enough_below = self.builders.iter().filter(is_at_rest).count() * FEW >= self.builders.len();
         for i in open {
-            if best.is_some_and(|b| self.pieces[b.1].band < self.pieces[i].band) {
+            if found.first().is_some_and(|b| self.pieces[b.1].band < self.pieces[i].band) {
                 break;
             }
             let tile = self.pieces[i].tile;
@@ -452,7 +478,6 @@ impl Site {
             let here = self.pieces[i].left.max(1);
             let is_below = self.pieces[i].band < self.band;
             if is_below && (has_enough_below || others > here / BUSY) || others > 1 + here / ROOM_FOR_ONE {
-                is_full = true;
                 continue;
             }
             // While there's digging, what counts is what's left of the layer.
@@ -463,12 +488,13 @@ impl Site {
             let each = left as f64 / (others + 1) as f64;
             // Building can wait. The hole has to be there first, and what comes out of it is what we build with.
             let has_digging = in_layer.is_some() || !self.dug.contains(&tile) && self.digs.iter().all(|d| d.tile != tile);
-            let rank = (has_digging && each >= ENOUGH, each);
-            if best.is_none_or(|b| rank > b.0) {
-                best = Some((rank, i));
-            }
+            found.push(((has_digging && each >= ENOUGH, each), i));
         }
-        (best.map(|b| b.1), is_full && !is_held)
+        let Some(&(most, best)) = found.iter().rev().max_by(|a, b| a.0.partial_cmp(&b.0).expect("they're all numbers")) else { return (None, is_held) };
+        // Every change of ground is a long walk, so we rather stay close, if there's nearly as much to do.
+        let Some(here) = self.last.iter().find(|l| l.0 == name).map(|l| l.1) else { return (Some(best), false) };
+        let nearly = found.iter().filter(|f| f.0.0 == most.0 && f.0.1 * NEARLY >= most.1);
+        (nearly.min_by_key(|f| self.between(here, self.pieces[f.1].tile)).map(|f| f.1), false)
     }
 }
 
@@ -528,6 +554,11 @@ impl Share {
         })
     }
 
+    /// Whether somebody got further with a piece not long ago.
+    pub fn is_moving(&self, piece: usize) -> bool {
+        self.with(|site| site.pieces[piece].further.is_some_and(|t| t.elapsed() < MOVING))
+    }
+
     /// There's no getting on with a piece just now, so what's above it is begun meanwhile. Returns whether there is anything.
     pub fn leave_for_later(&self, piece: usize) -> bool {
         self.with(|site| {
@@ -546,8 +577,14 @@ impl Share {
     pub fn note_left(&self, piece: usize, left: usize) {
         self.with(|site| {
             site.first_seen.get_or_insert_with(Instant::now);
-            site.pieces[piece].is_seen = true;
-            site.pieces[piece].left = left;
+            let p = &mut site.pieces[piece];
+            if p.fewest.is_some_and(|fewest| left < fewest) {
+                p.further = Some(Instant::now());
+            }
+            p.further = p.further.or(Some(Instant::now())); // that's a beginning too
+            p.fewest = Some(p.fewest.map_or(left, |fewest| fewest.min(left)));
+            p.is_seen = true;
+            p.left = left;
         });
     }
 
@@ -563,7 +600,8 @@ impl Share {
                 let open: Vec<&Piece> = site.open_in(band, now).map(|i| &site.pieces[i]).collect();
                 let hands = site.builders.iter().filter(|b| b.1.is_some_and(|i| site.pieces[i].band == band)).count();
                 let (left, unseen) = (open.iter().map(|p| p.left).sum::<usize>(), open.iter().filter(|p| !p.is_seen).count());
-                format!("{}: {left} left in {} pieces, {unseen} not seen, {hands} of us", band + 1, open.len())
+                let later: Vec<usize> = site.pieces.iter().enumerate().filter(|(i, p)| p.band == band && !p.done && site.waits(*i, now)).map(|(_, p)| p.left).collect();
+                format!("{}: {left} left in {} pieces, {unseen} not seen, {} left for later in {}, {hands} of us", band + 1, open.len(), later.iter().sum::<usize>(), later.len())
             });
             Some(format!("Layers open up to set {}. {}", site.band + 1, bands.collect::<Vec<_>>().join("; ")))
         })
@@ -932,7 +970,8 @@ mod tests {
         let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("bands".into(), n, &pieces(2), &[90; 4])).into();
         all[0].note_done(0);
         assert_eq!((all[0].choose(&[]), all[1].choose(&[])), (Some(1), Some(1)), "they help each other instead");
-        assert_eq!((all[0].choose(&[1]), all[0].next_band()), (None, vec![2, 3]));
+        assert_eq!((all[0].choose(&[1]), all[0].next_band()), (Some(2), vec![2, 3]), "only for whoever can't do a thing here");
+        assert_eq!(all[1].choose(&[]), Some(1));
         assert!(!all[0].is_open_beside(1) && all[0].is_work_beside(1));
         // What can't be done now is noted for later, or given up on for now when nobody gets any further.
         all[0].with(|site| {
@@ -951,7 +990,7 @@ mod tests {
         all[0].note_left(0, 60);
         assert_eq!(all[0].choose(&[]), Some(0));
         let long_ago = Instant::now() - NO_FURTHER;
-        all[0].with(|site| site.further = long_ago);
+        all[0].with(|site| (site.further, site.pieces[0].further) = (long_ago, Some(long_ago)));
         [65, 60, 65, 60].into_iter().for_each(|left| all[0].note_left(0, left));
         assert_eq!(all[0].choose(&[]), Some(1), "so what's above it is begun");
         assert!(all[0].with(|site| site.further) > long_ago);
@@ -973,13 +1012,44 @@ mod tests {
     }
 
     #[test]
+    fn a_band_with_much_left_stays_open() {
+        let all: Vec<Share> = (0..20).map(|i| join("much left".into(), &format!("Bot{i}"), &pieces(4), &[900; 8])).collect();
+        (0..8).for_each(|i| all[0].note_left(i, 900));
+        all.iter().for_each(|s| assert!(s.choose(&[]).unwrap() < 4));
+        // They walk there and fetch materials first, and then it goes slowly.
+        all[0].with(|site| {
+            let start = site.further;
+            assert!(site.choose("Bot0", &[], start + NO_FURTHER / 2).unwrap() < 4);
+            site.pieces[1].left = 899;
+            assert!(site.choose("Bot0", &[], start + NO_FURTHER / 2 * 3).unwrap() < 4);
+            assert_eq!((site.band, site.waits.len()), (0, 0));
+        });
+        all[0].note_left(1, 880);
+        assert!(all[0].is_moving(1));
+        // Nor does it count as done because some of it was left for later.
+        (0..4).for_each(|i| assert!(all[0].leave_for_later(i)));
+        all.iter().for_each(|s| assert!(s.choose(&[]).unwrap() >= 4));
+        assert_eq!(all[0].with(|site| site.band), 0);
+    }
+
+    #[test]
+    fn they_stay_close_if_there_is_nearly_as_much_to_do() {
+        let ground = |i: i32| Cuboid::new(pos(40 * i, 0, 0), pos(40, 5, 40));
+        let row: Vec<Part> = (0..4).map(|i| Part { fill: ground(i), clear: ground(i), tile: i as usize }).collect();
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("a row".into(), n, &row, &[700, 500, 100, 900])).into();
+        assert_eq!(all[0].choose(&[]), Some(3), "at first it's where the most is");
+        all[0].note_done(3);
+        assert_eq!(all[0].choose(&[]), Some(1), "there's too little right beside");
+        assert_eq!(all[1].choose(&[]), Some(0));
+    }
+
+    #[test]
     fn whoever_there_is_no_room_for_begins_higher_up() {
-        // To dig there's more than enough for the time being, but only a few can get at it.
         let all: Vec<Share> = (0..12).map(|i| join("no room".into(), &format!("Bot{i}"), &pieces(2), &[0, 24, 900, 900])).collect();
-        all[0].note_dig(1, Some((3, 500)), Some(3));
+        all[0].note_dig(1, Some((3, 24)), Some(3));
         let at: Vec<usize> = all.iter().map(|s| s.choose(&[]).unwrap()).collect();
-        assert_eq!(at.iter().filter(|&&i| i == 1).count(), 8);
-        assert!(at[10..].iter().all(|&i| i >= 2));
+        assert_eq!(at.iter().filter(|&&i| i == 1).count(), 3);
+        assert!(at[3..].iter().all(|&i| i >= 2));
     }
 
     #[test]

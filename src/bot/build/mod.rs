@@ -488,6 +488,12 @@ impl Bot {
                     if pieces.len() == 1 {
                         return GiveUp::because(self.what_is_left(&making, piece));
                     }
+                    // Somebody else gets on with it.
+                    if share.is_moving(i) {
+                        aside.push(i);
+                        got_further = true;
+                        continue;
+                    }
                     if share.leave_for_later(i) {
                         got_further = true;
                         continue;
