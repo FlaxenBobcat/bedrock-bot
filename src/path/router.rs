@@ -140,7 +140,7 @@ pub struct Options {
     pub dive: bool,
     /// Touch nothing near a building.
     pub careful: bool,
-    /// Dig beside water too, for whoever is shut in with it.
+    /// Dig beside water too, and go down into it, for whoever is shut in with it.
     pub flood: bool,
     pub dig_penalty: f64,
     /// How many blocks we can put down.
@@ -424,7 +424,7 @@ impl Digging<'_> {
             let (up, head) = (pos(x, y + 1, z), pos(x, y + 2, z));
             if w.at(head).is_some_and(|k| k.water) || w.passable_at(head) {
                 reach(Move::Swim, up, SWIM, Need::NONE, More::default());
-                if !o.dive && w.is_open_above(head) {
+                if !o.dive && !o.flood && w.is_open_above(head) {
                     return;
                 }
             } else {
@@ -435,7 +435,8 @@ impl Digging<'_> {
             }
         }
         let down = pos(x, y - 1, z);
-        if (under || wet && o.dive) && w.at(down).is_some_and(|k| k.swims()) {
+        // Shut in with our head out of the water, the way on may be under it.
+        if (under || wet && (o.dive || o.flood)) && w.at(down).is_some_and(|k| k.swims()) {
             reach(Move::Swim, down, SWIM, Need::NONE, More::default());
         }
         let low = k0.map_or(0.0, |k| k.low);
@@ -1011,6 +1012,23 @@ mod tests {
         let steps = route(&world, pos(10, 47, 10), options, |p| p.y == 61);
         assert!(steps.iter().all(|s| s.dig == 0));
         assert!(steps.iter().any(|s| s.at == pos(8, 45, 10)));
+    }
+
+    #[test]
+    fn gets_out_of_a_bubble_of_air_under_the_roof() {
+        // Water all round, up to our chest, and rock above that. The way on is down and along, and up at the far end.
+        let rooms = [("water", [6, 53, 6], [14, 54, 14]), ("air", [10, 55, 10], [10, 55, 10]), ("water", [6, 53, 6], [6, 60, 6])];
+        let world = rock(&rooms);
+        let search = |dig, flood| {
+            let goal = Goal { reached: Rc::new(|p: Pos| p.y == 61), guess: Rc::new(|_| 0.0) };
+            let options = Options { dig, flood, ..Default::default() };
+            let mut search = Search::new(pos(10, 54, 10), goal, options, Rc::new(|_| 12.0));
+            let Turn::Done(route) = search.run(&world, &Own::default(), Duration::from_secs(60)) else { panic!("still looking") };
+            (route.filter(|r| !r.partial).map(|r| r.steps), search.is_shut_in())
+        };
+        let (way, is_shut_in) = search(true, false);
+        assert!(way.is_none() && is_shut_in);
+        assert_eq!(search(false, true).0.expect("there's a way")[0].at, pos(10, 53, 10));
     }
 
     #[test]
