@@ -333,7 +333,7 @@ impl Bot {
         const FAR: usize = 24;
         let head = self.head();
         let world = self.world.borrow();
-        let is_water = |p: Pos| world.at(p).is_some_and(|k| k.water);
+        let is_water = |p: Pos| is_wet(p, |p| world.at(p));
         let can_dig = |p: Pos| world.at(p).is_some_and(|k| k.name == "ice") || self.may_dig_in_water(p);
         let table = self.dig_table();
         // How long it takes to dig up from a cell under the ceiling, in blocks we could swim meanwhile.
@@ -341,7 +341,7 @@ impl Bot {
             let mut effort = 0.0;
             for n in 1..=LID {
                 let p = pos(from.x, from.y + n, from.z);
-                if world.at(p).is_some_and(|k| k.open && !k.water) {
+                if world.at(p).is_some_and(|k| k.open) && !is_water(p) {
                     return Some(effort as usize);
                 }
                 if !can_dig(p) {
@@ -410,7 +410,7 @@ impl Bot {
             self.swim_to(p).await;
         }
         let Some(&from) = way.last() else { return false };
-        let is_air = |p: Pos| self.kind(p).is_none_or(|k| k.open && !k.water);
+        let is_air = |p: Pos| self.kind(p).is_none_or(|k| k.open) && !is_wet(p, |p| self.kind(p));
         for n in 1..=LID {
             let p = pos(from.x, from.y + n, from.z);
             if !is_air(p) && !self.is_water(p) {
@@ -767,6 +767,15 @@ impl Bot {
     }
 }
 
+/// Whether there's water in a cell, or may well be. Lichen and the like can stand in water, and our map only has the plant
+/// then. So beside water it doesn't count as a place to breathe.
+pub(super) fn is_wet(p: Pos, kind: impl Fn(Pos) -> Option<&'static Kind>) -> bool {
+    let is_water = |p: Pos| kind(p).is_some_and(|k| k.water);
+    let is_plant = |n: &str| matches!(n, "glow_lichen" | "sculk_vein" | "hanging_roots") || n.contains("coral");
+    let holds_water = |k: &Kind| is_plant(k.name) || k.name.ends_with("_sign") || k.name.ends_with("rail");
+    is_water(p) || kind(p).is_some_and(|k| k.open && holds_water(k)) && (0..6).any(|side| is_water(beyond(p, side)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,6 +788,15 @@ mod tests {
         assert_eq!((onto("stone", 3.0), onto("stone", 4.0), onto("stone", 23.0)), (0.0, 1.0, 20.0));
         assert_eq!(onto("slime", 60.0), 0.0);
         assert_eq!(onto("hay_block", 23.0), 4.0);
+    }
+
+    #[test]
+    fn lichen_at_the_water_is_no_place_to_breathe() {
+        let named = |name: &str| Some(kind_of(data().block(name).unwrap().state));
+        // Water up to y 0, lichen at 1 and 3, and air between them.
+        let cave = |p: Pos| named(if p.y <= 0 { "water" } else if p.y == 1 || p.y == 3 { "glow_lichen" } else { "air" });
+        let wet: Vec<i32> = (0..=3).filter(|&y| is_wet(pos(5, y, 5), cave)).collect();
+        assert_eq!(wet, [0, 1]);
     }
 
     #[test]
