@@ -419,6 +419,7 @@ impl Bot {
         // On a wide site we'd be walking all over it, and the others with us.
         let tidied = if making.tiles > 1 { area.grown(2) } else { site.area().grown(8) };
         let (mut stalls, mut first, mut fewest) = (0, None, usize::MAX);
+        making.without.extend(share.missing());
         // What we couldn't get when we began may have been dug up here since.
         for item in self.on_hand_at_site(making.without.iter().copied().collect()).await {
             making.without.remove(item);
@@ -594,9 +595,14 @@ impl Bot {
             if is_more {
                 continue;
             }
-            self.fetch_materials(&todo.place, area, making, site).await;
+            self.fetch_materials(&todo.place, area, making, site, Some(share)).await;
             self.go_to_site(area).await?;
             let next = self.next_to_place(&todo.place, making, strips == 1);
+            // The rest is fetched once there's nothing left to dig.
+            if next.is_empty() && share.is_digging() && share.is_work_beside(piece.tile) {
+                self.tidy(site, plan, tidied).await;
+                return Ok(Left::ToOthers);
+            }
             let began = self.tick.get();
             self.place_cells(&next, &making.without).await;
             self.note_temps(site, plan);
@@ -973,7 +979,15 @@ impl Bot {
     }
 
     /// Fetches the next materials. A bag that's too full for them is no reason to stop: placing what we have makes room.
-    async fn fetch_materials(self: &Rc<Self>, place: &[(Pos, u16)], area: Cuboid, making: &mut Making<'_>, site: &Building) {
+    /// `share`: with those we build with. While they dig, we only get what's in the chests by the site.
+    async fn fetch_materials(
+        self: &Rc<Self>,
+        place: &[(Pos, u16)],
+        area: Cuboid,
+        making: &mut Making<'_>,
+        site: &Building,
+        share: Option<&share::Share>,
+    ) {
         let batch = self.next_batch(place, area, making);
         // Dirt that's only for climbing isn't fetched again for every block of it we've used.
         let is_built_with = |item: &str| place.iter().any(|c| todo::needs(c.1).is_some_and(|n| n.0 == item));
@@ -983,16 +997,28 @@ impl Bot {
         if targets.is_empty() {
             return;
         }
+        let stays = share.is_some_and(share::Share::is_digging);
+        if stays && self.on_hand_at_site(targets.iter().map(|t| t.0).collect()).await.is_empty() {
+            return;
+        }
         self.get_out(area).await;
         if self.bag.free_slots() <= yard::FILLING_UP {
             self.make_space(making, site).await;
         }
+        if stays {
+            self.fetch_near(&targets).await;
+            return;
+        }
         self.take_materials(&targets).await;
+        let before = making.without.clone();
         if let Err(GiveUp::Full) = self.fetch_all(targets, &mut making.without).await {
             self.log("My bag is full, so I build with what I have first");
             making.stacks = (making.stacks / 2).max(FEWEST_STACKS);
             self.close_screen();
             self.make_space(making, site).await;
+        }
+        if let Some(share) = share {
+            making.without.difference(&before).for_each(|item| share.note_missing(item));
         }
     }
 
@@ -1658,7 +1684,7 @@ impl Bot {
                 break;
             }
             self.now(format!("Closing the wall of {}", making.name));
-            self.fetch_materials(&open, area, making, site).await;
+            self.fetch_materials(&open, area, making, site, None).await;
             self.place_cells(&open, &making.without).await;
             self.tidy(site, plan, site.area().grown(8)).await;
         }

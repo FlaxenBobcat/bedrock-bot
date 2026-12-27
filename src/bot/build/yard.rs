@@ -11,7 +11,7 @@ use crate::bot::buildings::{Building, Yard};
 use crate::bot::chests::is_chest;
 use crate::bot::hands::opens;
 use crate::bot::gather::is_gear;
-use crate::bot::planner::{Blocked, Token, is_log, is_planks};
+use crate::bot::planner::{Act, Blocked, Planner, Token, is_log, is_planks};
 use crate::bot::script::{until, wait};
 use crate::bot::stores::{Chest, Family, away, family_of};
 use crate::bot::travel::{apart, ground_at};
@@ -550,20 +550,46 @@ impl Bot {
         stock.into_iter().filter(|s| s.1 > 0).collect()
     }
 
-    /// Of these materials, those that the chests by the site have, or have what it takes to craft them.
+    /// Of these materials, those that the chests by the site have, or have what it takes to make them.
     pub(super) async fn on_hand_at_site(&self, items: Vec<&'static str>) -> Vec<&'static str> {
         let (stock, Some(planner)) = (self.site_stock(), self.planner()) else { return Vec::new() };
         let mut there = Vec::new();
         for item in items.into_iter().filter(|_| !stock.is_empty()) {
-            let mut means = self.means(&Blocked::default());
-            means.have.extend(&stock);
-            if stock.iter().any(|s| s.0 == item) || planner.plan(&[(item, 1)], &means).is_ok() {
+            if stock.iter().any(|s| s.0 == item) || self.can_make(&planner, item, 1, &stock) {
                 there.push(item);
             }
             // Planning takes a moment, and a big plan has many materials.
             wait(1).await;
         }
         there
+    }
+
+    /// Whether a material can be made of what's in the bag and this besides, with nothing to go and look for.
+    fn can_make(&self, planner: &Planner, item: Token, n: i32, stock: &[(&'static str, i32)]) -> bool {
+        let mut means = self.means(&Blocked::default());
+        for &(name, more) in stock {
+            match means.have.iter_mut().find(|h| h.0 == name) {
+                Some(has) => has.1 += more,
+                None => means.have.push((name, more)),
+            }
+        }
+        planner.plan(&[(item, n)], &means).is_ok_and(|steps| steps.iter().all(|s| matches!(s.act, Act::Craft { .. } | Act::Smelt { .. })))
+    }
+
+    /// Gets what there is of these materials in the chests by the site, and makes what can be made of that. Nobody goes off to
+    /// look for any.
+    pub(super) async fn fetch_near(self: &Rc<Self>, targets: &[(Token, i32)]) {
+        self.take_materials(targets).await;
+        let Some(planner) = self.planner() else { return };
+        for &(item, n) in targets {
+            // As much as it's enough for.
+            let mut wanted = std::iter::successors(Some(n), |n| Some(n / 2).filter(|&n| n > 0));
+            let Some(n) = wanted.find(|&n| self.can_make(&planner, item, n, &[])) else { continue };
+            if self.count(item) < n && self.obtain(item, n).await.is_err() {
+                return;
+            }
+            wait(1).await;
+        }
     }
 
     /// Gets materials, or what they're made from, out of the chests by the site. The rest has to come from elsewhere.
