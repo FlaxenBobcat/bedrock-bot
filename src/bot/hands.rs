@@ -700,7 +700,8 @@ impl Bot {
         let after = self.work.after.borrow().clone();
         let Some(slot) = self.junk_slot(&after) else { return };
         let (name, count) = (self.bag.name_in(Slot::Bag(slot)), self.bag.item(Slot::Bag(slot)).count);
-        if count >= WORTH_SHEDDING {
+        // Worn-out or outclassed gear goes too, as it takes up a whole slot.
+        if count >= WORTH_SHEDDING || stack_size(name) == 1 {
             self.throw_away(slot, count, name).await;
         }
     }
