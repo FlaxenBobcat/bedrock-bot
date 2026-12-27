@@ -8,7 +8,7 @@ pub mod parts;
 pub mod plans;
 pub mod rooms;
 pub mod shapes;
-mod share;
+pub(super) mod share;
 pub mod site;
 mod supply;
 pub mod todo;
@@ -212,6 +212,12 @@ const LAYER: i32 = 3;
 /// Which layer of a dig a block is in.
 fn layer(p: Pos) -> i32 {
     p.y.div_euclid(LAYER)
+}
+
+/// Whether there's nothing left but what one of us put down.
+fn are_all_props(cells: &[Pos]) -> bool {
+    let props = share::props();
+    cells.iter().all(|p| props.contains_key(p))
 }
 
 /// Whether one of the others is nearer to something than we are.
@@ -465,7 +471,10 @@ impl Bot {
                 return Ok(Left::Nothing);
             }
             // Nobody goes deeper than the layer that's open here or right beside.
-            let (top, lowest) = open_layer(&todo.dig, |p| self.trouble_with(p) == Trouble::None && !self.is_skipped(p));
+            // The pillars and bridges of the others don't count, or we'd climb up to take them down on pillars of our own.
+            let props = share::props();
+            let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !props.contains_key(p)).collect();
+            let (top, lowest) = open_layer(&rock, |p| self.trouble_with(p) == Trouble::None && !self.is_skipped(p));
             let (floor, is_ahead) = share.note_dig(piece.tile, top, lowest);
             if is_ahead {
                 // Our scaffolding here goes with the next layer, whoever digs it.
@@ -475,6 +484,11 @@ impl Bot {
             let (open, below): (Vec<Pos>, Vec<Pos>) = todo.dig.iter().partition(|&&p| floor.is_none_or(|floor| layer(p) >= floor));
             todo.dig = open;
             let is_layered = !below.is_empty();
+            // They go when we come by, and the rest of them at the very end.
+            let mut standing = Vec::new();
+            if is_layered && lowest.is_some() {
+                (standing, todo.dig) = todo.dig.into_iter().partition(|p| props.contains_key(p));
+            }
             let (part, strips) = share.team(piece.tile);
             // Whoever is done with their strip of a layer helps with the rest of it, as there's more to come below.
             let lends_a_hand = is_layered && !todo.dig.iter().any(|&p| share::strip(p, area, strips) == part);
@@ -563,7 +577,7 @@ impl Bot {
                     self.say(format!("It stands. Still to come is what takes an animal: {names}."));
                 }
             }
-            let mut in_the_way = [todo.dig, self.leaves_above(area)].concat();
+            let mut in_the_way = [todo.dig, standing, self.leaves_above(area)].concat();
             // What we couldn't get at a moment ago waits until there's nothing else.
             if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
                 in_the_way.retain(|&p| !self.is_skipped(p));
@@ -580,7 +594,7 @@ impl Bot {
                     // A bot with nothing in its hands to put away is as good as any for a job that's open.
                     share.is_job_open(&jobs) || if picks_up { self.bag.free_slots() <= yard::FILLING_UP } else { may_try > 0 && self.tick.get() >= may_try }
                 };
-                let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells);
+                let is_left = |cells: &[Pos]| leaves_rest && self.are_all_theirs(cells) || is_layered && are_all_props(cells);
                 in_the_way = self.clear_site(&in_the_way, &mut no_tool, picks_up, &is_full, &is_left).await;
                 if !in_the_way.is_empty() {
                     let has_helped = self.help_out(making, site, share).await;
@@ -1096,16 +1110,19 @@ impl Bot {
         let is_afloat = self.digs_slowly();
         // What somebody stands on comes last: without it they'd fall, in a pit a long way.
         let held = self.under_others();
-        let top = top_layer(cells, |p| !held.contains(&p) && self.trouble_with(p) == Trouble::None);
+        let props = share::props();
+        let top = top_layer(cells, |p| !held.contains(&p) && !props.contains_key(&p) && self.trouble_with(p) == Trouble::None);
         let in_reach = |p: Pos| {
-            let is_close = !is_afloat && !held.contains(&p) && top.is_none_or(|top| layer(p) >= top) && self.distance_to(p) <= REACH - 0.4;
+            let is_next = props.get(&p).copied().unwrap_or_else(|| top.is_none_or(|top| layer(p) >= top));
+            let is_close = !is_afloat && !held.contains(&p) && is_next && self.distance_to(p) <= REACH - 0.4;
             is_close && !is_theirs(middle(p), me, &others) && self.trouble_with(p) == Trouble::None && self.keeps_footing(self.feet(), p) && self.view(p).is_ok()
         };
         let best = |only_reachable: bool| {
             let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
             // Of what's in reach the highest, and otherwise the nearest of the layer.
             let height = |p: Pos| if only_reachable { p.y } else { layer(p) };
-            let key = |i: usize| (held.contains(&cells[i]), trouble(i), Reverse(height(cells[i])));
+            let is_last = |p: &Pos| held.contains(p) || !only_reachable && props.contains_key(p);
+            let key = |i: usize| (is_last(&cells[i]), trouble(i), Reverse(height(cells[i])));
             let fit: Vec<(usize, _)> = (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).map(|i| (i, key(i))).collect();
             let first = fit.iter().map(|&(_, key)| key).min()?;
             let last = |i: usize| (!only_reachable && is_theirs(middle(cells[i]), me, &others), distance(me, middle(cells[i])));

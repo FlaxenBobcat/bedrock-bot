@@ -4,6 +4,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use rustc_hash::FxHashMap;
+
 use super::parts::Part;
 use super::supply::{self, Job};
 use crate::game::cuboid::Cuboid;
@@ -79,6 +81,29 @@ impl Dig {
     fn is_held_up(&self, now: Instant) -> bool {
         self.looks >= LOOKS && now.saturating_duration_since(self.since) >= HELD_UP
     }
+}
+
+/// The blocks that any of us put down, and when. To the others they're in the way of the plan like the rock is, but they
+/// aren't a reason to climb back up.
+static PROPS: Mutex<Vec<(Pos, Instant)>> = Mutex::new(Vec::new());
+const MOST_PROPS: usize = 4000;
+/// For so long whoever put it there may still be standing on it, or on the way over it.
+const IN_USE: Duration = Duration::from_secs(60);
+
+pub fn note_prop(p: Pos) {
+    let mut props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
+    props.retain(|q| q.0 != p);
+    if props.len() >= MOST_PROPS {
+        props.remove(0);
+    }
+    props.push((p, Instant::now()));
+}
+
+/// Our blocks, and whether each may go again.
+pub fn props() -> FxHashMap<Pos, bool> {
+    let now = Instant::now();
+    let props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
+    props.iter().map(|&(p, since)| (p, now.saturating_duration_since(since) >= IN_USE)).collect()
 }
 
 static AT_WORK: Mutex<Vec<Site>> = Mutex::new(Vec::new());
@@ -468,6 +493,15 @@ mod tests {
         assert_eq!((one.team(0), two.team(0), elsewhere.team(0)), ((0, 2), (1, 2), (0, 1)));
         drop(one);
         assert_eq!(two.team(0), (0, 1));
+    }
+
+    #[test]
+    fn what_we_put_down_stays_for_a_while() {
+        let p = pos(-7, 300, 12345);
+        note_prop(p);
+        note_prop(p);
+        assert_eq!(props().get(&p), Some(&false));
+        assert_eq!(props().get(&pos(-7, 301, 12345)), None);
     }
 
     #[test]
