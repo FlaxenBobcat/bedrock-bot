@@ -284,6 +284,7 @@ impl Bot {
     /// Returns whether it's gone.
     pub async fn dig(&self, p: Pos) -> bool {
         const MOST_BEFORE: u32 = 4;
+        self.shed_for(p).await;
         for _ in 0..MOST_BEFORE {
             if self.kind(p).is_some_and(|k| k.name == "air") {
                 return true;
@@ -747,6 +748,7 @@ impl Bot {
     /// Keeps a couple of slots free: into the chests by the site where we build, or else by throwing away rubbish we have
     /// no use for.
     pub async fn make_room(self: &Rc<Self>, wanted: &[Token]) -> Outcome {
+        *self.work.after.borrow_mut() = wanted.to_vec();
         if self.bag.free_slots() < 2 {
             self.store_at_site(wanted).await;
         }
@@ -763,6 +765,17 @@ impl Bot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_bag_still_takes_what_tops_up_a_pile() {
+        let drops = |name: &str| data().block(name).unwrap().drops.clone();
+        let full = [("cobblestone", 64), ("dirt", 40), ("diamond_pickaxe", 1)];
+        assert!(!has_room_for(&full, &drops("stone")), "the only pile of it is full");
+        assert!(has_room_for(&full, &drops("dirt")), "there's room on the pile");
+        assert!(!has_room_for(&full, &drops("andesite")), "there's none of it yet");
+        assert!(has_room_for(&[("cobblestone", 64), ("", 0)], &drops("andesite")), "a free slot");
+        assert!(has_room_for(&full, &[]), "it leaves nothing");
+    }
 
     #[test]
     fn enchantments_and_haste_speed_up_digging() {
