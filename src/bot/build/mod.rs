@@ -623,6 +623,7 @@ impl Bot {
             let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !is_prop(p)).collect();
             let (to_place, loose) = (todo.place.len(), todo.dig.len() - rock.len());
             share.note_left(number, wrong.saturating_sub(loose));
+            share.note_loose(number, if is_last_of_all { loose } else { 0 });
             if wrong == 0 && !goes_on && !is_last_of_all && making.tiles > 1 {
                 share.note_left(number, 0);
                 if share.is_building_apart_from(number) {

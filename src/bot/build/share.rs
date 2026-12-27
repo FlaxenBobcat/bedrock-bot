@@ -59,6 +59,8 @@ struct Piece {
     is_seen: bool,
     /// Somebody is about to.
     is_looked_at: bool,
+    /// What the others climbed on, once it's to go.
+    loose: usize,
     /// The least there ever was left, and when it last became less.
     fewest: Option<usize>,
     further: Option<Instant>,
@@ -307,7 +309,7 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
         site.builders.push(builder);
     } else {
         let band = |i: usize| pieces[..i].iter().filter(|q| q.tile == pieces[i].tile).count();
-        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, fewest: None, further: None, done: false };
+        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, loose: 0, fewest: None, further: None, done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
         all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), band: 0, further: Instant::now(), told: None, last: Vec::new(), first_seen: None, was_left: usize::MAX, taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
@@ -482,7 +484,7 @@ impl Site {
             }
             // With more of us than there's room for we'd only stand in each other's way. That goes for what was left for later too.
             let others = self.builders.iter().filter(|b| b.0 != name && b.1 == Some(i)).count();
-            let here = self.pieces[i].left.max(1);
+            let here = (self.pieces[i].left + self.pieces[i].loose).max(1);
             let is_below = self.pieces[i].band < self.band;
             if is_below && (has_enough_below || others > here / BUSY) || others > 1 + here / ROOM_FOR_ONE {
                 continue;
@@ -580,6 +582,11 @@ impl Share {
             }
             is_open
         })
+    }
+
+    /// How much there is to clear away on some ground now that it's built.
+    pub fn note_loose(&self, piece: usize, loose: usize) {
+        self.with(|site| site.pieces[piece].loose = loose);
     }
 
     /// What we've found to be left of a piece, without scaffolding.
@@ -1065,6 +1072,8 @@ mod tests {
         assert!(is_building("Eve") && !is_building("Gus") && !all[0].is_building_apart_from(1));
         all[1].note_left(1, 3);
         assert!(!is_building("Fay"), "now it goes");
+        all[0].note_loose(1, 200);
+        assert!(!is_building("Eve") && all[0].choose(&[]) == Some(1) && all[1].choose(&[]) == Some(1), "and everybody helps");
     }
 
     #[test]
