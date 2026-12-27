@@ -17,6 +17,7 @@ use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
 use crate::game::kind::{Kind, boxes_at};
 use crate::game::physics::EYE;
 use crate::game::world::World;
+use crate::path::ladders::{Ladder, ladders};
 use crate::path::router::{Goal, Move, Options, Place, Route, RouteStep, STEP, Search, Turn, can_dig, is_risky, lands_well};
 use crate::proto::{Pos, Vec3, pos, vec3};
 
@@ -103,6 +104,8 @@ pub struct Mover {
     rest: Cell<u32>,
     /// We're shut in with water, so on this trip we dig beside it too.
     flood: Cell<bool>,
+    /// Somebody else is at the ladder here and gets nowhere, so we go some other way.
+    is_held_up: Cell<bool>,
     bad: RefCell<FxHashMap<Pos, f64>>,
     avoid: RefCell<Vec<Pos>>,
     /// The door we've opened, and whether it's open now.
@@ -129,6 +132,7 @@ impl Default for Mover {
             nearest: Cell::new(f64::INFINITY),
             rest: Cell::default(),
             flood: Cell::default(),
+            is_held_up: Cell::default(),
             bad: RefCell::default(),
             avoid: RefCell::default(),
             opened: Cell::default(),
@@ -185,6 +189,7 @@ impl Mover {
         self.nearest.set(f64::INFINITY);
         self.rest.set(0);
         self.flood.set(false);
+        self.is_held_up.set(false);
         self.last_tick.set(tick);
         self.partial.set(false);
         self.plan(bot, moving, false);
@@ -258,7 +263,12 @@ impl Mover {
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
         // Only where the others can use them too, and somebody clears them away in the end.
         let ladders = if trip.build && options.opens.is_some() { bot.count("ladder") } else { 0 };
-        options.ladders = ladders.clamp(0, u16::MAX.into()) as u16;
+        // With no way found like that, anything goes.
+        let is_choosy = self.misses.get() == 0;
+        options.ladders = if is_choosy && self.is_held_up.get() && options.blocks > 0 { 0 } else { ladders.clamp(0, u16::MAX.into()) as u16 };
+        if options.ladders > 0 && is_choosy {
+            options.climbs = bot.climbs();
+        }
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
         self.planning.replace(Some(Planning { search, joint, start }));
     }
@@ -644,7 +654,9 @@ impl Mover {
                     self.pillar(&bot, &n).await;
                     continue;
                 }
+                Move::Climb => share::note_climb(n.at),
                 Move::Rung => {
+                    share::note_climb(n.at);
                     let went_well = self.put_ladders(&bot, &n, from).await;
                     if went_well != Some(true) || self.path.borrow().get(index + 1).is_none_or(|s| s.kind != Move::Rung) {
                         share::end_ladder(&bot.life.settings.username);
@@ -685,8 +697,15 @@ impl Mover {
         for tick in 0..HOP {
             turn(Step { push: Some(push), jump: tick == 0, ..Default::default() }).await;
             if tick > 0 && bot.on_ground() {
-                return;
+                break;
             }
+        }
+        // Under a low ceiling there's no room to jump. If it's one we've put there, we break it, and put it back later.
+        let f = bot.position.get();
+        let tub = pos(f.x.floor() as i32, (f.y - EYE).floor() as i32, f.z.floor() as i32);
+        if bot.is_in_a_tub() && bot.is_solid(pos(tub.x, tub.y + 2, tub.z)) && bot.work.opens.borrow().is_some() && bot.is_in_building(tub) {
+            bot.log("There's no room to jump out of here, so I break it");
+            bot.dig_one(tub).await;
         }
     }
 
@@ -695,20 +714,34 @@ impl Mover {
     async fn put_ladders(&self, bot: &Rc<Bot>, n: &RouteStep, from: Pos) -> Option<bool> {
         const TRIES: u32 = 4;
         const ANSWER: u32 = 12;
-        const THEIRS: u32 = 200;
+        const THEIRS: u32 = 50;
         let Some(place) = n.more.place else { return Some(false) };
-        // When somebody else is at it here, theirs will do for us too.
+        let is_first = from == bot.footing() && bot.on_ground() && !bot.kind(from).is_some_and(|k| k.climb);
+        if is_first {
+            // Somebody may have put one up since we chose this way.
+            bot.work.climbs.borrow_mut().0 = i64::MIN;
+            if self.misses.get() == 0 && bot.climbs().iter().any(|l| l.serves(from)) {
+                return None;
+            }
+        }
+        // Somebody else may be at it here. As soon as theirs has begun we go up behind them. If nothing comes of it soon, we
+        // go another way: with everybody waiting for the next one, nobody would get anywhere.
         let name = &bot.life.settings.username;
-        if from == bot.footing() && bot.on_ground() && !share::begin_ladder(from, name) {
-            bot.log("Somebody is putting up a ladder close by, so I wait for that one");
+        if is_first && !share::begin_ladder(from, name) {
             for _ in 0..THEIRS {
+                turn(self.settle(bot, from, Step::default())).await;
+                bot.work.climbs.borrow_mut().0 = i64::MIN;
+                if bot.climbs().iter().any(|l| l.serves(from)) {
+                    return None;
+                }
                 if share::begin_ladder(from, name) {
-                    share::end_ladder(name);
                     break;
                 }
-                turn(self.settle(bot, from, Step::default())).await;
             }
-            return None;
+            if !share::has_ladder_begun(name) {
+                self.is_held_up.set(true);
+                return None;
+            }
         }
         for cell in [from, n.at] {
             let is_up = || bot.kind(cell).is_some_and(|k| k.climb);
@@ -1207,6 +1240,19 @@ impl Bot {
         f
     }
 
+    /// The ladders around us, as they were a moment ago.
+    pub(super) fn climbs(&self) -> Rc<[Ladder]> {
+        const AGAIN: i64 = 60;
+        const MOST: usize = 4000;
+        let tick = self.tick.get();
+        let mut known = self.work.climbs.borrow_mut();
+        if tick >= known.0.saturating_add(AGAIN) || tick < known.0 {
+            let cells = self.world.borrow().find(|k| k.name == "ladder", self.position.get(), MOST);
+            *known = (tick, ladders(cells.into_iter().map(|c| c.0)).into());
+        }
+        known.1.clone()
+    }
+
     /// The blocks that other players stand on.
     pub(super) fn under_others(&self) -> FxHashSet<Pos> {
         self.players.borrow().iter().filter(|p| !p.gone).flat_map(|p| underfoot(p.pos)).collect()
@@ -1218,6 +1264,7 @@ impl Bot {
         self.click_beside(place.on, place.side);
         self.life.own.borrow_mut().insert(place.at);
         super::build::share::note_prop(place.at);
+        self.note_step(place.at);
     }
 }
 

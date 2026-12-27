@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
+use std::sync::Weak;
 use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,7 +16,9 @@ use super::planner::Token;
 use super::script::{Next, Script, Step, until, wait};
 use super::travel::apart;
 use super::walk::feet_of;
+use crate::game::blueprint::Blueprint;
 use crate::mistake;
+use crate::path::ladders::Ladder;
 use crate::proto::packets::Item;
 use crate::proto::{Pos, Vec3};
 
@@ -155,6 +158,12 @@ pub struct Work {
     pub(super) clutter_next: Cell<i64>,
     /// The tick from which a builder with a full bag may go to the chests by the site again.
     pub(super) store_next: Cell<i64>,
+    /// What we've put down to stand on or to walk over, and haven't taken back yet.
+    pub(super) steps: RefCell<Vec<Pos>>,
+    /// The ladders around us, and when we looked.
+    pub(super) climbs: RefCell<(i64, Rc<[Ladder]>)>,
+    /// The plan we're building and its lowest corner, to tell those from what belongs there.
+    pub(super) plan: RefCell<(Weak<Blueprint>, Pos)>,
     /// The tick from which we may take the shared stairs again.
     pub(super) stairs_next: Cell<i64>,
     /// The block we've begun to dig, and from which side.
