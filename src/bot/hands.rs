@@ -352,6 +352,7 @@ impl Bot {
             let act = |action| acts(&[action]);
             let server_times = self.server_times_digging.get();
             self.work.digging.set(Some((p, side.into())));
+            let is_wall = self.work.breaks.borrow().is_some() && self.is_to_stay(p);
             turn(act(action::START_BREAK)).await;
             for _ in 1..ticks as u32 {
                 turn(if server_times { act(action::CONTINUE_BREAK) } else { still.clone() }).await;
@@ -371,6 +372,9 @@ impl Bot {
             }
             self.work.watch.changed(p, kind.name, self.tick.get());
             super::build::share::note_dug(p, &self.life.settings.username);
+            if is_wall {
+                super::build::share::note_broken(p);
+            }
             self.work.gather.note_progress();
             for _ in 0..attempt * 8 {
                 turn(still.clone()).await;

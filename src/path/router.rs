@@ -175,6 +175,8 @@ pub struct Options {
     pub keep: Rc<[Cuboid]>,
     /// Apart from this.
     pub opens: Option<Opens>,
+    /// And of what's to stay, this, whatever it's made of, for whoever has been walled in.
+    pub breaks: Option<Opens>,
     /// Blocks in a building that others put down to stand on, which may go as well.
     pub loose: Rc<FxHashSet<Pos>>,
     /// The land we're digging out: beside it we dig only if there's no other way.
@@ -205,6 +207,7 @@ impl Default for Options {
             avoid: Vec::new(),
             keep: Rc::default(),
             opens: None,
+            breaks: None,
             loose: Rc::default(),
             land: None,
             underfoot: FxHashSet::default(),
@@ -376,11 +379,14 @@ impl Digging<'_> {
         // In a building only what we put up ourselves to stand on may go.
         let p = pos(x, y, z);
         let in_building = !self.own.contains(&p) && !o.loose.contains(&p) && o.keep.iter().any(|b| b.contains(p));
-        let opened = if in_building { o.opens.as_ref().and_then(|opens| opens(p, k.state)) } else { Some(0.0) };
+        let allows = |by: &Option<Opens>| by.as_ref().and_then(|by| by(p, k.state));
+        let opened = if in_building { allows(&o.opens) } else { Some(0.0) };
+        let broken = if in_building && (opened.is_none() || !k.natural) { allows(&o.breaks) } else { None };
+        let opened = opened.or(broken);
         let kept = o.underfoot.contains(&p) || opened.is_none() || o.stairs.iter().any(|s| s.is_part(p));
         // Nobody can stand in powder snow, but it's quickly dug.
         let is_snow = k.danger && k.name == "powder_snow";
-        if !o.dig || !k.natural && !is_snow || k.water || k.danger && !is_snow || k.web || kept {
+        if !o.dig || !k.natural && !is_snow && broken.is_none() || k.water || k.danger && !is_snow || k.web || kept {
             return NEVER;
         }
         if o.careful && k.maybe_built && !self.own.contains(&pos(x, y, z)) {
@@ -394,7 +400,7 @@ impl Digging<'_> {
                 _ => return NEVER,
             }
         }
-        let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k)) * self.slower.get() + 4.0 + o.dig_penalty + opened.unwrap_or(0.0);
+        let mut t = *self.times.borrow_mut().entry(k.state).or_insert_with(|| (self.ticks)(k)) * self.slower.get() + 4.0 + o.dig_penalty + broken.or(opened).unwrap_or(0.0);
         if o.land.is_some_and(|l| !l.contains(pos(x, y, z))) {
             t += OFF_THE_LAND;
         }
@@ -1124,9 +1130,26 @@ mod tests {
             route.filter(|r| !r.partial)
         };
         assert!(search(None).is_none());
+        assert!(search(Some(Rc::new(|_, _| None))).is_none());
         // The column right under us stays.
         let way = search(Some(Rc::new(|p: Pos, _| (p.x != 10 || p.z != 10).then_some(0.0)))).expect("a way in");
         assert!(way.steps.iter().flat_map(|s| s.need.iter()).filter(|c| c.y <= 60).all(|c| (c.x, c.z) != (10, 10) || c.y <= 47));
+    }
+
+    #[test]
+    fn gets_out_of_a_room_that_was_closed_around_it() {
+        // Bricks all round, and rock beyond them.
+        let world = rock(&[("deepslate_bricks", [9, 44, 9], [13, 48, 13]), ("air", [10, 45, 10], [12, 47, 12])]);
+        let search = |breaks: Option<Opens>| {
+            let keep = Rc::from([Cuboid { min: pos(9, 44, 9), max: pos(13, 48, 13) }]);
+            let goal = Goal { reached: Rc::new(|p: Pos| p.x >= 16), guess: Rc::new(|_| 0.0) };
+            let options = Options { dig: true, keep, breaks, ..Default::default() };
+            let mut search = Search::new(pos(11, 45, 11), goal, options, Rc::new(|_| 12.0));
+            let Turn::Done(route) = search.run(&world, &Own::default(), Duration::from_secs(60)) else { panic!("still looking") };
+            route.filter(|r| !r.partial)
+        };
+        assert!(search(None).is_none());
+        assert!(search(Some(Rc::new(|_, _| Some(300.0)))).is_some());
     }
 
     #[test]
