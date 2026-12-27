@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use super::{Making, share, wall};
 use crate::bot::Bot;
-use crate::bot::bag::{Slot, lasting, spaced};
+use crate::bot::bag::{Slot, is_put_by, lasting, spaced, wear};
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::chests::is_chest;
 use crate::bot::hands::opens;
 use crate::bot::gather::is_gear;
-use crate::bot::planner::{Act, Blocked, Planner, Token, is_log, is_planks};
+use crate::bot::planner::{Act, Blocked, Planner, Token, is_log, is_planks, tool_level};
 use crate::bot::script::{until, wait};
 use crate::bot::stores::{Chest, Family, away, family_of};
 use crate::bot::travel::{apart, ground_at};
@@ -24,6 +24,11 @@ use crate::proto::{Pos, pos};
 /// With this few free slots we take things to the chests. It's more than `TO_CRAFT`, or we'd have to throw things down to make
 /// another chest.
 pub const FILLING_UP: usize = 8;
+/// The walk there has to free this many slots, unless there's hardly any room left.
+const WORTH_THE_WAY: usize = 4;
+const HARDLY_ANY: usize = 2;
+/// How many tools of each kind a builder carries. The others only fill the bag.
+const TOOLS: [(&str, usize); 3] = [("pickaxe", 4), ("shovel", 2), ("axe", 1)];
 /// Rows to each side of the one in the middle, and chests in a row. There's a block between any two, to walk through and
 /// so that they don't join. All of them are close enough to the first to be on our list of chests. A row only gets longer
 /// as it fills up, and a dig of 700,000 blocks takes 400 chests.
@@ -189,6 +194,18 @@ fn is_common(name: &str) -> bool {
     is_filler(name) || family_of(name) == Family::Earth
 }
 
+/// Which tools of one kind to put away: all but the best `most`, and any that are put by for repairs. Of each its slot, its
+/// level, the uses it has left, and whether it's put by.
+fn spare_tools(mut tools: Vec<(usize, u8, i32, bool)>, most: usize) -> Vec<usize> {
+    tools.sort_by_key(|t| (t.3, std::cmp::Reverse((t.1, t.2)), t.0));
+    tools.into_iter().enumerate().filter(|(i, t)| *i >= most || t.3).map(|(_, t)| t.0).collect()
+}
+
+/// Whether it's time to go to the chests, with so many slots free and so many to empty there.
+fn is_worth_the_way(free: usize, spare: usize, room: usize) -> bool {
+    free <= room && (spare >= WORTH_THE_WAY || spare > 0 && free <= HARDLY_ANY)
+}
+
 /// What to lay down first when there's no room: rock and earth, and what a chest is made of last.
 fn worth_keeping(name: &str) -> u8 {
     if is_log(name) || is_planks(name) || matches!(name, "stick" | "crafting_table") {
@@ -219,9 +236,31 @@ pub(super) fn places(area: Cuboid) -> Vec<Yard> {
 }
 
 impl Bot {
+    /// Whether there's enough in a bag with no more than so much room to take it to the chests.
+    pub(super) fn has_a_load(&self, room: usize) -> bool {
+        let free = self.bag.free_slots();
+        free <= room && is_worth_the_way(free, self.surplus().len(), room)
+    }
+
+    /// The slots with more tools than a builder needs.
+    fn tools_to_spare(&self) -> Vec<usize> {
+        let (names, items) = (self.bag.slot_names(), self.bag.items());
+        let of_kind = |kind: &str| {
+            let tools = (0..names.len()).filter(|&s| tool_level(names[s], kind) > 0 && !self.owed.holds(names[s]));
+            let known = tools.map(|s| {
+                let (uses, damage) = wear(names[s], &items[s]);
+                (s, tool_level(names[s], kind), uses - damage, is_put_by(names[s], &items[s]))
+            });
+            known.collect()
+        };
+        TOOLS.iter().flat_map(|&(kind, most)| spare_tools(of_kind(kind), most)).collect()
+    }
+
     /// Which slots hold more than we need for ourselves and for what we're building.
     fn surplus(&self) -> Vec<usize> {
-        let (names, loot) = (self.bag.slot_names(), self.loot(None));
+        let (names, tools) = (self.bag.slot_names(), self.tools_to_spare());
+        // Tools put by for repairs aren't loot otherwise.
+        let loot: Vec<usize> = self.loot(None).into_iter().filter(|s| !tools.contains(s)).chain(tools.iter().copied()).collect();
         let counts: Vec<i32> = self.bag.items().iter().map(|i| i.count.into()).collect();
         let mut held: BTreeMap<&str, i32> = BTreeMap::new();
         for slot in (0..names.len()).filter(|s| !loot.contains(s)) {
@@ -231,7 +270,10 @@ impl Bot {
         let is_surplus = |slot: &usize| {
             let slot = *slot;
             let name = names[slot];
-            if name == "chest" || ["_pickaxe", "_shovel", "_axe"].iter().any(|t| name.ends_with(t)) {
+            if ["_pickaxe", "_shovel", "_axe"].iter().any(|t| name.ends_with(t)) {
+                return tools.contains(&slot);
+            }
+            if name == "chest" {
                 return false;
             }
             let have = held.entry(name).or_default();
@@ -248,7 +290,9 @@ impl Bot {
     /// whether what we dig is still worth picking up.
     pub(super) async fn make_space(self: &Rc<Self>, making: &mut Making<'_>, site: &Building) -> bool {
         self.put_by(making, site, None).await;
-        if self.bag.free_slots() > FILLING_UP {
+        let free = self.bag.free_slots();
+        // With only what we need in the bag, a few slots will do.
+        if free > FILLING_UP || free > HARDLY_ANY && self.surplus().is_empty() {
             return true;
         }
         while self.bag.free_slots() <= FILLING_UP {
@@ -732,6 +776,23 @@ mod tests {
         let (x, z) = column(&YARD, row, n);
         let items = BTreeMap::from([(item.to_string(), Pile { count: slots as i32 * 64, slots })]);
         Chest { at: [x, 64, z], dimension: 0, other: None, name: "chest".into(), size: 27, items, seen: 0 }
+    }
+
+    #[test]
+    fn a_builder_keeps_its_best_tools_and_puts_the_others_away() {
+        // Two of diamond, one of them put by for repairs, and two of stone.
+        let picks = vec![(3, 2, 90, false), (5, 4, 5, true), (7, 4, 1500, false), (9, 2, 131, false)];
+        assert_eq!(spare_tools(picks.clone(), 4), [5], "it's of no use here");
+        assert_eq!(spare_tools(picks, 2), [3, 5], "the more worn one of stone goes");
+    }
+
+    #[test]
+    fn nobody_walks_to_the_chests_with_a_handful() {
+        assert!(!is_worth_the_way(8, 1, FILLING_UP));
+        assert!(is_worth_the_way(8, 4, FILLING_UP));
+        assert!(is_worth_the_way(2, 1, FILLING_UP), "there's hardly any room left");
+        assert!(!is_worth_the_way(0, 0, FILLING_UP), "nothing to put away");
+        assert!(!is_worth_the_way(9, 20, FILLING_UP));
     }
 
     #[test]
