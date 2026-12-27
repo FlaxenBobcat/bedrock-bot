@@ -114,10 +114,10 @@ pub fn hint(state: u16) -> Hint {
         hint.heading = [3, 1, 0, 2].get(d as usize).copied();
     }
     if let Some(way) = text("minecraft:cardinal_direction").map(cardinal) {
-        // Doors name the way a quarter turn from everything else, gates the way we look, and the rest face us.
+        // Doors name the way a quarter turn from everything else, gates and campfires the way we look, and the rest face us.
         hint.heading = Some(if name.ends_with("_door") {
             (way + 3) % 4
-        } else if name.ends_with("fence_gate") {
+        } else if name.ends_with("fence_gate") || name.ends_with("campfire") {
             way
         } else {
             (way + 2) % 4
@@ -125,7 +125,11 @@ pub fn hint(state: u16) -> Hint {
     }
     if let Some(d) = number("direction").filter(|&d| d < 4) {
         let d = d as u8;
-        hint.heading = Some(if name.ends_with("trapdoor") { [1, 3, 2, 0][usize::from(d)] } else { d });
+        hint.heading = Some(match name {
+            _ if name.ends_with("trapdoor") => [1, 3, 2, 0][usize::from(d)],
+            "bell" | "grindstone" | "chiseled_bookshelf" | "decorated_pot" => (d + 2) % 4, // they face us
+            _ => d,
+        });
     }
     if let Some(side) = data().property(state, "facing_direction").or_else(|| data().property(state, "minecraft:facing_direction")).and_then(side_of)
     {
@@ -134,8 +138,9 @@ pub fn hint(state: u16) -> Hint {
         } else if name == "hopper" {
             hint.faces = 1 << (side ^ 1); // its spout goes into what we click
         } else {
-            // It faces whoever puts it down, but an observer watches what they look at.
-            match if name == "observer" { side ^ 1 } else { side } {
+            // It faces whoever puts it down, but an observer watches what they look at. Pistons do too, only their states
+            // name the other side, except up and down.
+            match if name == "observer" || name.ends_with("piston") && side > 1 { side ^ 1 } else { side } {
                 0 => hint.tilt = Some(-1),
                 1 => hint.tilt = Some(1),
                 side => hint.heading = [0, 2, 3, 1].get(usize::from(side) - 2).copied(),
@@ -163,7 +168,7 @@ pub fn hint(state: u16) -> Hint {
 
 /// The part of a name that says how a block is put down: what's learned from one stair holds for them all.
 pub fn group(name: &'static str) -> &'static str {
-    const GROUPS: [&str; 9] = ["_stairs", "_slab", "_log", "_wood", "trapdoor", "_door", "fence_gate", "torch", "_button"];
+    const GROUPS: [&str; 11] = ["comparator", "repeater", "_stairs", "_slab", "_log", "_wood", "trapdoor", "_door", "fence_gate", "torch", "_button"];
     GROUPS.iter().find(|&&end| name.ends_with(end)).copied().unwrap_or(name)
 }
 
@@ -314,6 +319,10 @@ mod tests {
         assert_eq!(dispenser.tilt, Some(1), "facing up: we look down on it");
         let observer = |side: &str| hint(state("observer", &[("minecraft:facing_direction", side)]));
         assert_eq!(["south", "west", "north", "east"].map(|s| observer(s).heading), [0, 1, 2, 3].map(Some), "it watches what we look at");
+        let bell = hint(state("bell", &[("direction", "3"), ("attachment", "standing")]));
+        assert_eq!((bell.heading, hint(state("campfire", &[("minecraft:cardinal_direction", "east")])).heading), (Some(1), Some(3)));
+        let piston = |side: &str| hint(state("sticky_piston", &[("facing_direction", side)]));
+        assert_eq!((["3", "4", "2", "5"].map(|s| piston(s).heading), piston("1").tilt), ([0, 1, 2, 3].map(Some), Some(1)));
         assert_eq!(["down", "up"].map(|s| observer(s).tilt), [Some(1), Some(-1)]);
         // As a 1.26 server has it: looking south gives 3, west 0, north 2, east 1.
         let trapdoor = |way: &str| hint(state("trapdoor", &[("direction", way)])).heading;
