@@ -501,6 +501,7 @@ impl Bot {
         let mut followed: FxHashSet<Pos> = FxHashSet::default();
         // The rounds in a row that we've stood aside because nothing got better.
         let mut rests = 0;
+        let mut has_asked = false;
         loop {
             // A round that finds nothing to do mustn't go on to the next within the same tick.
             wait(1).await;
@@ -521,6 +522,17 @@ impl Bot {
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
+            if !has_asked {
+                has_asked = true;
+                if self.ask_about_bare(&todo.place).await {
+                    let before = todo.place.len();
+                    todo = self.still_to_do(plan, origin, &making.without, piece);
+                    if todo.place.len() + todo::BARE <= before {
+                        self.log(format!("My map was wrong: {before} blocks to put down here, and after asking the server {}", todo.place.len()));
+                    }
+                    wait(1).await;
+                }
+            }
             // When several build, a wall sometimes goes up over a bit of floor that isn't right yet. Nobody can get at it then,
             // and nobody can see it either.
             let mut wrong = todo.dig.len() + todo.place.len() + todo.unknown;
@@ -908,6 +920,19 @@ impl Bot {
             until(100, || self.is_mapped(area)).await;
         }
         if self.is_mapped(area) { Ok(()) } else { GiveUp::because("I can't get to the building site") }
+    }
+
+    /// Parts of the map that a busy server didn't send in time look like air. Before we fetch thousands of blocks for what
+    /// may be standing there already, we ask for them again. Returns whether there were any.
+    async fn ask_about_bare(&self, place: &[(Pos, u16)]) -> bool {
+        /// Ticks the server gets to answer.
+        const ANSWER: u32 = 60;
+        let bare = todo::bare_sections(place);
+        bare.iter().for_each(|&p| self.doubt_map(p));
+        if !bare.is_empty() {
+            wait(ANSWER).await;
+        }
+        !bare.is_empty()
     }
 
     /// What a piece of the plan lacks against what's there, without what we leave out.
