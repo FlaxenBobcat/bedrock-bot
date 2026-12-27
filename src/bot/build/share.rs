@@ -104,8 +104,11 @@ const NOT_FOUND: Duration = Duration::from_secs(1200);
 const MOVING: Duration = Duration::from_secs(120);
 /// So long we leave a piece that we don't get on with, while there's something to build above it.
 const NEXT_TRY: Duration = Duration::from_secs(900);
+/// The same where somebody else may well get on with it.
 const TRY_SOON: Duration = Duration::from_secs(120);
+/// More blocks than this are much for a piece. When no more than that are left of a whole band, so long is enough for them.
 const MUCH_LEFT: usize = 40;
+const LAST_FEW: Duration = Duration::from_secs(45);
 /// When nothing of a band gets done in so long, what's left of it is left for later in the same way.
 const NO_FURTHER: Duration = Duration::from_secs(300);
 /// So often one of us writes down how far we are.
@@ -354,11 +357,13 @@ impl Site {
                 if left < self.was_left || is_moving {
                     (self.further, self.was_left) = (now, left);
                 }
-                if now.saturating_duration_since(self.further) < NO_FURTHER {
+                // With all of us after the last few, whoever could put them there has had the time.
+                let (patience, a_while) = if left <= MUCH_LEFT { (LAST_FEW, TRY_SOON) } else { (NO_FURTHER, NEXT_TRY) };
+                if now.saturating_duration_since(self.further) < patience {
                     return;
                 }
                 let open: Vec<usize> = self.open_in(self.band, now).collect();
-                self.waits.extend(open.into_iter().map(|i| (i, now + NEXT_TRY)));
+                self.waits.extend(open.into_iter().map(|i| (i, now + a_while)));
             }
             self.open_next(now);
         }
@@ -491,7 +496,7 @@ impl Site {
             let has_digging = in_layer.is_some() || !self.dug.contains(&tile) && self.digs.iter().all(|d| d.tile != tile);
             found.push(((has_digging && each >= ENOUGH, each), i));
         }
-        let Some(&(most, best)) = found.iter().rev().max_by(|a, b| a.0.partial_cmp(&b.0).expect("they're all numbers")) else { return None };
+        let &(most, best) = found.iter().rev().max_by(|a, b| a.0.partial_cmp(&b.0).expect("they're all numbers"))?;
         // Every change of ground is a long walk, so we rather stay close, if there's nearly as much to do.
         let Some(here) = self.last.iter().find(|l| l.0 == name).map(|l| l.1) else { return Some(best) };
         let nearly = found.iter().filter(|f| f.0.0 == most.0 && f.0.1 * NEARLY >= most.1);
@@ -683,14 +688,17 @@ impl Share {
 
     /// Goes for these materials, except those that enough of us are after already. Until the result is dropped, the others
     /// count on us for them. There's plenty of wood, rock and earth for everybody.
-    pub fn go_for(&self, items: impl IntoIterator<Item = &'static str>) -> Errand {
+    pub fn go_for(&self, items: impl IntoIterator<Item = (&'static str, Vec<&'static str>)>) -> Errand {
         let now = Instant::now();
         self.with(|site| {
             site.errands.retain(|e| now < e.2 && e.0 != self.name);
-            let is_free = |item: &&'static str| is_plentiful(item) || site.errands.iter().filter(|e| e.1 == *item).count() < MOST_AFTER_ONE;
-            let items: Vec<&'static str> = items.into_iter().filter(is_free).collect();
-            site.errands.extend(items.iter().map(|&item| (self.name.clone(), item, now + ON_ERRAND)));
-            Errand { what: self.what.clone(), name: self.name.clone(), items }
+            let is_free = |item: &str| is_plentiful(item) || site.errands.iter().filter(|e| e.1 == item).count() < MOST_AFTER_ONE;
+            let ours: Vec<_> = items.into_iter().filter(|(item, from)| is_free(item) && from.iter().all(|&f| is_free(f))).collect();
+            let mut after: Vec<&'static str> = ours.iter().flat_map(|(item, from)| from.iter().copied().chain([*item])).collect();
+            after.sort_unstable();
+            after.dedup();
+            site.errands.extend(after.into_iter().map(|item| (self.name.clone(), item, now + ON_ERRAND)));
+            Errand { what: self.what.clone(), name: self.name.clone(), items: ours.into_iter().map(|o| o.0).collect() }
         })
     }
 
@@ -1038,6 +1046,10 @@ mod tests {
         // Neither does anybody go on for the last few blocks, unless nobody can put them there.
         (0..4).for_each(|i| all[0].note_left(i, 0));
         all[0].note_left(2, 3);
+        all[0].with(|site| {
+            site.go_up(site.further + LAST_FEW / 2);
+            assert_eq!(site.band, 0);
+        });
         let at: Vec<Option<usize>> = all.iter().map(|s| s.choose(&[])).collect();
         assert!(at.iter().flatten().all(|&i| i < 4) && at.contains(&Some(2)));
         assert!(all[0].leave_for_later(2));
@@ -1085,11 +1097,12 @@ mod tests {
     #[test]
     fn only_a_few_go_for_the_same_material() {
         let all: Vec<Share> = ["Ann", "Bob", "Cid", "Dee"].map(|n| join("much mud".into(), n, &pieces(1), &[])).into();
-        let mut out: Vec<Errand> = all[..3].iter().map(|s| s.go_for(["mud"])).collect();
-        assert!(out.iter().all(|e| e.items == ["mud"]));
-        assert_eq!(all[3].go_for(["mud", "leather", "oak_log"]).items, ["leather", "oak_log"], "three are after mud");
+        let mut out: Vec<Errand> = all[..3].iter().zip(["mud", "packed_mud", "mud_bricks"]).map(|(s, item)| s.go_for([(item, vec!["mud"])])).collect();
+        assert!(out.iter().all(|e| e.items.len() == 1));
+        let wanted = || [("mud", vec![]), ("muddy_mangrove_roots", vec!["mud"]), ("leather", vec![]), ("oak_planks", vec!["oak_log"])];
+        assert_eq!(all[3].go_for(wanted()).items, ["leather", "oak_planks"], "three are after mud, whatever they make of it");
         out.pop();
-        assert_eq!(all[3].go_for(["mud"]).items, ["mud"], "one of them is back");
+        assert_eq!(all[3].go_for(wanted()).items.len(), 4, "one of them is back");
     }
 
     #[test]

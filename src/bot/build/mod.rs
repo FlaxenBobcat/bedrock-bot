@@ -66,6 +66,8 @@ const FEWEST_STACKS: u32 = 3;
 const ROOM_FOR_A_TRIP: usize = 18;
 /// Dirt to climb about on, for anything taller than we can reach from the ground.
 const SCAFFOLD: i32 = 24;
+/// The same at a big site, where it stays until the end.
+const SCAFFOLD_THERE: i32 = 64;
 /// The same for something only a little too tall.
 const FEW: i32 = 4;
 /// Rows of dirt put up to hold floating blocks, in one round.
@@ -1070,9 +1072,14 @@ impl Bot {
         // Our own scaffolding stays until the end. Some blocks can't be broken at all.
         // Water and lava can't be dug away, and neither can blocks like bedrock.
         let can_go = |k: &Kind| !k.water && !k.lava && k.block.hardness.is_some_and(|h| h >= 0.0);
-        // A ladder that none of us put up is somebody's way in, and ours too.
+        // A ladder that none of us put up is somebody's way in, and ours too. So what it hangs on stays as well.
         let props = share::props();
-        let is_somebodys = |p: Pos| self.block_name(p) == "ladder" && !props.contains_key(&p);
+        let is_ladder = |p: Pos| self.block_name(p) == "ladder" && !props.contains_key(&p) && !own.contains(&p);
+        let hangs_there = |p: Pos, side: u8| {
+            let q = beyond(p, side);
+            is_ladder(q) && self.state_at(q).is_some_and(|s| data().property(s, "facing_direction").and_then(|v| v.as_u64()) == Some(side.into()))
+        };
+        let is_somebodys = |p: Pos| is_ladder(p) || (2..6).any(|side| hangs_there(p, side));
         todo.dig.retain(|&p| !((own.contains(&p) || is_somebodys(p)) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
         todo
     }
@@ -1224,12 +1231,32 @@ impl Bot {
         without.len() > before
     }
 
-    /// What the lowest cells take, as much as we fetch in one go, and some dirt to climb about on.
+    /// The blocks to get about on at a big site: those we have most of apart from what we're about to build with, or else
+    /// those there are most of in the chests by the site.
+    fn to_climb_on(&self, batch: &[(Token, i32)]) -> Token {
+        const GOOD: [Token; 3] = ["cobblestone", "cobbled_deepslate", "dirt"];
+        let to_spare = |item: Token| self.count(item) - batch.iter().find(|t| t.0 == item).map_or(0, |t| t.1);
+        let most = |have: &dyn Fn(Token) -> i32| GOOD.into_iter().rev().map(|item| (have(item), item)).max_by_key(|h| h.0).filter(|h| h.0 > 0);
+        if let Some((_, item)) = most(&to_spare).filter(|h| h.0 >= SCAFFOLD_THERE / 2) {
+            return item;
+        }
+        let stock = self.site_stock();
+        most(&|item| stock.iter().find(|s| s.0 == item).map_or(0, |s| s.1)).or_else(|| most(&to_spare)).map_or("dirt", |h| h.1)
+    }
+
+    /// What the lowest cells take, as much as we fetch in one go, and some blocks to climb about on.
     fn next_batch(&self, place: &[(Pos, u16)], area: Cuboid, making: &Making<'_>) -> Vec<(Token, i32)> {
         let mut batch = todo::batch(place, |item| u32::from(stack_size(item)), making.stacks);
         batch.retain(|c| !making.without.contains(c.0));
         let has_dirt = self.world.borrow().dimension == 0; // elsewhere it uses whatever blocks it carries
-        if has_dirt && area.max.y - area.min.y > 2 && !batch.iter().any(|t| t.0 == "dirt") {
+        if has_dirt && making.tiles > 1 {
+            // On a big site what we climb on stays there until the end, and the chests are full of rock.
+            let climbed_on = self.to_climb_on(&batch);
+            match batch.iter_mut().find(|t| t.0 == climbed_on) {
+                Some(t) => t.1 += SCAFFOLD_THERE,
+                None => batch.push((climbed_on, SCAFFOLD_THERE)),
+            }
+        } else if has_dirt && area.max.y - area.min.y > 2 && !batch.iter().any(|t| t.0 == "dirt") {
             batch.push(("dirt", SCAFFOLD));
         } else if has_dirt && area.max.y - area.min.y == 2 && !batch.iter().any(|t| t.0 == "dirt") && !self.has_pickaxe() {
             // Its top is just too high to click from the ground, and rock we stand on is lost when it's dug by hand.
@@ -1250,9 +1277,9 @@ impl Bot {
         share: Option<&share::Share>,
     ) -> bool {
         let batch = self.next_batch(place, area, making);
-        // Dirt that's only for climbing isn't fetched again for every block of it we've used.
+        // What's only for climbing isn't fetched again for every block of it we've used.
         let is_built_with = |item: &str| place.iter().any(|c| todo::needs(c.1).is_some_and(|n| n.0 == item));
-        let is_enough = |&(item, n): &(Token, i32)| self.count(item) >= if item == "dirt" && !is_built_with(item) { n / 2 } else { n };
+        let is_enough = |&(item, n): &(Token, i32)| self.count(item) >= if is_filler(item) && !is_built_with(item) { n / 2 } else { n };
         let targets: Vec<(Token, i32)> = batch.iter().copied().filter(|c| !is_enough(c)).collect();
         self.work.needed.replace(batch);
         if targets.is_empty() {
@@ -1277,6 +1304,10 @@ impl Bot {
         let mut errand = None;
         if let Some(share) = share {
             targets.retain(|&(item, n)| self.count(item) < n);
+            // There's no need to go far for something to climb on.
+            if self.filler_count() > 0 {
+                targets.retain(|t| !is_filler(t.0) || is_built_with(t.0));
+            }
             // Somebody may have looked for it since we began here.
             let missing = share.missing();
             making.without.extend(targets.iter().map(|t| t.0).filter(|item| missing.contains(item) && self.count(item) == 0));
@@ -1284,7 +1315,12 @@ impl Bot {
             if targets.is_empty() {
                 return false;
             }
-            let ours = errand.insert(share.go_for(targets.iter().map(|t| t.0)));
+            // What has to be found for it is what the others may be after as well.
+            let made_from = |t: &(Token, i32)| {
+                let plan = self.plan_for(&[*t], &Blocked::default()).unwrap_or_default();
+                plan.iter().filter(|s| matches!(s.act, Act::Gather { .. } | Act::Hunt { .. })).map(|s| s.token).collect()
+            };
+            let ours = errand.insert(share.go_for(targets.iter().map(|t| (t.0, made_from(t)))));
             targets.retain(|t| ours.items.contains(&t.0));
             if targets.is_empty() {
                 return true;
