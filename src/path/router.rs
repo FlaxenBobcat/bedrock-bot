@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::stairs::Stairs;
 use crate::game::cuboid::Cuboid;
 use crate::game::kind::{Axis, Half, Kind};
 use crate::game::world::World;
@@ -21,6 +22,11 @@ const SWIM: f64 = 9.0;
 const SLOWED: f64 = 5.0;
 /// And up a ladder.
 const CLIMB: f64 = 8.5;
+/// Ticks to put up a ladder.
+const RUNG: f64 = 5.0;
+/// Ticks we'd rather walk to a ladder that's there already, for each block that a new one is high: 25 blocks for one 10 high.
+/// It has to stay cheaper than a pillar at every step, or the search only ever keeps the pillar.
+const NEW_LADDER: f64 = 9.0;
 /// To open a door and shut it behind us.
 const DOOR: f64 = 12.0;
 /// The widest gap to jump.
@@ -47,6 +53,8 @@ pub enum Move {
     Door,
     Bridge,
     Pillar,
+    /// Up a wall, on a ladder that we put there.
+    Rung,
 }
 
 /// A block to put down: against the `side` of block `on`, so that it's at `at`.
@@ -146,6 +154,10 @@ pub struct Options {
     /// How many blocks we can put down.
     pub blocks: u16,
     pub place_penalty: f64,
+    /// How many ladders we can put up.
+    pub ladders: u16,
+    /// Stairs that everybody uses: their steps are never dug, and nothing is put down on them.
+    pub stairs: Rc<[Stairs]>,
     pub max_drop: i32,
     pub longest: Duration,
     /// Stop after this many ticks' worth of progress.
@@ -176,6 +188,8 @@ impl Default for Options {
             dig_penalty: 2.0,
             blocks: 0,
             place_penalty: 8.0,
+            ladders: 0,
+            stairs: Rc::default(),
             max_drop: 3,
             longest: Duration::from_millis(1500),
             section: NEVER,
@@ -354,7 +368,7 @@ impl Digging<'_> {
         let p = pos(x, y, z);
         let in_building = !self.own.contains(&p) && o.keep.iter().any(|b| b.contains(p));
         let opened = if in_building { o.opens.as_ref().and_then(|opens| opens(p, k.state)) } else { Some(0.0) };
-        let kept = o.underfoot.contains(&p) || opened.is_none();
+        let kept = o.underfoot.contains(&p) || opened.is_none() || o.stairs.iter().any(|s| s.is_part(p));
         // Nobody can stand in powder snow, but it's quickly dug.
         let is_snow = k.danger && k.name == "powder_snow";
         if !o.dig || !k.natural && !is_snow || k.water || k.danger && !is_snow || k.web || kept {
@@ -422,7 +436,7 @@ impl Digging<'_> {
         let k0 = w.kind(x, y, z);
         let wet = k0.is_some_and(|k| k.water);
         let under = wet && w.kind(x, y + 1, z).is_some_and(|k| k.water);
-        let hanging = k0.is_some_and(|k| k.climb);
+        let hanging = c.rung || k0.is_some_and(|k| k.climb);
         self.slower.set(if under { SLOWED } else { 1.0 } * if (wet || hanging) && !w.solid(x, y - 1, z) { SLOWED } else { 1.0 });
         // Under water we float up before anything else, unless there's a roof over it.
         if under {
@@ -446,7 +460,7 @@ impl Digging<'_> {
         }
         let low = k0.map_or(0.0, |k| k.low);
         let full = c.placed || w.solid(x, y - 1, z);
-        let can_place = c.used < o.blocks;
+        let can_place = c.used < o.blocks && !o.stairs.iter().any(|s| s.area().contains(c.at));
         let run = if wet { SWIM } else { STEP };
         let door = k0.filter(|k| k.door.is_some());
         // In a doorway the only ways are on and back.
@@ -603,6 +617,27 @@ impl Digging<'_> {
                 reach(Move::Pillar, up, 11.0 + t + price, Need::of(&[head]), More { place, ..Default::default() });
             }
         }
+        // Up a wall, on ladders that stay there for the others.
+        if c.used < o.ladders && (full || hanging) && !wet && low == 0.0 && w.at(up).is_some_and(|k| k.open && k.replaceable) {
+            let has_ladder = hanging || !k0.is_some_and(|k| k.replaceable);
+            let holds = |p: Pos| w.at(p).is_some_and(|k| k.bulk && !k.leaves && !k.falling);
+            let wall = SIDES.into_iter().find(|&(dx, dz)| holds(pos(x + dx, y + 1, z + dz)) && (has_ladder || holds(pos(x + dx, y, z + dz))));
+            let t = self.clear_at(head);
+            if let Some((dx, dz)) = wall
+                && t < NEVER
+                && !o.stairs.iter().any(|s| s.area().contains(c.at))
+            {
+                let side = match (dx, dz) {
+                    (1, _) => 4,
+                    (-1, _) => 5,
+                    (_, 1) => 2,
+                    _ => 3,
+                };
+                let place = Some(Place { on: pos(x + dx, y + 1, z + dz), at: up, side });
+                let first = if hanging { 0.0 } else { RUNG };
+                reach(Move::Rung, up, CLIMB + RUNG + NEW_LADDER + first + t, Need::of(&[head]), More { place, ..Default::default() });
+            }
+        }
     }
 
     /// Jumps across a gap of 1 to `MAX_GAP` blocks, down one, (up to 3) on the level or (up to 2) up one. More falls
@@ -669,6 +704,8 @@ struct From {
     at: Pos,
     /// We got here by putting a block down.
     placed: bool,
+    /// We got here by putting up a ladder.
+    rung: bool,
     /// How many blocks have been put down to get here.
     used: u16,
     /// If we got here through a door: whether that was along x.
@@ -681,7 +718,7 @@ pub fn step_into(w: &World, own: &Own, from: Pos, x: i32, z: i32) -> Option<Rout
     let options = Options { max_drop: 1, ..Default::default() };
     let digging = Digging { world: w, own, options: &options, ticks: &|_| NEVER, times: &RefCell::default(), slower: Cell::new(1.0) };
     let mut step = None;
-    digging.expand(From { at: from, placed: false, used: 0, through_x: None }, 0.0, |kind, to, cost, need, more| {
+    digging.expand(From { at: from, placed: false, rung: false, used: 0, through_x: None }, 0.0, |kind, to, cost, need, more| {
         if step.is_some() || to.x != x || to.z != z || kind == Move::Door || (to.y - from.y).abs() > 1 {
             return;
         }
@@ -865,7 +902,7 @@ impl Search {
         let c = &self.nodes[i as usize];
         let (g, used) = (c.g, c.used);
         let through_x = (c.kind == Move::Door).then(|| c.at.x != self.nodes[c.from as usize].at.x);
-        let from = From { at: c.at, placed: c.more.place.is_some(), used, through_x };
+        let from = From { at: c.at, placed: c.more.place.is_some() && c.kind != Move::Rung, rung: c.kind == Move::Rung, used, through_x };
         let price = self.options.place_penalty + f64::from(used) * 0.3;
         let digging = Digging { world, own, options: &self.options, ticks: &*self.dig_ticks, times: &self.times, slower: Cell::new(1.0) };
         let (nodes, known, heap, goal, hot) = (&mut self.nodes, &mut self.known, &mut self.heap, &self.goal, &mut self.hot);
@@ -1182,5 +1219,35 @@ mod tests {
         };
         assert!(route(false).iter().all(|s| (s.at.x - 8).abs() <= 1), "straight on");
         assert!(route(true).iter().any(|s| s.at.x >= 16) && route(true).iter().all(|s| s.kind != Move::Gap));
+    }
+
+    #[test]
+    fn a_wall_is_climbed_on_ladders_and_stairs_are_left_whole() {
+        // A pit 8 deep, and a shared staircase whose steps nobody may dig.
+        let world = rock(&[("air", [8, 52, 8], [20, 60, 20])]);
+        let steps = |options: Options| route(&world, pos(14, 52, 14), options, |p| p.y == 61);
+        let kinds = |steps: &[RouteStep], kind: Move| steps.iter().filter(|s| s.kind == kind).count();
+        let on_ladders = steps(Options { ladders: 20, blocks: 60, place_penalty: 20.0, ..Default::default() });
+        assert!(kinds(&on_ladders, Move::Rung) >= 8 && kinds(&on_ladders, Move::Pillar) == 0, "{on_ladders:?}");
+        for s in on_ladders.iter().filter(|s| s.kind == Move::Rung) {
+            let place = s.more.place.unwrap();
+            assert!(place.at == s.at && world.at(place.on).unwrap().bulk, "it hangs on the wall");
+        }
+        // A ladder that's there already is taken, rather than piling up blocks beside it.
+        let world = rock(&[("cobblestone", [14, 61, 14], [14, 70, 14]), ("ladder", [15, 61, 14], [15, 70, 14])]);
+        let up = route(&world, pos(15, 61, 16), Options { blocks: 60, place_penalty: 20.0, ..Default::default() }, |p| p.y == 63);
+        assert_eq!((kinds(&up, Move::Climb), kinds(&up, Move::Pillar)), (2, 0), "{up:?}");
+        // Nor is a new one put up when there's one a little further on.
+        let world = rock(&[("air", [2, 50, 8], [28, 60, 20]), ("ladder", [2, 50, 14], [2, 60, 14])]);
+        let options = Options { ladders: 60, blocks: 60, ..Default::default() };
+        let up = route(&world, pos(14, 50, 9), options, |p| p.y == 61);
+        assert_eq!((kinds(&up, Move::Rung), kinds(&up, Move::Pillar)), (0, 0), "{up:?}");
+        let world = rock(&[]);
+        let stairs = Stairs { at: [22, 45, 8], high: 16, doors: Vec::new(), done: true };
+        let step = stairs.cells().1[0];
+        let options = Options { stairs: [stairs].into(), ..Default::default() };
+        let ticks: DigTicks = Rc::new(|_| 12.0);
+        assert!(!can_dig(&world, &Own::default(), &options, &ticks, step));
+        assert!(can_dig(&world, &Own::default(), &options, &ticks, pos(step.x, step.y + 1, step.z)));
     }
 }

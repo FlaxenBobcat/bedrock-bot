@@ -186,7 +186,7 @@ impl Bot {
     /// The slots with something to put away. `also`: what we've been collecting, so all of that.
     pub(super) fn loot(&self, also: Option<Token>) -> Vec<usize> {
         let names = self.bag.slot_names();
-        let mut loot = spare_slots(&names, &self.slots_to_keep(), |name| self.owed.holds(name));
+        let mut loot = spare_slots(&names, &self.slots_to_keep(), |name| self.owed.holds(name) || name == "ladder");
         if let Some(token) = also {
             loot.extend((0..BAG_SIZE).filter(|&s| !names[s].is_empty() && fits(token, names[s])));
             loot.sort_unstable();

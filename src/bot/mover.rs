@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
+use super::build::share;
 use super::entities::Player;
 use super::hands::REACH;
 use super::script::{Look, Next, Script, Step, turn, wait};
@@ -168,6 +169,7 @@ impl Mover {
         trip.options.keep = bot.kept();
         trip.options.opens = bot.work.opens.borrow().clone();
         trip.options.wary = true;
+        trip.options.stairs = bot.shared_stairs();
         let tick = bot.tick.get();
         let moving = self.is_going() && tick - self.last_tick.get() < 5;
         if !moving {
@@ -254,6 +256,9 @@ impl Mover {
         options.underfoot = bot.under_others();
         options.flood = self.flood.get();
         options.blocks = if trip.build { bot.spare_filler().saturating_sub(2).min(u16::MAX.into()) as u16 } else { 0 };
+        // Only where the others can use them too, and somebody clears them away in the end.
+        let ladders = if trip.build && options.opens.is_some() { bot.count("ladder") } else { 0 };
+        options.ladders = ladders.clamp(0, u16::MAX.into()) as u16;
         let search = Search::new(start, trip.goal.clone(), options, bot.dig_table());
         self.planning.replace(Some(Planning { search, joint, start }));
     }
@@ -531,7 +536,7 @@ impl Mover {
             }
 
             // Empty the way first, looking again each time: gravel keeps coming down.
-            if before && !n.need.is_empty() && (ground || wet || matches!(n.kind, Move::Climb | Move::Mount)) {
+            if before && !n.need.is_empty() && (ground || wet || matches!(n.kind, Move::Climb | Move::Mount | Move::Rung)) {
                 let shut = {
                     let world = bot.world.borrow();
                     n.need.iter().find(|&p| !world.passable_at(p) && !passes(&world, &n, p))
@@ -639,6 +644,17 @@ impl Mover {
                     self.pillar(&bot, &n).await;
                     continue;
                 }
+                Move::Rung => {
+                    let went_well = self.put_ladders(&bot, &n, from).await;
+                    if went_well != Some(true) || self.path.borrow().get(index + 1).is_none_or(|s| s.kind != Move::Rung) {
+                        share::end_ladder(&bot.life.settings.username);
+                    }
+                    match went_well {
+                        Some(true) => {}
+                        Some(false) => return self.lost(&bot, Why::Other("could not put up a ladder")),
+                        None => return self.lost(&bot, Why::WorldChanged),
+                    }
+                }
                 Move::Bridge => {
                     if !self.lay(&bot, &n, from).await {
                         return;
@@ -672,6 +688,56 @@ impl Mover {
                 return;
             }
         }
+    }
+
+    /// Puts up the ladders for one step up a wall: where we are, if there's none, and above. None: somebody else is
+    /// putting one up here, and it's time to look for the way again.
+    async fn put_ladders(&self, bot: &Rc<Bot>, n: &RouteStep, from: Pos) -> Option<bool> {
+        const TRIES: u32 = 4;
+        const ANSWER: u32 = 12;
+        const THEIRS: u32 = 200;
+        let Some(place) = n.more.place else { return Some(false) };
+        // When somebody else is at it here, theirs will do for us too.
+        let name = &bot.life.settings.username;
+        if from == bot.footing() && bot.on_ground() && !share::begin_ladder(from, name) {
+            bot.log("Somebody is putting up a ladder close by, so I wait for that one");
+            for _ in 0..THEIRS {
+                if share::begin_ladder(from, name) {
+                    share::end_ladder(name);
+                    break;
+                }
+                turn(self.settle(bot, from, Step::default())).await;
+            }
+            return None;
+        }
+        for cell in [from, n.at] {
+            let is_up = || bot.kind(cell).is_some_and(|k| k.climb);
+            let place = Place { on: pos(place.on.x, cell.y, place.on.z), at: cell, ..place };
+            for _ in 0..TRIES {
+                if is_up() {
+                    break;
+                }
+                if !bot.hold_ladder().await || !bot.is_solid(place.on) {
+                    return Some(false);
+                }
+                // On the ladder below we hold on, and on the ground we stay clear of the wall.
+                let sneak = !bot.on_ground();
+                for _ in 0..4 {
+                    turn(self.settle(bot, from, Step { sneak, ..Step::look(bot.face(middle_of(place.on))) })).await;
+                }
+                bot.put_down(place);
+                for _ in 0..ANSWER {
+                    if is_up() {
+                        break;
+                    }
+                    turn(self.settle(bot, from, Step { sneak, ..Default::default() })).await;
+                }
+            }
+            if !is_up() {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 
     /// Puts down the block of a bridge that the next step stands on.
@@ -813,7 +879,7 @@ impl Mover {
         let at = f64::from(n.at.y);
         let ground = bot.on_ground();
         match n.kind {
-            Move::Climb if n.at.y > from.y => return feet >= at - 0.05,
+            Move::Climb | Move::Rung if n.at.y > from.y => return feet >= at - 0.05,
             Move::Climb => return f.y <= n.at.y && d < 0.45,
             Move::Swim => return d < 0.5 && feet > at - 0.6 && (n.at.y >= from.y || feet < at + 0.4),
             Move::Pillar | Move::Down => return ground && f.y == n.at.y,
@@ -920,7 +986,7 @@ impl Mover {
                 }
                 return step;
             }
-            Move::Climb => return self.settle(bot, n.at, Step { jump: n.at.y > from.y, ..Default::default() }),
+            Move::Climb | Move::Rung => return self.settle(bot, n.at, Step { jump: n.at.y > from.y, ..Default::default() }),
             Move::Mount => return self.push(bot, dx, dz, Step { jump: true, ..Default::default() }),
             Move::Down => return self.settle(bot, n.at, Step::default()),
             _ => {}
@@ -1034,6 +1100,10 @@ impl Mover {
             self.lost(bot, Why::Other("could not pillar"));
         }
     }
+}
+
+fn middle_of(p: Pos) -> Vec3 {
+    vec3(f64::from(p.x) + 0.5, f64::from(p.y) + 0.5, f64::from(p.z) + 0.5)
 }
 
 fn holds_up(bot: &Bot, feet: Pos) -> bool {

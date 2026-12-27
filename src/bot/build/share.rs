@@ -109,6 +109,28 @@ pub fn note_prop(p: Pos) {
     props.push((p, Instant::now()));
 }
 
+/// Where ladders are going up, who's at it, and since when.
+static LADDERS: Mutex<Vec<(Pos, String, Instant)>> = Mutex::new(Vec::new());
+/// Another ladder this close would lead up the same wall.
+const SAME_CLIMB: i32 = 16;
+const PUT_UP_IN: Duration = Duration::from_secs(20);
+
+/// Begins a ladder, unless somebody else is putting one up close by.
+pub fn begin_ladder(at: Pos, name: &str) -> bool {
+    let mut ladders = LADDERS.lock().unwrap_or_else(|e| e.into_inner());
+    ladders.retain(|l| l.2.elapsed() < PUT_UP_IN && l.1 != name);
+    let is_free = !ladders.iter().any(|l| (l.0.x - at.x).abs() + (l.0.z - at.z).abs() <= SAME_CLIMB && (l.0.y - at.y).abs() <= SAME_CLIMB);
+    if is_free {
+        ladders.push((at, name.into(), Instant::now()));
+    }
+    is_free
+}
+
+/// We're off it.
+pub fn end_ladder(name: &str) {
+    LADDERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|l| l.1 != name);
+}
+
 /// The last blocks that any of us dug, who it was, and when. For telling why somebody fell.
 static DUG: Mutex<VecDeque<(Pos, String, Instant)>> = Mutex::new(VecDeque::new());
 const MOST_DUG: usize = 2000;
@@ -600,6 +622,15 @@ mod tests {
         assert_eq!(props().get(&pos(-7, 301, 12345)), None);
         note_dug(p, "Ann");
         assert_eq!(props().get(&p), None, "it's gone");
+    }
+
+    #[test]
+    fn nobody_puts_a_second_ladder_up_the_same_wall() {
+        let at = pos(7000, 20, 7000);
+        assert!(begin_ladder(at, "Ann") && !begin_ladder(pos(7005, 21, 7000), "Bob"));
+        assert!(begin_ladder(pos(7060, 20, 7000), "Cid"), "that's far enough");
+        end_ladder("Ann");
+        assert!(begin_ladder(pos(7005, 21, 7000), "Bob"));
     }
 
     #[test]

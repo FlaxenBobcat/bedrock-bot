@@ -5,6 +5,7 @@
 pub mod aim;
 mod order;
 pub mod parts;
+mod pit;
 pub mod plans;
 pub mod rooms;
 pub mod shapes;
@@ -45,6 +46,7 @@ use crate::proto::send::UseOn;
 use crate::proto::{Pos, Vec3, pos, vec3};
 use aim::{Aim, Click};
 use parts::Part;
+use supply::Job;
 
 /// Rounds in which nothing gets better before we stop.
 const STALLS: u32 = 3;
@@ -87,7 +89,7 @@ type Bill = BTreeMap<&'static str, u32>;
 
 /// One build: what, where, and what we've learned on the way.
 struct Making<'a> {
-    plan: &'a Blueprint,
+    plan: &'a Arc<Blueprint>,
     origin: Pos,
     name: &'a str,
     /// Materials we leave out.
@@ -101,6 +103,8 @@ struct Making<'a> {
     stacks: u32,
     /// The tick from which we try again to put things in chests by the site.
     no_chests_until: i64,
+    /// How many of its layers are under the ground.
+    below: i32,
 }
 
 /// What makes a block slow to dig out, the worst last.
@@ -281,7 +285,8 @@ fn hurts_others_without(p: Pos, others: &[Vec3], is_solid: impl Fn(Pos) -> bool)
 
 /// Whether someone with their eyes here stands on a block, or is about to walk over it.
 fn is_crossing(eyes: Vec3, p: Pos) -> bool {
-    const NEAR: f64 = 4.0;
+    // At a run with a potion of swiftness it takes them less time than we need for the block.
+    const NEAR: f64 = 6.0;
     flat(eyes, middle(p)) < NEAR && (0.4..2.6).contains(&(eyes.y - EYE - f64::from(p.y)))
 }
 
@@ -351,7 +356,7 @@ impl Bot {
     /// Whether a block is part of a building, and not in the way of the one we're at work on.
     pub fn is_to_stay(&self, p: Pos) -> bool {
         let is_open = || self.work.opens.borrow().as_ref().zip(self.state_at(p)).is_some_and(|(opens, state)| opens(p, state).is_some());
-        self.is_in_building(p) && !is_open()
+        self.is_in_building(p) && !is_open() || self.shared_stairs().iter().any(|s| s.is_part(p))
     }
 
     pub fn state_at(&self, p: Pos) -> Option<u16> {
@@ -405,6 +410,7 @@ impl Bot {
             built: Vec::new(),
             stacks: STACKS,
             no_chests_until: 0,
+            below,
         };
         self.tell_materials(&making, &bill);
         // The base is for the first night, and the bed in it is the part that may not wait.
@@ -526,6 +532,10 @@ impl Bot {
             }
             if !self.check_tile(making, site, piece.tile)? {
                 return Ok(Left::Taken);
+            }
+            // These don't wait until somebody has dug a bag full, as there may be nothing left to dig.
+            if self.help_with(&[Job::Stairs, Job::Order], making, site, share).await {
+                continue;
             }
             let mut todo = self.still_to_do(plan, origin, &making.without, piece);
             wait(1).await;
@@ -844,7 +854,7 @@ impl Bot {
         let at = [origin.x, origin.y, origin.z];
         let is_new = known.is_none();
         let new =
-            || Building { plan: name.into(), server, dimension, at, size, done: false, turn, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None };
+            || Building { plan: name.into(), server, dimension, at, size, done: false, turn, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None, stairs: None };
         let mut site = known.unwrap_or_else(new);
         (site.size, site.done) = (size, false);
         (site, is_new)
@@ -1404,8 +1414,9 @@ impl Bot {
                 let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
                 match plan.at(cell) {
                     Some(wanted) if kind_of(wanted).name == "air" => Some(0.0),
-                    _ if cell.y >= below => None,
+                    // Above the ground too, or whoever stands on a pillar there can't get down, and builds bridges on and on.
                     None => Some(AROUND_ROOMS),
+                    _ if cell.y >= below => None,
                     Some(wanted) => (!todo::is_done(wanted, found)).then_some(AROUND_ROOMS),
                 }
             };
@@ -1442,8 +1453,8 @@ impl Bot {
         if hurts() || !self.shut_out(p).await {
             return false;
         }
-        until(ACROSS, || !self.carries_others(p)).await;
-        !hurts() && !self.lets_others_fall(p) && self.dig_one(p).await
+        // If they don't get off it, it stays for another time.
+        until(ACROSS, || !self.carries_others(p)).await && !hurts() && !self.lets_others_fall(p) && self.dig_one(p).await
     }
 
     /// Whether somebody else stands on a block, and would fall and get hurt without it.

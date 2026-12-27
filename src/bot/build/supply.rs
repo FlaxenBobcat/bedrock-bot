@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
 
-use super::{Making, share};
+use super::{Making, pit, share};
 use crate::bot::Bot;
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::food::{FULL, meals_in};
@@ -25,6 +25,7 @@ pub const BIG: usize = 3000;
 /// Seconds until somebody looks again whether there's enough, and after it came to nothing.
 const ENOUGH_FOR: u64 = 45;
 const FAILED_FOR: u64 = 180;
+const FOR_GOOD: u64 = 86_400;
 /// Chests made in one go: that's 32 logs.
 const AT_ONCE: usize = 16;
 /// With this much hunger left, a builder looks for food itself, whoever else does.
@@ -56,10 +57,14 @@ pub enum Job {
     Chests,
     Food,
     Tools,
+    /// The stairs that everybody uses.
+    Stairs,
+    /// Taking away old pillars and bridges.
+    Order,
 }
 
 impl Job {
-    pub const ALL: [Job; 3] = [Job::Chests, Job::Food, Job::Tools];
+    pub const ALL: [Job; 5] = [Job::Stairs, Job::Order, Job::Chests, Job::Food, Job::Tools];
 }
 
 /// How many bots a job is for, with so many builders and so many blocks to go: one, and one more for every few builders.
@@ -70,6 +75,8 @@ pub fn hands_for(job: Job, builders: usize, left: usize) -> usize {
         Job::Food => (12, 10),
         // Tools are quickly made.
         Job::Tools => (50, 5),
+        Job::Stairs => (usize::MAX, 1),
+        Job::Order => (25, 4),
     };
     if builders < FEWEST || left < BIG { 0 } else { (1 + builders / per_bot).min(most) }
 }
@@ -83,6 +90,8 @@ impl Bot {
             Job::Food => settings.auto_food,
             Job::Chests => settings.auto_store && (self.count("chest") > 0 || !share.has_chests_to_hand()),
             Job::Tools => settings.auto_store,
+            Job::Stairs => making.below >= pit::DEEP,
+            Job::Order => true,
         };
         if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
     }
@@ -102,8 +111,16 @@ impl Bot {
 
     /// Does whatever job is open at the site we're building. Returns whether we did any.
     pub(super) async fn help_out(self: &Rc<Self>, making: &Making<'_>, site: &Building, share: &share::Share) -> bool {
+        self.help_with(&Job::ALL, making, site, share).await
+    }
+
+    /// The same for some of the jobs.
+    pub(super) async fn help_with(self: &Rc<Self>, jobs: &[Job], making: &Making<'_>, site: &Building, share: &share::Share) -> bool {
+        if !share.is_job_open(jobs) {
+            return false;
+        }
         let mut did_any = false;
-        for job in self.jobs_for_us(making, share) {
+        for job in self.jobs_for_us(making, share).into_iter().filter(|j| jobs.contains(j)) {
             let Some(shift) = share.take_on(job) else { continue };
             did_any = true;
             let yard = self.yard_of(site).await;
@@ -117,8 +134,14 @@ impl Bot {
                 (Some(yard), Job::Chests) => self.supply_chests(&yard, share).await,
                 (Some(yard), Job::Food) => self.supply_food(&yard, share).await,
                 (Some(yard), Job::Tools) => self.supply_tools(&yard, share).await,
+                (Some(yard), Job::Stairs) => self.supply_stairs(making, site, &yard).await,
+                (Some(_), Job::Order) => self.supply_order(making, site).await,
             };
-            shift.rest(if went_well { ENOUGH_FOR } else { FAILED_FOR });
+            shift.rest(match (went_well, job) {
+                (true, Job::Stairs) => FOR_GOOD,
+                (true, _) => ENOUGH_FOR,
+                (false, _) => FAILED_FOR,
+            });
         }
         did_any
     }
