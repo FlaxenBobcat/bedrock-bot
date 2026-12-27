@@ -140,6 +140,10 @@ pub struct Work {
     pub(super) house: super::housekeeping::House,
     /// What we're building with next, and how many of it: not to be thrown away or put in a chest.
     pub(super) needed: RefCell<Vec<(Token, i32)>>,
+    /// What we last made room for, so not to be thrown away on the way.
+    pub(super) after: RefCell<Vec<Token>>,
+    /// The tick from which we may look again for something to throw away before we dig.
+    pub(super) shed_next: Cell<i64>,
     /// What may be dug on the way in the building we're at work on.
     pub(super) opens: RefCell<Option<crate::path::router::Opens>>,
     /// Where the chests by the building site are.
