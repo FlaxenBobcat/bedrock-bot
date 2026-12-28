@@ -653,8 +653,8 @@ impl Digging<'_> {
         if let Some(kb) = w.at(below) {
             if kb.climb || hanging && kb.open && w.floor(x, y - 1, z) {
                 reach(Move::Climb, below, if kb.frame { IN_FRAME } else { CLIMB }, Need::NONE, More::default());
-            } else if !kb.open && !c.placed && low == 0.0 && w.solid(x, y - 2, z) {
-                // (From a slab it would be the slab that is in the way.)
+            } else if !kb.open && !c.placed && (low == 0.0 || o.opens.is_none()) && w.solid(x, y - 2, z) {
+                // (From a slab it would be the slab that is in the way. Seen to at buildings only, so other ways stay as they were.)
                 let t = self.clear_at(below);
                 if t < NEVER {
                     reach(Move::Down, below, 6.0 + t, Need::of(&[below]), More::default());
