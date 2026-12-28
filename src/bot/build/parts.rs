@@ -9,7 +9,7 @@ pub const WIDE: i32 = 48;
 /// A plan with no more cells than this is done in one piece.
 const SMALL: i64 = 150_000;
 /// Layers of a tall plan that go up on every piece of ground before the next ones are begun.
-const BAND: i32 = 5;
+pub const BAND: i32 = 5;
 
 /// A piece of a plan, in the plan's own counting.
 #[derive(Clone, Copy, Debug, PartialEq)]

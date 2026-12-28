@@ -92,6 +92,12 @@ fn faces_away_from_what_holds_it(name: &str) -> bool {
     name_is!(name, r"ladder|wall_sign|wall_banner|_button$|frame$|end_rod|lightning_rod|hanging_sign|amethyst|_head$|_skull$")
 }
 
+/// Blocks whose rules below have been tried out for every way round. Where those can't be kept, any other click only gives
+/// one that faces the wrong way.
+pub fn is_well_known(name: &str) -> bool {
+    name_is!(name, r"^hopper$|chest$|_stairs$|repeater$|comparator$|^dropper$|^dispenser$|^observer$|piston$|furnace$|^lectern$|^grindstone$|^chiseled_bookshelf$")
+}
+
 /// Simple rules for the likely click.
 pub fn hint(state: u16) -> Hint {
     const SIDES: u8 = 0b11_1100;

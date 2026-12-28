@@ -181,6 +181,15 @@ impl Bot {
                 return true;
             }
             let near = |t: &mut Trip| (t.options.longest, t.options.place_penalty) = (NEARBY, A_LAST_RESORT);
+            if self.build_there(goal.clone(), 1, near).await {
+                return true;
+            }
+            // Others may have closed a room around us. The hole we make in it is built up again.
+            if !self.mover.is_shut_in() || self.work.breaks.borrow().is_some() || !self.is_in_building(self.feet()) {
+                return false;
+            }
+            self.log("I'm walled in here, so I break through");
+            let _shut = self.break_through();
             return self.build_there(goal, 1, near).await;
         }
         let near = |t: &mut Trip| t.options.longest = NEARBY;

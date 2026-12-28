@@ -414,7 +414,7 @@ impl Bot {
         let what = format!("{} {} {origin:?} {record}", site.server, site.dimension);
         let below = site.ground.map_or(0, |g| g - origin.y);
         let work = if tiles == 1 || share::is_begun(&what) { Vec::new() } else { work_in(&plan, &pieces, below).await };
-        let share = share::join(what, &self.life.settings.username, &pieces, &work);
+        let share = share::join(what, &self.life.settings.username, &pieces, &work, site.in_turn);
         let _way = self.open_up(&plan, origin, below);
         if !until(200, || self.planner().is_some()).await {
             return GiveUp::because("I have not learned the recipes yet");
@@ -442,7 +442,8 @@ impl Bot {
         }
         // Ground we've left for now, the last piece we got stuck on, and whether anything got better since we last tried it all.
         let (mut aside, mut stuck, mut got_further) = (Vec::new(), None, false);
-        while !share.is_all_done() {
+        let piece_of = |p: Pos| pieces.iter().position(|q| q.fill.contains(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)));
+        while !share.is_all_done() || tiles > 1 && share.try_again(piece_of) {
             for p in share::take_broken(area) {
                 let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
                 if let Some(broken) = pieces.iter().position(|q| q.fill.contains(cell)) {
@@ -453,6 +454,8 @@ impl Bot {
                 self.count_unseen(&mut making, &pieces, &share).await;
                 until(100, || !share.is_counting()).await;
             }
+            let here = self.feet();
+            share.note_stand(pos(here.x - origin.x, here.y - origin.y, here.z - origin.z));
             let chosen = share.choose(&aside);
             if let Some(progress) = share.progress().filter(|_| tiles > 1) {
                 self.log(progress);
@@ -679,6 +682,9 @@ impl Bot {
             let (each, longest) = if is_last_of_all { (EACH_CLEARS, LONGEST_ASIDE) } else { (1, SHORTLY_ASIDE) };
             if making.tiles > 1 && !goes_on && part as usize >= wrong.div_ceil(each) && cleared < longest {
                 cleared += 1;
+                if !is_last_of_all && share.is_open_beside(piece.tile) {
+                    return Ok(Left::ToOthers);
+                }
                 // What we put up beside the building is nobody else's to take away.
                 if is_last_of_all && self.tidy(site, plan, tidied, true).await {
                     continue;
@@ -985,7 +991,7 @@ impl Bot {
         let at = [origin.x, origin.y, origin.z];
         let is_new = known.is_none();
         let new =
-            || Building { plan: name.into(), server, dimension, at, size, done: false, turn, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None, stairs: None };
+            || Building { plan: name.into(), server, dimension, at, size, done: false, turn, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None, stairs: None, in_turn: true };
         let mut site = known.unwrap_or_else(new);
         (site.size, site.done) = (size, false);
         (site, is_new)
@@ -1113,8 +1119,28 @@ impl Bot {
             is_ladder(q) && self.state_at(q).is_some_and(|s| data().property(s, "facing_direction").and_then(|v| v.as_u64()) == Some(side.into()))
         };
         let is_somebodys = |p: Pos| is_ladder(p) || (2..6).any(|side| hangs_there(p, side));
+        let put_off = share::put_off();
+        let is_let_be = |p: Pos| put_off.contains(&p) || self.is_on_a_pole(plan, origin, p);
+        todo.dig.retain(|&p| !is_let_be(p));
+        todo.place.retain(|c| !is_let_be(c.0));
         todo.dig.retain(|&p| !((own.contains(&p) || is_somebodys(p)) && wants_nothing(p)) && self.kind(p).is_some_and(can_go));
         todo
+    }
+
+    /// Whether a block is part of a ladder that somebody put up on something of their own, which is neither in the plan nor
+    /// rock, or of what that hangs on. All of it stays, even where the plan has something else.
+    fn is_on_a_pole(&self, plan: &Blueprint, origin: Pos, p: Pos) -> bool {
+        let hung_on = |q: Pos| {
+            let faces = self.state_at(q).filter(|_| self.block_name(q) == "ladder").and_then(|s| data().property(s, "facing_direction")).and_then(|v| v.as_u64());
+            faces.filter(|f| (2..6).contains(f)).map(|f| beyond(q, f as u8 ^ 1))
+        };
+        let is_a_pole = |q: Pos| {
+            let wanted = plan.at(pos(q.x - origin.x, q.y - origin.y, q.z - origin.z));
+            let is_planned = self.state_at(q).zip(wanted).is_some_and(|(s, w)| todo::is_done(w, s));
+            let name = self.block_name(q);
+            !is_planned && !is_filler(name) && !site::is_rock(name) && !share::is_prop_at(q)
+        };
+        hung_on(p).is_some_and(is_a_pole) || (2..6).any(|side| hung_on(beyond(p, side)) == Some(p)) && is_a_pole(p)
     }
 
     /// Materials there is no way for us to get. `is_exact`: whether the bill says what's still missing, and not what the
@@ -1572,6 +1598,10 @@ impl Bot {
                 self.log(format!("I couldn't dig the {} at {}, {}, {}, with {held} standing on it. In view: {}", spaced(self.block_name(p)), p.x, p.y, p.z, self.view(p).is_ok()));
                 self.skip(p, NOT_AGAIN);
                 share::note_missed(p);
+                // Somebody who only stands on it for a moment doesn't count.
+                if held == 0 {
+                    self.note_failed(p, "dig");
+                }
                 missed += 1;
                 // The rest are likely behind the same rock. Time to look at it all again.
                 if missed >= MOST_MISSED {
@@ -1844,6 +1874,9 @@ impl Bot {
                 {
                     continue;
                 }
+                if let Some((p, _)) = lowest.filter(|_| props <= MOST_PROPS) {
+                    self.note_failed(p, "put down");
+                }
                 return;
             };
             let (p, wanted) = pending.remove(i);
@@ -1882,10 +1915,22 @@ impl Bot {
                         }
                     }
                     self.log(format!("I couldn't put {} at {}, {}, {}", spaced(kind_of(wanted).name), p.x, p.y, p.z));
+                    self.note_failed(p, "put down");
                     // Whatever goes on top of it would only make it harder to get at.
                     pending.retain(|c| c.0 != pos(p.x, p.y + 1, p.z));
                 }
             }
+        }
+    }
+
+    /// Whoever comes next needn't find out all over again that there's no doing it.
+    fn note_failed(&self, p: Pos, what: &str) {
+        // Walled in we'd manage nothing at all, and that says nothing about the block.
+        if self.mover.is_shut_in() {
+            return;
+        }
+        if share::note_failed(p, &self.life.settings.username) {
+            self.log(format!("Nobody manages to {what} the block at {}, {}, {} ({} there now), so it waits until all the rest is done", p.x, p.y, p.z, spaced(self.block_name(p))));
         }
     }
 
@@ -2041,6 +2086,7 @@ impl Bot {
         }
         // Spots that looked right from their middle, and weren't once we stood there.
         let mut poor: Vec<Pos> = Vec::new();
+        let any_way = any_way && !aim::is_well_known(kind_of(wanted).name);
         // The likely clicks first, from where one can stand and then from on top of something.
         for (worst, raised) in [(2, false), (2, true), (3, false), (3, true)].into_iter().take(if any_way { 4 } else { 2 }) {
             // Over a drop the next block of a bridge or a flat roof is put against the far side of the one we stand on,
@@ -2230,7 +2276,9 @@ impl Bot {
             let cell = pos(p.x - area.min.x, p.y - area.min.y, p.z - area.min.z);
             plan.at(cell).zip(self.state_at(p)).is_some_and(|(w, s)| kind_of(w).name != "air" && todo::is_done(w, s))
         };
-        self.life.own.borrow().iter().copied().filter(|&p| around.contains(p) && !is_planned(p)).collect()
+        // An older version may have written down a ladder of somebody else's as ours.
+        let is_ours = |p: Pos| !is_planned(p) && !self.is_on_a_pole(plan, area.min, p);
+        self.life.own.borrow().iter().copied().filter(|&p| around.contains(p) && is_ours(p)).collect()
     }
 
     fn note_temps(&self, site: &mut Building, plan: &Blueprint) {

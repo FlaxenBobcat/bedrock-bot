@@ -26,6 +26,10 @@ const REACHED: f64 = 0.3;
 const CLEAR_OF_IT: f64 = 0.12;
 /// The longest a jump out of a tub takes, in ticks.
 const HOP: u32 = 20;
+/// A step that has got this dear by failing again and again isn't tried any more.
+const HOPELESS: f64 = 1000.0;
+/// So many ticks after we last failed at a step, we still keep clear of it.
+const REMEMBERED: i64 = 1200;
 /// How long to think in one tick, while walking and while standing. Other bots share the thread, so not for long.
 const WHILE_WALKING: Duration = Duration::from_micros(1500);
 const WHILE_STANDING: Duration = Duration::from_micros(2500);
@@ -110,6 +114,10 @@ pub struct Mover {
     /// Somebody else is at the ladder here and gets nowhere, so we go some other way.
     is_held_up: Cell<bool>,
     bad: RefCell<FxHashMap<Pos, f64>>,
+    /// Whether there was next to nowhere to go when we last looked for a way.
+    shut_in: Cell<bool>,
+    /// When we last failed at one.
+    failed_at: Cell<i64>,
     avoid: RefCell<Vec<Pos>>,
     /// The door we've opened, and whether it's open now.
     opened: Cell<Option<(Pos, bool)>>,
@@ -137,6 +145,8 @@ impl Default for Mover {
             flood: Cell::default(),
             is_held_up: Cell::default(),
             bad: RefCell::default(),
+            shut_in: Cell::default(),
+            failed_at: Cell::new(i64::MIN / 2),
             avoid: RefCell::default(),
             opened: Cell::default(),
             slowest: Cell::default(),
@@ -190,7 +200,10 @@ impl Mover {
         self.planning.take();
         self.misses.set(0);
         self.changes.set(0);
-        self.bad.borrow_mut().clear();
+        // The next trip often leads past the same spot, and it's no use trying that all over again.
+        if tick - self.failed_at.get() > REMEMBERED {
+            self.bad.borrow_mut().clear();
+        }
         self.avoid.borrow_mut().clear();
         self.nearest.set(f64::INFINITY);
         self.rest.set(0);
@@ -305,8 +318,10 @@ impl Mover {
             return self.plan(bot, self.on_the_way(), false);
         }
         self.ahead.set(2);
+        self.shut_in.set(joint.is_none() && found.is_none() && search.is_shut_in());
         bot.log(format!(
-            "Route to: {} ({}, at most {:.1} ms a tick)",
+            "Route to{}: {} ({}, at most {:.1} ms a tick)",
+            found.as_ref().and_then(|r| r.steps.last()).map_or(String::new(), |s| format!(" {},{},{}", s.at.x, s.at.y, s.at.z)),
             describe(found.as_ref()),
             search.stats(),
             self.slowest.get().as_secs_f64() * 1000.0
@@ -366,6 +381,11 @@ impl Mover {
         }
     }
 
+    /// Whether we were walled in when we last looked for a way.
+    pub fn is_shut_in(&self) -> bool {
+        self.shut_in.get()
+    }
+
     /// Something went wrong on the way to a step: make it dearer and look again.
     fn lost(&self, bot: &Bot, why: Why) {
         let (n, f) = (self.current(), bot.footing());
@@ -377,7 +397,16 @@ impl Mover {
             && why != Why::WorldChanged
         {
             bot.doubt_map(n.at);
-            *self.bad.borrow_mut().entry(n.at).or_default() += 40.0;
+            // What keeps failing gets dear enough for a long way round.
+            let mut bad = self.bad.borrow_mut();
+            let more = bad.entry(n.at).or_default();
+            *more = 40.0 + 3.0 * *more;
+            self.failed_at.set(bot.tick.get());
+            // The fourth time at the same step there's clearly no other way.
+            if *more > HOPELESS {
+                drop(bad);
+                return self.finish(State::Failed);
+            }
         }
         if self.trip().fixed {
             return self.finish(State::Failed);
