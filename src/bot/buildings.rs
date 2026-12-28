@@ -46,6 +46,10 @@ pub struct Building {
     /// The stairs down into the pit that everybody uses, once there are any.
     #[serde(default)]
     pub stairs: Option<Stairs>,
+    /// Whether no layers are begun before those below are done. Not where most of it stood already when we came: there's
+    /// a little to do everywhere then, and we'd all be waiting for the last block of each.
+    #[serde(default)]
+    pub in_turn: bool,
 }
 
 /// The chests beside a site: rows of them that go out from the building.
@@ -206,7 +210,7 @@ mod tests {
 
     fn hut(at: [i32; 3], done: bool) -> Building {
         let (plan, server) = ("hut.schem".into(), "127.0.0.1:19132".into());
-        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None, stairs: None }
+        Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None, stairs: None, in_turn: false }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::stairs::Stairs;
 use crate::game::cuboid::Cuboid;
+use crate::game::data::data;
 use crate::game::kind::{Axis, Half, Kind};
 use crate::game::world::World;
 use super::ladders::Ladder;
@@ -412,6 +413,13 @@ impl Digging<'_> {
         if o.careful && k.maybe_built && !self.own.contains(&pos(x, y, z)) {
             return NEVER;
         }
+        // At a building the ladders are everybody's way up, so what they hang on stays.
+        let hangs_on_it = |side: u8, (dx, dz): (i32, i32)| {
+            w.kind(x + dx, y, z + dz).is_some_and(|n| n.name == "ladder" && data().property(n.state, "facing_direction").and_then(|v| v.as_u64()) == Some(side.into()))
+        };
+        if o.opens.is_some() && [(2, (0, -1)), (3, (0, 1)), (4, (-1, 0)), (5, (1, 0))].into_iter().any(|(side, by)| hangs_on_it(side, by)) {
+            return NEVER;
+        }
         // Never open the side of a lake or a lava pool, nor touch a building.
         for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
             match w.kind(x + dx, y + dy, z + dz) {
@@ -451,11 +459,6 @@ impl Digging<'_> {
     /// The same for the cell our feet will be in, which may have a carpet or slab in it.
     fn feet(&self, x: i32, y: i32, z: i32) -> f64 {
         if self.world.low(x, y, z) > 0.0 { 0.0 } else { self.clear(x, y, z) }
-    }
-
-    /// On a slab the head reaches into one more cell.
-    fn head(&self, x: i32, y: i32, z: i32) -> f64 {
-        if self.world.low(x, y, z) > 0.2 { self.clear(x, y + 2, z) } else { 0.0 }
     }
 
     /// Hands over every move from one feet block.
@@ -534,10 +537,17 @@ impl Digging<'_> {
                     continue;
                 }
             }
-            let mut t = self.feet(nx, y, nz) + self.clear_at(above) + self.head(nx, y, nz);
+            // Half a block higher, on a slab, the head reaches into one more cell: there, and at the other end of the step too.
+            let mut need = Need::of(&[above, pos(nx, y, nz)]);
+            let mut t = self.feet(nx, y, nz) + self.clear_at(above);
+            for (is_higher, p) in [(kn.low.max(low) > 0.2, pos(nx, y + 2, nz)), (kn.low - low > 0.2, pos(x, y + 2, z))] {
+                if is_higher && !w.passable_at(p) {
+                    need.add(p);
+                    t += self.clear_at(p);
+                }
+            }
             let mut gap = false;
             if t < NEVER {
-                let need = Need::of(&[above, pos(nx, y, nz)]);
                 let below = w.kind(nx, y - 1, nz);
                 if kn.low > 0.0 || kn.climb || below.is_some_and(|k| k.solid || k.frame) {
                     reach(Move::Walk, pos(nx, y, nz), run + t, need, More::default());
@@ -620,7 +630,7 @@ impl Digging<'_> {
         }
         let through = |a: i32, b: i32| {
             w.kind(a, y, b).is_some_and(|k| {
-                (k.open || k.climb || k.low > 0.0 || k.swims()) && w.passable(a, y + 1, b) && (k.low <= 0.2 || w.passable(a, y + 2, b))
+                (k.open || k.climb || k.low > 0.0 || k.swims()) && w.passable(a, y + 1, b) && (k.low.max(low) <= 0.2 || w.passable(a, y + 2, b)) && (k.low - low <= 0.2 || w.passable(x, y + 2, z))
             })
         };
         for (dx, dz) in CORNERS {
@@ -643,7 +653,8 @@ impl Digging<'_> {
         if let Some(kb) = w.at(below) {
             if kb.climb || hanging && kb.open && w.floor(x, y - 1, z) {
                 reach(Move::Climb, below, if kb.frame { IN_FRAME } else { CLIMB }, Need::NONE, More::default());
-            } else if !kb.open && !c.placed && w.solid(x, y - 2, z) {
+            } else if !kb.open && !c.placed && (low == 0.0 || o.opens.is_none()) && w.solid(x, y - 2, z) {
+                // (From a slab it would be the slab that is in the way. Seen to at buildings only, so other ways stay as they were.)
                 let t = self.clear_at(below);
                 if t < NEVER {
                     reach(Move::Down, below, 6.0 + t, Need::of(&[below]), More::default());
@@ -682,8 +693,10 @@ impl Digging<'_> {
             }
         }
         // Up a wall, on ladders that stay there for the others.
-        if c.used < o.ladders && (full || hanging) && !wet && low == 0.0 && w.at(up).is_some_and(|k| k.open && k.replaceable) {
-            let has_ladder = hanging || !k0.is_some_and(|k| k.replaceable);
+        // (Not from where a torch is: the lowest one goes where our feet are.)
+        let has_ladder = hanging;
+        let has_room = has_ladder || k0.is_some_and(|k| k.replaceable);
+        if c.used < o.ladders && (full || hanging) && has_room && !wet && low == 0.0 && w.at(up).is_some_and(|k| k.open && k.replaceable) {
             let holds = |p: Pos| w.at(p).is_some_and(|k| k.bulk && !k.leaves && !k.falling);
             // Up a block or two we go some other way, and take back what we put down for it.
             let goes_up = |dx: i32, dz: i32| (0..LOW).all(|up| holds(pos(x + dx, y + up, z + dz)) && (up == 0 || w.at(pos(x, y + up, z)).is_some_and(|k| k.open)));
@@ -1306,6 +1319,36 @@ mod tests {
         };
         assert!(route(false).iter().all(|s| (s.at.x - 8).abs() <= 1), "straight on");
         assert!(route(true).iter().any(|s| s.at.x >= 16) && route(true).iter().all(|s| s.kind != Move::Gap));
+    }
+
+    #[test]
+    fn a_slab_takes_half_a_block_of_headroom_at_both_ends() {
+        // A passage two high that ends at a slab under a high ceiling.
+        let passes = |roof: i32| {
+            let slab = [12, 45, 10];
+            let world = rock(&[("air", [8, 45, 10], [11, roof, 10]), ("air", [12, 45, 10], [12, 48, 10]), ("smooth_sandstone_slab", slab, slab)]);
+            let goal = Goal { reached: Rc::new(|p: Pos| p.x == 12), guess: Rc::new(|_| 0.0) };
+            let mut search = Search::new(pos(8, 45, 10), goal, Options::default(), Rc::new(|_| 12.0));
+            let Turn::Done(route) = search.run(&world, &Own::default(), Duration::from_secs(60)) else { panic!("still looking") };
+            route.is_some_and(|r| !r.partial)
+        };
+        assert!(!passes(46) && passes(47));
+    }
+
+    #[test]
+    fn what_a_ladder_hangs_on_is_not_dug_at_a_building() {
+        let mut world = rock(&[("smooth_stone", [14, 61, 14], [14, 70, 14])]);
+        let may_dig = |world: &World| {
+            let keep = Rc::from([Cuboid { min: pos(0, 60, 0), max: pos(31, 75, 31) }]);
+            let any = || Some(Rc::new(|_, _| Some(0.0)) as Opens);
+            let options = Options { dig: true, keep, opens: any(), breaks: any(), ..Default::default() };
+            let ticks: DigTicks = Rc::new(|_| 12.0);
+            can_dig(world, &Own::default(), &options, &ticks, pos(14, 65, 14))
+        };
+        assert!(may_dig(&world));
+        let east = data().state_with("ladder", &[("facing_direction".into(), "5".into())]).expect("a ladder on the east side");
+        world.set(pos(15, 65, 14), east);
+        assert!(!may_dig(&world));
     }
 
     #[test]

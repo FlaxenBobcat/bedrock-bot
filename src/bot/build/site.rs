@@ -51,6 +51,11 @@ pub fn is_found_in_rock(name: &str) -> bool {
     matches!(name, "cobblestone" | "mossy_cobblestone" | "torch" | "wall_torch" | "ladder" | "scaffolding" | "crafting_table" | "raw_iron_block" | "raw_copper_block")
 }
 
+/// Whether a block is likely to have been there before anybody came.
+pub fn is_rock(name: &str) -> bool {
+    is_ground(name) || is_found_in_rock(name) || name.ends_with("_ore") || matches!(name, "obsidian" | "sandstone" | "dripstone_block" | "amethyst_block")
+}
+
 /// The first block in a box that looks built, unless it's one we may take away.
 pub fn built_in(world: &World, area: Cuboid, ours: impl Fn(Pos) -> bool) -> Option<(Pos, &'static str)> {
     area.cells().find_map(|p| world.at(p).filter(|k| looks_built(k) && !ours(p)).map(|k| (p, k.name)))
