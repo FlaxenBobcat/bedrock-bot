@@ -324,6 +324,14 @@ fn heat(w: &World, p: Pos) -> f64 {
     if around().any(falls_in) { OVER_LAVA } else { 0.0 }
 }
 
+/// The same for putting something up over it, where a knock from somebody else is the end.
+const BUILT_OVER_LAVA: f64 = 200.0;
+
+fn is_over_lava(w: &World, p: Pos) -> bool {
+    let below = (2..=DEEP).map(|d| p.y - d).find(|&y| !w.passable(p.x, y, p.z));
+    below.is_some_and(|y| w.kind(p.x, y, p.z).is_some_and(|k| k.danger))
+}
+
 /// A fall from this high costs half our health, and what we'd rather walk than go along the edge of one.
 const HIGH: i32 = 12;
 const ON_THE_EDGE: f64 = 5.0;
@@ -969,6 +977,9 @@ impl Search {
             let cost = cost + if digging.options.bad.is_empty() { 0.0 } else { digging.options.bad.get(&at).copied().unwrap_or(0.0) };
             let mut cost = cost;
             if digging.options.wary {
+                if matches!(kind, Move::Bridge | Move::Pillar) && is_over_lava(world, at) {
+                    cost += BUILT_OVER_LAVA;
+                }
                 if kind == Move::Gap && jumps_over_fire(world, from.at, at) {
                     return;
                 }

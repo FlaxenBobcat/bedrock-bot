@@ -86,6 +86,11 @@ const OUT_OF_REACH: u32 = 3;
 const NOT_AGAIN: i64 = 2400;
 /// So few blocks left of a piece aren't worth long ways round.
 const FEW_LEFT: usize = 40;
+/// One of us for so many blocks to clear away, and how many rounds the rest of us leave it to them.
+const EACH_CLEARS: usize = 4;
+const LONGEST_ASIDE: u32 = 24;
+/// The same while there's still something to build.
+const SHORTLY_ASIDE: u32 = 3;
 /// Pieces of a wide building that one of us looks over before going on.
 const MOST_LOOKED_AT: usize = 20;
 /// With more than this to put down, a block in the way that we can't get at isn't worth much time.
@@ -551,6 +556,8 @@ impl Bot {
         }
         // How much was left while we waited for the others, and for how many rounds that hasn't changed.
         let mut waited = (0, 0);
+        // The same while others clear up.
+        let mut cleared = 0;
         // Where we've looked into where the water comes from.
         let mut followed: FxHashSet<Pos> = FxHashSet::default();
         // The rounds in a row that we've stood aside because nothing got better.
@@ -587,7 +594,8 @@ impl Bot {
             if !self.check_tile(making, site, piece.tile)? {
                 return Ok(Left::Taken);
             }
-            if making.tiles > 1 && !share.is_digging() {
+            // Once it's built, what's left may be anywhere, and we'd be climbing up there again every time.
+            if making.tiles > 1 && !share.is_digging() && !share.note_built(number, false) {
                 self.go_to_level(Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) }).await;
             }
             // These don't wait until somebody has dug a bag full, as there may be nothing left to dig.
@@ -602,8 +610,11 @@ impl Bot {
                 let layers = Cuboid { min: at_offset(origin, piece.fill.min), max: at_offset(origin, piece.fill.max) };
                 todo.dig.retain(|&p| layers.contains(p));
             }
-            // Scaffolding stays until everything is built, unless it stands where something else is to be.
-            let is_last_of_all = !goes_on && todo.place.is_empty() && !share.is_building_apart_from(number);
+            // Scaffolding stays until everything is built, unless it stands where something else is to be. Holes we make to get
+            // at it are closed once it's all gone, or we'd be shutting each other out and in again.
+            let was_built = share.note_built(number, todo.place.is_empty() && todo.unknown == 0);
+            let is_built = todo.place.is_empty() || making.tiles > 1 && was_built && todo.place.len() <= FEW_LEFT;
+            let is_last_of_all = !goes_on && is_built && !share.is_building_apart_from(number);
             if !is_last_of_all {
                 let props = share::props();
                 let is_planned = |p: Pos| {
@@ -637,6 +648,7 @@ impl Bot {
                 continue;
             }
             if wrong == 0 {
+                let _shut = (making.tiles > 1 && !goes_on).then(|| self.break_through());
                 // What hung on our scaffolding comes down with it, so we look again after taking any away.
                 if !goes_on && self.tidy(site, plan, tidied, true).await {
                     continue;
@@ -662,6 +674,21 @@ impl Bot {
                 (standing, todo.dig) = todo.dig.into_iter().partition(is_prop);
             }
             let (part, strips) = share.team(number);
+            // For a handful a few of us do: with everybody at it, more is put up to climb on than comes down, and we stand on
+            // what the others want to dig.
+            let (each, longest) = if is_last_of_all { (EACH_CLEARS, LONGEST_ASIDE) } else { (1, SHORTLY_ASIDE) };
+            if making.tiles > 1 && !goes_on && part as usize >= wrong.div_ceil(each) && cleared < longest {
+                cleared += 1;
+                // What we put up beside the building is nobody else's to take away.
+                if is_last_of_all && self.tidy(site, plan, tidied, true).await {
+                    continue;
+                }
+                self.now(format!("Waiting for the others to finish the last of {}", making.name));
+                let _patient = self.work.watch.patiently();
+                self.clear_off(&todo).await;
+                wait(100).await;
+                continue;
+            }
             // Whoever is done with their strip of a layer helps with the rest of it, as there's more to come below.
             let lends_a_hand = is_layered && !todo.dig.iter().any(|&p| share::strip(p, area, strips) == part);
             // When the others are nearer to all that's left, we'd only be walking behind them. Then we begin on the next one.
@@ -735,7 +762,7 @@ impl Bot {
             let which = if making.tiles > 1 { format!(", layers {} to {}, piece {} of {}", piece.fill.min.y + 1, piece.fill.max.y + 1, piece.tile + 1, making.tiles) } else { String::new() };
             // The last of it may be behind walls and floors that are done. We go in by the shortest way, and what we break for
             // that is put back like anything else that's missing.
-            let _shut = (making.tiles > 1 && wrong <= FEW_LEFT && !share.is_digging()).then(|| self.break_through());
+            let _shut = (making.tiles > 1 && (wrong <= FEW_LEFT || is_last_of_all) && !share.is_digging()).then(|| self.break_through());
             let status = format!("Building {}{which}: {wrong} blocks to go ({parts})", making.name);
             self.now(&*status);
             // What takes an animal may be a long way off. The rest of the building doesn't wait for it.
@@ -1451,10 +1478,12 @@ impl Bot {
                 && !self.carries_others(p)
                 && self.view(p).is_ok()
         };
+        // Towers go one after the other. By height we'd be walking from one to the next for a single block of each.
+        let are_props = cells.iter().all(|&p| is_prop(p));
         let best = |only_reachable: bool| {
             let trouble = |i: usize| if only_reachable { Trouble::None } else { self.trouble_with(cells[i]) };
             // Of what's in reach the highest, and otherwise the nearest of the layer.
-            let height = |p: Pos| if only_reachable { p.y } else { layer(p) };
+            let height = |p: Pos| if only_reachable { p.y } else if are_props { 0 } else { layer(p) };
             let is_last = |p: &Pos| held.contains(p) || !only_reachable && is_prop(*p);
             let key = |i: usize| (is_last(&cells[i]), trouble(i), Reverse(height(cells[i])));
             let fit: Vec<(usize, _)> = (0..cells.len()).filter(|&i| !only_reachable || in_reach(cells[i])).map(|i| (i, key(i))).collect();
@@ -1464,6 +1493,15 @@ impl Bot {
             fit.min_by(|(_, a), (_, b)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))).map(|(i, _)| i)
         };
         best(true).or_else(|| best(false)).expect("there are some left")
+    }
+
+    /// Which of our own scaffolding goes next: the highest that we can get at from here, or else the nearest.
+    fn next_to_take(&self, cells: &[Pos]) -> usize {
+        let me = self.position.get();
+        let in_reach = |&i: &usize| self.distance_to(cells[i]) <= REACH && self.stays_up_without(cells[i]) && self.view(cells[i]).is_ok();
+        let far = |i: usize| distance(me, middle(cells[i]));
+        let nearest = || (0..cells.len()).min_by(|&a, &b| far(a).total_cmp(&far(b)));
+        (0..cells.len()).filter(in_reach).max_by_key(|&i| cells[i].y).or_else(nearest).expect("there are some left")
     }
 
     /// Where the other bots are that we can see.
@@ -1530,7 +1568,8 @@ impl Bot {
             }
             self.take_back(Some(p)).await;
             if !self.dig_cell(p, &also).await {
-                self.log(format!("I couldn't dig at {}, {}, {}", p.x, p.y, p.z));
+                let held = self.players.borrow().iter().filter(|o| !o.gone && underfoot(o.pos).any(|q| q == p)).count();
+                self.log(format!("I couldn't dig the {} at {}, {}, {}, with {held} standing on it. In view: {}", spaced(self.block_name(p)), p.x, p.y, p.z, self.view(p).is_ok()));
                 self.skip(p, NOT_AGAIN);
                 share::note_missed(p);
                 missed += 1;
@@ -2022,7 +2061,10 @@ impl Bot {
                     eyes.is_some_and(|eyes| bot.best_aim(eyes, p, wanted, more, worst, &tried_so_far).is_some())
                 };
                 // Looking for a way is no use if nowhere near would do.
-                if !around(p).cells().any(&good) || !self.reach_spot(Goal::around(p, good)).await {
+                let goal = Goal::around(p, good.clone());
+                // What's raised takes in the rest, so whatever is quickest to build comes out of that.
+                let is_there = around(p).cells().any(&good) && if raised { self.reach_spot(goal).await } else { self.spot_on_foot(goal).await };
+                if !is_there {
                     break;
                 }
                 self.to_the_middle().await;
@@ -2050,7 +2092,7 @@ impl Bot {
             if !self.holds_others(on) || self.eyes_in(up, false).is_none() {
                 continue;
             }
-            if !self.reach_spot(Goal::around(up, move |f| f == up)).await {
+            if !self.spot_on_foot(Goal::around(up, move |f| f == up)).await {
                 continue;
             }
             self.to_the_middle().await;
@@ -2217,10 +2259,10 @@ impl Bot {
         let mut went = false;
         if !temps.is_empty() {
             self.now("Taking away my scaffolding");
-            temps.sort_unstable_by_key(|p| (Reverse(p.y), p.x, p.z));
             let also: FxHashSet<Pos> = temps.iter().copied().collect();
             let (mut patience, mut missed) = (ACROSS, 0);
-            for p in temps {
+            while !temps.is_empty() {
+                let p = temps.swap_remove(self.next_to_take(&temps));
                 // With this much out of reach we'd only be looking for ways to the rest. It goes later, or somebody else takes it.
                 if !is_last && (missed >= OUT_OF_REACH || share::is_spare(&self.life.settings.username)) {
                     break;

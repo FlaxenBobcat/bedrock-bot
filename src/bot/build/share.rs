@@ -2,6 +2,7 @@
 //! builder there, and those on one piece of ground take a strip of it each.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -61,6 +62,8 @@ struct Piece {
     is_looked_at: bool,
     /// What the others climbed on, once it's to go.
     loose: usize,
+    /// Whether all of it was up at some time.
+    was_built: bool,
     /// The least there ever was left, and when it last became less.
     fewest: Option<usize>,
     further: Option<Instant>,
@@ -142,7 +145,11 @@ const MOST_PROPS: usize = 12_000;
 /// For so long whoever put it there may still be standing on it, or on the way over it.
 const IN_USE: Duration = Duration::from_secs(60);
 
+/// How many there have been in all, those that are gone again too.
+static PUT_UP: AtomicUsize = AtomicUsize::new(0);
+
 pub fn note_prop(p: Pos) {
+    PUT_UP.fetch_add(1, Ordering::Relaxed);
     let mut props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
     props.retain(|q| q.0 != p);
     if props.len() >= MOST_PROPS {
@@ -309,7 +316,7 @@ pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize]) -> Share 
         site.builders.push(builder);
     } else {
         let band = |i: usize| pieces[..i].iter().filter(|q| q.tile == pieces[i].tile).count();
-        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, loose: 0, fewest: None, further: None, done: false };
+        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, loose: 0, was_built: false, fewest: None, further: None, done: false };
         let pieces = pieces.iter().enumerate().map(piece).collect();
         all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), band: 0, further: Instant::now(), told: None, last: Vec::new(), first_seen: None, was_left: usize::MAX, taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
     }
@@ -584,6 +591,14 @@ impl Share {
         })
     }
 
+    /// Whether all of a piece was up at some time, now or before.
+    pub fn note_built(&self, piece: usize, is_built: bool) -> bool {
+        self.with(|site| {
+            site.pieces[piece].was_built |= is_built;
+            site.pieces[piece].was_built
+        })
+    }
+
     /// How much there is to clear away on some ground now that it's built.
     pub fn note_loose(&self, piece: usize, loose: usize) {
         self.with(|site| site.pieces[piece].loose = loose);
@@ -619,7 +634,8 @@ impl Share {
                 let later: Vec<usize> = site.pieces.iter().enumerate().filter(|(i, p)| p.band == band && !p.done && site.waits(*i, now)).map(|(_, p)| p.left).collect();
                 format!("{}: {left} left in {} pieces, {unseen} not seen, {} left for later in {}, {hands} of us", band + 1, open.len(), later.iter().sum::<usize>(), later.len())
             });
-            Some(format!("Layers open up to set {}. {}", site.band + 1, bands.collect::<Vec<_>>().join("; ")))
+            let put_up = PUT_UP.load(Ordering::Relaxed);
+            Some(format!("Layers open up to set {}. {}. Put up to climb on so far: {put_up}", site.band + 1, bands.collect::<Vec<_>>().join("; ")))
         })
     }
 
