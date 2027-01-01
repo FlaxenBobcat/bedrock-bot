@@ -632,9 +632,10 @@ impl Console {
             // A full disk shouldn't end the bot.
             let _ = file.lock().unwrap_or_else(|e| e.into_inner()).write_all(format!("{line}\n").as_bytes());
         });
+        let server = settings.server();
         let (handle, ended) = self.fleet.start(settings, journal.clone());
         let mut s = member.state.borrow_mut();
-        s.running = Some(Running { handle, joined: None, is_leaving: false });
+        s.running = Some(Running { handle, server, joined: None, is_leaving: false });
         s.journal = Some(journal);
         s.failed = None;
         s.wanted = true;

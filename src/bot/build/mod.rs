@@ -27,7 +27,7 @@ use rustc_hash::FxHashSet;
 
 use super::Bot;
 use super::bag::spaced;
-use super::buildings::Building;
+use super::buildings::{Building, Temporary};
 use super::craft::stack_size;
 use super::gather::Parts;
 use super::hands::{PLACE_SLOT, REACH, beyond};
@@ -411,10 +411,10 @@ impl Bot {
         }
         site.ground = ground.or(site.ground);
         self.begin_building(&site)?;
-        let what = format!("{} {} {origin:?} {record}", site.server, site.dimension);
+        let what = format!("{origin:?} {record}");
         let below = site.ground.map_or(0, |g| g - origin.y);
-        let work = if tiles == 1 || share::is_begun(&what) { Vec::new() } else { work_in(&plan, &pieces, below).await };
-        let share = share::join(what, &self.life.settings.username, &pieces, &work, site.in_turn);
+        let work = if tiles == 1 || self.building_world().is_begun(&what) { Vec::new() } else { work_in(&plan, &pieces, below).await };
+        let share = self.building_world().join(what, &self.life.settings.username, &pieces, &work, site.in_turn);
         let _way = self.open_up(&plan, origin, below);
         if !until(200, || self.planner().is_some()).await {
             return GiveUp::because("I have not learned the recipes yet");
@@ -444,7 +444,7 @@ impl Bot {
         let (mut aside, mut stuck, mut got_further) = (Vec::new(), None, false);
         let piece_of = |p: Pos| pieces.iter().position(|q| q.fill.contains(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)));
         while !share.is_all_done() || tiles > 1 && share.try_again(piece_of) {
-            for p in share::take_broken(area) {
+            for p in self.building_world().take_broken(area) {
                 let cell = pos(p.x - origin.x, p.y - origin.y, p.z - origin.z);
                 if let Some(broken) = pieces.iter().position(|q| q.fill.contains(cell)) {
                     share.reopen(broken);
@@ -594,6 +594,10 @@ impl Bot {
                 }
                 return Ok(Left::Stuck { better: first.is_some_and(|at_first| fewest < at_first) });
             }
+            // A distant piece may not have been on the map when we resumed the build.
+            if first.is_none() {
+                self.restore_temps(site, tidied);
+            }
             if !self.check_tile(making, site, piece.tile)? {
                 return Ok(Left::Taken);
             }
@@ -619,7 +623,7 @@ impl Bot {
             let is_built = todo.place.is_empty() || making.tiles > 1 && was_built && todo.place.len() <= FEW_LEFT;
             let is_last_of_all = !goes_on && is_built && !share.is_building_apart_from(number);
             if !is_last_of_all {
-                let props = share::props();
+                let props = self.building_world().props();
                 let is_planned = |p: Pos| {
                     plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_some_and(|s| kind_of(s).name != "air")
                 };
@@ -637,7 +641,7 @@ impl Bot {
                 wrong = 0;
             }
             // The pillars and bridges of the others don't count, or we'd climb up to take them down on pillars of our own.
-            let props = share::props();
+            let props = self.building_world().props();
             let is_prop = |p: &Pos| props.contains_key(p) || self.stands_free(*p);
             let rock: Vec<Pos> = todo.dig.iter().copied().filter(|p| !is_prop(p)).collect();
             let (to_place, loose) = (todo.place.len(), todo.dig.len() - rock.len());
@@ -801,7 +805,7 @@ impl Bot {
             // another bot just did, while there's a lot to put down.
             let has_much_to_place = making.tiles > 1 && to_place > MUCH;
             if has_much_to_place {
-                let missed = share::missed();
+                let missed = self.building_world().missed();
                 in_the_way.retain(|p| !missed.contains(p));
             } else if in_the_way.iter().any(|&p| !self.is_skipped(p)) {
                 in_the_way.retain(|&p| !self.is_skipped(p));
@@ -1026,8 +1030,7 @@ impl Bot {
 
     /// Writes the building down, so that it's left alone from now on and can be gone on with.
     fn begin_building(&self, site: &Building) -> Outcome {
-        // What we put up before a restart is still ours to take away.
-        self.life.own.borrow_mut().extend(site.temps.iter().map(|t| pos(t[0], t[1], t[2])));
+        self.restore_temps(site, site.area().grown(8));
         match self.life.buildings.save(site.clone()) {
             Ok(()) => Ok(()),
             Err(e) => GiveUp::because(format!("I can't write down where I build: {e}")),
@@ -1085,7 +1088,7 @@ impl Bot {
         for _ in 0..MOST_LOOKED_AT {
             let Some(i) = share.look_at(|i| self.is_mapped(area(i))) else { return };
             let todo = self.still_to_do(making.plan, making.origin, &making.without, pieces[i]);
-            let props = share::props();
+            let props = self.building_world().props();
             let to_dig = todo.dig.iter().filter(|&p| !props.contains_key(p) && !self.stands_free(*p)).count();
             match to_dig + todo.place.len() {
                 _ if todo.unknown > 0 => share.look_again(i),
@@ -1112,14 +1115,14 @@ impl Bot {
         // Water and lava can't be dug away, and neither can blocks like bedrock.
         let can_go = |k: &Kind| !k.water && !k.lava && k.block.hardness.is_some_and(|h| h >= 0.0);
         // A ladder that none of us put up is somebody's way in, and ours too. So what it hangs on stays as well.
-        let props = share::props();
+        let props = self.building_world().props();
         let is_ladder = |p: Pos| self.block_name(p) == "ladder" && !props.contains_key(&p) && !own.contains(&p);
         let hangs_there = |p: Pos, side: u8| {
             let q = beyond(p, side);
             is_ladder(q) && self.state_at(q).is_some_and(|s| data().property(s, "facing_direction").and_then(|v| v.as_u64()) == Some(side.into()))
         };
         let is_somebodys = |p: Pos| is_ladder(p) || (2..6).any(|side| hangs_there(p, side));
-        let put_off = share::put_off();
+        let put_off = self.building_world().put_off();
         let is_let_be = |p: Pos| put_off.contains(&p) || self.is_on_a_pole(plan, origin, p);
         todo.dig.retain(|&p| !is_let_be(p));
         todo.place.retain(|c| !is_let_be(c.0));
@@ -1138,7 +1141,7 @@ impl Bot {
             let wanted = plan.at(pos(q.x - origin.x, q.y - origin.y, q.z - origin.z));
             let is_planned = self.state_at(q).zip(wanted).is_some_and(|(s, w)| todo::is_done(w, s));
             let name = self.block_name(q);
-            !is_planned && !is_filler(name) && !site::is_rock(name) && !share::is_prop_at(q)
+            !is_planned && !is_filler(name) && !site::is_rock(name) && !self.building_world().is_prop_at(q)
         };
         hung_on(p).is_some_and(is_a_pole) || (2..6).any(|side| hung_on(beyond(p, side)) == Some(p)) && is_a_pole(p)
     }
@@ -1491,7 +1494,7 @@ impl Bot {
         let is_afloat = self.digs_slowly();
         // What somebody stands on comes last: without it they'd fall, in a pit a long way.
         let held = self.under_others();
-        let props = share::props();
+        let props = self.building_world().props();
         let is_prop = |p: Pos| props.contains_key(&p) || self.stands_free(p);
         let top = top_layer(cells, |p| !held.contains(&p) && !is_prop(p) && self.trouble_with(p) == Trouble::None);
         let in_reach = |p: Pos| {
@@ -1597,7 +1600,7 @@ impl Bot {
                 let held = self.players.borrow().iter().filter(|o| !o.gone && underfoot(o.pos).any(|q| q == p)).count();
                 self.log(format!("I couldn't dig the {} at {}, {}, {}, with {held} standing on it. In view: {}", spaced(self.block_name(p)), p.x, p.y, p.z, self.view(p).is_ok()));
                 self.skip(p, NOT_AGAIN);
-                share::note_missed(p);
+                self.building_world().note_missed(p);
                 // Somebody who only stands on it for a moment doesn't count.
                 if held == 0 {
                     self.note_failed(p, "dig");
@@ -1631,7 +1634,7 @@ impl Bot {
 
     /// Whether there's nothing left but what one of us put down.
     fn are_all_props(&self, cells: &[Pos]) -> bool {
-        let props = share::props();
+        let props = self.building_world().props();
         cells.iter().all(|p| props.contains_key(p) || self.stands_free(*p))
     }
 
@@ -1708,8 +1711,12 @@ impl Bot {
 
     /// Digs a block in view, unless we or somebody else would fall and get hurt without it. For somebody who's walking over
     /// it we wait a moment.
-    async fn dig_with_care(self: &Rc<Self>, p: Pos) -> bool {
+    async fn dig_with_care(self: &Rc<Self>, p: Pos, temporary: bool) -> bool {
         const ACROSS: u32 = 20;
+        let allowed = || !temporary || self.verified_prop(p);
+        if !allowed() {
+            return false;
+        }
         let hurts = || {
             let held_by: Vec<Pos> = underfoot(self.position.get()).collect();
             !self.in_water() && (hurts_without(p, &held_by, |q| self.is_solid(q)) || self.hurts_without_tower(p))
@@ -1720,12 +1727,12 @@ impl Bot {
         if hurts() && under != p && self.is_solid(under) {
             self.to_the_middle().await;
         }
-        if hurts() || !self.shut_out(p).await {
+        if hurts() || !allowed() || !self.shut_out(p).await {
             return false;
         }
         // If they don't get off it, it stays for another time.
         let tower = self.tower_on(p);
-        let is_gone = until(ACROSS, || !self.carries_others(p)).await && !hurts() && !self.lets_others_fall(p) && self.dig_one(p).await;
+        let is_gone = until(ACROSS, || !self.carries_others(p)).await && !hurts() && !self.lets_others_fall(p) && allowed() && self.dig_one(p).await;
         if is_gone && !tower.is_empty() {
             self.gather_tower(&tower).await;
         }
@@ -1804,6 +1811,10 @@ impl Bot {
 
     /// Takes away one block of the site. `also`: blocks that are to go as well, if they're in front of it.
     async fn dig_cell(self: &Rc<Self>, p: Pos, also: &FxHashSet<Pos>) -> bool {
+        self.dig_cell_for(p, also, false).await
+    }
+
+    async fn dig_cell_for(self: &Rc<Self>, p: Pos, also: &FxHashSet<Pos>, cleanup: bool) -> bool {
         if self.block_name(p) == "air" {
             return true;
         }
@@ -1828,9 +1839,9 @@ impl Bot {
             }
         }
         for _ in 0..4 {
-            let Err(before) = self.view(p) else { return self.dig_with_care(p).await };
-            let Some(&first) = before.iter().find(|&&b| also.contains(&b) || self.work.gather.may_dig_at(b) && self.may_dig(b)) else { return false };
-            if !self.dig_with_care(first).await {
+            let Err(before) = self.view(p) else { return self.dig_with_care(p, cleanup).await };
+            let Some(&first) = before.iter().find(|&&b| also.contains(&b) || !cleanup && self.work.gather.may_dig_at(b) && self.may_dig(b)) else { return false };
+            if !self.dig_with_care(first, cleanup).await {
                 return false;
             }
         }
@@ -1929,7 +1940,7 @@ impl Bot {
         if self.mover.is_shut_in() {
             return;
         }
-        if share::note_failed(p, &self.life.settings.username) {
+        if self.building_world().note_failed(p, &self.life.settings.username) {
             self.log(format!("Nobody manages to {what} the block at {}, {}, {} ({} there now), so it waits until all the rest is done", p.x, p.y, p.z, spaced(self.block_name(p))));
         }
     }
@@ -1999,6 +2010,7 @@ impl Bot {
                 return false;
             }
             self.life.own.borrow_mut().insert(cell);
+            self.building_world().note_prop(cell, filler);
             self.note_step(cell);
         }
         true
@@ -2269,6 +2281,29 @@ impl Bot {
         opened
     }
 
+    /// A remembered position alone isn't enough. A player may have replaced our block while we were away.
+    fn restore_temps(&self, site: &Building, within: Cuboid) {
+        let world = self.building_world();
+        for temp in &site.temps {
+            let p = temp.pos();
+            if !within.contains(p) {
+                continue;
+            }
+            let name = self.block_name(p);
+            if temp.matches(name) {
+                if world.prop_name(p).is_none() {
+                    world.note_prop(p, name);
+                }
+                self.life.own.borrow_mut().insert(p);
+            }
+        }
+    }
+
+    fn verified_prop(&self, p: Pos) -> bool {
+        let name = self.block_name(p);
+        (is_prop(name) || name == "ladder") && self.building_world().prop_name(p) == Some(name)
+    }
+
     /// The blocks of ours about a site that aren't part of the plan.
     fn scaffolding(&self, area: Cuboid, plan: &Blueprint) -> Vec<Pos> {
         let around = area.grown(8);
@@ -2276,43 +2311,56 @@ impl Bot {
             let cell = pos(p.x - area.min.x, p.y - area.min.y, p.z - area.min.z);
             plan.at(cell).zip(self.state_at(p)).is_some_and(|(w, s)| kind_of(w).name != "air" && todo::is_done(w, s))
         };
-        // An older version may have written down a ladder of somebody else's as ours.
         let is_ours = |p: Pos| !is_planned(p) && !self.is_on_a_pole(plan, area.min, p);
         self.life.own.borrow().iter().copied().filter(|&p| around.contains(p) && is_ours(p)).collect()
     }
 
     fn note_temps(&self, site: &mut Building, plan: &Blueprint) {
-        let mut temps = self.scaffolding(site.area(), plan);
-        temps.retain(|&p| self.block_name(p) != "air");
-        temps.sort_unstable();
-        site.temps = temps.into_iter().map(|p| [p.x, p.y, p.z]).collect();
-        self.write_down(site);
+        let world = self.building_world();
+        let mut temps: Vec<_> = self.scaffolding(site.area(), plan).into_iter().filter_map(|p| {
+            let block = world.prop_name(p)?;
+            let temp = Temporary { at: [p.x, p.y, p.z], block: block.into() };
+            self.kind(p).is_none_or(|k| temp.matches(k.name)).then_some(temp)
+        }).collect();
+        // Another builder's scaffolding can be outside our piece, or beyond the map for now.
+        let ours = self.life.own.borrow();
+        temps.extend(site.temps.iter().filter(|t| {
+            let p = t.pos();
+            self.kind(p).is_none_or(|k| !ours.contains(&p) && t.matches(k.name))
+        }).cloned());
+        drop(ours);
+        if let Err(why) = self.life.buildings.save_temps(site, temps) {
+            self.log(format!("I can't write down the scaffolding: {why}"));
+        }
     }
 
     /// Takes our scaffolding within a box away, from the top down. Returns whether any of it went. `is_last`: the ladders
     /// go too, whoever put them up, as nobody needs them any more.
     async fn tidy(self: &Rc<Self>, site: &mut Building, plan: &Blueprint, within: Cuboid, is_last: bool) -> bool {
-        if share::is_building(&self.life.settings.username) {
+        if self.building_world().is_building(&self.life.settings.username) {
             self.note_temps(site, plan);
             return false;
         }
         let mut temps = self.scaffolding(site.area(), plan);
         const ACROSS: u32 = 60;
         if is_last {
-            let props = share::props();
+            let props = self.building_world().props();
             let is_planned = |p: Pos| plan.at(pos(p.x - site.at[0], p.y - site.at[1], p.z - site.at[2])).is_some_and(|w| kind_of(w).name == "ladder");
             temps.extend(self.climbs().iter().flat_map(|l| l.cells()).filter(|p| props.contains_key(p) && !is_planned(*p)));
         }
-        temps.retain(|&p| within.contains(p) && self.block_name(p) != "air" && (is_last || self.block_name(p) != "ladder") && !self.is_upper_frame(p));
+        temps.retain(|&p| within.contains(p) && self.verified_prop(p) && (is_last || self.block_name(p) != "ladder") && !self.is_upper_frame(p));
+        temps.sort_unstable();
+        temps.dedup();
         let mut went = false;
         if !temps.is_empty() {
             self.now("Taking away my scaffolding");
             let also: FxHashSet<Pos> = temps.iter().copied().collect();
+            let mut attempted = Vec::new();
             let (mut patience, mut missed) = (ACROSS, 0);
             while !temps.is_empty() {
                 let p = temps.swap_remove(self.next_to_take(&temps));
                 // With this much out of reach we'd only be looking for ways to the rest. It goes later, or somebody else takes it.
-                if !is_last && (missed >= OUT_OF_REACH || share::is_spare(&self.life.settings.username)) {
+                if !is_last && (missed >= OUT_OF_REACH || self.building_world().is_spare(&self.life.settings.username)) {
                     break;
                 }
                 // The others walk over it too. If they don't get off it soon, it stays for the next time.
@@ -2320,13 +2368,29 @@ impl Bot {
                     patience = 0;
                     continue;
                 }
-                let is_gone = self.dig_cell(p, &also).await;
+                let block = self.block_name(p);
+                if !self.verified_prop(p) {
+                    continue;
+                }
+                let is_gone = self.dig_cell_for(p, &also, true).await;
                 missed = if is_gone { 0 } else { missed + 1 };
-                went |= is_gone;
-                // What we couldn't get at counts as a block in the way from now on, or it would be forgotten in there.
-                self.life.own.borrow_mut().remove(&p);
+                attempted.push((p, block, is_gone));
             }
             self.collect(&|n| is_prop(n), 6.0).await;
+            // Check once more after collecting. The server may have put a block back after we predicted its removal.
+            let world = self.building_world();
+            for (p, block, dug) in attempted {
+                if self.kind(p).is_none_or(|k| k.name == block) {
+                    // Try again on the next pass or on resuming the build. A failure alone never starts another pass.
+                    if world.prop_name(p).is_none() {
+                        world.note_prop(p, block);
+                    }
+                    self.life.own.borrow_mut().insert(p);
+                } else {
+                    went |= dug;
+                    self.life.own.borrow_mut().remove(&p);
+                }
+            }
         }
         self.note_temps(site, plan);
         went

@@ -351,29 +351,39 @@ impl Bot {
                 |all: &[i32]| Step { actions: all.iter().map(|&action| BlockAction { action, at: p, face: side.into() }).collect(), ..still.clone() };
             let act = |action| acts(&[action]);
             let server_times = self.server_times_digging.get();
+            // Someone may have replaced our target while we changed tools or got our footing.
+            if is_gone() {
+                return true;
+            }
             self.work.digging.set(Some((p, side.into())));
             let is_wall = self.work.breaks.borrow().is_some() && self.is_to_stay(p);
             turn(act(action::START_BREAK)).await;
             for _ in 1..ticks as u32 {
+                if is_gone() {
+                    break;
+                }
                 turn(if server_times { act(action::CONTINUE_BREAK) } else { still.clone() }).await;
             }
             self.work.digging.set(None);
-            // Carry on as if it's gone; the server puts it back if it disagrees. When we time it ourselves that's before
-            // the turn, or it could wipe out gravel that has just fallen in.
-            if server_times {
+            if is_gone() {
+                turn(act(action::ABORT_BREAK)).await;
+            } else if server_times {
                 // And lets go of it: or else the server goes on digging in the same place, and breaks what we put there next.
                 turn(acts(&[action::PREDICT_BREAK, action::ABORT_BREAK])).await;
-                self.world.borrow_mut().dig(p, self.tick.get());
+                if !is_gone() {
+                    self.world.borrow_mut().dig(p, self.tick.get());
+                }
             } else {
+                // Predict before the turn, or we could wipe out gravel that has just fallen in.
                 let block = self.world.borrow().network_id(p);
                 self.use_held(UseOn::Break { at: p, face: side, block });
                 self.world.borrow_mut().dig(p, self.tick.get());
                 turn(act(action::STOP_BREAK)).await;
             }
             self.work.watch.changed(p, kind.name, self.tick.get());
-            super::build::share::note_dug(p, &self.life.settings.username);
+            self.building_world().note_dug(p, &self.life.settings.username);
             if is_wall {
-                super::build::share::note_broken(p);
+                self.building_world().note_broken(p);
             }
             self.work.gather.note_progress();
             for _ in 0..attempt * 8 {

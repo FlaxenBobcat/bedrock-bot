@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -152,226 +152,261 @@ impl Dig {
     }
 }
 
-/// The blocks that any of us put down, and when. To the others they're in the way of the plan like the rock is, but they
-/// aren't a reason to climb back up.
-static PROPS: Mutex<Vec<(Pos, Instant)>> = Mutex::new(Vec::new());
 const MOST_PROPS: usize = 12_000;
 /// For so long whoever put it there may still be standing on it, or on the way over it.
 const IN_USE: Duration = Duration::from_secs(60);
-
-/// How many there have been in all, those that are gone again too.
-static PUT_UP: AtomicUsize = AtomicUsize::new(0);
-
-pub fn note_prop(p: Pos) {
-    PUT_UP.fetch_add(1, Ordering::Relaxed);
-    let mut props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
-    props.retain(|q| q.0 != p);
-    if props.len() >= MOST_PROPS {
-        props.remove(0);
-    }
-    props.push((p, Instant::now()));
-}
-
-/// Where ladders are going up, who's at it, and since when.
-static LADDERS: Mutex<Vec<(Pos, String, Instant)>> = Mutex::new(Vec::new());
 /// Another ladder this close would lead up the same wall.
 const SAME_CLIMB: i32 = 12;
 const PUT_UP_IN: Duration = Duration::from_secs(10);
-
-/// When any of us last went up or down a ladder, by the column it's in.
-static CLIMBED: Mutex<Vec<((i32, i32), Instant)>> = Mutex::new(Vec::new());
 const UNUSED: Duration = Duration::from_secs(600);
-
-pub fn note_climb(p: Pos) {
-    let mut climbed = CLIMBED.lock().unwrap_or_else(|e| e.into_inner());
-    climbed.retain(|c| c.0 != (p.x, p.z));
-    climbed.push(((p.x, p.z), Instant::now()));
-}
-
-/// Whether nobody has used a ladder for long. One that we know nothing of counts as used just now.
-pub fn is_unused(x: i32, z: i32) -> bool {
-    let mut climbed = CLIMBED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(c) = climbed.iter().find(|c| c.0 == (x, z)) {
-        return c.1.elapsed() >= UNUSED;
-    }
-    climbed.push(((x, z), Instant::now()));
-    false
-}
-
-/// Begins a ladder, unless somebody else is putting one up close by.
-pub fn begin_ladder(at: Pos, name: &str) -> bool {
-    let mut ladders = LADDERS.lock().unwrap_or_else(|e| e.into_inner());
-    ladders.retain(|l| l.2.elapsed() < PUT_UP_IN && l.1 != name);
-    let is_free = !ladders.iter().any(|l| (l.0.x - at.x).abs() + (l.0.z - at.z).abs() <= SAME_CLIMB && (l.0.y - at.y).abs() <= SAME_CLIMB);
-    if is_free {
-        ladders.push((at, name.into(), Instant::now()));
-    }
-    is_free
-}
-
-/// Whether we're the one who's at it.
-pub fn has_ladder_begun(name: &str) -> bool {
-    LADDERS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.1 == name)
-}
-
-/// We're off it.
-pub fn end_ladder(name: &str) {
-    LADDERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|l| l.1 != name);
-}
-
-/// Who's going up where on blocks they put under their feet, or waits to, by column. The first of a column goes first.
-static SHAFTS: Mutex<Vec<((i32, i32), String, Instant)>> = Mutex::new(Vec::new());
 /// Whoever hasn't asked for so long is no longer there.
 const GONE: Duration = Duration::from_secs(3);
-
-/// Whether it's our turn to go up in a column. If not, we're in the queue from now on, for as long as we keep asking.
-pub fn is_our_turn(x: i32, z: i32, name: &str) -> bool {
-    let mut shafts = SHAFTS.lock().unwrap_or_else(|e| e.into_inner());
-    shafts.retain(|s| s.2.elapsed() < GONE && (s.1 != name || s.0 == (x, z)));
-    match shafts.iter_mut().find(|s| s.1 == name) {
-        Some(s) => s.2 = Instant::now(),
-        None => shafts.push(((x, z), name.into(), Instant::now())),
-    }
-    shafts.iter().find(|s| s.0 == (x, z)).is_some_and(|s| s.1 == name)
-}
-
-/// We're up, or going elsewhere.
-pub fn end_turn(name: &str) {
-    SHAFTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.1 != name);
-}
-
-/// The last blocks that any of us dug, who it was, and when. For telling why somebody fell.
-static DUG: Mutex<VecDeque<(Pos, String, Instant)>> = Mutex::new(VecDeque::new());
 const MOST_DUG: usize = 2000;
-
-pub fn note_dug(p: Pos, name: &str) {
-    // Else the list fills up with what's long gone, and forgets what still stands.
-    PROPS.lock().unwrap_or_else(|e| e.into_inner()).retain(|q| q.0 != p);
-    let mut dug = DUG.lock().unwrap_or_else(|e| e.into_inner());
-    if dug.len() >= MOST_DUG {
-        dug.pop_front();
-    }
-    dug.push_back((p, name.into(), Instant::now()));
-}
-
-/// Blocks in the way that one of us couldn't get at, and when.
-static MISSED: Mutex<Vec<(Pos, Instant)>> = Mutex::new(Vec::new());
 const TRIED: Duration = Duration::from_secs(300);
-
-pub fn note_missed(p: Pos) {
-    MISSED.lock().unwrap_or_else(|e| e.into_inner()).push((p, Instant::now()));
-}
-
-/// Those that aren't worth another try yet.
-pub fn missed() -> FxHashSet<Pos> {
-    let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
-    missed.retain(|m| m.1.elapsed() < TRIED);
-    missed.iter().map(|m| m.0).collect()
-}
-
-/// Blocks that some of us couldn't put down or dig: who tried, and when the last of them did.
-static FAILED: Mutex<Vec<(Pos, Vec<String>, Instant)>> = Mutex::new(Vec::new());
 /// After so many different ones, or so many tries of the same, nobody tries before all the rest is done.
 const TRIED_BY: usize = 2;
 const TRIES: usize = 3;
 /// A failure this old doesn't count any more: much has been built around it since.
 const LONG_AGO: Duration = Duration::from_secs(1800);
 
-/// One of us couldn't put down or dig a block. Returns whether that was the last try for now.
-pub fn note_failed(p: Pos, name: &str) -> bool {
-    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
-    let i = failed.iter().position(|f| f.0 == p).unwrap_or_else(|| {
-        failed.push((p, Vec::new(), Instant::now()));
-        failed.len() - 1
-    });
-    let was_put_off = is_put_off(&failed[i].1);
-    failed[i].1.push(name.into());
-    failed[i].2 = Instant::now();
-    !was_put_off && is_put_off(&failed[i].1)
-}
-
 fn is_put_off(tried: &[String]) -> bool {
     tried.len() >= TRIES || tried.iter().collect::<std::collections::BTreeSet<_>>().len() >= TRIED_BY
 }
 
-/// The blocks that wait until all the rest is done.
-pub fn put_off() -> FxHashSet<Pos> {
-    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
-    failed.retain(|f| f.2.elapsed() < LONG_AGO);
-    failed.iter().filter(|f| is_put_off(&f.1)).map(|f| f.0).collect()
+/// Bots keep their worlds alive while connected or reconnecting. A server no longer in use can be forgotten.
+#[derive(Default)]
+pub(in crate::bot) struct BuildingWorlds(std::cell::RefCell<FxHashMap<i32, Arc<BuildingWorld>>>);
+
+impl BuildingWorlds {
+    fn get(&self, server: impl FnOnce() -> String, dimension: i32) -> Arc<BuildingWorld> {
+        self.0.borrow_mut().entry(dimension).or_insert_with(|| {
+            type Worlds = FxHashMap<(String, i32), Weak<BuildingWorld>>;
+            static WORLDS: Mutex<Worlds> = Mutex::new(FxHashMap::with_hasher(rustc_hash::FxBuildHasher));
+            let mut worlds = WORLDS.lock().unwrap_or_else(|e| e.into_inner());
+            worlds.retain(|_, w| w.strong_count() > 0);
+            let entry = worlds.entry((server(), dimension)).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let world = Arc::new(BuildingWorld::default());
+                *entry = Arc::downgrade(&world);
+                world
+            })
+        }).clone()
+    }
 }
 
-/// Blocks of a building that one of us broke to get out of it, and that have to be put back.
-static BROKEN: Mutex<Vec<Pos>> = Mutex::new(Vec::new());
-
-pub fn note_broken(p: Pos) {
-    BROKEN.lock().unwrap_or_else(|e| e.into_inner()).push(p);
+impl crate::bot::Bot {
+    pub(in crate::bot) fn building_world(&self) -> Arc<BuildingWorld> {
+        self.life.building_worlds.get(|| self.life.settings.server(), self.world.borrow().dimension)
+    }
 }
 
-/// Those in some space. From now on it's up to the caller to have them put back.
-pub fn take_broken(area: Cuboid) -> Vec<Pos> {
-    BROKEN.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |p| area.contains(*p)).collect()
+type Column = (i32, i32);
+
+/// The same coordinates on another server or in another dimension belong to a different building crew.
+#[derive(Default)]
+pub(in crate::bot) struct BuildingWorld {
+    /// The blocks that any of us put down, and when. To the others they're in the way of the plan like the rock is, but they
+    /// aren't a reason to climb back up.
+    props: Mutex<FxHashMap<Pos, (&'static str, Instant)>>,
+    /// How many there have been in all, those that are gone again too.
+    put_up: AtomicUsize,
+    /// Where ladders are going up, who's at it, and since when.
+    ladders: Mutex<Vec<(Pos, String, Instant)>>,
+    /// When any of us last went up or down a ladder, by the column it's in.
+    climbed: Mutex<Vec<(Column, Instant)>>,
+    /// Who's going up where on blocks they put under their feet, or waits to, by column. The first of a column goes first.
+    shafts: Mutex<Vec<(Column, String, Instant)>>,
+    /// The last blocks that any of us dug, who it was, and when. For telling why somebody fell.
+    dug: Mutex<VecDeque<(Pos, String, Instant)>>,
+    /// Blocks in the way that one of us couldn't get at, and when.
+    missed: Mutex<Vec<(Pos, Instant)>>,
+    /// Blocks that some of us couldn't put down or dig: who tried, and when the last of them did.
+    failed: Mutex<Vec<(Pos, Vec<String>, Instant)>>,
+    /// Blocks of a building that one of us broke to get out of it, and that have to be put back.
+    broken: Mutex<Vec<Pos>>,
+    at_work: Mutex<Vec<Site>>,
 }
 
-/// Who dug a block last, and how long ago.
-pub fn who_dug(p: Pos) -> Option<(String, Duration)> {
-    let dug = DUG.lock().unwrap_or_else(|e| e.into_inner());
-    dug.iter().rev().find(|d| d.0 == p).map(|d| (d.1.clone(), d.2.elapsed()))
-}
+impl BuildingWorld {
+    pub fn note_prop(&self, p: Pos, name: &'static str) {
+        self.put_up.fetch_add(1, Ordering::Relaxed);
+        let mut props = self.props.lock().unwrap_or_else(|e| e.into_inner());
+        if props.len() >= MOST_PROPS && !props.contains_key(&p)
+            && let Some(&oldest) = props.iter().min_by_key(|(_, (_, since))| *since).map(|(q, _)| q)
+        {
+            props.remove(&oldest);
+        }
+        props.insert(p, (name, Instant::now()));
+    }
 
-/// Our blocks, and whether each may go again.
-pub fn props() -> FxHashMap<Pos, bool> {
-    let now = Instant::now();
-    let props = PROPS.lock().unwrap_or_else(|e| e.into_inner());
-    props.iter().map(|&(p, since)| (p, now.saturating_duration_since(since) >= IN_USE)).collect()
-}
+    pub fn note_climb(&self, p: Pos) {
+        let mut climbed = self.climbed.lock().unwrap_or_else(|e| e.into_inner());
+        climbed.retain(|c| c.0 != (p.x, p.z));
+        climbed.push(((p.x, p.z), Instant::now()));
+    }
 
-pub fn is_prop_at(p: Pos) -> bool {
-    PROPS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|q| q.0 == p)
-}
+    /// Whether nobody has used a ladder for long. One that we know nothing of counts as used just now.
+    pub fn is_unused(&self, x: i32, z: i32) -> bool {
+        let mut climbed = self.climbed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = climbed.iter().find(|c| c.0 == (x, z)) {
+            return c.1.elapsed() >= UNUSED;
+        }
+        climbed.push(((x, z), Instant::now()));
+        false
+    }
 
-static AT_WORK: Mutex<Vec<Site>> = Mutex::new(Vec::new());
+    /// Begins a ladder, unless somebody else is putting one up close by.
+    pub fn begin_ladder(&self, at: Pos, name: &str) -> bool {
+        let mut ladders = self.ladders.lock().unwrap_or_else(|e| e.into_inner());
+        ladders.retain(|l| l.2.elapsed() < PUT_UP_IN && l.1 != name);
+        let is_free = !ladders.iter().any(|l| (l.0.x - at.x).abs() + (l.0.z - at.z).abs() <= SAME_CLIMB && (l.0.y - at.y).abs() <= SAME_CLIMB);
+        if is_free {
+            ladders.push((at, name.into(), Instant::now()));
+        }
+        is_free
+    }
 
-fn at_work() -> std::sync::MutexGuard<'static, Vec<Site>> {
-    AT_WORK.lock().unwrap_or_else(|e| e.into_inner())
-}
+    /// Whether we're the one who's at it.
+    pub fn has_ladder_begun(&self, name: &str) -> bool {
+        self.ladders.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.1 == name)
+    }
 
-/// Whether somebody is building this just now.
-pub fn is_begun(what: &str) -> bool {
-    at_work().iter().any(|s| s.what == what)
-}
+    /// We're off it.
+    pub fn end_ladder(&self, name: &str) {
+        self.ladders.lock().unwrap_or_else(|e| e.into_inner()).retain(|l| l.1 != name);
+    }
 
-/// Whether one of us is at a big site where there's still something to put down or to dig.
-pub fn is_building(name: &str) -> bool {
-    at_work().iter().any(|s| s.builders.iter().any(|b| b.0 == name) && s.is_building(None))
-}
+    /// Whether it's our turn to go up in a column. If not, we're in the queue from now on, for as long as we keep asking.
+    pub fn is_our_turn(&self, x: i32, z: i32, name: &str) -> bool {
+        let mut shafts = self.shafts.lock().unwrap_or_else(|e| e.into_inner());
+        shafts.retain(|s| s.2.elapsed() < GONE && (s.1 != name || s.0 == (x, z)));
+        match shafts.iter_mut().find(|s| s.1 == name) {
+            Some(s) => s.2 = Instant::now(),
+            None => shafts.push(((x, z), name.into(), Instant::now())),
+        }
+        shafts.iter().find(|s| s.0 == (x, z)).is_some_and(|s| s.1 == name)
+    }
 
-/// Whether one of us had better go on to higher layers, wherever it's building.
-pub fn is_spare(name: &str) -> bool {
-    at_work().iter().any(|s| s.is_spare(name))
+    /// We're up, or going elsewhere.
+    pub fn end_turn(&self, name: &str) {
+        self.shafts.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.1 != name);
+    }
+
+    pub fn note_dug(&self, p: Pos, name: &str) {
+        // Else the list fills up with what's long gone, and forgets what still stands.
+        self.props.lock().unwrap_or_else(|e| e.into_inner()).remove(&p);
+        let mut dug = self.dug.lock().unwrap_or_else(|e| e.into_inner());
+        if dug.len() >= MOST_DUG {
+            dug.pop_front();
+        }
+        dug.push_back((p, name.into(), Instant::now()));
+    }
+
+    pub fn note_missed(&self, p: Pos) {
+        self.missed.lock().unwrap_or_else(|e| e.into_inner()).push((p, Instant::now()));
+    }
+
+    /// Those that aren't worth another try yet.
+    pub fn missed(&self) -> FxHashSet<Pos> {
+        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        missed.retain(|m| m.1.elapsed() < TRIED);
+        missed.iter().map(|m| m.0).collect()
+    }
+
+    /// One of us couldn't put down or dig a block. Returns whether that was the last try for now.
+    pub fn note_failed(&self, p: Pos, name: &str) -> bool {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        let i = failed.iter().position(|f| f.0 == p).unwrap_or_else(|| {
+            failed.push((p, Vec::new(), Instant::now()));
+            failed.len() - 1
+        });
+        let was_put_off = is_put_off(&failed[i].1);
+        failed[i].1.push(name.into());
+        failed[i].2 = Instant::now();
+        !was_put_off && is_put_off(&failed[i].1)
+    }
+
+    /// The blocks that wait until all the rest is done.
+    pub fn put_off(&self) -> FxHashSet<Pos> {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.retain(|f| f.2.elapsed() < LONG_AGO);
+        failed.iter().filter(|f| is_put_off(&f.1)).map(|f| f.0).collect()
+    }
+
+    pub fn note_broken(&self, p: Pos) {
+        self.broken.lock().unwrap_or_else(|e| e.into_inner()).push(p);
+    }
+
+    /// Those in some space. From now on it's up to the caller to have them put back.
+    pub fn take_broken(&self, area: Cuboid) -> Vec<Pos> {
+        self.broken.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |p| area.contains(*p)).collect()
+    }
+
+    /// Who dug a block last, and how long ago.
+    pub fn who_dug(&self, p: Pos) -> Option<(String, Duration)> {
+        let dug = self.dug.lock().unwrap_or_else(|e| e.into_inner());
+        dug.iter().rev().find(|d| d.0 == p).map(|d| (d.1.clone(), d.2.elapsed()))
+    }
+
+    /// Our blocks, and whether each may go again.
+    pub fn props(&self) -> FxHashMap<Pos, bool> {
+        let now = Instant::now();
+        let props = self.props.lock().unwrap_or_else(|e| e.into_inner());
+        props.iter().map(|(&p, &(_, since))| (p, now.saturating_duration_since(since) >= IN_USE)).collect()
+    }
+
+    pub fn is_prop_at(&self, p: Pos) -> bool {
+        self.prop_name(p).is_some()
+    }
+
+    pub fn prop_name(&self, p: Pos) -> Option<&'static str> {
+        self.props.lock().unwrap_or_else(|e| e.into_inner()).get(&p).map(|q| q.0)
+    }
+
+    fn at_work(&self) -> std::sync::MutexGuard<'_, Vec<Site>> {
+        self.at_work.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether somebody is building this just now.
+    pub fn is_begun(&self, what: &str) -> bool {
+        self.at_work().iter().any(|s| s.what == what)
+    }
+
+    /// Whether one of us is at a big site where there's still something to put down or to dig.
+    pub fn is_building(&self, name: &str) -> bool {
+        self.at_work().iter().any(|s| s.builders.iter().any(|b| b.0 == name) && s.is_building(None))
+    }
+
+    /// Whether one of us had better go on to higher layers, wherever it's building.
+    pub fn is_spare(&self, name: &str) -> bool {
+        self.at_work().iter().any(|s| s.is_spare(name))
+    }
 }
 
 /// Counts as at work on something until dropped.
 pub struct Share {
+    world: Arc<BuildingWorld>,
     what: String,
     name: String,
 }
 
-/// `left`: how much work there is in each piece, for whoever is the first here.
-/// `in_turn`: whether each band has to wait for the one below.
-pub fn join(what: String, name: &str, pieces: &[Part], left: &[usize], in_turn: bool) -> Share {
-    let share = Share { what, name: name.into() };
-    let mut all = at_work();
-    let builder = (share.name.clone(), None);
-    if let Some(site) = all.iter_mut().find(|s| s.what == share.what) {
-        site.builders.push(builder);
-    } else {
-        let band = |i: usize| pieces[..i].iter().filter(|q| q.tile == pieces[i].tile).count();
-        let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, loose: 0, was_built: false, fewest: None, further: None, done: false };
-        let pieces = pieces.iter().enumerate().map(piece).collect();
-        all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), in_turn, was_retried: false, band: 0, further: Instant::now(), told: None, last: Vec::new(), stood: Vec::new(), first_seen: None, was_left: usize::MAX, taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
+impl BuildingWorld {
+    /// `left`: how much work there is in each piece, for whoever is the first here.
+    /// `in_turn`: whether each band has to wait for the one below.
+    pub fn join(self: &Arc<Self>, what: String, name: &str, pieces: &[Part], left: &[usize], in_turn: bool) -> Share {
+        let share = Share { world: self.clone(), what, name: name.into() };
+        let mut all = self.at_work();
+        let builder = (share.name.clone(), None);
+        if let Some(site) = all.iter_mut().find(|s| s.what == share.what) {
+            site.builders.push(builder);
+        } else {
+            let band = |i: usize| pieces[..i].iter().filter(|q| q.tile == pieces[i].tile).count();
+            let piece = |(i, p): (usize, &Part)| Piece { tile: p.tile, band: band(i), ground: p.clear, left: left.get(i).copied().unwrap_or(1), is_seen: false, is_looked_at: false, loose: 0, was_built: false, fewest: None, further: None, done: false };
+            let pieces = pieces.iter().enumerate().map(piece).collect();
+            all.push(Site { what: share.what.clone(), builders: vec![builder], pieces, digs: Vec::new(), dug: Vec::new(), missing: Vec::new(), errands: Vec::new(), waits: Vec::new(), in_turn, was_retried: false, band: 0, further: Instant::now(), told: None, last: Vec::new(), stood: Vec::new(), first_seen: None, was_left: usize::MAX, taken: Vec::new(), helpers: Vec::new(), bags: Vec::new(), rests: Vec::new() });
+        }
+        share
     }
-    share
 }
 
 impl Site {
@@ -627,7 +662,7 @@ impl Site {
 
 impl Share {
     fn with<T>(&self, ask: impl FnOnce(&mut Site) -> T) -> T {
-        ask(at_work().iter_mut().find(|s| s.what == self.what).expect("it's there for as long as we are"))
+        ask(self.world.at_work().iter_mut().find(|s| s.what == self.what).expect("it's there for as long as we are"))
     }
 
     /// Where we are in the plan, for the next choice.
@@ -730,8 +765,8 @@ impl Share {
                 let later: Vec<usize> = site.pieces.iter().enumerate().filter(|(i, p)| p.band == band && !p.done && site.waits(*i, now)).map(|(_, p)| p.left).collect();
                 format!("{}: {left} left in {} pieces, {unseen} not seen, {} left for later in {}, {hands} of us", band + 1, open.len(), later.iter().sum::<usize>(), later.len())
             });
-            let put_up = PUT_UP.load(Ordering::Relaxed);
-            Some(format!("Layers open up to set {}. {}. Put off until the end: {}. Put up to climb on so far: {put_up}", site.band + 1, bands.collect::<Vec<_>>().join("; "), put_off().len()))
+            let put_up = self.world.put_up.load(Ordering::Relaxed);
+            Some(format!("Layers open up to set {}. {}. Put off until the end: {}. Put up to climb on so far: {put_up}", site.band + 1, bands.collect::<Vec<_>>().join("; "), self.world.put_off().len()))
         })
     }
 
@@ -818,7 +853,7 @@ impl Share {
             after.sort_unstable();
             after.dedup();
             site.errands.extend(after.into_iter().map(|item| (self.name.clone(), item, now + ON_ERRAND)));
-            Errand { what: self.what.clone(), name: self.name.clone(), items: ours.into_iter().map(|o| o.0).collect() }
+            Errand { world: self.world.clone(), what: self.what.clone(), name: self.name.clone(), items: ours.into_iter().map(|o| o.0).collect() }
         })
     }
 
@@ -843,8 +878,8 @@ impl Share {
             if std::mem::replace(&mut site.was_retried, true) {
                 return !site.pieces.iter().all(|p| p.done);
             }
-            let again: Vec<(Pos, usize)> = put_off().into_iter().filter_map(|p| Some((p, piece_of(p)?))).collect();
-            FAILED.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| again.iter().all(|a| a.0 != f.0));
+            let again: Vec<(Pos, usize)> = self.world.put_off().into_iter().filter_map(|p| Some((p, piece_of(p)?))).collect();
+            self.world.failed.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| again.iter().all(|a| a.0 != f.0));
             for &(_, i) in &again {
                 let p = &mut site.pieces[i];
                 (p.done, p.left) = (false, p.left.max(1));
@@ -910,7 +945,7 @@ impl Share {
             }
             site.helpers.push((self.name.clone(), job));
             let tile = site.builders.iter_mut().find(|b| b.0 == self.name).and_then(|b| b.1.take());
-            Some(Shift { what: self.what.clone(), name: self.name.clone(), job, tile })
+            Some(Shift { world: self.world.clone(), what: self.what.clone(), name: self.name.clone(), job, tile })
         })
     }
 
@@ -944,6 +979,7 @@ fn is_plentiful(item: &str) -> bool {
 
 /// One of us out for materials.
 pub struct Errand {
+    world: Arc<BuildingWorld>,
     what: String,
     name: String,
     /// What it's for.
@@ -952,7 +988,7 @@ pub struct Errand {
 
 impl Drop for Errand {
     fn drop(&mut self) {
-        if let Some(site) = at_work().iter_mut().find(|s| s.what == self.what) {
+        if let Some(site) = self.world.at_work().iter_mut().find(|s| s.what == self.what) {
             site.errands.retain(|e| e.0 != self.name);
         }
     }
@@ -960,6 +996,7 @@ impl Drop for Errand {
 
 /// One of us at a job for the others.
 pub struct Shift {
+    world: Arc<BuildingWorld>,
     what: String,
     name: String,
     job: Job,
@@ -970,7 +1007,7 @@ pub struct Shift {
 impl Shift {
     /// Ends it, with nobody needed for the job in the next so many seconds.
     pub fn rest(self, seconds: u64) {
-        if let Some(site) = at_work().iter_mut().find(|s| s.what == self.what) {
+        if let Some(site) = self.world.at_work().iter_mut().find(|s| s.what == self.what) {
             site.rests.retain(|r| r.0 != self.job);
             site.rests.push((self.job, Instant::now() + Duration::from_secs(seconds)));
         }
@@ -979,7 +1016,7 @@ impl Shift {
 
 impl Drop for Shift {
     fn drop(&mut self) {
-        if let Some(site) = at_work().iter_mut().find(|s| s.what == self.what) {
+        if let Some(site) = self.world.at_work().iter_mut().find(|s| s.what == self.what) {
             site.helpers.retain(|h| h.0 != self.name);
             if let Some(me) = site.builders.iter_mut().find(|b| b.0 == self.name) {
                 me.1 = self.tile;
@@ -988,29 +1025,31 @@ impl Drop for Shift {
     }
 }
 
-/// Whether others see to the chests at the site where this bot builds, so that it needn't make any.
-pub fn has_chests_made(name: &str) -> bool {
-    let all = at_work();
-    let is_ours = |s: &&Site| s.builders.iter().any(|b| b.0 == name);
-    all.iter().find(is_ours).is_some_and(|s| s.helpers.iter().any(|h| h.1 == Job::Chests) && !s.helpers.iter().any(|h| h.0 == name))
-}
+impl BuildingWorld {
+    /// Whether others see to the chests at the site where this bot builds, so that it needn't make any.
+    pub fn has_chests_made(&self, name: &str) -> bool {
+        let all = self.at_work();
+        let is_ours = |s: &&Site| s.builders.iter().any(|b| b.0 == name);
+        all.iter().find(is_ours).is_some_and(|s| s.helpers.iter().any(|h| h.1 == Job::Chests) && !s.helpers.iter().any(|h| h.0 == name))
+    }
 
-/// Whether a chest will soon be put down at the site where this bot builds: somebody is at it, or the others have enough along.
-pub fn has_chests_coming(name: &str) -> bool {
-    let has_some = |s: &Site| s.builders.iter().any(|b| b.0 == name) && s.carried(0) >= s.builders.len() as i32 && s.left() >= supply::BIG;
-    has_chests_made(name) || at_work().iter().any(has_some)
-}
+    /// Whether a chest will soon be put down at the site where this bot builds: somebody is at it, or the others have enough along.
+    pub fn has_chests_coming(&self, name: &str) -> bool {
+        let has_some = |s: &Site| s.builders.iter().any(|b| b.0 == name) && s.carried(0) >= s.builders.len() as i32 && s.left() >= supply::BIG;
+        self.has_chests_made(name) || self.at_work().iter().any(has_some)
+    }
 
-/// Whether others see to the food at the big site where this bot builds.
-pub fn has_food_brought(name: &str) -> bool {
-    let all = at_work();
-    let site = all.iter().find(|s| s.builders.iter().any(|b| b.0 == name));
-    site.is_some_and(|s| supply::hands_for(Job::Food, s.builders.len(), s.left()) > 0 && !s.helpers.iter().any(|h| h.0 == name && h.1 == Job::Food))
+    /// Whether others see to the food at the big site where this bot builds.
+    pub fn has_food_brought(&self, name: &str) -> bool {
+        let all = self.at_work();
+        let site = all.iter().find(|s| s.builders.iter().any(|b| b.0 == name));
+        site.is_some_and(|s| supply::hands_for(Job::Food, s.builders.len(), s.left()) > 0 && !s.helpers.iter().any(|h| h.0 == name && h.1 == Job::Food))
+    }
 }
 
 impl Drop for Share {
     fn drop(&mut self) {
-        let mut all = at_work();
+        let mut all = self.world.at_work();
         let Some(i) = all.iter().position(|s| s.what == self.what) else { return };
         if let Some(me) = all[i].builders.iter().position(|b| b.0 == self.name) {
             all[i].builders.remove(me);
@@ -1045,6 +1084,34 @@ mod tests {
     use super::*;
     use crate::proto::pos;
 
+    #[test]
+    fn only_builders_in_the_same_world_share_work_and_temporary_blocks() {
+        let first = BuildingWorlds::default();
+        let second = BuildingWorlds::default();
+        let other = BuildingWorlds::default();
+        let here = first.get(|| "first.test".into(), 0);
+        let same = second.get(|| "first.test".into(), 0);
+        let p = pos(1, 64, 2);
+        here.note_prop(p, "scaffolding");
+        here.note_broken(p);
+        here.note_missed(p);
+        assert!(here.begin_ladder(p, "a"));
+        assert!(here.is_our_turn(p.x, p.z, "a"));
+        let _builder = here.join("hut".into(), "a", &pieces(1), &[], false);
+        assert_eq!(same.prop_name(p), Some("scaffolding"));
+        assert!(same.is_begun("hut") && same.missed().contains(&p));
+        assert!(!same.begin_ladder(p, "b") && !same.is_our_turn(p.x, p.z, "b"));
+        let area = Cuboid::new(p, pos(1, 1, 1));
+        for away in [first.get(|| "first.test".into(), 1), other.get(|| "other.test".into(), 0)] {
+            assert!(!away.is_prop_at(p) && !away.is_begun("hut"));
+            assert!(away.take_broken(area).is_empty() && away.missed().is_empty());
+            assert!(away.begin_ladder(p, "b") && away.is_our_turn(p.x, p.z, "b"));
+            away.note_dug(p, "b");
+        }
+        assert_eq!(same.take_broken(area), [p]);
+        assert!(same.who_dug(p).is_none() && same.is_prop_at(p));
+    }
+
     /// Two layers on each of so many pieces of ground.
     fn pieces(tiles: usize) -> Vec<Part> {
         let cell = Cuboid::new(pos(0, 0, 0), pos(1, 1, 1));
@@ -1053,9 +1120,10 @@ mod tests {
 
     #[test]
     fn each_builder_gets_a_strip_until_one_leaves() {
-        let one = join("hut here".into(), "Ann", &pieces(1), &[90; 2], true);
-        let two = join("hut here".into(), "Bob", &pieces(1), &[90; 2], true);
-        let elsewhere = join("hut there".into(), "Cid", &pieces(1), &[], true);
+        let world = Arc::new(BuildingWorld::default());
+        let one = world.join("hut here".into(), "Ann", &pieces(1), &[90; 2], true);
+        let two = world.join("hut here".into(), "Bob", &pieces(1), &[90; 2], true);
+        let elsewhere = world.join("hut there".into(), "Cid", &pieces(1), &[], true);
         [&one, &two, &elsewhere].into_iter().for_each(|s| assert_eq!(s.choose(&[]), Some(0)));
         assert_eq!((one.team(0), two.team(0), elsewhere.team(0)), ((0, 2), (1, 2), (0, 1)));
         drop(one);
@@ -1064,35 +1132,38 @@ mod tests {
 
     #[test]
     fn what_we_put_down_stays_for_a_while() {
+        let world = Arc::new(BuildingWorld::default());
         let p = pos(-7, 300, 12345);
-        note_prop(p);
-        note_prop(p);
-        assert_eq!(props().get(&p), Some(&false));
-        assert_eq!(props().get(&pos(-7, 301, 12345)), None);
-        note_dug(p, "Ann");
-        assert_eq!(props().get(&p), None, "it's gone");
+        world.note_prop(p, "dirt");
+        world.note_prop(p, "dirt");
+        assert_eq!(world.props().get(&p), Some(&false));
+        assert_eq!(world.props().get(&pos(-7, 301, 12345)), None);
+        world.note_dug(p, "Ann");
+        assert_eq!(world.props().get(&p), None, "it's gone");
     }
 
     #[test]
     fn what_nobody_manages_waits_until_all_the_rest_is_done() {
-        let share = join("the last few".into(), "Ann", &pieces(1), &[90; 2], false);
+        let world = Arc::new(BuildingWorld::default());
+        let share = world.join("the last few".into(), "Ann", &pieces(1), &[90; 2], false);
         let (p, other) = (pos(-9, 300, 777), pos(-9, 301, 777));
-        assert!(!note_failed(p, "Ann") && note_failed(p, "Bob") && !note_failed(p, "Cid"), "two of us have tried");
-        assert!(!note_failed(other, "Ann") && !note_failed(other, "Ann") && note_failed(other, "Ann"), "or one of us three times");
-        assert!(put_off().contains(&p) && put_off().contains(&other));
+        assert!(!world.note_failed(p, "Ann") && world.note_failed(p, "Bob") && !world.note_failed(p, "Cid"), "two of us have tried");
+        assert!(!world.note_failed(other, "Ann") && !world.note_failed(other, "Ann") && world.note_failed(other, "Ann"), "or one of us three times");
+        assert!(world.put_off().contains(&p) && world.put_off().contains(&other));
         [0, 1].into_iter().for_each(|i| share.note_done(i));
         assert!(share.is_all_done() && share.try_again(|q| (q == p).then_some(1)) && !share.is_all_done());
-        assert!(!put_off().contains(&p) && put_off().contains(&other), "what's elsewhere is somebody else's");
+        assert!(!world.put_off().contains(&p) && world.put_off().contains(&other), "what's elsewhere is somebody else's");
         share.note_done(1);
         assert!(!share.try_again(|_| Some(1)), "once is enough");
     }
 
     #[test]
     fn where_most_of_it_stands_all_bands_are_open() {
+        let world = Arc::new(BuildingWorld::default());
         // Six pieces of ground in a row, 40 apart, with 20 bands each.
         let cell = |x: i32, band: i32| Cuboid::new(pos(x * 40, band * 5, 0), pos(40, 5, 40));
         let row: Vec<Part> = (0..20).flat_map(|band| (0..6).map(move |x| Part { fill: cell(x, band), clear: cell(x, band), tile: x as usize })).collect();
-        let bots: Vec<Share> = ["Ann", "Bob", "Cid"].map(|n| join("nearly there".into(), n, &row, &[30; 120], false)).into();
+        let bots: Vec<Share> = ["Ann", "Bob", "Cid"].map(|n| world.join("nearly there".into(), n, &row, &[30; 120], false)).into();
         bots.iter().zip([(20, 2), (220, 2), (100, 52)]).for_each(|(b, (x, y))| b.note_stand(pos(x, y, 20)));
         let went: Vec<usize> = bots.iter().map(|b| b.choose(&[]).expect("there's plenty")).collect();
         assert_eq!((went[0], went[1], went[2] % 6), (0, 5, 2), "each begins where it stands");
@@ -1105,16 +1176,18 @@ mod tests {
 
     #[test]
     fn nobody_puts_a_second_ladder_up_the_same_wall() {
+        let world = Arc::new(BuildingWorld::default());
         let at = pos(7000, 20, 7000);
-        assert!(begin_ladder(at, "Ann") && !begin_ladder(pos(7005, 21, 7000), "Bob"));
-        assert!(begin_ladder(pos(7060, 20, 7000), "Cid"), "that's far enough");
-        end_ladder("Ann");
-        assert!(begin_ladder(pos(7005, 21, 7000), "Bob") && has_ladder_begun("Bob"), "if the first gives up, the next one goes on");
+        assert!(world.begin_ladder(at, "Ann") && !world.begin_ladder(pos(7005, 21, 7000), "Bob"));
+        assert!(world.begin_ladder(pos(7060, 20, 7000), "Cid"), "that's far enough");
+        world.end_ladder("Ann");
+        assert!(world.begin_ladder(pos(7005, 21, 7000), "Bob") && world.has_ladder_begun("Bob"), "if the first gives up, the next one goes on");
     }
 
     #[test]
     fn digging_comes_before_building() {
-        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("first the hole".into(), n, &pieces(3), &[5000; 6], true)).into();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| world.join("first the hole".into(), n, &pieces(3), &[5000; 6], true)).into();
         all[0].note_dig(0, None, None);
         all[0].note_dig(1, Some((9, 300)), Some(0));
         assert_eq!(all[0].choose(&[]), Some(2), "nobody has looked there yet");
@@ -1129,7 +1202,8 @@ mod tests {
 
     #[test]
     fn what_waits_for_materials_does_not_hold_up_what_is_above() {
-        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("two storeys".into(), n, &pieces(1), &[], true)).into();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| world.join("two storeys".into(), n, &pieces(1), &[], true)).into();
         assert_eq!((all[0].choose(&[]), all[0].storey(0), all[0].storey(1)), (Some(0), (1, 2), (2, 2)));
         assert!(all[0].leave_for_later(0));
         assert_eq!((all[0].choose(&[]), all[1].choose(&[])), (Some(1), Some(1)), "for everybody");
@@ -1141,16 +1215,18 @@ mod tests {
 
     #[test]
     fn they_go_up_a_shaft_one_after_the_other() {
-        assert!(is_our_turn(900, 9, "Cy") && !is_our_turn(900, 9, "Ann") && !is_our_turn(900, 9, "Bob") && is_our_turn(901, 9, "Dee"));
-        end_turn("Cy");
-        assert!(!is_our_turn(900, 9, "Bob") && is_our_turn(900, 9, "Ann"));
-        end_turn("Ann");
-        assert!(!is_our_turn(900, 9, "Cy") && is_our_turn(900, 9, "Bob"));
+        let world = Arc::new(BuildingWorld::default());
+        assert!(world.is_our_turn(900, 9, "Cy") && !world.is_our_turn(900, 9, "Ann") && !world.is_our_turn(900, 9, "Bob") && world.is_our_turn(901, 9, "Dee"));
+        world.end_turn("Cy");
+        assert!(!world.is_our_turn(900, 9, "Bob") && world.is_our_turn(900, 9, "Ann"));
+        world.end_turn("Ann");
+        assert!(!world.is_our_turn(900, 9, "Cy") && world.is_our_turn(900, 9, "Bob"));
     }
 
     #[test]
     fn nobody_builds_higher_before_a_band_is_done() {
-        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("bands".into(), n, &pieces(2), &[90; 4], true)).into();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| world.join("bands".into(), n, &pieces(2), &[90; 4], true)).into();
         all[0].note_done(0);
         assert_eq!((all[0].choose(&[]), all[1].choose(&[])), (Some(1), Some(1)), "they help each other instead");
         assert_eq!((all[0].choose(&[1]), all[0].next_band()), (None, vec![2, 3]), "nor who can't do a thing here");
@@ -1169,7 +1245,8 @@ mod tests {
 
     #[test]
     fn going_to_and_fro_is_not_getting_further() {
-        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("to and fro".into(), n, &pieces(1), &[90; 2], true)).into();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| world.join("to and fro".into(), n, &pieces(1), &[90; 2], true)).into();
         all[0].note_left(0, 60);
         assert_eq!(all[0].choose(&[]), Some(0));
         let long_ago = Instant::now() - NO_FURTHER;
@@ -1181,7 +1258,8 @@ mod tests {
 
     #[test]
     fn ground_that_nobody_gets_to_see_holds_nobody_up() {
-        let all: Vec<Share> = (0..60).map(|i| join("no way there".into(), &format!("Bot{i}"), &pieces(36), &[3000; 72], true)).collect();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = (0..60).map(|i| world.join("no way there".into(), &format!("Bot{i}"), &pieces(36), &[3000; 72], true)).collect();
         assert!(all[0].choose(&[]).unwrap() < 36, "we may only have come");
         (0..30).for_each(|i| all[i].note_left(all[i].look_at(|_| true).unwrap(), 0));
         assert_eq!(all[0].look_at(|i| i < 30), None, "somebody has");
@@ -1196,7 +1274,8 @@ mod tests {
 
     #[test]
     fn a_band_with_much_left_stays_open() {
-        let all: Vec<Share> = (0..20).map(|i| join("much left".into(), &format!("Bot{i}"), &pieces(4), &[900; 8], true)).collect();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = (0..20).map(|i| world.join("much left".into(), &format!("Bot{i}"), &pieces(4), &[900; 8], true)).collect();
         (0..8).for_each(|i| all[0].note_left(i, 900));
         all.iter().for_each(|s| assert!(s.choose(&[]).unwrap() < 4));
         // They walk there and fetch materials first, and then it goes slowly.
@@ -1225,20 +1304,22 @@ mod tests {
 
     #[test]
     fn what_they_climbed_on_stays_while_there_is_something_to_build() {
-        let all: Vec<Share> = ["Eve", "Fay"].map(|n| join("tidied last".into(), n, &pieces(1), &[90, 90], true)).into();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = ["Eve", "Fay"].map(|n| world.join("tidied last".into(), n, &pieces(1), &[90, 90], true)).into();
         all[0].note_done(0);
-        assert!(is_building("Eve") && !is_building("Gus") && !all[0].is_building_apart_from(1));
+        assert!(world.is_building("Eve") && !world.is_building("Gus") && !all[0].is_building_apart_from(1));
         all[1].note_left(1, 3);
-        assert!(!is_building("Fay"), "now it goes");
+        assert!(!world.is_building("Fay"), "now it goes");
         all[0].note_loose(1, 200);
-        assert!(!is_building("Eve") && all[0].choose(&[]) == Some(1) && all[1].choose(&[]) == Some(1), "and everybody helps");
+        assert!(!world.is_building("Eve") && all[0].choose(&[]) == Some(1) && all[1].choose(&[]) == Some(1), "and everybody helps");
     }
 
     #[test]
     fn they_stay_close_if_there_is_nearly_as_much_to_do() {
+        let world = Arc::new(BuildingWorld::default());
         let ground = |i: i32| Cuboid::new(pos(40 * i, 0, 0), pos(40, 5, 40));
         let row: Vec<Part> = (0..4).map(|i| Part { fill: ground(i), clear: ground(i), tile: i as usize }).collect();
-        let all: Vec<Share> = ["Ann", "Bob"].map(|n| join("a row".into(), n, &row, &[700, 500, 100, 900], true)).into();
+        let all: Vec<Share> = ["Ann", "Bob"].map(|n| world.join("a row".into(), n, &row, &[700, 500, 100, 900], true)).into();
         assert_eq!(all[0].choose(&[]), Some(3), "at first it's where the most is");
         all[0].note_done(3);
         assert_eq!(all[0].choose(&[]), Some(1), "there's too little right beside");
@@ -1247,10 +1328,11 @@ mod tests {
 
     #[test]
     fn little_that_is_left_does_not_keep_everyone() {
+        let world = Arc::new(BuildingWorld::default());
         // Three bands. In the lower ones there's a little that nobody could do at first, and that's tried again now.
         let layers = |y: i32| pieces(2).into_iter().take(2).map(move |p| Part { fill: Cuboid { min: pos(p.fill.min.x, y, 0), max: pos(p.fill.max.x, y, 9) }, ..p });
         let bands: Vec<Part> = (0..3).flat_map(layers).collect();
-        let all: Vec<Share> = (0..26).map(|i| join("hardly anything left".into(), &format!("Bot{i}"), &bands, &[9, 0, 30, 20, 900, 900], true)).collect();
+        let all: Vec<Share> = (0..26).map(|i| world.join("hardly anything left".into(), &format!("Bot{i}"), &bands, &[9, 0, 30, 20, 900, 900], true)).collect();
         all[0].with(|site| site.band = 2);
         let mut at = [0; 6];
         all.iter().for_each(|s| at[s.choose(&[]).unwrap()] += 1);
@@ -1264,7 +1346,8 @@ mod tests {
 
     #[test]
     fn only_a_few_go_for_the_same_material() {
-        let all: Vec<Share> = ["Ann", "Bob", "Cid", "Dee"].map(|n| join("much mud".into(), n, &pieces(1), &[], true)).into();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = ["Ann", "Bob", "Cid", "Dee"].map(|n| world.join("much mud".into(), n, &pieces(1), &[], true)).into();
         let mut out: Vec<Errand> = all[..3].iter().zip(["mud", "packed_mud", "mud_bricks"]).map(|(s, item)| s.go_for([(item, vec!["mud"])])).collect();
         assert!(out.iter().all(|e| e.items.len() == 1));
         let wanted = || [("mud", vec![]), ("muddy_mangrove_roots", vec!["mud"]), ("leather", vec![]), ("oak_planks", vec!["oak_log"])];
@@ -1275,21 +1358,23 @@ mod tests {
 
     #[test]
     fn at_a_big_site_others_bring_the_food() {
+        let world = Arc::new(BuildingWorld::default());
         let names = ["a", "b", "c", "d"].map(|n| format!("eats {n}"));
-        let mut team: Vec<Share> = names[..3].iter().map(|n| join("eating".into(), n, &pieces(1), &[supply::BIG; 2], true)).collect();
-        assert!(!has_food_brought(&names[0]), "three see to themselves");
-        team.push(join("eating".into(), &names[3], &pieces(1), &[], true));
-        assert!(has_food_brought(&names[0]) && !has_food_brought("eats e"));
+        let mut team: Vec<Share> = names[..3].iter().map(|n| world.join("eating".into(), n, &pieces(1), &[supply::BIG; 2], true)).collect();
+        assert!(!world.has_food_brought(&names[0]), "three see to themselves");
+        team.push(world.join("eating".into(), &names[3], &pieces(1), &[], true));
+        assert!(world.has_food_brought(&names[0]) && !world.has_food_brought("eats e"));
         let shift = team[0].take_on(Job::Food).unwrap();
-        assert!(!has_food_brought(&names[0]) && has_food_brought(&names[1]));
+        assert!(!world.has_food_brought(&names[0]) && world.has_food_brought(&names[1]));
         drop(shift);
     }
 
     #[test]
     fn most_builders_go_where_most_is_left() {
+        let world = Arc::new(BuildingWorld::default());
         // Nothing on the first piece of ground, and nearly all of it on the last.
         let left = [0, 100, 900, 0, 0, 0];
-        let all: Vec<Share> = (0..10).map(|i| join("base".into(), &format!("Bot{i}"), &pieces(3), &left, true)).collect();
+        let all: Vec<Share> = (0..10).map(|i| world.join("base".into(), &format!("Bot{i}"), &pieces(3), &left, true)).collect();
         all.iter().for_each(|s| _ = s.choose(&[]));
         assert_eq!((all[0].team(0).1, all[0].team(1).1, all[0].team(2).1), (1, 1, 9), "nobody counts as one");
         // They all go on until there's nothing left anywhere.
@@ -1305,7 +1390,8 @@ mod tests {
 
     #[test]
     fn a_pit_goes_down_all_together() {
-        let all: Vec<Share> = ["Ann", "Bob"].iter().map(|n| join("pit".into(), n, &pieces(3), &[], true)).collect();
+        let world = Arc::new(BuildingWorld::default());
+        let all: Vec<Share> = ["Ann", "Bob"].iter().map(|n| world.join("pit".into(), n, &pieces(3), &[], true)).collect();
         let ann = &all[0];
         assert_eq!(ann.note_dig(0, Some((20, 500)), Some(3)), (Some(20), false));
         assert_eq!(ann.note_dig(1, Some((19, 900)), Some(3)), (Some(19), false), "like a stair");
@@ -1326,12 +1412,13 @@ mod tests {
 
     #[test]
     fn only_the_ground_beside_it_has_to_keep_up() {
+        let world = Arc::new(BuildingWorld::default());
         let part = |tile: usize| {
             let ground = Cuboid::new(pos(10 * tile as i32, 0, 0), pos(10, 30, 10));
             Part { fill: ground, clear: ground, tile }
         };
         let row: Vec<Part> = (0..3).map(part).collect();
-        let (one, _two) = (join("row".into(), "Ann", &row, &[], true), join("row".into(), "Bob", &row, &[], true));
+        let (one, _two) = (world.join("row".into(), "Ann", &row, &[], true), world.join("row".into(), "Bob", &row, &[], true));
         one.note_dig(0, Some((9, 100)), Some(0));
         assert_eq!(one.note_dig(1, Some((7, 100)), Some(0)), (Some(8), true));
         assert_eq!(one.note_dig(2, Some((7, 100)), Some(0)), (Some(7), false), "that's two pieces away");
@@ -1349,8 +1436,9 @@ mod tests {
 
     #[test]
     fn an_old_pit_goes_on_beside_ground_thats_far_higher() {
-        let one = join("an old pit".into(), "One", &pieces(3), &[], true);
-        let _two = join("an old pit".into(), "Two", &pieces(3), &[], true);
+        let world = Arc::new(BuildingWorld::default());
+        let one = world.join("an old pit".into(), "One", &pieces(3), &[], true);
+        let _two = world.join("an old pit".into(), "Two", &pieces(3), &[], true);
         one.note_dig(0, Some((20, 100)), Some(0));
         assert_eq!(one.note_dig(1, Some((16, 100)), Some(0)), (Some(19), true), "that will soon be level");
         assert_eq!(one.note_dig(1, Some((15, 100)), Some(0)), (Some(15), false));
@@ -1360,7 +1448,8 @@ mod tests {
 
     #[test]
     fn a_layer_that_gets_no_further_holds_nobody_up() {
-        let (one, _two) = (join("lava".into(), "Ann", &pieces(2), &[], true), join("lava".into(), "Bob", &pieces(2), &[], true));
+        let world = Arc::new(BuildingWorld::default());
+        let (one, _two) = (world.join("lava".into(), "Ann", &pieces(2), &[], true), world.join("lava".into(), "Bob", &pieces(2), &[], true));
         let start = Instant::now();
         let note = |tile, top, after| one.with(|s| s.note_dig(tile, Some(top), Some(0), start + Duration::from_secs(after)));
         note(0, (9, 100), 0);
@@ -1374,7 +1463,8 @@ mod tests {
 
     #[test]
     fn one_alone_goes_over_the_ground_in_order() {
-        let one = join("alone".into(), "Ann", &pieces(3), &[1, 5, 9, 1, 1, 1], true);
+        let world = Arc::new(BuildingWorld::default());
+        let one = world.join("alone".into(), "Ann", &pieces(3), &[1, 5, 9, 1, 1, 1], true);
         assert_eq!(one.choose(&[]), Some(0));
         one.note_done(0);
         assert_eq!((one.choose(&[]), one.choose(&[1])), (Some(1), Some(2)));

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::{Making, share, wall};
+use super::{Making, wall};
 use crate::bot::Bot;
 use crate::bot::bag::{Slot, is_put_by, lasting, spaced, wear};
 use crate::bot::buildings::{Building, Yard};
@@ -481,7 +481,7 @@ impl Bot {
                 None if !std::mem::replace(&mut has_gone_on, true) && self.go_to_last_chest(yard, chests).await => continue,
                 None => return None,
             };
-            if self.count("chest") == 0 && !has_waited && share::has_chests_coming(&self.life.settings.username) {
+            if self.count("chest") == 0 && !has_waited && self.building_world().has_chests_coming(&self.life.settings.username) {
                 has_waited = true;
                 self.now("Waiting for the next chest by the site");
                 let _patient = self.work.watch.patiently();

@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
-use super::build::share;
 use super::hands::REACH;
 use super::script::{Look, Next, Script, Step, turn, wait};
 use super::walk::{WALK_SPEED, flat, heading, middle, to_edge};
@@ -389,7 +388,7 @@ impl Mover {
     /// Something went wrong on the way to a step: make it dearer and look again.
     fn lost(&self, bot: &Bot, why: Why) {
         let (n, f) = (self.current(), bot.footing());
-        share::end_turn(&bot.life.settings.username);
+        bot.building_world().end_turn(&bot.life.settings.username);
         let text = if let Why::Other(text) = why { text } else { "the world changed" };
         let to = n.as_ref().map_or(String::new(), |n| format!(" going to {},{},{} ({:?})", n.at.x, n.at.y, n.at.z, n.kind));
         bot.log(format!("Route to change: {text} at {},{},{}{to}", f.x, f.y, f.z));
@@ -698,12 +697,12 @@ impl Mover {
                     self.pillar(&bot, &n).await;
                     continue;
                 }
-                Move::Climb => share::note_climb(n.at),
+                Move::Climb => bot.building_world().note_climb(n.at),
                 Move::Rung => {
-                    share::note_climb(n.at);
+                    bot.building_world().note_climb(n.at);
                     let went_well = self.put_ladders(&bot, &n, from).await;
                     if went_well != Some(true) || self.path.borrow().get(index + 1).is_none_or(|s| s.kind != Move::Rung) {
-                        share::end_ladder(&bot.life.settings.username);
+                        bot.building_world().end_ladder(&bot.life.settings.username);
                     }
                     match went_well {
                         Some(true) => {}
@@ -712,9 +711,9 @@ impl Mover {
                     }
                 }
                 Move::Tower => {
-                    share::note_climb(n.at);
+                    bot.building_world().note_climb(n.at);
                     let went_well = self.put_scaffolding(&bot, index, from).await;
-                    share::end_ladder(&bot.life.settings.username);
+                    bot.building_world().end_ladder(&bot.life.settings.username);
                     match went_well {
                         Some(true) => {}
                         Some(false) => return self.lost(&bot, Why::Other("could not put up scaffolding")),
@@ -768,7 +767,7 @@ impl Mover {
         const THEIRS: u32 = 50;
         let name = &bot.life.settings.username;
         for tick in 0..THEIRS {
-            if share::begin_ladder(from, name) {
+            if bot.building_world().begin_ladder(from, name) {
                 if tick == 0 {
                     return Some(());
                 }
@@ -791,7 +790,7 @@ impl Mover {
             turn(self.settle(bot, p, Step { sneak: true, ..Default::default() })).await;
         }
         let mut tower = bot.tower_on(p);
-        if bot.dig_one(p).await {
+        if bot.is_done_with_tower(p) && bot.dig_one(p).await {
             tower.push(p);
             for _ in 0..bot.forget_tower(&tower) {
                 turn(self.settle(bot, p, Step::default())).await;
@@ -901,18 +900,18 @@ impl Mover {
         // Somebody else may be at it here. As soon as theirs has begun we go up behind them. If nothing comes of it soon, we
         // go another way: with everybody waiting for the next one, nobody would get anywhere.
         let name = &bot.life.settings.username;
-        if is_first && !share::begin_ladder(from, name) {
+        if is_first && !bot.building_world().begin_ladder(from, name) {
             for _ in 0..THEIRS {
                 turn(self.settle(bot, from, Step::default())).await;
                 bot.work.climbs.borrow_mut().0 = i64::MIN;
                 if bot.climbs().iter().any(|l| l.serves(from)) {
                     return None;
                 }
-                if share::begin_ladder(from, name) {
+                if bot.building_world().begin_ladder(from, name) {
                     break;
                 }
             }
-            if !share::has_ladder_begun(name) {
+            if !bot.building_world().has_ladder_begun(name) {
                 self.is_held_up.set(true);
                 return None;
             }
@@ -1251,7 +1250,7 @@ impl Mover {
         const FOR_OTHERS: u32 = 30;
         let foot = pos(up.x, up.y - 1, up.z);
         let name = &bot.life.settings.username;
-        if !share::is_our_turn(foot.x, foot.z, name) {
+        if !bot.building_world().is_our_turn(foot.x, foot.z, name) {
             let _patient = bot.work.watch.patiently();
             // Not all of them on the same spot.
             let turned = name.bytes().map(usize::from).sum::<usize>() % 4;
@@ -1260,7 +1259,7 @@ impl Mover {
             let aside = sides.map(|(dx, dz)| [1, 2].map(|far| pos(foot.x + dx * far, foot.y, foot.z + dz * far))).find(|c| stand(c[0]));
             let aside = aside.map_or(foot, |c| if stand(c[1]) { c[1] } else { c[0] });
             let mut waited = 0;
-            while !share::is_our_turn(foot.x, foot.z, name) {
+            while !bot.building_world().is_our_turn(foot.x, foot.z, name) {
                 waited += 1;
                 if waited > PATIENCE {
                     return Some(Why::Other("too many go up here"));
@@ -1280,7 +1279,7 @@ impl Mover {
                 !p.gone && dx.abs() < 0.82 && dz.abs() < 0.82 && (-1.9..1.0).contains(&dy)
             });
             if is_free && flat(bot.position.get(), middle(foot)) < 0.3 {
-                share::is_our_turn(foot.x, foot.z, name);
+                bot.building_world().is_our_turn(foot.x, foot.z, name);
                 return None;
             }
             turn(self.settle(bot, foot, Step::default())).await;
@@ -1329,7 +1328,7 @@ impl Mover {
             return self.lost(bot, Why::Other("could not pillar"));
         }
         if self.path.borrow().get(self.index.get() + 1).is_none_or(|s| s.kind != Move::Pillar) {
-            share::end_turn(&bot.life.settings.username);
+            bot.building_world().end_turn(&bot.life.settings.username);
         }
     }
 }
@@ -1462,7 +1461,7 @@ impl Bot {
         let mut known = self.work.loose.borrow_mut();
         if tick >= known.0.saturating_add(AGAIN) || tick < known.0 {
             let is_unwanted = |p: &Pos| plan.at(pos(p.x - origin.x, p.y - origin.y, p.z - origin.z)).is_some_and(|w| kind_of(w).name == "air");
-            *known = (tick, Rc::new(share::props().into_keys().filter(is_unwanted).collect()));
+            *known = (tick, Rc::new(self.building_world().props().into_keys().filter(is_unwanted).collect()));
         }
         known.1.clone()
     }
@@ -1477,7 +1476,7 @@ impl Bot {
         self.work.watch.changed(place.at, self.block_name(place.at), self.tick.get());
         self.click_beside(place.on, place.side);
         self.life.own.borrow_mut().insert(place.at);
-        super::build::share::note_prop(place.at);
+        self.building_world().note_prop(place.at, self.bag.held_name());
         self.note_step(place.at);
     }
 }

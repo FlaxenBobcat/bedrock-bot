@@ -394,6 +394,7 @@ pub struct Life {
     pub listeners: Listeners,
     /// Blocks we've put down ourselves on the way.
     pub own: RefCell<Own>,
+    pub(super) building_worlds: super::build::share::BuildingWorlds,
     /// Those of them that we put up around ourselves to hide.
     pub(super) walls: Walls,
     pub buildings: Register,
@@ -443,6 +444,7 @@ impl Life {
             home: Cell::new(read_home(&settings.homes_file(), &settings.username)),
             journal,
             own: RefCell::default(),
+            building_worlds: Default::default(),
             walls: Walls::default(),
             quiet: Cell::default(),
             on_its_own: Cell::new(super::goals::is_on(&settings.folder)),
