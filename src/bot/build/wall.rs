@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use super::yard::places;
+use super::yard::{is_too_low, places};
 use crate::bot::Bot;
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::chests::is_chest;
@@ -318,6 +318,9 @@ impl Bot {
             };
             let cost: i32 = columns.iter().zip(&ground).map(cost).sum();
             yard.at[1] = level + 1;
+            if is_too_low(site, yard.at[1]) {
+                continue;
+            }
             let is_worth_it = cost <= TOO_MUCH * columns.len() as i32;
             // A longer way with every bag costs something too.
             let cost = cost + apart(yard.pos(), here) as i32;
