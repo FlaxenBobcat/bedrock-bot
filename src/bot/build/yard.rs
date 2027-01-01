@@ -42,6 +42,8 @@ const APART: i32 = 2;
 const OFF: i32 = 4;
 /// How much higher or lower than the first the ground of a chest may be.
 const UNEVEN: i32 = 3;
+/// How far below the ground around the building the chests may stand. From farther down we may not get back up.
+const LOWEST: i32 = 16;
 /// Good spots that make a place worth using.
 const ENOUGH: usize = 24;
 /// Places looked at along the edge of the building, this far apart.
@@ -246,6 +248,11 @@ pub(super) fn places(area: Cuboid) -> Vec<Yard> {
         all.push(Yard { at: [area.max.x + OFF, 0, z], out: [1, 0], walls: false });
     }
     all
+}
+
+/// Whether chests at this height would be at the foot of a cliff, seen from the site.
+pub(super) fn is_too_low(site: &Building, height: i32) -> bool {
+    height < site.ground.unwrap_or(site.at[1]) - LOWEST
 }
 
 impl Bot {
@@ -776,6 +783,9 @@ impl Bot {
             let ground = ground_at(&self.world.borrow(), yard.at[0], yard.at[2]);
             let Some(ground) = ground else { continue };
             yard.at[1] = ground + 1;
+            if is_too_low(site, yard.at[1]) {
+                continue;
+            }
             let spots: Vec<Spot> = rows(&yard).into_iter().take(NEAR_ROWS).flat_map(|row| (0..NEAR).map(move |n| (row, n))).filter_map(|(row, n)| self.look_at_spot(&yard, row, n)).collect();
             // A chest that's there already is somebody's.
             if spots.len() < ENOUGH || spots.iter().any(|s| matches!(s, Spot::Chest(_))) {
@@ -824,6 +834,20 @@ mod tests {
         let picks = vec![(3, 2, 90, false), (5, 4, 5, true), (7, 4, 1500, false), (9, 2, 131, false)];
         assert_eq!(spare_tools(picks.clone(), 4), [5], "it's of no use here");
         assert_eq!(spare_tools(picks, 2), [3, 5], "the more worn one of stone goes");
+    }
+
+    #[test]
+    fn chests_dont_go_to_the_foot_of_a_cliff() {
+        let site = |ground: Option<i32>| -> Building {
+            let site = serde_json::json!({ "plan": "cellar.schem", "server": "a.test", "dimension": 0, "at": [0, 144, 0], "size": [9, 6, 9], "done": false, "ground": ground });
+            serde_json::from_value(site).unwrap()
+        };
+        let known = site(Some(150));
+        assert!(is_too_low(&known, 70), "80 blocks down");
+        assert!(is_too_low(&known, 149 - LOWEST) && !is_too_low(&known, 150 - LOWEST));
+        assert!(!is_too_low(&known, 170), "it's only about what's below");
+        // Of a shape only the lowest corner is known.
+        assert!(is_too_low(&site(None), 70) && !is_too_low(&site(None), 144));
     }
 
     #[test]
