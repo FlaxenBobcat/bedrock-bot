@@ -611,6 +611,14 @@ function openTiming (what) {
   $('timing-count').value = every ? every / unit : 2
   $('timing-first').checked = !!what.first
   $('timing-join').checked = !!what.join
+  const hasPlace = what.dimension != null || what.job?.x != null
+  $('timing-world').hidden = !hasPlace
+  if (hasPlace) {
+    const first = state.bots.find(b => what.bots.includes(b.name) && b.dimension != null)
+    $('timing-dimension').value = what.dimension ?? $('x').dataset.dimension ?? first?.dimension ?? 0
+    // Map selections and existing schedules already have a fixed dimension.
+    $('timing-dimension').disabled = what.dimension != null
+  }
   put($('timing-title'), what.id ? 'Change the schedule' : 'Do this job on a schedule')
   const names = both(what.id ? what.bots.map(b => b.name) : what.bots)
   put($('timing-job'), what.id ? `${what.label}, by ${names}` : `For ${names}.`)
@@ -634,7 +642,8 @@ $('timing-form').onsubmit = async (e) => {
     timing = { at: { times: [...$('timing-times').querySelectorAll('input')].map(i => { const [h, m] = i.value.split(':').map(Number); return h * 60 + m }), days } }
   }
   const { id, bots, job, done } = timed
-  const r = await ask('schedule', { ...(id ? { id } : { bots, job }), rules: { timing, first: $('timing-first').checked, join: $('timing-join').checked } })
+  const dimension = $('timing-world').hidden ? undefined : Number($('timing-dimension').value)
+  const r = await ask('schedule', { ...(id ? { id } : { bots, job }), rules: { timing, dimension, first: $('timing-first').checked, join: $('timing-join').checked } })
   if (r.error) return toast(r.error, true)
   $('timing').close()
   toast(`Saved. The next time is ${r.next}.`)

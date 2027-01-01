@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 
 use super::order::away;
-use super::{Making, share};
+use super::Making;
 use crate::bot::Bot;
 use crate::bot::buildings::{Building, Yard};
 use crate::bot::hands::beyond;
@@ -290,7 +290,7 @@ impl Bot {
     /// The nearest blocks of scaffolding that nobody needs, as far as we can see.
     fn leftovers(&self, making: &Making<'_>, site: &Building) -> Vec<Pos> {
         let around = site.area().grown(AROUND);
-        let props = share::props();
+        let props = self.building_world().props();
         let others: Vec<_> = self.players.borrow().iter().filter(|p| !p.gone).map(|p| p.pos).collect();
         let stairs = self.shared_stairs();
         let kept: Vec<Cuboid> = self.kept().iter().copied().filter(|b| *b != site.area()).collect();
@@ -327,7 +327,7 @@ impl Bot {
         let has_plans = |l: &Ladder| l.cells().any(is_plans);
         let all = self.climbs().to_vec();
         let mut extra = spare(all.clone(), has_plans);
-        extra.extend(all.into_iter().filter(|l| share::is_unused(l.x, l.z) && !has_plans(l)));
+        extra.extend(all.into_iter().filter(|l| self.building_world().is_unused(l.x, l.z) && !has_plans(l)));
         extra.sort_by_key(|l| (l.x, l.z, l.low));
         extra.dedup();
         let is_free = |l: &Ladder| {

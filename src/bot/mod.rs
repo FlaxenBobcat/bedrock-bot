@@ -439,6 +439,8 @@ impl Bot {
         self.tick.set(start.tick);
         self.position.set(start.position);
         self.world.replace(World::new(start.dimension, start.hashed_blocks));
+        // We can rejoin in a different dimension. Recheck saved scaffolding when a build resumes.
+        self.life.own.borrow_mut().clear();
         self.server_times_digging.set(start.server_times_digging);
         if start.day_stops_at > 0 {
             self.work.time.set(Some((start.day_stops_at, start.tick)));
@@ -535,6 +537,9 @@ impl Bot {
         self.survival.drop_errand();
         self.mover.stop();
         // These are places in the world we've left.
+        self.life.own.borrow_mut().clear();
+        self.work.steps.borrow_mut().clear();
+        self.work.loose.replace((i64::MIN, Rc::default()));
         self.work.gather.shaft.set(None);
         self.work.table.set(None);
         self.work.skip.borrow_mut().clear();

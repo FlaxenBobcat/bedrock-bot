@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::check::explain;
-use super::jobs::{Job, Step, Warning, busy_with, carrying, warnings};
+use super::jobs::{Job, Step, UNKNOWN_LOCATION, WRONG_LOCATION, Warning, busy_with, carrying, warnings};
 use crate::bot::life::{End, Journal, SignIn};
 use crate::bot::orders::NOT_HERE;
 use crate::bot::report::{Place, Report};
@@ -50,6 +50,8 @@ pub struct Finished {
 /// While its program runs.
 pub struct Running {
     pub handle: Handle,
+    /// Settings can change while this bot is still on the old server.
+    pub server: String,
     /// Since when it has been in the game.
     pub joined: Option<(Instant, SystemTime)>,
     pub is_leaving: bool,
@@ -174,12 +176,14 @@ impl State {
         }
     }
 
-    /// Lays the current job aside, to go on with after what's due.
-    pub fn put_off(&mut self) {
-        let Some(mut job) = self.current.take() else { return };
-        (job.order, job.retry_at) = (None, None);
-        job.note.clear();
-        if job.schedule.is_some() { self.due.push_front(job) } else { self.queue.push_front(job) }
+    /// Run the interruption before the job it stopped, even if both are scheduled.
+    pub fn interrupt_with(&mut self, first: Job) {
+        if let Some(mut job) = self.current.take() {
+            (job.order, job.retry_at) = (None, None);
+            job.note.clear();
+            if job.schedule.is_some() { self.due.push_front(job) } else { self.queue.push_front(job) }
+        }
+        self.due.push_front(first);
     }
 
     /// It came for a job on a schedule, and that's done.
@@ -236,6 +240,16 @@ impl State {
             };
             if job.retry_at.is_some_and(|at| at > now) {
                 return None;
+            }
+            if job.schedule.is_some() && step.has_coordinates() {
+                let Some(location) = &job.location else {
+                    self.finish(Result::Skipped, UNKNOWN_LOCATION);
+                    continue;
+                };
+                if !location.matches(&self.running.as_ref()?.server, report.dimension) {
+                    self.finish(Result::Skipped, WRONG_LOCATION);
+                    continue;
+                }
             }
             let from = *job.from.get_or_insert(report.position?);
             return Some(match step {
@@ -383,7 +397,8 @@ mod tests {
     /// A bot in the game, long enough to take orders, and the time it is.
     fn bot() -> (State, Instant) {
         let handle = Handle { orders: mpsc::channel(1).0, journal: Journal::new(|_| ()) };
-        let mut state = State { running: Some(Running { handle, joined: None, is_leaving: false }), ..Default::default() };
+        let running = Running { handle, server: "mc.test:19132".into(), joined: None, is_leaving: false };
+        let mut state = State { running: Some(running), ..Default::default() };
         let now = Instant::now();
         state.take_report(report(), now);
         (state, now + SETTLE_IN)
@@ -500,6 +515,29 @@ mod tests {
     }
 
     #[test]
+    fn queued_land_work_is_checked_after_a_restart_or_dimension_change() {
+        let mut work = scheduled(1, 9, json!({ "type": "area", "work": "clear", "land": { "x": [0, 5], "z": [0, 5], "y": [64, 70] } }));
+        let (mut s, now) = bot();
+        s.due.push_back(work.clone());
+        assert_eq!(s.next_order(now), None, "older jobs don't say which world");
+        assert_eq!(s.runs[&9].message, UNKNOWN_LOCATION);
+
+        work.location = Some(crate::console::jobs::Location { server: "mc.test:19132".into(), dimension: 0 });
+        let saved = serde_json::to_value(&work).unwrap();
+        for (server, dimension) in [("other.test:19132", 0), ("mc.test:19132", 1)] {
+            let (mut s, now) = bot();
+            s.running.as_mut().unwrap().server = server.into();
+            s.report.as_mut().unwrap().dimension = dimension;
+            s.current = Some(serde_json::from_value(saved.clone()).unwrap());
+            assert_eq!(s.next_order(now), None);
+            assert_eq!(s.runs[&9].result, Result::Skipped);
+            assert_eq!(s.runs[&9].message, WRONG_LOCATION);
+        }
+        s.due.push_back(work);
+        assert_eq!(text(s.next_order(now)), "area clear 0 0 5 5 64 70");
+    }
+
+    #[test]
     fn a_scheduled_job_goes_before_the_queue_even_on_hold() {
         let (mut s, now) = bot();
         s.queue.push_back(job(1, json!({ "type": "follow", "player": "Someone" })));
@@ -521,13 +559,26 @@ mod tests {
         assert!(s.current.as_ref().unwrap().can_wait());
         assert!(!job(5, json!({ "type": "buy", "item": "bread", "count": 5 })).can_wait(), "it would buy them twice");
         s.report.as_mut().unwrap().items[0] = dirt(2);
-        s.put_off();
-        s.due.push_back(scheduled(2, 9, json!({ "type": "surface" })));
+        s.interrupt_with(scheduled(2, 9, json!({ "type": "surface" })));
         assert_eq!(text(s.next_order(now)), "surface");
         s.take_answer(taken(3), now);
         ends(&mut s, End::Failed("No way up.".into()));
         assert_eq!(text(s.next_order(now)), "get dirt 3");
         assert_eq!(s.runs[&9].result, Result::Failed);
+    }
+
+    #[test]
+    fn a_scheduled_job_can_interrupt_an_endless_scheduled_job() {
+        let (mut s, now) = bot();
+        s.due.push_back(scheduled(1, 8, json!({ "type": "farm", "item": "dirt", "endless": true })));
+        assert_eq!(text(s.next_order(now)), "farm dirt");
+        s.take_answer(taken(1), now);
+        s.interrupt_with(scheduled(2, 9, json!({ "type": "surface" })));
+        assert_eq!(text(s.next_order(now)), "surface");
+        s.take_answer(taken(3), now);
+        ends(&mut s, End::Done("Up.".into()));
+        assert_eq!(text(s.next_order(now)), "farm dirt");
+        assert!(s.is_on_schedule(8) && !s.is_on_schedule(9) && s.due.is_empty());
     }
 
     #[test]

@@ -226,6 +226,7 @@ Choose a job in the console as usual, but instead of **Start now**, press the ar
 
 - A bot that's busy finishes its job first, and then does the planned one before the rest of its queue. A job that never ends, such as following you, isn't finished by itself. Tick **Interrupt a job it's busy with** to have the bot break off and carry on afterwards. It won't break off a trade or a delivery halfway.
 - A bot that isn't in the game skips that time. Tick **Join the server for it** and it joins, does the job and leaves again.
+- Jobs with coordinates stay on the server and in the dimension you chose. The bot skips a run if it's somewhere else. If an older schedule has no saved server and dimension, remove it and make it again in the right world.
 - The console has to be running. If it was closed at a set time, the bot does the job up to 15 minutes late, and after that skips it.
 - “Stop job” also drops planned jobs that were waiting for that bot. They come round again at their next time.
 
@@ -275,6 +276,8 @@ Say `Rex, defend the village` when a raid is on, and the bot goes for the raider
 - **The ender dragon.** Take the bot to an End portal that's already open. It shoots the crystals off their towers and then fights the dragon. It leaves the two crystals that have a cage around them. It needs building blocks to get over to the island, so give it a stack of cobblestone. It doesn't come home by itself: the way back is the portal in the middle.
 
 ### Building from a plan
+
+Builders remember where they put scaffolding and what block they used. If they can't take it down, they try again when work resumes. They leave it alone if the block has changed type or an older save only recorded its position. If you replace a temporary block with another of the same type, the bots can't tell them apart.
 
 Plans are `.schem`, `.schematic`, `.litematic` or `.mcstructure` files. Choose one in the console, or put it in the `plans` folder beside `config.json`. A file may be up to 256 MB, and a plan up to 2048 blocks long and wide, 512 high, and 200 million blocks of space in all, counting the empty ones. The bot gets the materials, clears the site and builds it in survival. Below the ground it digs out the rooms and leaves the rock around them, also where a plain block would be hidden behind the walls. To get to rooms that have no way in yet it digs tunnels, and it doesn't fill in the parts of them that lie outside the plan's walls. Several bots spread out to where the most work is left. The console shows how much of a plan counts as rooms, and you can have everything cleared instead. Give the same order again to repair the building or carry on with it.
 

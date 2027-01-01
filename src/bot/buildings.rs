@@ -2,6 +2,7 @@
 //! build that was broken off goes on where it was.
 
 use std::cell::Ref;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -34,9 +35,9 @@ pub struct Building {
     /// hasn't been looked at, or it's a shape.
     #[serde(default)]
     pub ground: Option<i32>,
-    /// Blocks put down only to get somewhere, to be taken away again.
-    #[serde(default)]
-    pub temps: Vec<[i32; 3]>,
+    /// Older files have only coordinates in "temps". Those aren't proof that a block still belongs to us.
+    #[serde(default, rename = "temporary_blocks")]
+    pub temps: Vec<Temporary>,
     /// The pieces of ground of a wide building that have been looked over for what somebody built.
     #[serde(default)]
     pub checked: Vec<usize>,
@@ -50,6 +51,36 @@ pub struct Building {
     /// a little to do everywhere then, and we'd all be waiting for the last block of each.
     #[serde(default)]
     pub in_turn: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Temporary {
+    pub at: [i32; 3],
+    pub block: String,
+}
+
+impl Temporary {
+    pub fn pos(&self) -> Pos {
+        pos(self.at[0], self.at[1], self.at[2])
+    }
+
+    pub fn matches(&self, name: &str) -> bool {
+        self.block == name && (crate::game::kind::is_prop(name) || name == "ladder")
+    }
+}
+
+/// Apply only what changed since this builder last read the list. Don't bring back a block a teammate has removed.
+fn merge_temps(before: &[Temporary], now: Vec<Temporary>, latest: &mut Vec<Temporary>) {
+    let before: BTreeMap<_, _> = before.iter().map(|t| (t.at, t.block.as_str())).collect();
+    let mut left: BTreeMap<_, _> = latest.drain(..).map(|t| (t.at, t)).collect();
+    let now: BTreeMap<_, _> = now.into_iter().map(|t| (t.at, t)).collect();
+    left.retain(|at, t| now.contains_key(at) || before.get(at).copied() != Some(t.block.as_str()));
+    for (at, t) in now {
+        if before.get(&at).copied() != Some(t.block.as_str()) {
+            left.insert(at, t);
+        }
+    }
+    *latest = left.into_values().collect();
 }
 
 /// The chests beside a site: rows of them that go out from the building.
@@ -87,6 +118,8 @@ impl Building {
 /// Puts a building on the list, in place of what was known of it. What other bots have found out meanwhile stays.
 fn put(list: &mut Vec<Building>, mut new: Building) {
     if let Some(old) = list.iter().find(|b| b.is_the_same(&new)) {
+        // Only save_temps knows which blocks have actually gone.
+        new.temps.clone_from(&old.temps);
         new.yard = old.yard.or(new.yard);
         new.stairs = old.stairs.clone().or(new.stairs);
         new.checked.extend(old.checked.iter().copied());
@@ -139,6 +172,21 @@ impl Register {
 
     pub fn save(&self, building: Building) -> std::io::Result<()> {
         self.change(|list| put(list, building))
+    }
+
+    /// A builder can only retire the scaffolding it knew about. Another may have recorded more meanwhile.
+    pub fn save_temps(&self, site: &mut Building, temps: Vec<Temporary>) -> std::io::Result<()> {
+        let mut saved = None;
+        self.change(|list| {
+            if let Some(known) = list.iter_mut().find(|b| b.is_the_same(site)) {
+                merge_temps(&site.temps, temps, &mut known.temps);
+                saved = Some(known.temps.clone());
+            }
+        })?;
+        if let Some(saved) = saved {
+            site.temps = saved;
+        }
+        Ok(())
     }
 
     /// Writes down how high the ground is around a building, unless another bot already has. Returns what's written.
@@ -211,6 +259,39 @@ mod tests {
     fn hut(at: [i32; 3], done: bool) -> Building {
         let (plan, server) = ("hut.schem".into(), "127.0.0.1:19132".into());
         Building { plan, server, dimension: 0, at, size: [4, 3, 5], done, turn: 0, ground: None, temps: Vec::new(), checked: Vec::new(), yard: None, stairs: None, in_turn: false }
+    }
+
+    #[test]
+    fn a_position_alone_does_not_make_a_block_ours() {
+        let mut old = serde_json::to_value(hut([0, 64, 0], false)).unwrap();
+        old.as_object_mut().unwrap().remove("temporary_blocks");
+        old["temps"] = serde_json::json!([[1, 64, 2]]);
+        let mut site: Building = serde_json::from_value(old).unwrap();
+        assert!(site.temps.is_empty());
+        site.temps.push(Temporary { at: [1, 64, 2], block: "dirt".into() });
+        let saved: Building = serde_json::from_str(&serde_json::to_string(&site).unwrap()).unwrap();
+        let temp = &saved.temps[0];
+        assert_eq!(temp.pos(), pos(1, 64, 2));
+        assert!(temp.matches("dirt"));
+        assert!(!temp.matches("cobblestone") && !temp.matches("chest") && !temp.matches("air"));
+        let unsafe_block = Temporary { at: temp.at, block: "chest".into() };
+        assert!(!unsafe_block.matches("chest"));
+    }
+
+    #[test]
+    fn failed_cleanup_survives_other_builders_and_a_restart() {
+        let mut site = hut([0, 64, 0], false);
+        let outside = Temporary { at: [-1, 64, 0], block: "scaffolding".into() };
+        let other = Temporary { at: [5, 64, 0], block: "ladder".into() };
+        merge_temps(&[], vec![outside.clone()], &mut site.temps);
+        let before = site.temps.clone();
+        merge_temps(&[], vec![other.clone()], &mut site.temps);
+        merge_temps(&before, vec![outside.clone()], &mut site.temps);
+        let mut resumed: Building = serde_json::from_str(&serde_json::to_string(&site).unwrap()).unwrap();
+        assert_eq!(resumed.temps, [outside.clone(), other.clone()]);
+        merge_temps(&before, vec![], &mut resumed.temps);
+        merge_temps(&before, vec![outside], &mut resumed.temps);
+        assert_eq!(resumed.temps, [other]);
     }
 
     #[test]

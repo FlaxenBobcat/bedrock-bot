@@ -52,6 +52,17 @@ pub enum Step {
 }
 
 impl Step {
+    /// Coordinates supplied by the player belong to a particular server and dimension.
+    pub fn has_coordinates(&self) -> bool {
+        let Step::Order { name, args } = self else { return false };
+        match name.as_str() {
+            "area" | "goto" | "ride" => true,
+            "guard" | "portal" => args.first().is_some_and(|a| a == "at"),
+            "build" | "light" => args.get(1).is_some_and(|a| a == "at"),
+            _ => false,
+        }
+    }
+
     /// Whether it can be broken off and given again later without doing any of it twice.
     fn can_wait(&self) -> bool {
         match self {
@@ -440,6 +451,21 @@ pub fn warnings(report: &Report, is_stuck: bool) -> Vec<Warning> {
 // ---- A job under way ----
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Location {
+    pub server: String,
+    pub dimension: i32,
+}
+
+pub const UNKNOWN_LOCATION: &str = "This schedule has no saved server and dimension. Make it again in the right world.";
+pub const WRONG_LOCATION: &str = "This job is for another server or dimension.";
+
+impl Location {
+    pub fn matches(&self, server: &str, dimension: i32) -> bool {
+        self.server == server && self.dimension == dimension
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub id: u64,
     pub label: String,
@@ -457,6 +483,9 @@ pub struct Job {
     /// The schedule it's from.
     #[serde(default)]
     pub schedule: Option<u64>,
+    /// Kept with the job so a restart, interruption or deleted schedule can't lose the check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
     /// What it's waiting for.
     #[serde(default)]
     pub note: String,
@@ -482,6 +511,7 @@ impl Job {
             from: None,
             had: None,
             schedule: None,
+            location: None,
             note: String::new(),
             last: String::new(),
             order: None,
@@ -502,6 +532,28 @@ mod tests {
 
     fn plan(value: Value) -> Result<Plan, String> {
         serde_json::from_value::<Wish>(value).unwrap().plan(&items(), |n| n == "Rex")
+    }
+
+    #[test]
+    fn jobs_with_coordinates_need_a_world_on_the_schedule() {
+        for mut wish in [
+            json!({ "type": "guard", "radius": 10 }),
+            json!({ "type": "light", "radius": 10 }),
+            json!({ "type": "build", "plan": "house.schem" }),
+            json!({ "type": "portal" }),
+            json!({ "type": "goto" }),
+            json!({ "type": "ride", "vehicle": "boat" }),
+        ] {
+            if let Ok(here) = plan(wish.clone()) {
+                assert!(!here.steps.iter().any(Step::has_coordinates), "{wish}");
+            }
+            wish["x"] = json!(0);
+            wish["y"] = json!(64);
+            wish["z"] = json!(5);
+            assert!(plan(wish.clone()).unwrap().steps.iter().any(Step::has_coordinates), "{wish}");
+        }
+        let area = plan(json!({ "type": "area", "work": "harvest", "land": { "x": [0, 2], "z": [0, 2] } })).unwrap();
+        assert!(area.steps.iter().any(Step::has_coordinates));
     }
 
     #[test]

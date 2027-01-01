@@ -280,7 +280,7 @@ impl Bot {
             self.mover.stop();
             self.mover.go(self, trip);
             let may_dig = !is_gentle && dig;
-            let is_called_off = || self.work.turns_round.get() && self.tick.get() % LOOKED_UP == 0 && super::build::share::is_spare(&self.life.settings.username);
+            let is_called_off = || self.work.turns_round.get() && self.tick.get() % LOOKED_UP == 0 && self.building_world().is_spare(&self.life.settings.username);
             while self.mover.is_going() && !(may_dig && has_pickaxe && self.pick_level() == 0) {
                 if is_called_off() && self.on_ground() {
                     self.mover.stop();

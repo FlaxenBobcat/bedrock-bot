@@ -56,7 +56,7 @@ impl Bot {
     /// about to see to, if we aren't leaving.
     pub(super) async fn take_back(self: &Rc<Self>, next: Option<Pos>) {
         // On a big site all of that goes at the end, or it takes up a good part of the time.
-        if self.work.steps.borrow().is_empty() || super::share::is_building(&self.life.settings.username) {
+        if self.work.steps.borrow().is_empty() || self.building_world().is_building(&self.life.settings.username) {
             return;
         }
         let here = self.feet();
@@ -127,7 +127,7 @@ impl Bot {
         if !is_free() || !(self.distance_to(p) <= REACH && self.view(p).is_ok() || self.stroll_into_view(p).await) {
             return false;
         }
-        let is_gone = is_free() && self.dig_with_care(p).await;
+        let is_gone = is_free() && self.dig_with_care(p, true).await;
         if is_gone {
             self.life.own.borrow_mut().remove(&p);
             self.work.steps.borrow_mut().retain(|&q| q != p);
@@ -173,7 +173,8 @@ impl Bot {
     /// the others to climb on, until it's time to clear up.
     pub(in crate::bot) fn is_done_with_tower(&self, p: Pos) -> bool {
         let is_building = self.work.plan.borrow().0.upgrade().is_some();
-        !is_building && self.kind(p).is_some_and(|k| k.frame) && !self.is_upper_frame(p) && self.work.steps.borrow().contains(&p) && !self.is_tower_in_use(p)
+        !is_building && self.kind(p).is_some_and(|k| k.frame) && self.verified_prop(p) && !self.is_upper_frame(p)
+            && self.work.steps.borrow().contains(&p) && !self.is_tower_in_use(p)
     }
 
     /// The tower on a block isn't ours any more, as it's gone. Returns the ticks it takes until all of it lies on the ground.

@@ -8,7 +8,6 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::Bot;
-use super::build::share;
 use super::entities::LONG_AGO;
 use super::hands::{PLACE_SLOT, beyond};
 use super::mover::underfoot;
@@ -665,7 +664,7 @@ impl Bot {
     /// Logs what became of the blocks we stood on, and the step we were taking.
     fn tell_of_fall(&self, at: Vec3, harm: f64) {
         let held_by = underfoot(at).map(|p| {
-            let by = share::who_dug(p).map_or(String::new(), |(who, ago)| format!(", dug by {who} {:.1} s ago", ago.as_secs_f64()));
+            let by = self.building_world().who_dug(p).map_or(String::new(), |(who, ago)| format!(", dug by {who} {:.1} s ago", ago.as_secs_f64()));
             format!("{} at {}, {}, {}{by}", self.block_name(p), p.x, p.y, p.z)
         });
         let held_by = held_by.collect::<Vec<_>>().join("; ");

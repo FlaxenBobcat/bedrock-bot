@@ -96,7 +96,7 @@ impl Bot {
             Job::Chests => settings.auto_store && (self.count("chest") > 0 || !share.has_chests_to_hand()),
             Job::Tools => settings.auto_store,
             Job::Stairs => making.below >= pit::DEEP,
-            Job::Order => !share::is_building(&settings.username),
+            Job::Order => !self.building_world().is_building(&settings.username),
             Job::Floor => settings.auto_store && self.yard_near().is_some_and(|y| y.walls),
         };
         if making.name == "base" { Vec::new() } else { Job::ALL.into_iter().filter(is_on).collect() }
@@ -105,7 +105,7 @@ impl Bot {
     /// Whether we stay at work hungry, because others at the site see to the food. Digging is as fast without any, and if
     /// everybody went hunting, nobody would dig.
     pub(in crate::bot) fn waits_for_food(&self) -> bool {
-        self.life.settings.auto_food && self.hunger.get() > FAINT && share::has_food_brought(&self.life.settings.username)
+        self.life.settings.auto_food && self.hunger.get() > FAINT && self.building_world().has_food_brought(&self.life.settings.username)
     }
 
     /// Tells the others at a site what we have that saves them work.

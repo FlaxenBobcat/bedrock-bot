@@ -136,6 +136,7 @@ const liveMap = (tools) => {
     const { x, z } = around(block)
     $('x').value = x
     $('z').value = z
+    $('x').dataset.dimension = dimension
     if (guessed !== null && $('y').value.trim() === String(guessed)) $('y').value = ''
     show()
   }
@@ -425,7 +426,7 @@ const liveMap = (tools) => {
       }
     }
     const done = () => { close(); show() }
-    if (when === 'schedule') return openTiming({ bots, job, done })
+    if (when === 'schedule') return openTiming({ bots, job, dimension, done })
     order('job', { bots, job, when }, when === 'now' ? `${both(bots)}: job given.` : `Added to the queue of ${both(bots)}.`).then(ok => { if (ok) done() })
   }
   $('spot').onsubmit = (e) => { e.preventDefault(); submit('now') }
@@ -565,7 +566,8 @@ const liveMap = (tools) => {
   $('full').onclick = () => solid?.fly()
   $('clear-ground').onchange = () => { isClear = $('clear-ground').checked; show() }
   $('ghost-find').onclick = find
-  $('ghost-clear').onclick = () => { for (const k of ['x', 'y', 'z']) $(k).value = ''; hover = guessed = null; show() }
+  for (const k of ['x', 'z']) $(k).addEventListener('input', () => { delete $('x').dataset.dimension })
+  $('ghost-clear').onclick = () => { for (const k of ['x', 'y', 'z']) $(k).value = ''; delete $('x').dataset.dimension; hover = guessed = null; show() }
   $('ghost-level').onclick = () => { $('y').value = site.ground.mid - layer(); show() }
 
   $('closer').onclick = () => zoomBy(1.6)

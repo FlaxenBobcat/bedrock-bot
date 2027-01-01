@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use super::jobs::{Job, Plan, Wish};
+use super::jobs::{Job, Location, Plan, Step, UNKNOWN_LOCATION, WRONG_LOCATION, Wish};
 use super::member::Member;
 use super::{Console, Refusal, Reply, refuse};
 
@@ -153,6 +153,8 @@ pub struct Task {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Schedule {
     pub id: u64,
+    #[serde(default)]
+    location: Option<Location>,
     label: String,
     tasks: Vec<Task>,
     timing: Timing,
@@ -169,6 +171,7 @@ pub struct Schedule {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Rules {
     timing: Timing,
+    dimension: Option<i32>,
     #[serde(default)]
     first: bool,
     #[serde(default)]
@@ -234,8 +237,19 @@ impl Console {
     }
 
     async fn begin_task(self: &Rc<Self>, member: &Rc<Member>, schedule: &Schedule, plan: Plan) -> Result<(), String> {
+        // Check before joining or stopping another job. State::next_order checks again after any wait.
+        if plan.steps.iter().any(Step::has_coordinates) {
+            let location = schedule.location.as_ref().ok_or(UNKNOWN_LOCATION)?;
+            let state = member.state.borrow();
+            if location.server != self.server().map_err(|e| e.why)?
+                || state.running.as_ref().is_some_and(|r| r.server != location.server)
+                || state.report.as_ref().is_some_and(|r| r.online && r.dimension != location.dimension)
+            {
+                return Err(WRONG_LOCATION.into());
+            }
+        }
         let id = self.next_id.replace(self.next_id.get() + 1);
-        let job = Job { schedule: Some(schedule.id), ..Job::new(id, plan) };
+        let job = Job { schedule: Some(schedule.id), location: schedule.location.clone(), ..Job::new(id, plan) };
         if member.state.borrow().running.as_ref().is_some_and(|r| r.is_leaving) {
             return Err("It was just leaving the server.".into());
         }
@@ -251,9 +265,10 @@ impl Console {
         }
         if schedule.first && member.state.borrow().current.as_ref().is_some_and(Job::can_wait) {
             self.halt(member).await;
-            member.state.borrow_mut().put_off();
+            member.state.borrow_mut().interrupt_with(job);
+        } else {
+            member.state.borrow_mut().due.push_back(job);
         }
-        member.state.borrow_mut().due.push_back(job);
         self.advance(member).await;
         Ok(())
     }
@@ -273,6 +288,14 @@ impl Console {
             return refuse(400, format!("{MOST} schedules is the most. Remove one first."));
         }
         let plans = self.plans_for(bots, wish)?;
+        let location = if plans.iter().any(|(_, p)| p.steps.iter().any(Step::has_coordinates)) {
+            let Some(dimension @ 0..=2) = rules.dimension else {
+                return refuse(400, "Choose the dimension for those coordinates.");
+            };
+            Some(Location { server: self.server()?, dimension })
+        } else {
+            None
+        };
         // What it's called before it's shared out.
         let label = match &plans[..] {
             [(_, only)] => only.label.clone(),
@@ -282,7 +305,7 @@ impl Console {
         let (id, now) = (self.next_id.replace(self.next_id.get() + 1), Local::now());
         let next = timing.next(now);
         let tasks = plans.into_iter().map(|(bot, plan)| Task { bot, plan }).collect();
-        self.schedules.borrow_mut().push(Schedule { id, label, tasks, timing, first: rules.first, join: rules.join, on: true, next });
+        self.schedules.borrow_mut().push(Schedule { id, location, label, tasks, timing, first: rules.first, join: rules.join, on: true, next });
         self.save();
         Ok(json!({ "done": 1, "next": tell_time(next, now) }))
     }
@@ -359,6 +382,7 @@ impl Console {
         let show = |s: &Schedule| {
             json!({
                 "id": s.id, "label": s.label, "when": s.timing.describe(), "timing": s.timing, "first": s.first, "join": s.join,
+                "dimension": s.location.as_ref().map(|location| location.dimension),
                 "on": s.on, "next": tell_time(s.next, now), "bots": s.tasks.iter().map(|t| show_bot(s.id, &t.bot)).collect::<Vec<_>>(),
             })
         };
@@ -476,6 +500,34 @@ mod tests {
 
     fn rules(value: Value) -> Rules {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_map_schedule_remembers_its_world_before_trying_to_join() {
+        let folder = std::env::temp_dir().join(format!("bedrock-bot-map-schedule-{}", std::process::id()));
+        let run = async {
+            let first = console(&folder);
+            let bot = Rc::new(Member::new("Rex"));
+            first.members.borrow_mut().insert(bot.name.clone(), bot.clone());
+            let wish = serde_json::from_value(json!({ "type": "goto", "x": 4, "z": 2 })).unwrap();
+            let add = |dimension: Value| {
+                let rules = rules(json!({ "timing": { "every": 30 }, "dimension": dimension }));
+                first.add_schedule(std::slice::from_ref(&bot), &wish, rules)
+            };
+            assert!(add(Value::Null).is_err() && add(json!(3)).is_err());
+            assert!(add(json!(1)).is_ok());
+            first.save_now();
+            let next = console(&folder);
+            let mut schedule = next.schedules.borrow()[0].clone();
+            assert!(schedule.location.as_ref().unwrap().matches("mc.test:19132", 1));
+            let plan = schedule.tasks[0].plan.clone();
+            schedule.location.as_mut().unwrap().server = "other.test:19132".into();
+            assert_eq!(next.begin_task(&bot, &schedule, plan.clone()).await.unwrap_err(), WRONG_LOCATION);
+            schedule.location = None;
+            assert_eq!(next.begin_task(&bot, &schedule, plan).await.unwrap_err(), UNKNOWN_LOCATION);
+        };
+        tokio::task::LocalSet::new().run_until(run).await;
+        let _ = fs::remove_dir_all(folder);
     }
 
     #[tokio::test]
